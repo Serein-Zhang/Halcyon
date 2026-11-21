@@ -1,0 +1,28 @@
+# A plain `omp` launch starts the product plan instead of resuming a saved Codex model.
+# Use `omp -c --model openai/gpt-6.2-sol:high` to keep an existing conversation explicitly.
+autoResume: false
+plan:
+  defaultOnStartup: true
+modelRoleStorage: project
+modelProviderOrder: [openai, openai-codex]
+modelRoles:
+  default: openai/gpt-6.2-sol:high
+  plan: openai/gpt-6.2-sol:high
+  task: openai/gpt-6.2-sol:high
+  smol: openai/gpt-6-luna:medium
+  slow: openai/gpt-6.2-astra:high
+  automation: openai/gpt-6.1-terra:medium
+  background: openai/gpt-6-luna:medium
+  tiny: openai/gpt-6-luna:low
+  memory: openai/gpt-6-luna:high
+  advisor: openai/gpt-6.2-sol:medium
+  commit: openai/gpt-6.2-sol:medium
+  vision: openai/gpt-6.1-terra:high
+  widget: openai/gpt-6-luna:low
+  compat: openai/gpt-6.1-sol:high
+  daybreak: openai-codex/gpt-daybreak-blue-latest:high
+retry:
+  enabled: true
+  # A bare 429, missing key or low remaining balance is not proof of exhausted API credits.
+  modelFallback: false
+  usageAwareFallback: false

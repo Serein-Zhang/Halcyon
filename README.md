@@ -19,7 +19,17 @@ open .build/Mistwhisper.app
 
 - **监测**：Apple Silicon 的温度来自确切命名的 `PMU tdie` 传感器组，显示该组最高有效读数，不能解释为 CPU 核心温度。Intel 路径尝试读 `TC0P` 邻近传感器。实时 RPM 来自 SMC 的 `F#Ac`；Apple Silicon、Intel 的支持按实际传感器和数据类型判断。
 - **系统自动**是默认状态。手动和命名预设使用固定 RPM，不是最低转速。输入、保存、选择预设不会改速，且不会在再次启动时自动应用。固定转速控制路径仅对原生 `arm64` 的 `Mac17,9` 且键、热读数及自动状态符合预检的主机开放；未把同一控制协议推广至其他机型。
-- 实际应用要求先确认本次各风扇目标，再走 macOS 管理员授权。有风险时保留系统自动，不会启用固件测试模式、修改 sudoers、注册常驻服务或连接第三方 helper。临时授权使用已弃用的 `AuthorizationExecuteWithPrivileges`；当前设备上管理员启动、写入和实转速尚需逐项验证，不能从键存在推断可写。
+- 实际应用要求先确认本次各风扇目标，再走 macOS 管理员授权。不启用固件测试模式、不修改 sudoers、不注册常驻服务、不连接第三方 helper。临时授权使用已弃用的 `AuthorizationExecuteWithPrivileges`。本机 `Mac17,9`（macOS 27.3）实测已启动授权控制进程，但风扇 1 的 `F0Tg` 回读未保持请求转速，事务中止并验证交回系统自动。此次未验证固定转速成功，也未测试风扇 2 的写入；现有控制入口仅供实验，不应依赖。
 - 单次固定转速最长 5 分钟，拒绝低于开始时自动实际值或目标值的转速。控制进程在热压力非正常、`PMU tdie` 达到软件自限温度或不可读、读回异常、睡眠、失去界面连接或结束时尝试交回系统并验证。强杀控制进程、系统/驱动卡死或拒绝写入时不能保证复位；若界面提示无法确认系统已接管，请重启 Mac，不要继续加负载。
 
 AppleSMC 与 IOHID 温度事件均不是 Apple 对外稳定接口。ABI 和机型观察参考 [OpenCorePkg 1.0.7](https://github.com/acidanthera/OpenCorePkg/blob/1.0.7/Include/Apple/IndustryStandard/AppleSmc.h)（BSD-3-Clause）、[fanpro `c312596`](https://github.com/omar16100/fanpro/blob/c312596f8ab086bb8aadd7640b7a945911e61e1c/docs/smc_reference.md)（MIT）、[Onyx `102c870`](https://git.scarriffle.com/Scarriffle/onyx/raw/commit/102c87083534ec3c7bc45908c3fab5bb98f28de9/docs/spikes/A-smc.md)（仅引用公开的 Mac17,9 只读记录，未复制代码）。其余固定参考见 C 桥接源文件。
+
+另有 [AutoFansMac `d4d2ae6`](https://github.com/garyhooi/AutoFansMac/blob/d4d2ae6232e0837f577ed80b915ac230b9d16d65/Docs/COMPATIBILITY.md) 在 macOS 27.0 上的 Mac17,9 风扇响应报告，以及 [fan-control `a34c450`](https://github.com/adilkairolla/fan-control/blob/a34c450065fea6ba7a60cf4988637ff89cc99a1a/README.md) 在另一机型 Mac17,7 上关于 `F0Tg` 立即回读滞后的报告（均为 MIT 项目，仅引用公开观察，未复制代码）。两者不能证明本机 macOS 27.3 的写入结果。
+
+## 在 OMP 中规划产品
+
+在仓库根目录运行 `omp`：新主会话默认用 OpenAI API Key，先进入 Plan，由主会话依据 `.omp/AGENTS.md` 中的最终产品目标编排里程碑。只有显式选择 `@daybreak` 才默认走 ChatGPT 账户。API Key 和登录凭证均不写入本仓库。
+
+旧会话可能记住了不同的提供商。要保留原对话并按项目默认模型继续，先退出那个 OMP 进程，再在同一目录运行 `omp -c --model openai/gpt-6.2-sol:high`；若需重新规划，在主会话进入 `/plan`。项目不启用 OMP 的通用自动回退：缺 Key、临时限流和原因不明的 429 都不是余额耗尽的证据。
+
+主会话收到明确的 API 硬配额错误时会提示同模型的会话级切换命令，例如 `/switch openai-codex/gpt-6.2-sol`。这是提示，不会自动重发失败任务或动用订阅。API 额度恢复后用 `/switch openai/gpt-6.2-sol` 切回。`/switch` 不改项目默认角色。
