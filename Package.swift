@@ -17,5 +17,6 @@ let package = Package(
         .target(name: "MistCore", dependencies: ["CSMC"]),
         .executableTarget(name: "SereinFan", dependencies: ["MistCore"]),
         .testTarget(name: "MistCoreTests", dependencies: ["MistCore"]),
+        .testTarget(name: "SereinFanTests", dependencies: ["SereinFan", "MistCore"]),
     ]
 )

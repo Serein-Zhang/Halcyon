@@ -8,39 +8,6 @@ private actor Sampler {
     func read() -> HardwareSnapshot { monitor.snapshot() }
 }
 
-@MainActor
-private final class PanelState: ObservableObject {
-    @Published var snapshot: HardwareSnapshot?
-    @Published var control: FanControlStatus = .unavailable("正在检查控制支持…")
-    @Published var error: String?
-    @Published var busy = false
-    @Published var mode = "手动"
-
-    var allowsApply: Bool {
-        if case .ready = control { return !busy }
-        return false
-    }
-
-    var allowsRestore: Bool {
-        if busy { return false }
-        switch control {
-        case .overriding, .recovering: return true
-        case .ready, .unavailable: return false
-        }
-    }
-
-    var controlMessage: String {
-        if busy { return "正在等待风扇控制确认…" }
-        if case .recovering(let reason) = control { return reason }
-        if let error { return error }
-        switch control {
-        case .unavailable(let reason), .recovering(let reason): return reason
-        case .ready: return "系统自动 · 听岚未接管风扇"
-        case .overriding: return "\(mode) · 听岚正在控制风扇"
-        }
-    }
-}
-
 private struct PanelHost: View {
     @ObservedObject var state: PanelState
     let apply: ([Int: Int], String?) -> Void
@@ -62,16 +29,14 @@ private struct PanelHost: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let state = PanelState()
+    private let state: PanelState
     private let sampler = Sampler()
-    private let control: FanControlClient
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
     private var samples: Task<Void, Never>?
-    private var quitting = false
 
     init(executable: URL) {
-        control = FanControlClient(executable: executable)
+        state = PanelState(client: FanControlClient(executable: executable))
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -103,8 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let snapshot = await sampler.read()
                 state.snapshot = snapshot
                 updateStatusItem(snapshot)
-                let status = await control.status()
-                if !state.busy { state.control = status }
+                await state.refreshControlStatus()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -159,62 +123,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ]).joined(separator: "\n")
         alert.addButton(withTitle: "取消")
         alert.addButton(withTitle: "允许并应用")
-        guard alert.runModal() == .alertSecondButtonReturn, !quitting, state.allowsApply else {
-            return
-        }
-        state.busy = true
-        state.error = nil
-        state.mode = preset ?? "手动"
-        Task {
-            do { try await control.apply(speeds) } catch {
-                state.error = error.localizedDescription
-            }
-            state.control = await control.status()
-            state.busy = false
-        }
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        state.apply(speeds, preset: preset)
     }
 
     @objc private func willSleep(_ notification: Notification) { restore() }
 
     private func restore() {
-        guard !quitting, state.allowsRestore || state.busy else { return }
-        state.busy = true
-        state.error = nil
-        Task {
-            do { try await control.restore() } catch { state.error = error.localizedDescription }
-            state.control = await control.status()
-            state.busy = false
-        }
+        state.restore()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !quitting else { return .terminateLater }
-        quitting = true
-        state.busy = true
+        guard let restoration = state.restoreForQuit() else { return .terminateLater }
         Task {
-            do {
-                try await control.restore()
-                samples?.cancel()
-                sender.reply(toApplicationShouldTerminate: true)
-            } catch {
-                state.error = "无法确认系统已接管：\(error.localizedDescription)"
-                state.control = await control.status()
+            if let failure = await restoration.value {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = "无法确认风扇已交回系统"
                 alert.informativeText =
-                    "\(error.localizedDescription)\n建议重启 Mac，不要继续增加负载。退出听岚不会确认恢复。"
+                    "\(failure)\n建议重启 Mac，不要继续增加负载。退出听岚不会确认恢复。"
                 alert.addButton(withTitle: "保持打开")
                 alert.addButton(withTitle: "仍然退出")
-                if alert.runModal() == .alertSecondButtonReturn {
-                    samples?.cancel()
-                    sender.reply(toApplicationShouldTerminate: true)
+                if alert.runModal() != .alertSecondButtonReturn {
+                    state.keepOpenAfterFailedQuit()
+                    sender.reply(toApplicationShouldTerminate: false)
                     return
                 }
-                state.busy = false
-                quitting = false
-                sender.reply(toApplicationShouldTerminate: false)
             }
+            samples?.cancel()
+            sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
