@@ -13,7 +13,7 @@ sh Scripts/build-app.sh
 open .build/Mistwhisper.app
 ```
 
-本机快速诊断用 `swift run SereinFan --diagnostics`；`swift test` 运行传感器解码和控制事务测试，不写入真实硬件。也可用 Xcode 打开 `Package.swift`。
+本机快速诊断用 `swift run SereinFan --diagnostics`；`swift run SereinFan --smc-diagnostics` 可在后台只读检查 `Mac17,9` 的风扇模式、目标值及 SMC 元数据，不打开窗口、不写入硬件。`swift test` 运行传感器解码和控制事务测试，不写入真实硬件。也可用 Xcode 打开 `Package.swift`。
 
 ## 监测与控制边界
 

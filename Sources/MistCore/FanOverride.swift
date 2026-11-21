@@ -15,6 +15,11 @@ internal final class FanOverride {
         let monotonicTime: () -> Duration
     }
 
+    enum Progress: Equatable {
+        case pending(remaining: Duration)
+        case active
+    }
+
     private struct Fan: Sendable {
         let id: Int
         let mode: String
@@ -40,11 +45,18 @@ internal final class FanOverride {
         let rpm: Float
         let bytes: [UInt8]
         let limits: ClosedRange<Float>
+        var priorTarget: Float? = nil
+    }
+
+    private struct Speeds {
+        let actual: Float
+        let target: Float
     }
 
     private enum State {
         case ready
-        case active(since: Duration)
+        case pending(until: Duration)
+        case active
         case closed
     }
 
@@ -62,13 +74,23 @@ internal final class FanOverride {
     private static let targetAttributes: UInt8 = 0xd4
     private static let automatic: [UInt8] = [0]
     private static let manual: [UInt8] = [1]
-    private static let spinUpGrace: Duration = .seconds(5)
+    private static let verificationWindow: Duration = .seconds(5)
+    private static let sampleSeparation: Duration = .milliseconds(250)
+    // Software eligibility and measurement tolerances, not Apple hardware thresholds.
+    private static let temperatureFloor = 30
+    private static let headroomRatio: Float = 0.85
+    private static let lowerRPMRatio: Float = 0.90
+    private static let upperRPMRatio: Float = 1.10
     private static let temperatureCeiling = 75
 
-    private let requests: [Request]
+    private var requests: [Request]
     private let io: IO
     private var state = State.ready
     private var dirty: UInt8 = 0
+    private var echoed: UInt8 = 0
+    private var releaseAttempted: UInt8 = 0
+    private var settledSince: Duration?
+    private var lastUnsettled: (index: Int, speeds: Speeds)?
 
     static func probe() throws {
         try probe(using: liveIO())
@@ -77,9 +99,10 @@ internal final class FanOverride {
     static func probe(using io: IO) throws {
         try requireConditions(io)
         try requireInventory(io)
+        try requireModes(manual: 0, io)
         for fan in fans {
             let limits = try readLimits(fan, io)
-            try requireAutomatic(fan, limits: limits, requested: nil, io)
+            _ = try readSpeeds(fan, limits: limits, io)
         }
     }
 
@@ -95,6 +118,7 @@ internal final class FanOverride {
 
         try Self.requireConditions(io)
         try Self.requireInventory(io)
+        try Self.requireModes(manual: 0, io)
         var requests: [Request] = []
         requests.reserveCapacity(targets.count)
         for fan in Self.fans {
@@ -103,7 +127,8 @@ internal final class FanOverride {
                 throw Failure("风扇 \(fan.id + 1) 的请求转速无法准确表示为正转速。")
             }
             let limits = try Self.readLimits(fan, io)
-            try Self.requireAutomatic(fan, limits: limits, requested: rpm, io)
+            let speeds = try Self.readSpeeds(fan, limits: limits, io)
+            try Self.requireHeadroom(fan, requested: rpm, limits: limits, speeds: speeds)
             let bytes = withUnsafeBytes(of: rpm.bitPattern.littleEndian) { Array($0) }
             requests.append(Request(fan: fan, rpm: rpm, bytes: bytes, limits: limits))
         }
@@ -111,35 +136,92 @@ internal final class FanOverride {
         self.io = io
     }
 
-    func engage() throws {
+    func engage(checkpoint: () throws -> Void = {}) throws {
         guard case .ready = state else { throw Failure("本次手动风扇控制不能重复开启。") }
         state = .closed
-        try preflight()
+        let deadline = io.monotonicTime() + Self.verificationWindow
         do {
-            for request in requests {
+            try checkpoint()
+            try preflight()
+            for index in requests.indices {
+                let request = requests[index]
                 let fan = request.fan
-                // Recheck the automatic readings at the point of takeover; SMC has no atomic batch.
-                try verifyAutomatic(request)
+                // Snapshot both before the mode toggle and again in manual mode;
+                // neither a preexisting setpoint nor a tachometer already in band is evidence.
+                _ = try verifyBaseline(request)
+                try Self.requireConditions(io)
+                try Self.requireModes(manual: dirty, io)
+                try requireTakeoverWindow(until: deadline, checkpoint)
                 dirty |= fan.bit
                 try write(fan.mode, Self.manual)
+
+                try requireTakeoverWindow(until: deadline, checkpoint)
                 try Self.requireMode(fan, expected: 1, io)
+                let before = try verifyBaseline(request)
+                requests[index].priorTarget = before.target
+                try Self.requireConditions(io)
+                try Self.requireModes(manual: dirty, io)
+                try requireTakeoverWindow(until: deadline, checkpoint)
                 try write(fan.target, request.bytes)
-                try requireTarget(request)
+                try requireTakeoverWindow(until: deadline, checkpoint)
+                _ = try observe(requests[index], allowPriorTarget: true)
             }
-            let since = io.monotonicTime()
-            try verifyActive(settled: false)
-            state = .active(since: since)
+            state = .pending(until: deadline)
         } catch {
             try abort(because: error)
         }
     }
 
-    func check() throws {
-        guard case .active(let since) = state else {
-            throw Failure("当前没有正在进行的手动风扇控制。")
+    @discardableResult
+    func check(checkpoint: () throws -> Void = {}) throws -> Progress {
+        let deadline: Duration?
+        switch state {
+        case .pending(let until): deadline = until
+        case .active: deadline = nil
+        case .ready, .closed: throw Failure("当前没有正在进行的手动风扇控制。")
         }
         do {
-            try verifyActive(settled: io.monotonicTime() - since >= Self.spinUpGrace)
+            try checkpoint()
+            if let deadline, io.monotonicTime() >= deadline { throw confirmationTimeout() }
+            try Self.requireConditions(io)
+            try Self.requireInventory(io)
+            var unsettled: (index: Int, speeds: Speeds)?
+            for index in requests.indices {
+                let request = requests[index]
+                let speeds = try observe(request, allowPriorTarget: deadline != nil)
+                if unsettled == nil,
+                    speeds.target != request.rpm || speeds.actual < request.rpm * Self.lowerRPMRatio
+                {
+                    unsettled = (index, speeds)
+                }
+            }
+            try Self.requireModes(manual: dirty, io)
+            try checkpoint()
+
+            if let deadline {
+                lastUnsettled = unsettled
+                let now = io.monotonicTime()
+                guard now < deadline else { throw confirmationTimeout() }
+                // Every qualifying sample must contain both the new echo and physical
+                // RPM in band for every request. Do not count repeated reads at the same time.
+                if unsettled != nil {
+                    settledSince = nil
+                } else if let since = settledSince {
+                    if now - since >= Self.sampleSeparation {
+                        try Self.requireConditions(io)
+                        try Self.requireModes(manual: dirty, io)
+                        try checkpoint()
+                        guard io.monotonicTime() < deadline else { throw confirmationTimeout() }
+                        state = .active
+                        return .active
+                    }
+                } else {
+                    settledSince = now
+                }
+                return .pending(remaining: deadline - now)
+            }
+            if let unsettled { throw unconfirmed(requests[unsettled.index], speeds: unsettled.speeds) }
+            return .active
         } catch {
             try abort(because: error)
         }
@@ -165,12 +247,15 @@ internal final class FanOverride {
     private func preflight() throws {
         try Self.requireConditions(io)
         try Self.requireInventory(io)
-        for request in requests { try verifyAutomatic(request) }
+        try Self.requireModes(manual: 0, io)
+        for request in requests { _ = try verifyBaseline(request) }
     }
 
-    private func verifyAutomatic(_ request: Request) throws {
+    private func verifyBaseline(_ request: Request) throws -> Speeds {
         try verifyLimits(request)
-        try Self.requireAutomatic(request.fan, limits: request.limits, requested: request.rpm, io)
+        let speeds = try Self.readSpeeds(request.fan, limits: request.limits, io)
+        try Self.requireHeadroom(request.fan, requested: request.rpm, limits: request.limits, speeds: speeds)
+        return speeds
     }
 
     private func verifyLimits(_ request: Request) throws {
@@ -180,30 +265,41 @@ internal final class FanOverride {
         }
     }
 
-    private func verifyActive(settled: Bool) throws {
-        try Self.requireConditions(io)
-        try Self.requireInventory(io)
-        for request in requests {
-            let fan = request.fan
-            try Self.requireMode(fan, expected: 1, io)
-            try requireTarget(request)
-            try verifyLimits(request)
-            let actual = try Self.readRPM(fan.actual, io)
-            // Allow spin-up time and normal variation from the requested RPM.
-            if settled, actual < request.rpm * 0.85 {
-                throw Failure(
-                    "风扇 \(fan.id + 1) 加速后仍未达到安全转速（实测 \(actual) RPM，目标 \(request.rpm) RPM）。")
-            }
-        }
+    private func requireTakeoverWindow(until deadline: Duration, _ checkpoint: () throws -> Void) throws {
+        try checkpoint()
+        guard io.monotonicTime() < deadline else { throw Failure("风扇目标验证已超时，未继续写入。") }
     }
 
-    private func requireTarget(_ request: Request) throws {
-        let target = try Self.readRPM(request.fan.target, io, attributes: Self.targetAttributes)
-        guard target == request.rpm else {
-            throw Failure(
-                "风扇 \(request.fan.id + 1) 的目标转速未保持在请求值（\(request.fan.target)：请求 \(request.rpm) RPM，回读 \(target) RPM）。"
-            )
+    private func observe(_ request: Request, allowPriorTarget: Bool) throws -> Speeds {
+        let fan = request.fan
+        try verifyLimits(request)
+        let speeds = try Self.readSpeeds(fan, limits: request.limits, io)
+        if speeds.target == request.rpm {
+            echoed |= fan.bit
+        } else {
+            // Only the exact value seen before this write can be stale. Once the new
+            // target has echoed, a reversion is a contradiction, not another delay.
+            guard allowPriorTarget, echoed & fan.bit == 0, speeds.target == request.priorTarget else {
+                throw unconfirmed(request, speeds: speeds)
+            }
         }
+        guard speeds.actual >= request.limits.lowerBound * Self.lowerRPMRatio,
+            speeds.actual <= request.rpm * Self.upperRPMRatio
+        else { throw unconfirmed(request, speeds: speeds) }
+        return speeds
+    }
+
+    private func unconfirmed(_ request: Request, speeds: Speeds) -> Failure {
+        Failure(
+            "风扇 \(request.fan.id + 1) 未能确认固定转速（请求 \(request.rpm) RPM，\(request.fan.target) 回读 \(speeds.target) RPM，\(request.fan.actual) 实测 \(speeds.actual) RPM）。"
+        )
+    }
+
+    private func confirmationTimeout() -> Failure {
+        if let lastUnsettled {
+            return unconfirmed(requests[lastUnsettled.index], speeds: lastUnsettled.speeds)
+        }
+        return Failure("未能在验证期限内持续确认目标回读和实际转速。")
     }
 
     private func abort(because cause: any Error) throws -> Never {
@@ -219,7 +315,11 @@ internal final class FanOverride {
         guard mode == 1 else {
             throw Failure("风扇 \(fan.id + 1) 的模式已变为未知值或由系统接管（\(fan.mode)=\(mode)），未覆盖该模式。")
         }
-        // A successful write status (or failure) alone does not establish the resulting mode.
+        guard releaseAttempted & fan.bit == 0 else {
+            throw Failure("风扇 \(fan.id + 1) 仍为手动模式（\(fan.mode)=1），不重复写入恢复命令。")
+        }
+        releaseAttempted |= fan.bit
+        // Read back after this one attempt, even if the write reports an error.
         let writeResult = Result { try write(fan.mode, Self.automatic) }
         do { try Self.requireMode(fan, expected: 0, io) } catch {
             if case .failure(let writeError) = writeResult {
@@ -277,6 +377,9 @@ internal final class FanOverride {
         else {
             throw Failure("无法读取可信的芯片温度，不能维持手动风扇控制。")
         }
+        guard temperature >= Double(temperatureFloor) else {
+            throw Failure("监测温度低于本次控制的 \(temperatureFloor)°C 软件下限（非 Apple 硬件阈值）。")
+        }
         guard temperature < Double(temperatureCeiling) else {
             throw Failure("监测温度已达到软件自限的 \(temperatureCeiling)°C（非 Apple 硬件阈值），不能维持手动风扇控制。")
         }
@@ -297,32 +400,46 @@ internal final class FanOverride {
         return minimum...maximum
     }
 
-    private static func requireAutomatic(
-        _ fan: Fan, limits: ClosedRange<Float>, requested: Float?, _ io: IO
-    ) throws {
+    private static func readSpeeds(_ fan: Fan, limits: ClosedRange<Float>, _ io: IO) throws -> Speeds {
         let actual = try readRPM(fan.actual, io)
         let target = try readRPM(fan.target, io, attributes: targetAttributes)
-        try requireMode(fan, expected: 0, io)
-        // The automatic fan may be stopped or coasting below the manual minimum.
+        // An automatic fan may be stopped or coasting below the manual minimum.
         guard actual <= limits.upperBound, target == 0 || limits.contains(target) else {
-            throw Failure("风扇 \(fan.id + 1) 的自动模式转速读数与硬件范围不一致。")
+            throw Failure("风扇 \(fan.id + 1) 的转速读数与硬件范围不一致。")
         }
-        if let requested {
-            guard limits.contains(requested) else {
-                throw Failure(
-                    "风扇 \(fan.id + 1) 的请求转速不在硬件范围 \(limits.lowerBound)–\(limits.upperBound) RPM 内。")
-            }
-            guard requested >= max(actual, target) else {
-                throw Failure("风扇 \(fan.id + 1) 的请求转速低于当前自动转速或目标（\(actual)/\(target) RPM）。")
-            }
+        return Speeds(actual: actual, target: target)
+    }
+
+    private static func requireHeadroom(
+        _ fan: Fan, requested: Float, limits: ClosedRange<Float>, speeds: Speeds
+    ) throws {
+        guard limits.contains(requested) else {
+            throw Failure(
+                "风扇 \(fan.id + 1) 的请求转速不在硬件范围 \(limits.lowerBound)–\(limits.upperBound) RPM 内。")
+        }
+        guard speeds.actual >= limits.lowerBound * lowerRPMRatio, speeds.target > 0 else {
+            throw Failure("风扇 \(fan.id + 1) 已停转、处于滑行或尚未稳定转动；不从该状态试验固定转速。")
+        }
+        // The pre-write target must differ and there must be a measurable step into
+        // the acceptable physical RPM band, not an already-matching reading.
+        guard max(speeds.actual, speeds.target) <= requested * headroomRatio else {
+            throw Failure(
+                "风扇 \(fan.id + 1) 的请求转速与当前实测/目标（\(speeds.actual)/\(speeds.target) RPM）没有足够的向上验证余量。")
+        }
+    }
+
+    private static func requireModes(manual: UInt8, _ io: IO) throws {
+        for fan in fans {
+            let expected: UInt8 = manual & fan.bit != 0 ? 1 : 0
+            try requireMode(fan, expected: expected, io)
         }
     }
 
     private static func requireMode(_ fan: Fan, expected: UInt8, _ io: IO) throws {
-        let actual = try mode(read(fan.mode, io), for: fan)
-        guard actual == expected else {
+        let reported = try mode(read(fan.mode, io), for: fan)
+        guard reported == expected else {
             let label = expected == 0 ? "自动" : "手动"
-            throw Failure("风扇 \(fan.id + 1) 未处于预期的\(label)模式（\(fan.mode)=\(actual)）。")
+            throw Failure("风扇 \(fan.id + 1) 未处于预期的\(label)模式（\(fan.mode)=\(reported)）。")
         }
     }
 
