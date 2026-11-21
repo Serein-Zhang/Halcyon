@@ -1,3 +1,4 @@
+import Darwin
 import Testing
 
 @testable import MistCore
@@ -13,7 +14,7 @@ private struct FanWrite: Equatable {
 }
 
 private final class FanRig {
-    enum Fault: Error { case read, write }
+    enum Fault: Error { case read, write, stop }
 
     var model = "Mac17,9"
     var pressure = ThermalPressure.nominal
@@ -22,6 +23,7 @@ private final class FanRig {
     var values: [String: SMCValue] = ["FNum": SMCValue(type: "ui8 ", bytes: [2], attributes: 0x80)]
     var unreadable: Set<String> = []
     var writes: [FanWrite] = []
+    var afterRead: ((FanRig, String) throws -> Void)?
     var afterWrite: ((FanRig, FanWrite) throws -> Void)?
 
     init() {
@@ -40,6 +42,7 @@ private final class FanRig {
         FanOverride.IO(
             read: { key in
                 guard !self.unreadable.contains(key), let value = self.values[key] else { throw Fault.read }
+                try self.afterRead?(self, key)
                 return value
             },
             write: { key, bytes in
@@ -78,11 +81,15 @@ private final class FanRig {
             FanWrite("F1md", [1]), FanWrite("F1Tg", [0x00, 0xe8, 0x92, 0x45]),
         ]
         #expect(rig.writes == engagement)
+        #expect(try override.check() == .pending(remaining: .seconds(5)))
 
         rig.setRPM("F0Ac", 4030)
         rig.setRPM("F1Ac", 4650)
-        rig.time = .seconds(5)
-        try override.check()
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        rig.time = .milliseconds(1250)
+        #expect(try override.check() == .active)
         #expect(rig.writes == engagement)
 
         try override.restore()
@@ -115,7 +122,7 @@ private final class FanRig {
         #expect(rig.writes == expected)
     }
 
-    @Test func unavailableReleaseReadbackRetainsOnlyTheUnconfirmedMode() throws {
+    @Test func unconfirmedRestoreContinuesReadingButNeverReplaysTheHandoff() throws {
         let rig = FanRig()
         let override = try FanOverride(targets: [0: 4100, 1: 4701], using: rig.io)
         try override.engage()
@@ -131,16 +138,33 @@ private final class FanRig {
         #expect(rig.writes == [FanWrite("F0md", [0]), FanWrite("F1md", [0])])
         #expect(rig.values["F1md"]?.bytes == [0])
 
-        // A retry may not write a second time without first learning the current mode.
+        // Even if later reads show that the first write did not take effect, no replay.
         #expect(throws: (any Error).self) { try override.restore() }
         #expect(rig.writes == [FanWrite("F0md", [0]), FanWrite("F1md", [0])])
 
         rig.afterWrite = nil
         rig.unreadable.remove("F0md")
+        #expect(throws: (any Error).self) { try override.restore() }
+        rig.setMode(0, 0) // The firmware/system can finish handing back independently.
         try override.restore()
         try override.restore()
-        #expect(rig.writes == [FanWrite("F0md", [0]), FanWrite("F1md", [0]), FanWrite("F0md", [0])])
+        #expect(rig.writes == [FanWrite("F0md", [0]), FanWrite("F1md", [0])])
         #expect(rig.values["F0md"]?.bytes == [0])
+    }
+
+    @Test func unreadableModeDefersOnlyThatFansFirstHandoffAttempt() throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 4100, 1: 4701], using: rig.io)
+        try override.engage()
+        rig.writes.removeAll()
+        rig.unreadable.insert("F0md")
+
+        #expect(throws: (any Error).self) { try override.restore() }
+        #expect(rig.writes == [FanWrite("F1md", [0])])
+        rig.unreadable.remove("F0md")
+        try override.restore()
+        try override.restore()
+        #expect(rig.writes == [FanWrite("F1md", [0]), FanWrite("F0md", [0])])
     }
 
     @Test func releaseCanBeConfirmedAfterWriteReportedFailure() throws {
@@ -174,6 +198,32 @@ private final class FanRig {
         #expect(rig.writes.isEmpty)
     }
 
+    @Test(arguments: ["already near target", "old target equal", "stopped", "too cold"])
+    func rejectsAnAmbiguousOrColdBaselineWithoutWriting(_ condition: String) {
+        let rig = FanRig()
+        switch condition {
+        case "already near target": rig.setRPM("F0Ac", 3960)
+        case "old target equal": rig.setRPM("F0Tg", 4100)
+        case "stopped": rig.setRPM("F0Ac", 0)
+        case "too cold": rig.temperature = 29
+        default: Issue.record("Unknown test case: \(condition)")
+        }
+
+        #expect(throws: (any Error).self) { try FanOverride(targets: [0: 4100], using: rig.io) }
+        #expect(rig.writes.isEmpty)
+    }
+
+    @Test func rechecksTheOldTargetAfterModeToggleBeforeSettingIt() throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 4100], using: rig.io)
+        rig.afterWrite = { rig, write in
+            if write == FanWrite("F0md", [1]) { rig.setRPM("F0Tg", 4100) }
+        }
+
+        #expect(throws: (any Error).self) { try override.engage() }
+        #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0md", [0])])
+    }
+
     @Test func validatesUnselectedModesWhenProbingTheModel() {
         let rig = FanRig()
         rig.setMode(1, 3)
@@ -202,15 +252,18 @@ private final class FanRig {
         #expect(rig.writes.isEmpty)
     }
 
-    @Test(arguments: ["pressure", "measured heat", "missing temperature"])
-    func unsafeThermalsStopControlAndBlockReadOnlyPreflight(_ condition: String) throws {
+    @Test(arguments: ["pressure", "unknown pressure", "measured heat", "cold", "missing temperature", "invalid RPM"])
+    func pendingControlRestoresOnUnsafeOrUnknownReadings(_ condition: String) throws {
         let rig = FanRig()
         let override = try FanOverride(targets: [0: 4100], using: rig.io)
         try override.engage()
         switch condition {
         case "pressure": rig.pressure = .fair
+        case "unknown pressure": rig.pressure = .unknown
         case "measured heat": rig.temperature = 75
+        case "cold": rig.temperature = 29
         case "missing temperature": rig.temperature = nil
+        case "invalid RPM": rig.setRPM("F0Ac", .nan)
         default: Issue.record("Unknown test case: \(condition)")
         }
 
@@ -219,25 +272,104 @@ private final class FanRig {
         #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]), FanWrite("F0md", [0])])
     }
 
-    @Test func onlyWaitsTheSpinUpGraceBeforeReleasingAStalledFan() throws {
+    @Test func staleEchoThenConvergenceQualifiesOnlyAfterBothFansAreConfirmedTwice() throws {
         let rig = FanRig()
+        rig.afterWrite = { rig, write in
+            if write.key == "F0Tg" { rig.setRPM("F0Tg", 2690) }
+        }
+        let override = try FanOverride(targets: [0: 4100, 1: 4701], using: rig.io)
+        try override.engage()
+        let engagement = [
+            FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]),
+            FanWrite("F1md", [1]), FanWrite("F1Tg", [0x00, 0xe8, 0x92, 0x45]),
+        ]
+        #expect(try override.check() == .pending(remaining: .seconds(5)))
+
+        rig.setRPM("F0Ac", 4050)
+        rig.setRPM("F1Ac", 4650)
+        rig.time = .milliseconds(500)
+        // Physical convergence alone does not prove the setpoint.
+        #expect(try override.check() == .pending(remaining: .milliseconds(4500)))
+        rig.setRPM("F0Tg", 4100)
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        rig.time = .milliseconds(1249)
+        #expect(try override.check() == .pending(remaining: .milliseconds(3751)))
+        rig.time = .milliseconds(1250)
+        #expect(try override.check() == .active)
+        #expect(rig.writes == engagement)
+
+        // Once published as active, losing either observation aborts even with a matching echo.
+        rig.setRPM("F1Ac", 3950)
+        #expect(throws: (any Error).self) { try override.check() }
+        #expect(rig.writes == engagement + [FanWrite("F0md", [0]), FanWrite("F1md", [0])])
+    }
+
+    @Test(arguments: ["stale and stalled", "response without echo", "echo without response"])
+    func missingEitherSourceOfEvidenceTimesOutAndRestores(_ condition: String) throws {
+        let rig = FanRig()
+        rig.afterWrite = { rig, write in
+            if write.key == "F0Tg", condition != "echo without response" { rig.setRPM("F0Tg", 2690) }
+        }
         let override = try FanOverride(targets: [0: 4100], using: rig.io)
         try override.engage()
-        rig.setRPM("F0Ac", 0)
-
+        if condition == "response without echo" { rig.setRPM("F0Ac", 4100) }
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
         rig.time = .milliseconds(4999)
-        try override.check()
+        #expect(try override.check() == .pending(remaining: .milliseconds(1)))
         #expect(rig.writes.count == 2)
         rig.time = .seconds(5)
         #expect(throws: (any Error).self) { try override.check() }
-        #expect(rig.writes.last == FanWrite("F0md", [0]))
+        #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]), FanWrite("F0md", [0])])
     }
 
-    @Test func targetDriftDuringSpinUpReleasesWithoutReapplication() throws {
+    @Test func confirmationArrivingAtTheDeadlineIsNotAccepted() throws {
         let rig = FanRig()
         let override = try FanOverride(targets: [0: 4100], using: rig.io)
         try override.engage()
-        rig.setRPM("F0Tg", 4200)
+        rig.setRPM("F0Ac", 4090)
+        rig.time = .milliseconds(4750)
+        #expect(try override.check() == .pending(remaining: .milliseconds(250)))
+        rig.time = .seconds(5)
+        #expect(throws: (any Error).self) { try override.check() }
+        #expect(rig.writes.count == 3)
+        #expect(rig.writes.last == FanWrite("F0md", [0]))
+    }
+
+    @Test func heatPressureChangingDuringFinalSamplePreventsActivation() throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 4100], using: rig.io)
+        try override.engage()
+        rig.setRPM("F0Ac", 4090)
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        rig.afterRead = { rig, key in
+            if key == "F0Ac" { rig.pressure = .serious }
+        }
+        rig.time = .milliseconds(1250)
+
+        #expect(throws: (any Error).self) { try override.check() }
+        #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]), FanWrite("F0md", [0])])
+    }
+
+    @Test func anUnexpectedInitialEchoStopsBeforeWritingTheNextFan() throws {
+        let rig = FanRig()
+        rig.afterWrite = { rig, write in
+            if write.key == "F0Tg" { rig.setRPM("F0Tg", 4200) }
+        }
+        let override = try FanOverride(targets: [0: 4100, 1: 4701], using: rig.io)
+
+        #expect(throws: (any Error).self) { try override.engage() }
+        #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]), FanWrite("F0md", [0])])
+    }
+
+    @Test(arguments: [Float(2690), 4200])
+    func targetDriftDuringVerificationReleasesWithoutReapplication(_ echo: Float) throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 4100], using: rig.io)
+        try override.engage()
+        rig.setRPM("F0Tg", echo)
 
         #expect(throws: (any Error).self) { try override.check() }
         #expect(throws: (any Error).self) { try override.engage() }
@@ -255,5 +387,94 @@ private final class FanRig {
         #expect(throws: (any Error).self) { try override.engage() }
         try override.restore()
         #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45])])
+    }
+
+    @Test func unselectedModeDriftAlsoCancelsButDoesNotOverwriteThatMode() throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 4100], using: rig.io)
+        try override.engage()
+        rig.setMode(1, 3)
+
+        #expect(throws: (any Error).self) { try override.check() }
+        #expect(rig.values["F1md"]?.bytes == [3])
+        #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]), FanWrite("F0md", [0])])
+    }
+
+    @Test func cancellationBetweenModeAndTargetNeverWritesTheTarget() throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 4100], using: rig.io)
+
+        #expect(throws: FanRig.Fault.self) {
+            try override.engage {
+                if !rig.writes.isEmpty { throw FanRig.Fault.stop }
+            }
+        }
+        #expect(rig.writes == [FanWrite("F0md", [1]), FanWrite("F0md", [0])])
+    }
+
+    @Test(arguments: ["STOP", "EOF"])
+    func workerRestoresBothPendingFansWithoutSendingEngaged(_ stop: String) throws {
+        var descriptors = [Int32](repeating: -1, count: 2)
+        let opened = descriptors.withUnsafeMutableBufferPointer {
+            socketpair(AF_UNIX, SOCK_STREAM, 0, $0.baseAddress)
+        }
+        try #require(opened == 0)
+        let worker = descriptors[0], client = descriptors[1]
+        defer {
+            _ = close(worker)
+            _ = close(client)
+        }
+        let flags = fcntl(worker, F_GETFL)
+        try #require(flags >= 0)
+        try #require(fcntl(worker, F_SETFL, flags | O_NONBLOCK) == 0)
+        // Version 1 START with targets 4100 and 4701 RPM. The worker runs the real wire loop
+        // on this socket, with mock SMC and with each cancellation queued by the read hook.
+        let start: [UInt8] = [1, 2, 0, 6, 0, 0x10, 0x04, 1, 0x12, 0x5d]
+        let sent = start.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+        try #require(sent == start.count)
+
+        let rig = FanRig()
+        rig.afterWrite = { rig, write in
+            if write.key == "F0Tg" { rig.setRPM("F0Tg", 2690) }
+            if write.key == "F1Tg" { rig.setRPM("F1Tg", 2905) }
+        }
+        var observations = 0
+        rig.afterRead = { rig, key in
+            guard key == "F1Tg", rig.writes.count == 4 else { return }
+            observations += 1
+            // The first sample is immediately after the write; this one is from pending.
+            guard observations == 2 else { return }
+            if stop == "EOF" {
+                try #require(shutdown(client, SHUT_WR) == 0)
+            } else {
+                let frame: [UInt8] = [1, 3, 0, 0]
+                let sent = frame.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+                try #require(sent == frame.count)
+            }
+        }
+        let status = FanControlWorker.runSession(descriptor: worker) {
+            try FanOverride(targets: $0, using: rig.io)
+        }
+        #expect(status == EXIT_SUCCESS)
+        #expect(observations == 2)
+        #expect(rig.writes == [
+            FanWrite("F0md", [1]), FanWrite("F0Tg", [0x00, 0x20, 0x80, 0x45]),
+            FanWrite("F1md", [1]), FanWrite("F1Tg", [0x00, 0xe8, 0x92, 0x45]),
+            FanWrite("F0md", [0]), FanWrite("F1md", [0]),
+        ])
+
+        try #require(shutdown(worker, SHUT_WR) == 0)
+        var response: [UInt8] = []
+        var buffer = [UInt8](repeating: 0, count: 1028)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(client, $0.baseAddress, $0.count) }
+            if count == 0 { break }
+            try #require(count > 0)
+            response.append(contentsOf: buffer.prefix(count))
+        }
+        try #require(response.count >= 4)
+        #expect(Array(response.prefix(2)) == [1, 7]) // RESTORED, not ENGAGED.
+        #expect(response.count == 4 + (Int(response[2]) << 8) + Int(response[3]))
+        #expect((response.count == 4) == (stop == "STOP"))
     }
 }

@@ -12,6 +12,8 @@ enum Mistwhisper {
             exit(FanControlWorker.run())
         case ["--diagnostics"]:
             printDiagnostics()
+        case ["--smc-diagnostics"]:
+            print(SMCDiagnostics.report())
         case []:
             if Bundle.main.bundleIdentifier == "com.serein.mistwhisper",
                 let executable = Bundle.main.executableURL
@@ -25,7 +27,7 @@ enum Mistwhisper {
                 printDiagnostics()
             }
         default:
-            FileHandle.standardError.write(Data("Usage: SereinFan [--diagnostics]\n".utf8))
+            FileHandle.standardError.write(Data("Usage: SereinFan [--diagnostics | --smc-diagnostics]\n".utf8))
             exit(EX_USAGE)
         }
     }

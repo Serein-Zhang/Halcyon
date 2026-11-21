@@ -54,7 +54,7 @@ package actor FanControlClient {
         case .canceling:
             return .unavailable("本次请求已撤回，正在等待系统授权流程结束。")
         case .starting:
-            return .recovering("正在确认风扇是否已由听岚接管。")
+            return .recovering("正在等待风扇目标回读和实际转速确认。")
         case .active:
             return .overriding
         case let .stopping(_, reason, _), let .lost(reason):
@@ -264,6 +264,10 @@ package actor FanControlClient {
             guard responseDeadline(for: channel) != nil else { return }
             switch (reply.kind, phase) {
             case (.engaged, .starting(_, _, let expires)) where reply.payload.isEmpty:
+                do { try channel.attempt.check(until: expires) } catch {
+                    requestStop(channel, reason: error.localizedDescription)
+                    continue
+                }
                 phase = .active(channel, replyBy: .now + SessionWire.heartbeatTime, expires: expires)
                 finishApply(.success(()))
             case (.heartbeat, .active(_, _, let expires)) where reply.payload.isEmpty:
@@ -338,82 +342,82 @@ package actor FanControlClient {
 }
 
 package enum FanControlWorker {
+    private enum Stop: LocalizedError {
+        case requested
+        var errorDescription: String? { "已收到交回系统的请求。" }
+    }
+
     package static func run() -> Int32 {
         guard geteuid() == 0 else { return EX_NOPERM }
         let descriptor = STDIN_FILENO
         guard CSMCFanPrepareChannel(descriptor) == 0 else { return EX_NOPERM }
         let verification = CSMCFanVerifyWorker()
         guard verification == errAuthorizationSuccess else {
-            try? report(.rejected, authorizationError("风扇助手未收到有效的系统授权", verification).message)
+            try? report(.rejected, authorizationError("风扇助手未收到有效的系统授权", verification).message,
+                        to: descriptor)
             return EX_NOPERM
         }
         let signalError = CSMCFanInstallSignalHandlers()
         guard signalError == 0 else {
-            try? report(.rejected, posixError("安装风扇助手的退出处理器", signalError).message)
+            try? report(.rejected, posixError("安装风扇助手的退出处理器", signalError).message, to: descriptor)
             return EX_OSERR
         }
 
         let lock: Int32
         do { lock = try acquireLock() }
         catch {
-            try? report(.rejected, error.localizedDescription)
+            try? report(.rejected, error.localizedDescription, to: descriptor)
             return EX_TEMPFAIL
         }
         defer { _ = close(lock) }
 
         do {
             try checkSignal()
-            try report(.ready)
+            try report(.ready, to: descriptor)
         } catch {
-            try? report(.rejected, error.localizedDescription)
+            try? report(.rejected, error.localizedDescription, to: descriptor)
             return EX_IOERR
         }
+        return runSession(descriptor: descriptor) { try FanOverride(targets: $0) }
+    }
 
+    /// Serves one prepared channel; the live caller holds the authorization and worker lock.
+    internal static func runSession(
+        descriptor: Int32, makeTransaction: ([Int: Int]) throws -> FanOverride
+    ) -> Int32 {
         var input = SessionWire.Reader(descriptor: descriptor, worker: true)
         let waitingSince = (ContinuousClock.now, SuspendingClock.now)
         let startBy = waitingSince.0 + SessionWire.handshakeTime
         let transaction: FanOverride
+        let started: (ContinuousClock.Instant, SuspendingClock.Instant)
         do {
             let frame = try input.next(until: startBy)
-            if frame.kind == .stop, frame.payload.isEmpty {
-                try report(.restored)
-                return EXIT_SUCCESS
-            }
+            try checkTiming(since: waitingSince, until: startBy, expiry: SessionWire.timeout)
+            if frame.kind == .stop { try requireStop(frame) }
+            started = (ContinuousClock.now, SuspendingClock.now)
             let request = try SessionWire.targets(frame)
-            transaction = try FanOverride(targets: request)
+            transaction = try makeTransaction(request)
             // Detect a stop, trailing request, or EOF already queued before the first write.
             try checkTiming(since: waitingSince, until: startBy, expiry: SessionWire.timeout)
-            if let pending = try input.available(until: startBy) {
-                guard pending.kind == .stop, pending.payload.isEmpty else { throw SessionWire.invalid }
-                try report(.restored)
-                return EXIT_SUCCESS
-            }
+            if let frame = try input.available(until: startBy) { try requireStop(frame) }
             guard !input.hasPartialFrame else { throw SessionWire.invalid }
+        } catch Stop.requested {
+            do { try report(.restored, to: descriptor) } catch { return EX_IOERR }
+            return EXIT_SUCCESS
         } catch {
             // The start was rejected before any mutation. Report that explicitly even when
             // the app sent a complete frame and is already waiting for a restoration result.
-            try? report(.restored, error.localizedDescription)
+            try? report(.restored, error.localizedDescription, to: descriptor)
             return EX_DATAERR
         }
 
-        let started = (ContinuousClock.now, SuspendingClock.now)
-        let until = started.0 + SessionWire.lease
-        let reason: String
         do {
-            try checkSignal()
-            try transaction.engage()
-            try checkTiming(since: started, until: until)
-            if let pending = try input.available(until: until) {
-                guard pending.kind == .stop, pending.payload.isEmpty else { throw SessionWire.invalid }
-                return restore(transaction, reason: "")
-            }
-            guard !input.hasPartialFrame else { throw SessionWire.invalid }
-            try report(.engaged)
-            reason = try supervise(transaction, input: &input, until: until)
+            try supervise(transaction, input: &input, descriptor: descriptor, started: started)
+        } catch Stop.requested {
+            return restore(transaction, reason: "", descriptor: descriptor)
         } catch {
-            reason = error.localizedDescription
+            return restore(transaction, reason: error.localizedDescription, descriptor: descriptor)
         }
-        return restore(transaction, reason: reason)
     }
 
     private static func acquireLock() throws -> Int32 {
@@ -437,39 +441,73 @@ package enum FanControlWorker {
         return lock
     }
 
-    private static func supervise(_ transaction: FanOverride, input: inout SessionWire.Reader,
-                                  until: ContinuousClock.Instant) throws -> String {
-        var anchor = (ContinuousClock.now, SuspendingClock.now)
+    private static func supervise(
+        _ transaction: FanOverride, input: inout SessionWire.Reader, descriptor: Int32,
+        started: (ContinuousClock.Instant, SuspendingClock.Instant)
+    ) throws -> Never {
+        let leaseEnds = started.0 + SessionWire.lease
+        let confirmationEnds = min(leaseEnds, started.0 + SessionWire.handshakeTime)
+        var lastCycle = started.0
+        var confirmed = false
+
+        func checkpoint(_ input: inout SessionWire.Reader) throws {
+            let deadline = confirmed ? leaseEnds : confirmationEnds
+            try checkTiming(since: started, until: deadline,
+                            expiry: confirmed ? SessionWire.expired : SessionWire.timeout,
+                            lastCycle: lastCycle)
+            if let frame = try input.available(until: deadline) { try requireStop(frame) }
+            guard !input.hasPartialFrame else { throw SessionWire.invalid }
+        }
+
+        try transaction.engage { try checkpoint(&input) }
         while true {
+            let cycleStarted = ContinuousClock.now
+            let progress = try transaction.check { try checkpoint(&input) }
+            lastCycle = cycleStarted
+            let next: ContinuousClock.Instant
+            switch progress {
+            case .pending(let remaining):
+                next = min(confirmationEnds, .now + min(remaining, SessionWire.verificationTick))
+            case .active:
+                let deadline = confirmed ? leaseEnds : confirmationEnds
+                let status = confirmed ? SessionWire.heartbeat : SessionWire.engaged
+                try SessionWire.send(status, descriptor: descriptor,
+                                     until: min(deadline, .now + SessionWire.writeTime)) {
+                    try checkpoint(&input)
+                }
+                confirmed = true
+                next = min(leaseEnds, .now + SessionWire.statusTick)
+            }
             do {
-                let frame = try input.next(until: min(until, anchor.0 + SessionWire.statusTick))
-                guard frame.kind == .stop, frame.payload.isEmpty else { throw SessionWire.invalid }
-                return ""
+                try requireStop(input.next(until: next))
             } catch let error as SessionError where error == SessionWire.timeout {
                 guard !input.hasPartialFrame else { throw SessionWire.invalid }
             }
-            try checkTiming(since: anchor, until: until)
-            anchor = (ContinuousClock.now, SuspendingClock.now)
-            try transaction.check()
-            try checkTiming(since: anchor, until: until)
-            try SessionWire.send(SessionWire.heartbeat, descriptor: STDIN_FILENO,
-                                 until: min(until, .now + SessionWire.writeTime))
         }
     }
 
-    private static func checkTiming(since anchor: (ContinuousClock.Instant, SuspendingClock.Instant),
-                                    until: ContinuousClock.Instant, expiry: SessionError = SessionWire.expired) throws {
+    private static func requireStop(_ frame: SessionWire.Frame) throws -> Never {
+        guard frame.kind == .stop, frame.payload.isEmpty else { throw SessionWire.invalid }
+        throw Stop.requested
+    }
+
+    private static func checkTiming(
+        since anchor: (ContinuousClock.Instant, SuspendingClock.Instant),
+        until: ContinuousClock.Instant, expiry: SessionError,
+        lastCycle: ContinuousClock.Instant? = nil
+    ) throws {
         try checkSignal()
         let now = ContinuousClock.now
         guard now < until else { throw expiry }
         let elapsed = now - anchor.0
         let awake = SuspendingClock.now - anchor.1
-        if elapsed - awake > .milliseconds(750) || (expiry == SessionWire.expired && elapsed > .seconds(3)) {
+        let stalled = lastCycle.map { now - $0 > .seconds(3) } ?? false
+        if elapsed - awake > .milliseconds(750) || stalled {
             throw SessionError("检测到睡眠或风扇助手暂停，正在交回系统。")
         }
     }
 
-    private static func restore(_ transaction: FanOverride, reason: String) -> Int32 {
+    private static func restore(_ transaction: FanOverride, reason: String, descriptor: Int32) -> Int32 {
         let deadline = ContinuousClock.now + SessionWire.recoveryTime
         var detail = reason
         var announced = false
@@ -477,7 +515,7 @@ package enum FanControlWorker {
             do {
                 try transaction.restore()
                 do {
-                    try report(.restored, reason)
+                    try report(.restored, reason, to: descriptor)
                     if !reason.isEmpty { sessionLog.notice("Fan control restored: \(reason, privacy: .public)") }
                     return EXIT_SUCCESS
                 } catch {
@@ -490,20 +528,20 @@ package enum FanControlWorker {
                 if !announced {
                     announced = true
                     // Failure to report (including EOF) never aborts recovery in this process.
-                    try? report(.recovering, detail)
+                    try? report(.recovering, detail, to: descriptor)
                 }
             }
             if ContinuousClock.now < deadline { _ = poll(nil, 0, 500) }
         } while ContinuousClock.now < deadline
 
         sessionLog.error("Could not confirm fan restoration: \(detail, privacy: .public)")
-        try? report(.failed, detail)
+        try? report(.failed, detail, to: descriptor)
         return EX_IOERR
     }
 
-    private static func report(_ kind: SessionWire.Kind, _ detail: String = "") throws {
+    private static func report(_ kind: SessionWire.Kind, _ detail: String = "", to descriptor: Int32) throws {
         try SessionWire.send(SessionWire.frame(kind, payload: Data(detail.utf8.prefix(SessionWire.maxPayload))),
-                             descriptor: STDIN_FILENO, until: .now + SessionWire.writeTime)
+                             descriptor: descriptor, until: .now + SessionWire.writeTime)
     }
 }
 
@@ -640,6 +678,7 @@ private enum SessionWire {
     static let handshakeTime: Duration = .seconds(8)
     static let recoveryTime: Duration = .seconds(12)
     static let writeTime: Duration = .milliseconds(250)
+    static let verificationTick: Duration = .milliseconds(250)
     static let statusTick: Duration = .seconds(1)
     static let heartbeatTime: Duration = .seconds(4)
     static let canceled = SessionError("本次风扇控制请求已撤回。")
@@ -653,6 +692,7 @@ private enum SessionWire {
     }
 
     static let stop = frame(.stop)
+    static let engaged = frame(.engaged)
     static let heartbeat = frame(.heartbeat)
 
     struct Frame: Sendable {
@@ -693,9 +733,13 @@ private enum SessionWire {
 
     // A small frame is written by one nonblocking call. Never finish a partial start after
     // its deadline: a truncated start is deliberately rejected without touching SMC.
-    static func send(_ data: Data, descriptor: Int32, until deadline: ContinuousClock.Instant) throws {
+    static func send(
+        _ data: Data, descriptor: Int32, until deadline: ContinuousClock.Instant,
+        checkpoint: () throws -> Void = {}
+    ) throws {
         while true {
             guard try wait(descriptor, for: POLLOUT, until: deadline, worker: false) else { throw timeout }
+            try checkpoint()
             guard ContinuousClock.now < deadline else { throw timeout }
             let result = data.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
             if result == data.count { return }
