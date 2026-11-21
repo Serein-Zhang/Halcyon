@@ -135,7 +135,7 @@ internal final class FanOverride {
     }
 
     func check() throws {
-        guard case let .active(since) = state else {
+        guard case .active(let since) = state else {
             throw Failure("当前没有正在进行的手动风扇控制。")
         }
         do {
@@ -191,7 +191,8 @@ internal final class FanOverride {
             let actual = try Self.readRPM(fan.actual, io)
             // Allow spin-up time and normal variation from the requested RPM.
             if settled, actual < request.rpm * 0.85 {
-                throw Failure("风扇 \(fan.id + 1) 加速后仍未达到安全转速（实测 \(actual) RPM，目标 \(request.rpm) RPM）。")
+                throw Failure(
+                    "风扇 \(fan.id + 1) 加速后仍未达到安全转速（实测 \(actual) RPM，目标 \(request.rpm) RPM）。")
             }
         }
     }
@@ -199,13 +200,16 @@ internal final class FanOverride {
     private func requireTarget(_ request: Request) throws {
         let target = try Self.readRPM(request.fan.target, io, attributes: Self.targetAttributes)
         guard target == request.rpm else {
-            throw Failure("风扇 \(request.fan.id + 1) 的目标转速未保持在请求值（\(request.fan.target)）。")
+            throw Failure(
+                "风扇 \(request.fan.id + 1) 的目标转速未保持在请求值（\(request.fan.target)：请求 \(request.rpm) RPM，回读 \(target) RPM）。"
+            )
         }
     }
 
     private func abort(because cause: any Error) throws -> Never {
-        do { try restore() }
-        catch { throw Failure("\(cause.localizedDescription)；\(error.localizedDescription)") }
+        do { try restore() } catch {
+            throw Failure("\(cause.localizedDescription)；\(error.localizedDescription)")
+        }
         throw cause
     }
 
@@ -217,9 +221,8 @@ internal final class FanOverride {
         }
         // A successful write status (or failure) alone does not establish the resulting mode.
         let writeResult = Result { try write(fan.mode, Self.automatic) }
-        do { try Self.requireMode(fan, expected: 0, io) }
-        catch {
-            if case let .failure(writeError) = writeResult {
+        do { try Self.requireMode(fan, expected: 0, io) } catch {
+            if case .failure(let writeError) = writeResult {
                 throw Failure("\(writeError.localizedDescription)；\(error.localizedDescription)")
             }
             throw error
@@ -248,9 +251,11 @@ internal final class FanOverride {
                 write: { key, bytes in try withConnection { try $0.write(key, bytes: bytes) } },
                 conditions: {
                     let pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
-                    let temperature = monitor.model == supportedModel && pressure == .nominal
+                    let temperature =
+                        monitor.model == supportedModel && pressure == .nominal
                         ? monitor.temperature()?.celsius : nil
-                    return Conditions(model: monitor.model, pressure: pressure, temperature: temperature)
+                    return Conditions(
+                        model: monitor.model, pressure: pressure, temperature: temperature)
                 },
                 monotonicTime: { start.duration(to: clock.now) }
             )
@@ -261,11 +266,15 @@ internal final class FanOverride {
 
     private static func requireConditions(_ io: IO) throws {
         let sample = io.conditions()
-        guard sample.model == supportedModel else { throw Failure("机型 \(sample.model) 不支持此风扇控制协议。") }
+        guard sample.model == supportedModel else {
+            throw Failure("机型 \(sample.model) 不支持此风扇控制协议。")
+        }
         guard sample.pressure == .nominal else {
             throw Failure("系统热压力不是正常状态（\(sample.pressure.rawValue)），不能维持手动风扇控制。")
         }
-        guard let temperature = sample.temperature, temperature.isFinite, temperature > 0, temperature <= 125 else {
+        guard let temperature = sample.temperature, temperature.isFinite, temperature > 0,
+            temperature <= 125
+        else {
             throw Failure("无法读取可信的芯片温度，不能维持手动风扇控制。")
         }
         guard temperature < Double(temperatureCeiling) else {
@@ -288,7 +297,9 @@ internal final class FanOverride {
         return minimum...maximum
     }
 
-    private static func requireAutomatic(_ fan: Fan, limits: ClosedRange<Float>, requested: Float?, _ io: IO) throws {
+    private static func requireAutomatic(
+        _ fan: Fan, limits: ClosedRange<Float>, requested: Float?, _ io: IO
+    ) throws {
         let actual = try readRPM(fan.actual, io)
         let target = try readRPM(fan.target, io, attributes: targetAttributes)
         try requireMode(fan, expected: 0, io)
@@ -298,7 +309,8 @@ internal final class FanOverride {
         }
         if let requested {
             guard limits.contains(requested) else {
-                throw Failure("风扇 \(fan.id + 1) 的请求转速不在硬件范围 \(limits.lowerBound)–\(limits.upperBound) RPM 内。")
+                throw Failure(
+                    "风扇 \(fan.id + 1) 的请求转速不在硬件范围 \(limits.lowerBound)–\(limits.upperBound) RPM 内。")
             }
             guard requested >= max(actual, target) else {
                 throw Failure("风扇 \(fan.id + 1) 的请求转速低于当前自动转速或目标（\(actual)/\(target) RPM）。")
@@ -322,26 +334,34 @@ internal final class FanOverride {
     private static func readRPM(_ key: String, _ io: IO, attributes: UInt8? = nil) throws -> Float {
         let value = try read(key, io)
         try requireFormat(value, key: key, type: "flt ", length: 4, attributes: attributes)
-        let bits = value.bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+        let bits = value.bytes.withUnsafeBytes {
+            UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))
+        }
         let rpm = Float(bitPattern: bits)
         // Plausibility check only; all request bounds still come from the installed fans.
         guard (0...20_000).contains(rpm) else { throw Failure("\(key) 未返回可信的转速读数。") }
         return rpm
     }
 
-    private static func requireFormat(_ value: SMCValue, key: String, type: String, length: Int, attributes: UInt8? = nil) throws {
-        guard value.type == type, value.bytes.count == length, attributes == nil || attributes == value.attributes else {
+    private static func requireFormat(
+        _ value: SMCValue, key: String, type: String, length: Int, attributes: UInt8? = nil
+    ) throws {
+        guard value.type == type, value.bytes.count == length,
+            attributes == nil || attributes == value.attributes
+        else {
             throw Failure("\(key) 的类型、长度或属性不符合已知控制协议。")
         }
     }
 
     private static func read(_ key: String, _ io: IO) throws -> SMCValue {
-        do { return try io.read(key) }
-        catch { throw Failure("无法读取 \(key)：\(error.localizedDescription)") }
+        do { return try io.read(key) } catch {
+            throw Failure("无法读取 \(key)：\(error.localizedDescription)")
+        }
     }
 
     private func write(_ key: String, _ bytes: [UInt8]) throws {
-        do { try io.write(key, bytes) }
-        catch { throw Failure("无法写入 \(key)：\(error.localizedDescription)") }
+        do { try io.write(key, bytes) } catch {
+            throw Failure("无法写入 \(key)：\(error.localizedDescription)")
+        }
     }
 }
