@@ -25,6 +25,7 @@ package actor FanControlClient {
     }
 
     private let executable: URL
+    private let authorization = makeFanAuthorizationSession()
     private var phase: Phase = .idle
     private var probe: (at: ContinuousClock.Instant, status: FanControlStatus)?
     private var applying: CheckedContinuation<Void, any Error>?
@@ -67,8 +68,14 @@ package actor FanControlClient {
             throw SessionError("上一次风扇控制尚未结束，不能开始新的控制。")
         }
         let start = try SessionWire.start(speeds)
-        let path = try workerPath()
-        try Task.checkCancellation()
+        let path: String
+        do {
+            path = try workerPath()
+            try Task.checkCancellation()
+        } catch {
+            authorization.invalidate()
+            throw error
+        }
         try FanOverride.probe()
         let values = speeds.sorted { $0.key < $1.key }.map { "风扇 \($0.key + 1)：\($0.value) RPM" }
         let prompt = (["允许听岚临时控制本机风扇（最长 5 分钟）？"] + values).joined(separator: "\n")
@@ -132,28 +139,49 @@ package actor FanControlClient {
         }
     }
 
+    /// Called after quit restoration; never waits for an outstanding system authorization.
+    package func releaseAuthorizationForQuit() async {
+        switch phase {
+        case let .authorizing(attempt), let .canceling(attempt), let .waitingForWorker(attempt, _):
+            attempt.cancel()
+        default:
+            break
+        }
+        authorization.close()
+    }
+
     private func prepare(_ attempt: SessionAttempt, path: String, prompt: String, start: Data,
                          deadline: ContinuousClock.Instant) async {
         do {
+            let authorization = self.authorization
             let channel: SessionChannel = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(with: Result {
-                        try launchWorker(path: path, prompt: prompt, attempt: attempt, deadline: deadline)
+                        try launchWorker(path: path, prompt: prompt, attempt: attempt, deadline: deadline,
+                                         authorization: authorization)
                     })
                 }
             }
             guard case let .authorizing(current) = phase, current === attempt else {
                 channel.disconnect()
-                if case let .canceling(current) = phase, current === attempt { reset() }
+                if case let .canceling(current) = phase, current === attempt {
+                    authorization.invalidate()
+                    reset()
+                }
                 return
             }
             try attempt.check(until: deadline)
             phase = .waitingForWorker(attempt, channel)
             let ready = try await channel.next(until: min(deadline, .now + SessionWire.handshakeTime))
             guard case let .waitingForWorker(current, _) = phase, current === attempt else { return }
-            channel.revokeAuthorization()
-            if ready.kind == .rejected { throw SessionError(ready.detail) }
-            guard ready.kind == .ready, ready.payload.isEmpty else { throw SessionWire.invalid }
+            if ready.kind == .rejected {
+                authorization.invalidate()
+                throw SessionError(ready.detail)
+            }
+            guard ready.kind == .ready, ready.payload.isEmpty else {
+                authorization.invalidate()
+                throw SessionWire.invalid
+            }
             try attempt.check(until: deadline)
 
             // Commit on the actor, not the authorization queue: before here, sleep/quit can
@@ -165,11 +193,17 @@ package actor FanControlClient {
         } catch {
             switch phase {
             case let .authorizing(current) where current === attempt:
+                authorization.invalidate()
                 finishApply(.failure(error))
                 reset()
             case let .canceling(current) where current === attempt:
+                authorization.invalidate()
                 reset()
             case let .waitingForWorker(current, channel) where current === attempt:
+                if let failure = error as? SessionError,
+                   failure == SessionWire.canceled || failure == SessionWire.timeout {
+                    authorization.invalidate()
+                }
                 channel.disconnect()
                 finishApply(.failure(error))
                 reset()
@@ -197,6 +231,7 @@ package actor FanControlClient {
         switch phase {
         case let .starting(channel, _, _), let .active(channel, _, _):
             guard channel.attempt === attempt else { return }
+            authorization.invalidate()
             requestStop(channel, reason: SessionWire.canceled.message)
         default:
             cancelBeforeStart(attempt, reason: SessionWire.canceled)
@@ -212,6 +247,7 @@ package actor FanControlClient {
         case let .waitingForWorker(current, channel) where current === attempt:
             attempt.cancel()
             channel.disconnect()
+            authorization.invalidate()
             finishApply(.failure(reason))
             reset()
         default:
@@ -580,38 +616,60 @@ private final class SessionAttempt: Sendable {
     }
 }
 
+private func makeFanAuthorizationSession() -> FanAuthorizationSession<AuthorizationRef> {
+    FanAuthorizationSession(operations: .init(
+        identity: { path in
+            try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: Int(CSMC_FAN_CODE_IDENTITY_MAX_SIZE)) { bytes in
+                var length = 0
+                let status = CSMCFanValidateExecutable(path, bytes.baseAddress!, bytes.count, &length)
+                guard status == errSecSuccess else {
+                    throw authorizationError("无法验证听岚可执行文件的签名", status)
+                }
+                return Data(bytes: bytes.baseAddress!, count: length)
+            }
+        },
+        create: {
+            var reference: AuthorizationRef?
+            let status = AuthorizationCreate(nil, nil, [], &reference)
+            guard status == errAuthorizationSuccess else {
+                if let reference { _ = AuthorizationFree(reference, [.destroyRights]) }
+                throw authorizationError("无法创建管理员授权", status)
+            }
+            guard let reference else { throw SessionError("系统未返回管理员授权引用。") }
+            return reference
+        },
+        authorize: { reference, path, prompt in
+            let status = CSMCFanAuthorize(reference, path, prompt)
+            guard status == errAuthorizationSuccess else { throw authorizationError("管理员授权未完成", status) }
+        },
+        destroy: { reference in
+            _ = AuthorizationFree(reference, [.destroyRights])
+        }
+    ))
+}
+
 private func launchWorker(path: String, prompt: String, attempt: SessionAttempt,
-                          deadline: ContinuousClock.Instant) throws -> SessionChannel {
-    try attempt.check(until: deadline)
-    var status = CSMCFanValidateExecutable(path)
-    guard status == errSecSuccess else { throw authorizationError("无法验证听岚可执行文件的签名", status) }
-    try attempt.check(until: deadline)
-    var reference: AuthorizationRef?
-    status = CSMCFanAuthorize(path, prompt, &reference)
-    guard status == errAuthorizationSuccess else { throw authorizationError("管理员授权未完成", status) }
-    guard let reference else { throw SessionError("系统未返回管理员授权引用。") }
-    var adopted = false
-    defer { if !adopted { AuthorizationFree(reference, [.destroyRights]) } }
-
-    try attempt.check(until: deadline)
-    status = CSMCFanValidateExecutable(path)
-    guard status == errSecSuccess else { throw authorizationError("授权后无法验证听岚可执行文件的签名", status) }
-    try attempt.check(until: deadline)
-
-    var pipe: UnsafeMutablePointer<FILE>?
-    status = CSMCFanLaunchWorker(reference, path, &pipe)
-    guard status == errAuthorizationSuccess else {
-        if let pipe { _ = fclose(pipe) }
-        throw authorizationError("无法启动授权的风扇助手", status)
+                          deadline: ContinuousClock.Instant,
+                          authorization: FanAuthorizationSession<AuthorizationRef>) throws -> SessionChannel {
+    try authorization.withAuthorization(path: path, prompt: prompt, check: {
+        try attempt.check(until: deadline)
+    }) { reference in
+        var pipe: UnsafeMutablePointer<FILE>?
+        let status = CSMCFanLaunchWorker(reference, path, &pipe)
+        guard status == errAuthorizationSuccess else {
+            if let pipe { _ = fclose(pipe) }
+            throw authorizationError("无法启动授权的风扇助手", status)
+        }
+        guard let pipe else { throw SessionError("系统未返回风扇助手的连接。") }
+        var adopted = false
+        defer { if !adopted { _ = fclose(pipe) } }
+        let descriptor = fileno(pipe)
+        let channelError = CSMCFanPrepareChannel(descriptor)
+        guard channelError == 0 else { throw posixError("配置风扇助手连接", channelError) }
+        let channel = SessionChannel(pipe: pipe, descriptor: descriptor, attempt: attempt)
+        adopted = true
+        return channel
     }
-    guard let pipe else { throw SessionError("系统未返回风扇助手的连接。") }
-    defer { if !adopted { _ = fclose(pipe) } }
-    let descriptor = fileno(pipe)
-    let channelError = CSMCFanPrepareChannel(descriptor)
-    guard channelError == 0 else { throw posixError("配置风扇助手连接", channelError) }
-    let channel = SessionChannel(pipe: pipe, descriptor: descriptor, authorization: reference, attempt: attempt)
-    adopted = true
-    return channel
 }
 
 /// One descriptor and reader for one worker. shutdown may race nonblocking socket I/O;
@@ -623,29 +681,15 @@ private final class SessionChannel: @unchecked Sendable {
     private var reader: SessionWire.Reader  // only the serial read queue accesses it
     private let readQueue = DispatchQueue(label: "com.serein.mistwhisper.fan-replies")
 
-    // Keep the auth reference alive until the worker has internalized it and acknowledged.
-    // The client actor is the only code that revokes it before deinit.
-    private var authorization: AuthorizationRef?
-
-    init(pipe: UnsafeMutablePointer<FILE>, descriptor: Int32, authorization: AuthorizationRef,
-         attempt: SessionAttempt) {
+    init(pipe: UnsafeMutablePointer<FILE>, descriptor: Int32, attempt: SessionAttempt) {
         self.pipe = pipe
         self.descriptor = descriptor
-        self.authorization = authorization
         self.attempt = attempt
         reader = SessionWire.Reader(descriptor: descriptor, worker: false)
     }
 
     deinit {
-        revokeAuthorization()
         _ = fclose(pipe)
-    }
-
-    func revokeAuthorization() {
-        if let authorization {
-            AuthorizationFree(authorization, [.destroyRights])
-            self.authorization = nil
-        }
     }
 
     func send(_ data: Data, until deadline: ContinuousClock.Instant) throws {
@@ -659,7 +703,6 @@ private final class SessionChannel: @unchecked Sendable {
 
     func disconnect() {
         _ = shutdown(descriptor, SHUT_RDWR)
-        revokeAuthorization()
     }
 
     func next(until deadline: ContinuousClock.Instant) async throws -> SessionWire.Frame {

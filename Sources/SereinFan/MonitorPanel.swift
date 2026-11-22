@@ -7,6 +7,7 @@ struct MonitorPanel: View {
     let isMainWindow: Bool
     let showMainWindow: () -> Void
     let controlMessage: String
+    let isSystemAutomatic: Bool
     let allowsApply: Bool
     let allowsRestore: Bool
     let apply: ([Int: Int], String?) -> Void
@@ -177,6 +178,10 @@ struct MonitorPanel: View {
             } else if !allowsApply {
                 Text("当前无法申请固定转速").foregroundStyle(.secondary)
             }
+            Text("系统自动转速由 macOS 根据温度和负载决定；上方显示实际 RPM，不是固定目标。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if !fans.isEmpty || !presets.isEmpty || presetReadFailed {
                 DisclosureGroup("固定转速与预设", isExpanded: $editorIsExpanded) {
                     if editorIsExpanded {
@@ -319,7 +324,7 @@ struct MonitorPanel: View {
 
     private var footer: some View {
         HStack {
-            Button("恢复系统自动控制") {
+            Button(isSystemAutomatic ? "正在使用系统自动" : "使用系统自动转速") {
                 guard allowsRestore else { return }
                 restore()
             }

@@ -21,7 +21,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-OSStatus CSMCFanValidateExecutable(const char *path) {
+OSStatus CSMCFanValidateExecutable(const char *path, uint8_t *codeIdentity,
+                                  size_t capacity, size_t *identityLength) {
+    *identityLength = 0;
     // Bind the pathname to the kernel's running executable, never argv or the environment.
     char runningPath[PROC_PIDPATHINFO_MAXSIZE];
     char canonicalPath[PATH_MAX];
@@ -66,34 +68,41 @@ OSStatus CSMCFanValidateExecutable(const char *path) {
         return status;
     }
     status = SecStaticCodeCheckValidity(candidate, kSecCSStrictValidate, NULL);
+    if (status == errSecSuccess) {
+        CFDictionaryRef information = NULL;
+        status = SecCodeCopySigningInformation(candidate, kSecCSDefaultFlags, &information);
+        if (status == errSecSuccess) {
+            CFTypeRef value = information ? CFDictionaryGetValue(information, kSecCodeInfoUnique) : NULL;
+            if (!value || CFGetTypeID(value) != CFDataGetTypeID()) {
+                status = errSecCSBadObjectFormat;
+            } else {
+                CFDataRef hash = (CFDataRef)value;
+                CFIndex length = CFDataGetLength(hash);
+                if (length <= 0 || (size_t)length > capacity) {
+                    status = errSecCSBadObjectFormat;
+                } else {
+                    CFDataGetBytes(hash, CFRangeMake(0, length), codeIdentity);
+                    *identityLength = (size_t)length;
+                }
+            }
+        }
+        if (information) {
+            CFRelease(information);
+        }
+    }
     CFRelease(candidate);
     return status;
 }
 
-OSStatus CSMCFanAuthorize(const char *path, const char *prompt, AuthorizationRef *outAuthorization) {
-    *outAuthorization = NULL;
-    AuthorizationRef authorization = NULL;
-    OSStatus status = AuthorizationCreate(NULL, NULL, kAuthorizationFlagDefaults, &authorization);
-    if (status != errAuthorizationSuccess) {
-        return status;
-    }
-    if (!authorization) {
-        return errAuthorizationInvalidRef;
-    }
+OSStatus CSMCFanAuthorize(AuthorizationRef authorization, const char *path, const char *prompt) {
 
     AuthorizationItem execute = { kAuthorizationRightExecute, strlen(path), (void *)path, 0 };
     AuthorizationRights rights = { 1, &execute };
     AuthorizationItem text = { kAuthorizationEnvironmentPrompt, strlen(prompt), (void *)prompt, 0 };
     AuthorizationEnvironment environment = { 1, &text };
-    status = AuthorizationCopyRights(authorization, &rights, &environment,
-                                     kAuthorizationFlagInteractionAllowed | kAuthorizationFlagExtendRights,
-                                     NULL);
-    if (status != errAuthorizationSuccess) {
-        AuthorizationFree(authorization, kAuthorizationFlagDestroyRights);
-        return status;
-    }
-    *outAuthorization = authorization;
-    return errAuthorizationSuccess;
+    return AuthorizationCopyRights(authorization, &rights, &environment,
+                                   kAuthorizationFlagInteractionAllowed | kAuthorizationFlagExtendRights,
+                                   NULL);
 }
 
 // The explicitly authorized one-shot launch has no registered service. These APIs are deprecated;

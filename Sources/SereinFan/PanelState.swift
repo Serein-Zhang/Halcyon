@@ -31,6 +31,11 @@ final class PanelState: ObservableObject {
         self.client = client
     }
 
+    var isSystemAutomatic: Bool {
+        guard phase == .idle, error == nil, case .ready = status else { return false }
+        return true
+    }
+
     var allowsApply: Bool {
         guard phase == .idle, case .ready = status else { return false }
         return true
@@ -43,7 +48,8 @@ final class PanelState: ObservableObject {
         case .idle:
             switch status {
             case .overriding, .recovering: return true
-            case .ready, .unavailable: return false
+            case .ready: return error != nil
+            case .unavailable: return false
             }
         }
     }
