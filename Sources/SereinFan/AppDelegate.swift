@@ -22,6 +22,7 @@ private struct PanelHost: View {
             isMainWindow: isMainWindow,
             showMainWindow: showMainWindow,
             controlMessage: state.controlMessage,
+            isSystemAutomatic: state.isSystemAutomatic,
             allowsApply: state.allowsApply,
             allowsRestore: state.allowsRestore,
             apply: apply,
@@ -33,6 +34,7 @@ private struct PanelHost: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let controlClient: FanControlClient
     private let state: PanelState
     private let sampler = Sampler()
     private let popover = NSPopover()
@@ -41,7 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var samples: Task<Void, Never>?
 
     init(executable: URL) {
-        state = PanelState(client: FanControlClient(executable: executable))
+        let client = FanControlClient(executable: executable)
+        controlClient = client
+        state = PanelState(client: client)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -56,7 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
         popover.behavior = .transient
         popover.animates = false
-        popover.contentViewController = NSHostingController(rootView: panelHost(isMainWindow: false))
+        popover.contentViewController = NSHostingController(
+            rootView: panelHost(isMainWindow: false))
         let hostingController = NSHostingController(rootView: panelHost(isMainWindow: true))
         hostingController.sizingOptions = []
         let window = NSWindow(
@@ -127,13 +132,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let editMenu = NSMenu(title: "编辑")
         editItem.submenu = editMenu
         editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        let redoItem = editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(
+            withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
         redoItem.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(
+            withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = mainMenu
     }
 
@@ -194,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "允许听岚接管风扇？"
         alert.informativeText =
             ([preset ?? "手动"] + details + [
-                "这会固定本机风扇转速，最长 5 分钟，不是最低转速。可随时选择「交回系统」；热压力升高、睡眠或退出时也会尝试交回。"
+                "这会固定本机风扇转速，最长 5 分钟，不是最低转速。可随时选择「使用系统自动转速」；热压力升高、睡眠或退出时也会尝试交回。"
             ]).joined(separator: "\n")
         alert.addButton(withTitle: "取消")
         alert.addButton(withTitle: "允许并应用")
@@ -225,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
             }
+            await controlClient.releaseAuthorizationForQuit()
             samples?.cancel()
             sender.reply(toApplicationShouldTerminate: true)
         }

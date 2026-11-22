@@ -3,10 +3,14 @@
 
 #include <Security/Authorization.h>
 #include <stdio.h>
+#include <stdint.h>
 
-OSStatus CSMCFanValidateExecutable(const char * _Nonnull path);
-OSStatus CSMCFanAuthorize(const char * _Nonnull path, const char * _Nonnull prompt,
-                         AuthorizationRef _Nullable * _Nonnull authorization);
+#define CSMC_FAN_CODE_IDENTITY_MAX_SIZE 64
+
+OSStatus CSMCFanValidateExecutable(const char * _Nonnull path, uint8_t * _Nonnull codeIdentity,
+                                  size_t capacity, size_t * _Nonnull identityLength);
+OSStatus CSMCFanAuthorize(AuthorizationRef _Nonnull authorization, const char * _Nonnull path,
+                         const char * _Nonnull prompt);
 OSStatus CSMCFanLaunchWorker(AuthorizationRef _Nonnull authorization, const char * _Nonnull path,
                             FILE * _Nullable * _Nonnull channel);
 OSStatus CSMCFanVerifyWorker(void);

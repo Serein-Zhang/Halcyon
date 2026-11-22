@@ -37,6 +37,15 @@ open .build/Mistwhisper.app
 
 固定转速确认生效后，面板显示本次会话的保守剩余时间，沿用当前会话期限，不从打开面板或收到授权时重新计时。倒计时归零不代表系统已接管；必须继续等待恢复确认，恢复失败时按面板提示处理。
 
+### 系统自动与管理员授权
+
+「使用系统自动转速」把本应用的固定转速会话交回 macOS，由系统根据温度和负载决定转速；不是将当前 RPM 保存为固定目标。面板继续显示逐风扇实际 RPM，只有确认自动状态后才显示正在使用系统自动，恢复失败或读数不可用不会冒充成功。
+
+应用运行期间会复用系统已授予且仍认可的管理员授权，切回系统自动或结束一次控制会话不再主动销毁它。每次应用目标仍保留应用内确认、签名检查和系统权限重验；权限过期、被撤销或可执行文件身份改变时，系统仍可能要求再次授权。授权不写入磁盘，不保存密码，不改变五分钟控制上限。
+
+当前版本不安装常驻特权服务，也不承诺退出应用或重启后仍免授权。只读监测及启动不申请控制权限；跨重启的免重复授权需要另行设计并正常批准持久特权组件，不能靠缓存密码或已有的 root 终端实现。
+
+
 AppleSMC 与 IOHID 温度事件均不是 Apple 对外稳定接口。ABI 和机型观察参考 [OpenCorePkg 1.0.7](https://github.com/acidanthera/OpenCorePkg/blob/1.0.7/Include/Apple/IndustryStandard/AppleSmc.h)（BSD-3-Clause）、[fanpro `c312596`](https://github.com/omar16100/fanpro/blob/c312596f8ab086bb8aadd7640b7a945911e61e1c/docs/smc_reference.md)（MIT）、[Onyx `102c870`](https://git.scarriffle.com/Scarriffle/onyx/raw/commit/102c87083534ec3c7bc45908c3fab5bb98f28de9/docs/spikes/A-smc.md)（仅引用公开的 Mac17,9 只读记录，未复制代码）。其余固定参考见 C 桥接源文件。
 
 另有 [AutoFansMac `d4d2ae6`](https://github.com/garyhooi/AutoFansMac/blob/d4d2ae6232e0837f577ed80b915ac230b9d16d65/Docs/COMPATIBILITY.md) 在 macOS 27.0 上的 Mac17,9 风扇响应报告，以及 [fan-control `a34c450`](https://github.com/adilkairolla/fan-control/blob/a34c450065fea6ba7a60cf4988637ff89cc99a1a/README.md) 在另一机型 Mac17,7 上关于 `F0Tg` 立即回读滞后的报告（均为 MIT 项目，仅引用公开观察，未复制代码）。两者不能证明本机 macOS 27.3 的写入结果。

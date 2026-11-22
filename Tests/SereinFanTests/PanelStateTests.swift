@@ -4,6 +4,84 @@ import Testing
 
 @testable import SereinFan
 
+@Test @MainActor
+func systemAutomaticRequiresAnIdleConfirmedReadyStatus() async throws {
+    let client = ControlledFanClient(status: .unavailable("不可用"), expecting: [.apply, .restore])
+    let state = PanelState(client: client)
+    #expect(!state.isSystemAutomatic)
+    await state.refreshControlStatus()
+    #expect(!state.isSystemAutomatic)
+
+    await client.setStatus(.recovering("等待确认"))
+    await state.refreshControlStatus()
+    #expect(!state.isSystemAutomatic)
+    #expect(state.allowsRestore)
+    await client.setStatus(.overriding(remaining: .seconds(300)))
+    await state.refreshControlStatus()
+    #expect(!state.isSystemAutomatic)
+    #expect(state.allowsRestore)
+    await client.setStatus(.ready)
+    await state.refreshControlStatus()
+    #expect(state.isSystemAutomatic)
+    #expect(!state.allowsRestore)
+    #expect(state.restore() == nil)
+
+    let apply = try #require(state.apply([0: 3000], preset: nil))
+    #expect(!state.isSystemAutomatic)
+    #expect(state.allowsRestore)
+    await client.waitForCall(.apply)
+    await client.finish(.apply, status: .overriding(remaining: .seconds(300)))
+    await apply.value
+    #expect(!state.isSystemAutomatic)
+
+    let quit = try #require(state.restoreForQuit())
+    #expect(!state.isSystemAutomatic)
+    await client.waitForCall(.restore)
+    await client.finish(.restore, status: .ready)
+    let failure = await quit.value
+    #expect(failure == nil)
+    #expect(!state.isSystemAutomatic)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func switchingToSystemAutomaticPreservesFailureUntilRestoreSucceeds(readyAfterFailure: Bool) async throws {
+    let client = ControlledFanClient(status: .overriding(remaining: .seconds(300)), expecting: [.restore, .restore])
+    let state = PanelState(client: client)
+    await state.refreshControlStatus()
+    #expect(!state.isSystemAutomatic)
+
+    let restore = try #require(state.restore())
+    #expect(!state.isSystemAutomatic)
+    #expect(!state.allowsRestore)
+    await client.waitForCall(.restore)
+    let detail = ControlFailure.unconfirmed.localizedDescription
+    await client.finish(.restore, status: readyAfterFailure ? .ready : .recovering(detail), error: .unconfirmed)
+    let failure = await restore.value
+    #expect(failure == detail)
+    #expect(state.error?.contains(detail) == true)
+    #expect(!state.isSystemAutomatic)
+    #expect(state.allowsRestore)
+
+    let retainedError = state.error
+    await client.setStatus(.ready)
+    await state.refreshControlStatus()
+    #expect(state.error == retainedError)
+    #expect(!state.isSystemAutomatic)
+    #expect(state.allowsRestore)
+
+    let retry = try #require(state.restore())
+    #expect(!state.isSystemAutomatic)
+    await client.waitForCall(.restore)
+    await client.finish(.restore, status: .ready)
+    let retryFailure = await retry.value
+    let calls = await client.calls
+    #expect(retryFailure == nil)
+    #expect(calls == [.restore, .restore])
+    #expect(state.error == nil)
+    #expect(state.isSystemAutomatic)
+    #expect(!state.allowsRestore)
+}
+
 @Test(arguments: [false, true]) @MainActor
 func restoreCanCancelAPendingApplyAndRejectsDuplicates(quitting: Bool) async throws {
     let client = ControlledFanClient(expecting: [.apply, .restore])
