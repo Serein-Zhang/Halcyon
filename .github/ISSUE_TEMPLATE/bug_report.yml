@@ -1,0 +1,70 @@
+name: 缺陷报告
+description: 报告可复现的监测、界面、构建或控制问题
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请勿粘贴密码、令牌或签名材料。若界面提示无法确认系统已接管，请先停止负载并重新启动 Mac。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题范围
+      options:
+        - 只读监测或诊断
+        - 菜单栏界面
+        - 构建或测试
+        - 固定转速控制或恢复
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Mac 型号标识
+      description: 例如 Mac17,9；不要只写市场名称。
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 实际行为
+      description: 区分不可用、无风扇、0 RPM、温度与系统热压力。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. …
+        2. …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 只读诊断与日志
+      description: 可附 `swift run SereinFan --diagnostics` 的输出；不要为报告问题触发控制、sudo 或 SMC 写入。
+      render: shell
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: 安全确认
+      options:
+        - label: 我没有为复现绕过系统确认、启用固件测试模式或使用第三方特权 helper。
+          required: true

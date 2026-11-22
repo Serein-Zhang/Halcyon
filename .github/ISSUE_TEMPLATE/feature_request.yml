@@ -1,0 +1,36 @@
+name: 功能建议
+description: 提议可验证、符合硬件安全边界的改进
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 可验收标准
+      description: 请说明如何在不猜测传感器值、不默认写硬件的前提下判定完成。
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: 机型与硬件影响
+      description: 如涉及特定 Mac 型号、SMC 写入、管理员授权或恢复路径，请明确说明。
+  - type: checkboxes
+    id: boundary
+    attributes:
+      label: 边界确认
+      options:
+        - label: 我理解真实硬件写入、签名和发布需要单独授权与现场验收。
+          required: true

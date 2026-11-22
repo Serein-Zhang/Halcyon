@@ -4,3 +4,15 @@ DerivedData/
 xcuserdata/
 .DS_Store
 ._*
+
+# Local configuration, credentials and distribution outputs
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.mobileprovision
+*.dSYM/
+dist/
+coverage/
+*.xcresult/

@@ -26,6 +26,27 @@ AppleSMC 与 IOHID 温度事件均不是 Apple 对外稳定接口。ABI 和机�
 
 另有 [AutoFansMac `d4d2ae6`](https://github.com/garyhooi/AutoFansMac/blob/d4d2ae6232e0837f577ed80b915ac230b9d16d65/Docs/COMPATIBILITY.md) 在 macOS 27.0 上的 Mac17,9 风扇响应报告，以及 [fan-control `a34c450`](https://github.com/adilkairolla/fan-control/blob/a34c450065fea6ba7a60cf4988637ff89cc99a1a/README.md) 在另一机型 Mac17,7 上关于 `F0Tg` 立即回读滞后的报告（均为 MIT 项目，仅引用公开观察，未复制代码）。两者不能证明本机 macOS 27.3 的写入结果。
 
+## 工程文档
+
+```text
+Sources/
+  SereinFan/          AppKit 菜单栏应用与界面状态
+  MistCore/           硬件快照、诊断、控制策略和会话
+  CSMC/               C / IOKit 桥接及公开头文件
+Tests/                无硬件写入的 Swift Testing 测试
+Resources/            app bundle 元数据
+Scripts/              本地打包入口
+docs/                 架构和发布说明
+.github/              CI、依赖更新和协作模板
+```
+
+- [架构与信任边界](docs/ARCHITECTURE.md)
+- [开发、测试与贡献](CONTRIBUTING.md)
+- [安全边界与问题报告](SECURITY.md)
+- [构建与发布](docs/RELEASING.md) · [变更记录](CHANGELOG.md)
+
+本仓库目前没有选择开源许可证。自动化测试与本地打包不代表菜单栏交互或真实硬件控制已通过验收。
+
 ## 在 OMP 中规划产品
 
 在仓库根目录运行 `omp`：新主会话默认用 OpenAI API Key，先进入 Plan，由主会话依据 `.omp/AGENTS.md` 中的最终产品目标编排里程碑。只有显式选择 `@daybreak` 才默认走 ChatGPT 账户。API Key 和登录凭证均不写入本仓库。
