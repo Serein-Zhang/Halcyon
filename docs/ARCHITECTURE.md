@@ -1,6 +1,6 @@
 # 架构与信任边界
 
-听岚是 Swift Package 构建的 macOS 菜单栏应用，`Resources/Info.plist` 将 app 声明为 `LSUIElement`。入口 `Sources/SereinFan/Mistwhisper.swift` 根据参数进入菜单栏、只读诊断或内部控制进程；直接运行未打包的可执行文件且无参数时会输出诊断。
+听岚是 Swift Package 构建的原生 macOS 应用，提供普通主窗口与菜单栏弹出面板，复用同一个 `MonitorPanel` 和 `PanelState`。`Resources/Info.plist` 保留 `LSUIElement` 声明，GUI 启动后切换到普通应用模式并显示主窗口和 Dock 图标；关闭窗口不终止后台监测。入口 `Sources/SereinFan/Mistwhisper.swift` 根据参数进入 GUI、只读诊断或内部控制进程；直接运行未打包的可执行文件且无参数时会输出诊断。
 
 - `Sources/SereinFan/`：AppKit 应用生命周期、菜单栏面板和面板状态。用户在这里选择目标、确认请求和查看状态。
 - `Sources/MistCore/`：硬件快照、SMC 连接与解码、诊断、风扇事务，以及界面与短生命周期控制进程间的会话。不可用值以状态表达，不用零替代；系统热压力、温度和实测转速各有不同含义。

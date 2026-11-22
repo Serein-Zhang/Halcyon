@@ -19,7 +19,7 @@ enum Mistwhisper {
                 let executable = Bundle.main.executableURL
             {
                 let app = NSApplication.shared
-                app.setActivationPolicy(.accessory)
+                app.setActivationPolicy(.regular)
                 let delegate = AppDelegate(executable: executable)
                 app.delegate = delegate
                 withExtendedLifetime(delegate) { app.run() }

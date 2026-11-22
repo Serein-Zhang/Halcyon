@@ -32,7 +32,7 @@
 
 ### 菜单栏应用自动化
 
-- 听岚声明 `LSUIElement=true`，启动后 `computer.apps.open(...)` 返回 `window: null` 是预期行为，不代表启动失败。启动前记录 `list-apps --app com.serein.mistwhisper` 的进程基线；已运行则复用且不发送 reopen，本轮启动才在最终满足同一 process instance、无人接管、无控制会话或确认流程时正常退出。
+- 听岚的资源仍声明 `LSUIElement=true`，但 GUI 启动时切换为普通应用模式，显示主窗口和 Dock 图标；`computer.apps.open(...)` 应能返回主窗口，`window: null` 本身只说明未观察到窗口，不证明启动失败。关闭主窗口后菜单栏监测继续。启动前记录 `list-apps --app com.serein.mistwhisper` 的进程基线；已运行则复用，不发送 reopen 当探测。为验证本轮 GUI 更新而必须重启时，先确认无控制会话及未决确认，正常退出再启动，不强杀；最终清理仍只退出本轮启动且同一 process instance、无人接管、无控制会话或确认流程的进程。
 - 用 `/opt/homebrew/bin/agent-desktop snapshot --app com.serein.mistwhisper --surface menu-bar-extras -i --compact` 查找状态项；按实际快照中 accessibility name 或 description 以「听岚 · Mistwhisper」开头的字段限定 ref，不用会随采样变化的 title 或 tooltip 识别。状态项暂未出现时先确认进程仍在；仅在焦点未被接管时执行一次 `open-system-surface --surface menu-bar-extras` 后重取。全屏或自动隐藏状态下仍不可读就记录为 AX 不可观测并停止，不退全屏、不切 Space、不移鼠标、不猜坐标，也不判为启动失败。
 - 听岚状态项是双向 toggle。打开前必须明确 popover 未显示，关闭前必须紧邻动作重新确认它仍显示且仍归本轮；已达目标不点击，状态未知不点击。打开使用最新状态项 ref 执行 `agent-desktop click <ref> --wait-for 'button:退出听岚' --wait-timeout <bounded-ms>`，在同一动作中捕获 transient popover。共享前台下默认不再用 toggle 主动清理：用户切走会自动关闭；只有共同写锁和明确前台交接仍有效、fresh popover 观察刚确认打开时，才立即用 fresh menuitem ref 执行 `click <new-ref> --wait-for-gone 'button:退出听岚'`。不要仅凭开启动作返回的长期状态项 ref 决定反向点击，也不要用跨步骤 batch 模拟原子性；agent-desktop 1.3.1 曾对 batch 中的菜单栏 ref 返回 AXRole `-25201`。
 - 动作内快照须确认“听岚”标题、温度、系统热压力、风扇实际转速和“退出听岚”；“固定转速与预设”只在当前数据使其存在时检查，不为凑齐验收项展开或修改。`gone: true` 和 `target_absent: true` 只证明等待 selector 消失，不证明整个 surface 已关闭；关闭验收还须在同一 process instance 下取得完整的 popover 根不存在或 `list-surfaces` 明确无该表面的证据。`WINDOW_NOT_FOUND`、权限错误、超时或读取失败只表示未知。动作送达与业务后置条件分别记录；未知送达遵循全局 `macos-shared-desktop-coordination` 的单次安全重试规则，不重放双向切换。
