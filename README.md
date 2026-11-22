@@ -22,6 +22,12 @@ open .build/Mistwhisper.app
 - 实际应用要求先确认本次各风扇目标，再走 macOS 管理员授权。不启用固件测试模式、不修改 sudoers、不注册常驻服务、不连接第三方 helper。临时授权使用已弃用的 `AuthorizationExecuteWithPrivileges`。本机 `Mac17,9`（macOS 27.3）实测已启动授权控制进程，但风扇 1 的 `F0Tg` 回读未保持请求转速，事务中止并验证交回系统自动。此次未验证固定转速成功，也未测试风扇 2 的写入；现有控制入口仅供实验，不应依赖。
 - 单次固定转速最长 5 分钟，拒绝低于开始时自动实际值或目标值的转速。控制进程在热压力非正常、`PMU tdie` 达到软件自限温度或不可读、读回异常、睡眠、失去界面连接或结束时尝试交回系统并验证。强杀控制进程、系统/驱动卡死或拒绝写入时不能保证复位；若界面提示无法确认系统已接管，请重启 Mac，不要继续加负载。
 
+### 预设与会话状态
+
+展开「固定转速与预设」后，可将当前有效目标另存为命名预设；选择已有预设后，可原位改名或用当前目标更新，保留原预设身份。名称不能为空或与其他预设重复，目标须符合当前风扇及有效范围。选择、编辑和保存均不会改速；实际应用仍须单独确认和管理员授权。
+
+固定转速确认生效后，面板显示本次会话的保守剩余时间，沿用当前会话期限，不从打开面板或收到授权时重新计时。倒计时归零不代表系统已接管；必须继续等待恢复确认，恢复失败时按面板提示处理。
+
 AppleSMC 与 IOHID 温度事件均不是 Apple 对外稳定接口。ABI 和机型观察参考 [OpenCorePkg 1.0.7](https://github.com/acidanthera/OpenCorePkg/blob/1.0.7/Include/Apple/IndustryStandard/AppleSmc.h)（BSD-3-Clause）、[fanpro `c312596`](https://github.com/omar16100/fanpro/blob/c312596f8ab086bb8aadd7640b7a945911e61e1c/docs/smc_reference.md)（MIT）、[Onyx `102c870`](https://git.scarriffle.com/Scarriffle/onyx/raw/commit/102c87083534ec3c7bc45908c3fab5bb98f28de9/docs/spikes/A-smc.md)（仅引用公开的 Mac17,9 只读记录，未复制代码）。其余固定参考见 C 桥接源文件。
 
 另有 [AutoFansMac `d4d2ae6`](https://github.com/garyhooi/AutoFansMac/blob/d4d2ae6232e0837f577ed80b915ac230b9d16d65/Docs/COMPATIBILITY.md) 在 macOS 27.0 上的 Mac17,9 风扇响应报告，以及 [fan-control `a34c450`](https://github.com/adilkairolla/fan-control/blob/a34c450065fea6ba7a60cf4988637ff89cc99a1a/README.md) 在另一机型 Mac17,7 上关于 `F0Tg` 立即回读滞后的报告（均为 MIT 项目，仅引用公开观察，未复制代码）。两者不能证明本机 macOS 27.3 的写入结果。

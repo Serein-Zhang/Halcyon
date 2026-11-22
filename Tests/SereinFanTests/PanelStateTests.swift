@@ -46,7 +46,7 @@ func lateApplyStatusCannotOverwriteFailedRestoration() async throws {
     let apply = try #require(state.apply([0: 3000], preset: nil))
     await client.waitForCall(.apply)
     await client.holdNextStatus()
-    await client.finish(.apply, status: .overriding)
+    await client.finish(.apply, status: .overriding(remaining: .seconds(300)))
     await client.waitForHeldStatus()
     #expect(state.allowsRestore)
 
@@ -82,7 +82,7 @@ func lateApplyStatusCannotOverwriteFailedRestoration() async throws {
 
 @Test(arguments: [false, true]) @MainActor
 func quitJoinsPendingRestoreAndLocksControls(restoreFails: Bool) async throws {
-    let client = ControlledFanClient(status: .overriding, expecting: [.restore])
+    let client = ControlledFanClient(status: .overriding(remaining: .seconds(300)), expecting: [.restore])
     let state = PanelState(client: client)
     await state.refreshControlStatus()
     let restore = try #require(state.restore())
@@ -128,6 +128,116 @@ func restoreCancelsApplyBeforeItReachesClient(quitting: Bool) async throws {
     let calls = await client.calls
     #expect(failure == nil)
     #expect(calls == [.restore])
+}
+
+@Test @MainActor
+func controlCountdownUsesReportedDurationAndClampsAtZero() async {
+    let cases: [(remaining: Duration, displayed: String)] = [
+        (.seconds(300), "5:00"),
+        (.seconds(125), "2:05"),
+        (.seconds(61), "1:01"),
+        (.seconds(60) + .milliseconds(999), "1:00"),
+        (.seconds(60), "1:00"),
+        (.seconds(59) + .milliseconds(999), "0:59"),
+        (.seconds(1), "0:01"),
+        (.milliseconds(999), "0:00"),
+        (.zero, "0:00"),
+        (.milliseconds(-1), "0:00"),
+        (.seconds(-61), "0:00"),
+    ]
+    for (remaining, displayed) in cases {
+        let client = ControlledFanClient(status: .overriding(remaining: remaining), expecting: [])
+        let state = PanelState(client: client)
+        await state.refreshControlStatus()
+        #expect(state.controlMessage == "手动 · 控制会话 · 客户端期限剩余 \(displayed)（到期后仍需确认系统接管）")
+        #expect(!state.allowsApply)
+        #expect(state.allowsRestore)
+    }
+}
+
+@Test @MainActor
+func refreshedStatusReplacesCountdownWithoutAssumingRestoration() async {
+    let client = ControlledFanClient(status: .overriding(remaining: .seconds(125)), expecting: [])
+    let state = PanelState(client: client)
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == "手动 · 控制会话 · 客户端期限剩余 2:05（到期后仍需确认系统接管）")
+
+    await client.setStatus(.overriding(remaining: .seconds(61)))
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == "手动 · 控制会话 · 客户端期限剩余 1:01（到期后仍需确认系统接管）")
+
+    await client.setStatus(.overriding(remaining: .zero))
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == "手动 · 控制会话 · 客户端期限剩余 0:00（到期后仍需确认系统接管）")
+    #expect(!state.allowsApply)
+    #expect(state.allowsRestore)
+
+    let confirmation = "正在等待风扇目标回读和实际转速确认。"
+    await client.setStatus(.recovering(confirmation))
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == confirmation)
+    #expect(!state.allowsApply)
+    #expect(state.allowsRestore)
+
+    let authorization = "正在等待管理员授权及风扇助手就绪。"
+    await client.setStatus(.unavailable(authorization))
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == authorization)
+    #expect(!state.allowsApply)
+
+    await client.setStatus(.ready)
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == "系统自动 · 听岚未接管风扇")
+    #expect(state.allowsApply)
+    #expect(!state.allowsRestore)
+}
+
+@Test @MainActor
+func presetCountdownWaitsForConfirmationAndClearsOnRestoreFailure() async throws {
+    let client = ControlledFanClient(expecting: [.apply, .restore])
+    let state = PanelState(client: client)
+    await state.refreshControlStatus()
+    let apply = try #require(state.apply([0: 3000], preset: "静音预设"))
+    #expect(state.controlMessage == "正在等待风扇控制确认…")
+    await client.waitForCall(.apply)
+    #expect(state.controlMessage == "正在等待风扇控制确认…")
+
+    await client.finish(.apply, status: .overriding(remaining: .seconds(89)))
+    await apply.value
+    #expect(state.controlMessage == "静音预设 · 控制会话 · 客户端期限剩余 1:29（到期后仍需确认系统接管）")
+    #expect(!state.allowsApply)
+    #expect(state.allowsRestore)
+
+    await client.setStatus(.overriding(remaining: .zero))
+    await state.refreshControlStatus()
+    #expect(state.controlMessage == "静音预设 · 控制会话 · 客户端期限剩余 0:00（到期后仍需确认系统接管）")
+    #expect(state.apply([0: 3000], preset: nil) == nil)
+    let restore = try #require(state.restore())
+    #expect(state.controlMessage == "正在将风扇控制交回系统…")
+    #expect(!state.allowsApply)
+    #expect(!state.allowsRestore)
+    await client.waitForCall(.restore)
+    let detail = ControlFailure.unconfirmed.localizedDescription
+    await client.finish(.restore, status: .recovering(detail), error: .unconfirmed)
+    let failure = await restore.value
+    #expect(failure == detail)
+    #expect(state.controlMessage == detail)
+    #expect(!state.allowsApply)
+    #expect(state.allowsRestore)
+}
+
+@Test @MainActor
+func controlErrorTakesPriorityOverStaleOverride() async throws {
+    let client = ControlledFanClient(expecting: [.apply])
+    let state = PanelState(client: client)
+    await state.refreshControlStatus()
+    let apply = try #require(state.apply([0: 3000], preset: nil))
+    await client.waitForCall(.apply)
+    await client.finish(.apply, status: .overriding(remaining: .seconds(90)), error: .unconfirmed)
+    await apply.value
+    #expect(state.controlMessage == ControlFailure.unconfirmed.localizedDescription)
+    #expect(!state.allowsApply)
+    #expect(state.allowsRestore)
 }
 
 private enum ControlFailure: LocalizedError {
@@ -185,6 +295,8 @@ private actor ControlledFanClient: PanelControlClient {
         currentStatus = status
         if let error { completion.resume(throwing: error) } else { completion.resume() }
     }
+
+    func setStatus(_ status: FanControlStatus) { currentStatus = status }
 
     func holdNextStatus() { holdStatus = true }
 
