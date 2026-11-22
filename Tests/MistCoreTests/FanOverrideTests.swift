@@ -99,6 +99,67 @@ private final class FanRig {
         #expect(rig.values["F1md"]?.bytes == [0])
     }
 
+    @Test func maximumTargetAcceptsMeasuredOvershootWithinTolerance() throws {
+        let rig = FanRig()
+        let override = try FanOverride(targets: [0: 7826], using: rig.io)
+        try override.engage()
+        rig.setRPM("F0Ac", 8000)
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        rig.time = .milliseconds(1249)
+        #expect(try override.check() == .pending(remaining: .milliseconds(3751)))
+        rig.time = .milliseconds(1250)
+        #expect(try override.check() == .active)
+        #expect(rig.values["F0md"]?.bytes == [1])
+        #expect(rig.writes.map(\.key) == ["F0md", "F0Tg"])
+
+        try override.restore()
+        #expect(rig.values["F0md"]?.bytes == [0])
+        #expect(rig.writes.map(\.key) == ["F0md", "F0Tg", "F0md"])
+    }
+
+    @Test(arguments: ["hardware maximum", "requested target"])
+    func excessiveMeasuredSpeedRestoresAutomaticMode(_ condition: String) throws {
+        let rig = FanRig()
+        let maximumTarget = condition == "hardware maximum"
+        let override = try FanOverride(targets: [0: maximumTarget ? 7826 : 4100], using: rig.io)
+        try override.engage()
+        rig.setRPM("F0Ac", maximumTarget ? 8000 : 4100)
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        rig.time = .milliseconds(1250)
+        #expect(try override.check() == .active)
+
+        rig.setRPM("F0Ac", maximumTarget ? 8610 : 5000)
+        #expect(throws: (any Error).self) { try override.check() }
+        #expect(rig.values["F0md"]?.bytes == [0])
+        try override.restore()
+        #expect(rig.writes.map(\.key) == ["F0md", "F0Tg", "F0md"])
+    }
+
+    @Test(arguments: [Float(1000), 8000])
+    func outOfRangeReportedTargetIsRejectedAndRestores(_ target: Float) throws {
+        let rig = FanRig()
+        rig.setRPM("F0Tg", target)
+        #expect(throws: (any Error).self) { try FanOverride.probe(using: rig.io) }
+        #expect(rig.writes.isEmpty)
+
+        rig.setRPM("F0Tg", 2690)
+        let override = try FanOverride(targets: [0: 7826], using: rig.io)
+        try override.engage()
+        rig.setRPM("F0Ac", 8000)
+        rig.time = .seconds(1)
+        #expect(try override.check() == .pending(remaining: .seconds(4)))
+        rig.time = .milliseconds(1250)
+        #expect(try override.check() == .active)
+        rig.setRPM("F0Tg", target)
+
+        #expect(throws: (any Error).self) { try override.check() }
+        #expect(rig.values["F0md"]?.bytes == [0])
+        try override.restore()
+        #expect(rig.writes.map(\.key) == ["F0md", "F0Tg", "F0md"])
+    }
+
     @Test(arguments: ["mode write", "target write", "target readback"])
     func ambiguousIOFailureUnwindsEveryPotentiallyChangedMode(_ fault: String) throws {
         let rig = FanRig()

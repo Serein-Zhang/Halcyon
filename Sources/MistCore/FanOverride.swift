@@ -291,7 +291,7 @@ internal final class FanOverride {
 
     private func unconfirmed(_ request: Request, speeds: Speeds) -> Failure {
         Failure(
-            "风扇 \(request.fan.id + 1) 未能确认固定转速（请求 \(request.rpm) RPM，\(request.fan.target) 回读 \(speeds.target) RPM，\(request.fan.actual) 实测 \(speeds.actual) RPM）。"
+            "风扇 \(request.fan.id + 1) 未能确认固定转速（请求 \(request.rpm) RPM，\(request.fan.target) 回读 \(speeds.target) RPM，\(request.fan.actual) 实测 \(speeds.actual) RPM，硬件范围 \(request.limits.lowerBound)–\(request.limits.upperBound) RPM，允许实测上界 \(request.rpm * Self.upperRPMRatio) RPM）。"
         )
     }
 
@@ -404,8 +404,10 @@ internal final class FanOverride {
         let actual = try readRPM(fan.actual, io)
         let target = try readRPM(fan.target, io, attributes: targetAttributes)
         // An automatic fan may be stopped or coasting below the manual minimum.
-        guard actual <= limits.upperBound, target == 0 || limits.contains(target) else {
-            throw Failure("风扇 \(fan.id + 1) 的转速读数与硬件范围不一致。")
+        let actualUpperBound = limits.upperBound * upperRPMRatio
+        guard actual <= actualUpperBound, target == 0 || limits.contains(target) else {
+            throw Failure(
+                "风扇 \(fan.id + 1) 的转速读数与硬件范围不一致（\(fan.actual) 实测 \(actual) RPM，\(fan.target) 回读 \(target) RPM，硬件范围 \(limits.lowerBound)–\(limits.upperBound) RPM，允许实测上界 \(actualUpperBound) RPM）。")
         }
         return Speeds(actual: actual, target: target)
     }
