@@ -179,7 +179,7 @@ struct MonitorPanel: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Picker("预设", selection: Binding(get: { selectedPresetID }, set: selectPreset)) {
+                Picker("预设", selection: Binding(get: { selectedPresetID }, set: { selectPreset($0) })) {
                     Text("手动输入").tag(nil as UUID?)
                     ForEach(presets) { preset in
                         Text(verbatim: preset.name).tag(Optional(preset.id))
