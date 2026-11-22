@@ -4,12 +4,16 @@ import SwiftUI
 
 struct MonitorPanel: View {
     let snapshot: HardwareSnapshot?
+    let isMainWindow: Bool
+    let showMainWindow: () -> Void
     let controlMessage: String
     let allowsApply: Bool
     let allowsRestore: Bool
     let apply: ([Int: Int], String?) -> Void
     let restore: () -> Void
     let quit: () -> Void
+
+    private static let presetsDidChange = Notification.Name("Mistwhisper.presetsDidChange")
 
     @State private var contentHeight: CGFloat = 432
     @State private var editorIsExpanded = false
@@ -34,23 +38,39 @@ struct MonitorPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                    contentHeight = min(height, 432)
+                    if !isMainWindow { contentHeight = min(height, 432) }
                 }
             }
-            .frame(height: contentHeight)
+            .frame(height: isMainWindow ? nil : contentHeight)
+            .frame(maxHeight: isMainWindow ? .infinity : nil)
 
             Divider()
             footer
         }
-        .frame(width: 332)
+        .frame(width: isMainWindow ? nil : 332)
+        .frame(
+            maxWidth: isMainWindow ? .infinity : nil,
+            maxHeight: isMainWindow ? .infinity : nil
+        )
         .onAppear(perform: loadPresets)
+        .onReceive(NotificationCenter.default.publisher(for: Self.presetsDidChange)) { _ in
+            loadPresets()
+        }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("听岚")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("听岚")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if !isMainWindow {
+                    Spacer()
+                    Button("打开主窗口", action: showMainWindow)
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                }
+            }
             if let snapshot {
                 Text(verbatim: snapshot.model)
                     .foregroundStyle(.secondary)
@@ -384,7 +404,7 @@ struct MonitorPanel: View {
             presets = try FixedRPMPresetStore().load()
             presetReadFailed = false
             presetWriteFailed = false
-            if selectedPreset == nil {
+            if selectedPresetID != nil, selectedPreset == nil {
                 selectedPresetID = nil
                 presetName = ""
             }
@@ -399,6 +419,7 @@ struct MonitorPanel: View {
             try FixedRPMPresetStore().write(updated)
             presets = updated
             presetWriteFailed = false
+            NotificationCenter.default.post(name: Self.presetsDidChange, object: nil)
             return true
         } catch FixedRPMPresetStorageError.unreadable {
             presetReadFailed = true
