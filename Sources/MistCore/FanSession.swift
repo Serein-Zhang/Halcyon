@@ -8,7 +8,7 @@ import os
 package enum FanControlStatus: Sendable {
     case unavailable(String)
     case ready
-    case overriding
+    case overriding(remaining: Duration)
     case recovering(String)
 }
 
@@ -55,8 +55,8 @@ package actor FanControlClient {
             return .unavailable("本次请求已撤回，正在等待系统授权流程结束。")
         case .starting:
             return .recovering("正在等待风扇目标回读和实际转速确认。")
-        case .active:
-            return .overriding
+        case let .active(_, _, expires):
+            return .overriding(remaining: max(.zero, expires - .now))
         case let .stopping(_, reason, _), let .lost(reason):
             return .recovering(reason)
         }

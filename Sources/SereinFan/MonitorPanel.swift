@@ -169,13 +169,13 @@ struct MonitorPanel: View {
 
     private func editor(fans: [FanReading]) -> some View {
         let preset = selectedPreset
-        let fitsCurrentFans = preset.map { matchesFans($0, fans: fans) } ?? true
-        let validDraft =
-            !fans.isEmpty && fitsCurrentFans && fans.allSatisfy { validatedRPM(for: $0) != nil }
-        let name = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let duplicateName =
-            !name.isEmpty
-            && presets.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        let fitsCurrentFans = preset.map { FixedRPMPresetEditing.matchesFans($0, fans: fans) } ?? true
+        let draftTargets = validatedTargets(for: fans)
+        let validDraft = draftTargets != nil
+        let name = FixedRPMPresetEditing.normalizedName(presetName)
+        let duplicateName = !name.isEmpty && FixedRPMPresetEditing.hasName(name, in: presets)
+        let duplicateOtherName =
+            !name.isEmpty && FixedRPMPresetEditing.hasName(name, in: presets, excluding: preset?.id)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -215,21 +215,36 @@ struct MonitorPanel: View {
                 ForEach(fans) { fan in
                     targetField(for: fan)
                 }
-                HStack(spacing: 8) {
-                    TextField("新预设名称", text: $presetName)
-                        .textFieldStyle(.roundedBorder)
-                    Button("保存预设") { savePreset(name: name, fans: fans) }
-                        .disabled(!validDraft || name.isEmpty || duplicateName || presetReadFailed)
+                if let preset, draftTargets.map({ $0 != preset.targets }) ?? true {
+                    Text("目标转速的更改尚未保存到预设").font(.caption).foregroundStyle(.secondary)
                 }
-                if duplicateName {
-                    Text("已有同名预设").font(.caption).foregroundStyle(.secondary)
+            }
+
+            TextField("预设名称", text: $presetName)
+                .textFieldStyle(.roundedBorder)
+            HStack(spacing: 8) {
+                Button("另存新预设") { savePreset(name: name, fans: fans) }
+                    .disabled(!validDraft || name.isEmpty || duplicateName || presetReadFailed)
+                if let preset {
+                    Button("重命名") { renamePreset(id: preset.id, name: name) }
+                        .disabled(name.isEmpty || duplicateOtherName || name == preset.name || presetReadFailed)
+                    Button("更新转速") { updatePreset(id: preset.id, fans: fans) }
+                        .disabled(!validDraft || presetReadFailed)
                 }
-                Text("选择或保存预设不会更改风扇转速")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+            if duplicateOtherName {
+                Text("已有同名预设").font(.caption).foregroundStyle(.secondary)
+            } else if preset != nil && duplicateName {
+                Text("另存新预设需要不同的名称").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("输入、选择、更名或保存预设不会更改风扇转速")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !fans.isEmpty {
                 Button("应用固定转速…") {
                     guard allowsApply, let targets = validatedTargets(for: fans) else { return }
-                    apply(targets, selectedPreset?.name)
+                    let name = selectedPreset.flatMap { $0.targets == targets ? $0.name : nil }
+                    apply(targets, name)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!allowsApply || !validDraft)
@@ -239,7 +254,7 @@ struct MonitorPanel: View {
     }
 
     private func targetField(for fan: FanReading) -> some View {
-        let range = integerRange(for: fan)
+        let range = FixedRPMPresetEditing.range(for: fan)
         let text = draftRPM[fan.id] ?? ""
         let invalid = !text.isEmpty && range != nil && validatedRPM(for: fan) == nil
         return HStack(spacing: 8) {
@@ -261,10 +276,7 @@ struct MonitorPanel: View {
                     "RPM",
                     text: Binding(
                         get: { draftRPM[fan.id] ?? "" },
-                        set: { text in
-                            draftRPM[fan.id] = text
-                            selectedPresetID = nil
-                        }
+                        set: { draftRPM[fan.id] = $0 }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -310,29 +322,17 @@ struct MonitorPanel: View {
         return presets.first { $0.id == id }
     }
 
-    private func matchesFans(_ preset: FixedRPMPreset, fans: [FanReading]) -> Bool {
-        preset.targets.count == fans.count && fans.allSatisfy { preset.targets[$0.id] != nil }
-    }
-
-    private func integerRange(for fan: FanReading) -> ClosedRange<Int>? {
-        guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM,
-            minimum >= 0,
-            let lower = Int(exactly: minimum.rounded(.up)),
-            let upper = Int(exactly: maximum.rounded(.down)), lower <= upper
-        else { return nil }
-        return lower...upper
-    }
 
     private func validatedRPM(for fan: FanReading) -> Int? {
         guard let text = draftRPM[fan.id],
             let rpm = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-            let range = integerRange(for: fan), range.contains(rpm)
+            let range = FixedRPMPresetEditing.range(for: fan), range.contains(rpm)
         else { return nil }
         return rpm
     }
 
     private func validatedTargets(for fans: [FanReading]) -> [Int: Int]? {
-        guard !fans.isEmpty, selectedPreset.map({ matchesFans($0, fans: fans) }) ?? true else {
+        guard !fans.isEmpty, selectedPreset.map({ FixedRPMPresetEditing.matchesFans($0, fans: fans) }) ?? true else {
             return nil
         }
         var targets: [Int: Int] = [:]
@@ -348,28 +348,46 @@ struct MonitorPanel: View {
         selectedPresetID = id
         if let preset = selectedPreset {
             draftRPM = preset.targets.mapValues { String($0) }
+            presetName = preset.name
+        } else {
+            presetName = ""
         }
     }
 
     private func savePreset(name: String, fans: [FanReading]) {
-        guard !name.isEmpty,
-            !presets.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }),
-            let targets = validatedTargets(for: fans)
+        let id = UUID()
+        guard let targets = validatedTargets(for: fans),
+            let updated = FixedRPMPresetEditing.adding(
+                id: id, name: name, targets: targets, fans: fans, to: presets),
+            writePresets(updated)
         else { return }
-        let preset = FixedRPMPreset(id: UUID(), name: name, targets: targets)
-        guard writePresets(presets + [preset]) else { return }
-        selectPreset(preset.id)
-        presetName = ""
+        selectPreset(id)
+    }
+
+    private func renamePreset(id: UUID, name: String) {
+        guard let updated = FixedRPMPresetEditing.renaming(id: id, to: name, in: presets),
+            writePresets(updated)
+        else { return }
+        presetName = FixedRPMPresetEditing.normalizedName(name)
+    }
+
+    private func updatePreset(id: UUID, fans: [FanReading]) {
+        guard let targets = validatedTargets(for: fans),
+            let updated = FixedRPMPresetEditing.updating(
+                id: id, targets: targets, fans: fans, in: presets),
+            writePresets(updated)
+        else { return }
     }
 
     private func loadPresets() {
-        guard let data = UserDefaults.standard.data(forKey: FixedRPMPreset.storageKey) else {
-            return
-        }
         do {
-            presets = try JSONDecoder().decode([FixedRPMPreset].self, from: data)
+            presets = try FixedRPMPresetStore().load()
             presetReadFailed = false
-            if selectedPreset == nil { selectedPresetID = nil }
+            presetWriteFailed = false
+            if selectedPreset == nil {
+                selectedPresetID = nil
+                presetName = ""
+            }
         } catch {
             presetReadFailed = true
         }
@@ -378,11 +396,13 @@ struct MonitorPanel: View {
     private func writePresets(_ updated: [FixedRPMPreset]) -> Bool {
         guard !presetReadFailed else { return false }
         do {
-            let data = try JSONEncoder().encode(updated)
-            UserDefaults.standard.set(data, forKey: FixedRPMPreset.storageKey)
+            try FixedRPMPresetStore().write(updated)
             presets = updated
             presetWriteFailed = false
             return true
+        } catch FixedRPMPresetStorageError.unreadable {
+            presetReadFailed = true
+            return false
         } catch {
             presetWriteFailed = true
             return false
@@ -390,9 +410,3 @@ struct MonitorPanel: View {
     }
 }
 
-private struct FixedRPMPreset: Codable, Identifiable {
-    static let storageKey = "mistwhisper.fixedRPMPresets.v1"
-    let id: UUID
-    let name: String
-    let targets: [Int: Int]
-}

@@ -60,7 +60,11 @@ final class PanelState: ObservableObject {
         switch status {
         case .unavailable(let reason), .recovering(let reason): return reason
         case .ready: return "系统自动 · 听岚未接管风扇"
-        case .overriding: return "\(mode) · 听岚正在控制风扇"
+        case .overriding(let remaining):
+            let seconds = max(remaining, .zero).components.seconds
+            let secondPart = seconds % 60
+            let paddedSeconds = secondPart < 10 ? "0\(secondPart)" : "\(secondPart)"
+            return "\(mode) · 控制会话 · 客户端期限剩余 \(seconds / 60):\(paddedSeconds)（到期后仍需确认系统接管）"
         }
     }
 
