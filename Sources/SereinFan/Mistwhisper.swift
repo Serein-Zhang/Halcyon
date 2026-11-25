@@ -14,20 +14,21 @@ enum Mistwhisper {
             printDiagnostics()
         case ["--smc-diagnostics"]:
             print(SMCDiagnostics.report())
-        case []:
+        case [], ["--background"]:
             if Bundle.main.bundleIdentifier == "com.serein.mistwhisper",
                 let executable = Bundle.main.executableURL
             {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
-                let delegate = AppDelegate(executable: executable)
+                let delegate = AppDelegate(
+                    executable: executable, activateOnLaunch: arguments.isEmpty)
                 app.delegate = delegate
                 withExtendedLifetime(delegate) { app.run() }
             } else {
                 printDiagnostics()
             }
         default:
-            FileHandle.standardError.write(Data("Usage: SereinFan [--diagnostics | --smc-diagnostics]\n".utf8))
+            FileHandle.standardError.write(Data("Usage: SereinFan [--background | --diagnostics | --smc-diagnostics]\n".utf8))
             exit(EX_USAGE)
         }
     }

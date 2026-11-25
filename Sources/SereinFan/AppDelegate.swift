@@ -34,6 +34,7 @@ private struct PanelHost: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let activateOnLaunch: Bool
     private let controlClient: FanControlClient
     private let state: PanelState
     private let sampler = Sampler()
@@ -42,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var samples: Task<Void, Never>?
 
-    init(executable: URL) {
+    init(executable: URL, activateOnLaunch: Bool = true) {
+        self.activateOnLaunch = activateOnLaunch
         let client = FanControlClient(executable: executable)
         controlClient = client
         state = PanelState(client: client)
@@ -92,7 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        showMainWindow(nil)
+        if activateOnLaunch {
+            showMainWindow(nil)
+        } else {
+            mainWindow?.orderFront(nil)
+        }
     }
 
     private func panelHost(isMainWindow: Bool) -> PanelHost {

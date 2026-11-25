@@ -194,7 +194,8 @@ struct MonitorPanel: View {
 
     private func editor(fans: [FanReading]) -> some View {
         let preset = selectedPreset
-        let fitsCurrentFans = preset.map { FixedRPMPresetEditing.matchesFans($0, fans: fans) } ?? true
+        let fitsCurrentFans =
+            preset.map { FixedRPMPresetEditing.matchesFans($0, fans: fans) } ?? true
         let draftTargets = validatedTargets(for: fans)
         let validDraft = draftTargets != nil
         let name = FixedRPMPresetEditing.normalizedName(presetName)
@@ -204,7 +205,9 @@ struct MonitorPanel: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Picker("预设", selection: Binding(get: { selectedPresetID }, set: { selectPreset($0) })) {
+                Picker(
+                    "预设", selection: Binding(get: { selectedPresetID }, set: { selectPreset($0) })
+                ) {
                     Text("手动输入").tag(nil as UUID?)
                     ForEach(presets) { preset in
                         Text(verbatim: preset.name).tag(Optional(preset.id))
@@ -245,24 +248,33 @@ struct MonitorPanel: View {
                 }
             }
 
-            TextField("预设名称", text: $presetName)
-                .textFieldStyle(.roundedBorder)
+            AccessibleDraftTextField(placeholder: "预设名称", text: $presetName)
             HStack(spacing: 8) {
                 Button("另存新预设") { savePreset(name: name, fans: fans) }
                     .disabled(!validDraft || name.isEmpty || duplicateName || presetReadFailed)
                 if let preset {
                     Button("重命名") { renamePreset(id: preset.id, name: name) }
-                        .disabled(name.isEmpty || duplicateOtherName || name == preset.name || presetReadFailed)
+                        .disabled(
+                            name.isEmpty || duplicateOtherName || name == preset.name
+                                || presetReadFailed)
                     Button("更新转速") { updatePreset(id: preset.id, fans: fans) }
                         .disabled(!validDraft || presetReadFailed)
                 }
+            }
+            if selectedPresetID == nil {
+                Button("清空手动输入") {
+                    draftRPM.removeAll()
+                    presetName = ""
+                }
+                .disabled(!draftRPM.values.contains { !$0.isEmpty } && presetName.isEmpty)
+                .help("只清空当前面板草稿，不保存预设，不更改风扇转速")
             }
             if duplicateOtherName {
                 Text("已有同名预设").font(.caption).foregroundStyle(.secondary)
             } else if preset != nil && duplicateName {
                 Text("另存新预设需要不同的名称").font(.caption).foregroundStyle(.secondary)
             }
-            Text("输入、选择、更名或保存预设不会更改风扇转速")
+            Text("输入、选择、更名或保存预设不会更改风扇转速；清空手动输入只清当前面板草稿，不保存、不改风扇")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if !fans.isEmpty {
@@ -297,24 +309,21 @@ struct MonitorPanel: View {
             .accessibilityHidden(true)
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 4) {
-                TextField(
-                    "RPM",
+                AccessibleDraftTextField(
+                    placeholder: "RPM",
                     text: Binding(
                         get: { draftRPM[fan.id] ?? "" },
                         set: { draftRPM[fan.id] = $0 }
-                    )
+                    ),
+                    monospacedDigits: true,
+                    alignment: .right,
+                    accessibilityLabel: "风扇 \(fan.id + 1) 的目标转速，单位 RPM",
+                    accessibilityHint: range.map {
+                        "请输入 \($0.lowerBound) 至 \($0.upperBound) 的整数"
+                    } ?? "支持范围不可用"
                 )
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .monospacedDigit()
                 .frame(width: 88)
                 .disabled(range == nil)
-                .accessibilityLabel("风扇 \(fan.id + 1) 的目标转速，单位 RPM")
-                .accessibilityHint(
-                    Text(
-                        verbatim: range.map {
-                            "请输入 \($0.lowerBound) 至 \($0.upperBound) 的整数"
-                        } ?? "支持范围不可用"))
                 if invalid {
                     Text("请输入范围内的整数").font(.caption).foregroundStyle(.red)
                 }
@@ -347,7 +356,6 @@ struct MonitorPanel: View {
         return presets.first { $0.id == id }
     }
 
-
     private func validatedRPM(for fan: FanReading) -> Int? {
         guard let text = draftRPM[fan.id],
             let rpm = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -357,7 +365,9 @@ struct MonitorPanel: View {
     }
 
     private func validatedTargets(for fans: [FanReading]) -> [Int: Int]? {
-        guard !fans.isEmpty, selectedPreset.map({ FixedRPMPresetEditing.matchesFans($0, fans: fans) }) ?? true else {
+        guard !fans.isEmpty,
+            selectedPreset.map({ FixedRPMPresetEditing.matchesFans($0, fans: fans) }) ?? true
+        else {
             return nil
         }
         var targets: [Int: Int] = [:]
@@ -435,4 +445,3 @@ struct MonitorPanel: View {
         }
     }
 }
-
