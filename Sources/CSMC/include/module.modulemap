@@ -1,6 +1,6 @@
 module CSMC {
     header "CSMC.h"
-    header "FanSessionSupport.h"
     header "HIDTemperature.h"
+    header "PrivilegedLaunch.h"
     export *
 }

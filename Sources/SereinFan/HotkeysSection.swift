@@ -1,0 +1,330 @@
+import AppKit
+import Carbon.HIToolbox
+import Combine
+import SwiftUI
+
+/// Embeds directly in the grouped settings Form and reads the same store as HotkeysManager.
+@MainActor
+struct HotkeysSection: View {
+    @ObservedObject private var runtime = HotkeysRuntime.shared
+    @State private var configuration = HotkeysConfiguration()
+    @State private var configurationUnreadable = false
+    @State private var recording: HotkeyAction?
+    @State private var message: String?
+    @State private var confirmingReset = false
+    private let store = HotkeysStore()
+
+    var body: some View {
+        Section {
+            if configurationUnreadable {
+                Label("快捷键配置无法读取，原数据未被覆盖。", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Theme.alarm)
+                Button("删除无法读取的快捷键配置…", role: .destructive) { confirmingReset = true }
+            } else {
+                ForEach(HotkeyAction.available(in: AppEdition.current)) { action in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(action.title)
+                            Spacer(minLength: 8)
+                            HotkeyRecorder(
+                                action: action, shortcut: configuration[action],
+                                recording: recording == action,
+                                begin: { beginRecording(action) },
+                                cancel: { cancelRecording() },
+                                focusLost: {
+                                    cancelRecording()
+                                    message = String(localized: "录制已取消；若组合被系统或其他应用拦截，请换一个组合。")
+                                },
+                                capture: { save($0, for: action) },
+                                invalid: { message = String(localized: "请按至少包含 Command、Option 或 Control 的组合键。") }
+                            )
+                            .frame(width: 135, height: 24)
+                            if configuration[action] != nil {
+                                Button("删除") { save(nil, for: action) }
+                                    .accessibilityLabel(Text("删除\(action.title)快捷键"))
+                            }
+                        }
+                        if configuration[action] != nil {
+                            registrationLabel(for: action)
+                        }
+                    }
+                }
+            }
+            if let globalError = runtime.report?.error {
+                Label(globalError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.alarm)
+            }
+            if runtime.manager != nil,
+                runtime.report?.error != nil
+                    || HotkeyAction.available(in: AppEdition.current).contains(where: { configuration[$0] != nil })
+            {
+                Button("重新检查快捷键") { runtime.manager?.reload() }
+                    .disabled(recording != nil)
+            }
+            if let message {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.alarm)
+            }
+        } header: {
+            Text("全局快捷键")
+        } footer: {
+            Text("默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onAppear { loadConfiguration() }
+        .onDisappear { cancelRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: .hotkeysConfigurationDidChange)
+            .receive(on: DispatchQueue.main)) { _ in loadConfiguration() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)) { _ in loadConfiguration() }
+        .confirmationDialog("删除无法读取的快捷键配置？", isPresented: $confirmingReset) {
+            Button("删除配置", role: .destructive) {
+                do {
+                    try store.removeUnreadable()
+                    message = nil
+                    loadConfiguration()
+                } catch {
+                    message = errorMessage(error)
+                    loadConfiguration()
+                }
+            }
+        } message: {
+            Text("这会移除所有快捷键配置，不会更改其他设置。")
+        }
+    }
+
+    @ViewBuilder
+    private func registrationLabel(for action: HotkeyAction) -> some View {
+        if let report = runtime.report, report.configuration == configuration,
+            let state = report.states[action]
+        {
+            switch state {
+            case .registered:
+                Text("已向 macOS 注册")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .paused:
+                Text("录制期间暂停")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .reservedBySystem:
+                Text("此组合已被系统快捷键占用，请更换。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.alarm)
+            case .registrationFailed(let status):
+                Text("注册失败（系统状态码 \(String(status))）；组合可能已被其他应用占用。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.alarm)
+            case .missingReference:
+                Text("系统未返回快捷键注册句柄；该快捷键不可用。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.alarm)
+            case .systemCheckFailed(let status):
+                Text("无法检查系统快捷键（状态码 \(String(status))）；未注册此组合。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.alarm)
+            }
+        } else if runtime.manager == nil {
+            Text("快捷键服务尚未运行；此组合未注册。")
+                .font(.caption)
+                .foregroundStyle(Theme.alarm)
+        } else {
+            Text("等待更新注册状态…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func beginRecording(_ action: HotkeyAction) {
+        message = nil
+        recording = action
+        runtime.recording = true
+    }
+
+    private func cancelRecording() {
+        guard recording != nil else { return }
+        recording = nil
+        runtime.recording = false
+    }
+
+    private func loadConfiguration() {
+        do {
+            let loaded = try store.load()
+            if configuration != loaded { configuration = loaded }
+            configurationUnreadable = false
+        } catch {
+            configurationUnreadable = true
+            cancelRecording()
+        }
+    }
+
+    private func save(_ shortcut: HotkeyShortcut?, for action: HotkeyAction) {
+        do {
+            var changed = configuration
+            try changed.set(shortcut, for: action)
+            try store.write(changed)
+            configuration = changed
+            message = nil
+            cancelRecording()
+        } catch {
+            message = errorMessage(error)
+        }
+    }
+
+    private func errorMessage(_ error: Error) -> String {
+        guard let error = error as? HotkeysError else {
+            return String(localized: "无法保存快捷键，请重试。")
+        }
+        switch error {
+        case .invalidShortcut:
+            return String(localized: "快捷键无效，请使用包含 Command、Option 或 Control 的组合。")
+        case .duplicate(let action):
+            return String(localized: "该组合已分配给“\(action.title)”，请使用其他组合。")
+        case .unreadable:
+            return String(localized: "快捷键配置无法读取；未覆盖原数据。")
+        case .writeNotAccepted:
+            return String(localized: "系统未保存快捷键设置，请重试。")
+        }
+    }
+}
+
+private struct HotkeyRecorder: NSViewRepresentable {
+    let action: HotkeyAction
+    let shortcut: HotkeyShortcut?
+    let recording: Bool
+    let begin: () -> Void
+    let cancel: () -> Void
+    let focusLost: () -> Void
+    let capture: (HotkeyShortcut) -> Void
+    let invalid: () -> Void
+
+    func makeNSView(context: Context) -> HotkeyRecorderButton {
+        HotkeyRecorderButton(frame: .zero)
+    }
+
+    func updateNSView(_ view: HotkeyRecorderButton, context: Context) {
+        view.begin = begin
+        view.cancel = cancel
+        view.focusLost = focusLost
+        view.capture = capture
+        view.invalid = invalid
+        view.configure(action: action, shortcut: shortcut, recording: recording)
+    }
+
+    static func dismantleNSView(_ view: HotkeyRecorderButton, coordinator: ()) {
+        view.stopMonitoring()
+    }
+}
+
+/// A real AppKit button remains keyboard- and VoiceOver-operable while a local event monitor
+/// captures the chosen combination before AppKit menu equivalents can consume it.
+@MainActor
+private final class HotkeyRecorderButton: NSButton {
+    var begin: () -> Void = {}
+    var cancel: () -> Void = {}
+    var focusLost: () -> Void = {}
+    var capture: (HotkeyShortcut) -> Void = { _ in }
+    var invalid: () -> Void = {}
+    private var recording = false
+    private var eventMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        bezelStyle = .rounded
+        target = self
+        action = #selector(toggleRecording(_:))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    func configure(action: HotkeyAction, shortcut: HotkeyShortcut?, recording: Bool) {
+        title = recording ? String(localized: "按下组合键…") : (shortcut?.displayName ?? String(localized: "录制快捷键…"))
+        setAccessibilityLabel(String(localized: "\(action.title)快捷键"))
+        setAccessibilityValue(recording ? String(localized: "正在录制") : (shortcut?.accessibilityDescription ?? String(localized: "未设置")))
+        setAccessibilityHelp(String(localized: "按下按钮开始录制；按 Escape 取消。"))
+        guard self.recording != recording else { return }
+        self.recording = recording
+        if recording { startMonitoring() } else { stopMonitoring() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopMonitoring()
+        } else if recording {
+            startMonitoring()
+        }
+    }
+
+    @objc private func toggleRecording(_ sender: Any?) {
+        if recording { cancel() } else { begin() }
+    }
+
+    private func startMonitoring() {
+        guard eventMonitor == nil, let window else { return }
+        window.makeFirstResponder(self)
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            // `assumeIsolated` requires a Sendable result; NSEvent itself is not Sendable.
+            let consumed = MainActor.assumeIsolated { self.handle(event) == nil }
+            return consumed ? nil : event
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.focusLost() }
+        }
+    }
+
+    func stopMonitoring() {
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+        eventMonitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        if event.type == .leftMouseDown {
+            if event.window !== window || !bounds.contains(convert(event.locationInWindow, from: nil)) {
+                cancel()
+            }
+            return event
+        }
+        guard let window, event.window === window, window.firstResponder === self else {
+            focusLost()
+            return event
+        }
+        if event.isARepeat { return nil }
+        var modifiers: UInt32 = 0
+        if event.modifierFlags.contains(.command) { modifiers |= HotkeyShortcut.command }
+        if event.modifierFlags.contains(.option) { modifiers |= HotkeyShortcut.option }
+        if event.modifierFlags.contains(.control) { modifiers |= HotkeyShortcut.control }
+        if event.modifierFlags.contains(.shift) { modifiers |= HotkeyShortcut.shift }
+        if event.keyCode == 53 && modifiers == 0 {
+            cancel()
+            return nil
+        }
+        let characters = event.charactersIgnoringModifiers
+        let keyLabel = characters.flatMap { text -> String? in
+            guard !text.isEmpty, text.unicodeScalars.allSatisfy({ scalar in
+                !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
+            }) else { return nil }
+            return text
+        }
+        let shortcut = HotkeyShortcut(keyCode: UInt32(event.keyCode), modifiers: modifiers, keyLabel: keyLabel)
+        guard shortcut.isValid else {
+            invalid()
+            return nil
+        }
+        capture(shortcut)
+        return nil
+    }
+}

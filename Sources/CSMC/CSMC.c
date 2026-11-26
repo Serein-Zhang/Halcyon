@@ -45,6 +45,7 @@ enum {
     key_method = 2,
     read_key = 5,
     write_key = 6,
+    get_key_by_index = 8,
     get_key_info = 9,
     key_not_found = 0x84,
     key_not_readable = 0x85,
@@ -170,6 +171,45 @@ CSMCStatus CSMCRead(uint32_t connection, uint32_t key, CSMCValue *value) {
     return ok;
 }
 
+CSMCStatus CSMCKeyAtIndex(uint32_t connection, uint32_t index, uint32_t *key) {
+    SMCMessage request = {.command = get_key_by_index, .argument = index};
+    SMCMessage response;
+    CSMCStatus status = call_key_method(connection, &request, &response);
+    if (status.code == CSMCStatusOK) {
+        *key = response.key;
+    }
+    return status;
+}
+
+CSMCStatus CSMCKeyInfo(uint32_t connection, uint32_t key, CSMCValue *info) {
+    SMCMessage response;
+    CSMCStatus status = read_key_info(connection, key, &response);
+    if (status.code != CSMCStatusOK) {
+        return status;
+    }
+    *info = (CSMCValue){.type = response.type, .size = response.size, .attributes = response.attributes};
+    return ok;
+}
+
+CSMCStatus CSMCReadSized(uint32_t connection, uint32_t key, uint32_t size, uint8_t *bytes) {
+    if (size == 0 || size > CSMCMaxValueSize) {
+        return invalid_value;
+    }
+    SMCMessage request = {.key = key, .size = size, .command = read_key};
+    SMCMessage response;
+    CSMCStatus status = call_key_method(connection, &request, &response);
+    if (status.code != CSMCStatusOK) {
+        return status;
+    }
+    if (response.size != 0 && response.size != size) {
+        return invalid_value;
+    }
+    memcpy(bytes, response.bytes, size);
+    return ok;
+}
+
+// The App Store edition (-DAPP_STORE) never writes SMC keys.
+#ifndef APP_STORE
 CSMCStatus CSMCWrite(uint32_t connection, uint32_t key, const uint8_t *bytes, size_t size) {
     if (bytes == NULL || size == 0 || size > CSMCMaxValueSize) {
         return invalid_value;
@@ -189,3 +229,4 @@ CSMCStatus CSMCWrite(uint32_t connection, uint32_t key, const uint8_t *bytes, si
     memcpy(request.bytes, bytes, size);
     return call_key_method(connection, &request, &response);
 }
+#endif

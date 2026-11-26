@@ -1,10 +1,16 @@
 internal import CSMC
 import Foundation
 
-struct SMCValue {
-    let type: String
-    let bytes: [UInt8]
-    let attributes: UInt8
+package struct SMCValue {
+    package let type: String
+    package let bytes: [UInt8]
+    package let attributes: UInt8
+
+    package init(type: String, bytes: [UInt8], attributes: UInt8) {
+        self.type = type
+        self.bytes = bytes
+        self.attributes = attributes
+    }
 }
 
 enum SMCError: LocalizedError {
@@ -79,12 +85,57 @@ final class SMCConnection {
         return SMCValue(type: type, bytes: bytes, attributes: value.attributes)
     }
 
+    #if !APP_STORE
+    /// The resident helper's only write path; the App Store edition never writes SMC keys.
     func write(_ key: String, bytes: [UInt8]) throws {
         let code = try Self.keyCode(key)
         let status = bytes.withUnsafeBufferPointer {
             CSMCWrite(connection, code, $0.baseAddress, $0.count)
         }
         try SMCError.check(status, operation: "write")
+    }
+    #endif
+
+    /// Number of keys the firmware lists in `#KEY` (`ui32`, big-endian). Read-only.
+    func keyCount() throws -> Int {
+        let value = try read("#KEY")
+        guard value.type == "ui32", value.bytes.count == 4 else { throw SMCError.invalidValue }
+        return Int(value.bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) })
+    }
+
+    /// The FourCC code at a zero-based index below `keyCount()` (read-only get-key-by-index).
+    func keyCode(at index: Int) throws -> UInt32 {
+        guard let index = UInt32(exactly: index) else { throw SMCError.invalidKey }
+        var code: UInt32 = 0
+        try SMCError.check(CSMCKeyAtIndex(connection, index, &code), operation: "key enumeration")
+        return code
+    }
+
+    func keyInfo(code: UInt32) throws -> SMCKeyInfo {
+        var info = CSMCValue()
+        try SMCError.check(CSMCKeyInfo(connection, code, &info), operation: "key info")
+        guard let key = Self.fourCC(code), let type = Self.fourCC(info.type) else {
+            throw SMCError.invalidValue
+        }
+        return SMCKeyInfo(
+            code: code, key: key, type: type, size: Int(info.size), attributes: info.attributes)
+    }
+
+    /// One read call for a key whose type and size were already established.
+    func read(_ info: SMCKeyInfo) throws -> SMCValue {
+        guard (1...Int(CSMCMaxValueSize)).contains(info.size) else { throw SMCError.invalidValue }
+        var bytes = [UInt8](repeating: 0, count: info.size)
+        let status = bytes.withUnsafeMutableBufferPointer {
+            CSMCReadSized(connection, info.code, UInt32($0.count), $0.baseAddress!)
+        }
+        try SMCError.check(status, operation: "read")
+        return SMCValue(type: info.type, bytes: bytes, attributes: info.attributes)
+    }
+
+    /// ASCII FourCC text for a code whose first character is in the high byte.
+    static func fourCC(_ code: UInt32) -> String? {
+        guard code & 0x8080_8080 == 0 else { return nil }
+        return withUnsafeBytes(of: code.bigEndian) { String(decoding: $0, as: UTF8.self) }
     }
 
     private static func keyCode(_ key: String) throws -> UInt32 {
@@ -97,4 +148,13 @@ final class SMCConnection {
         }
         return code
     }
+}
+
+/// Key metadata from the read-only key-info command, cached so later reads skip it.
+struct SMCKeyInfo: Sendable, Hashable {
+    let code: UInt32
+    let key: String
+    let type: String
+    let size: Int
+    let attributes: UInt8
 }

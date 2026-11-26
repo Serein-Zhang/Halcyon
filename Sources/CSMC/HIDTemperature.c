@@ -33,6 +33,15 @@ enum {
     TemperatureLevelField = TemperatureEventType << 16,
 };
 
+enum { ProductCapacity = 128 };
+
+typedef struct {
+    HIDServiceRef service;
+    bool isPMUDie;
+    /* NUL-terminated UTF-8 `Product`; services without a representable name are not kept. */
+    char product[ProductCapacity];
+} HIDTemperatureSensor;
+
 struct HIDTemperatureReader {
     void *library;
     HIDClientRef client;
@@ -40,7 +49,7 @@ struct HIDTemperatureReader {
     EventGetTypeFn eventType;
     EventGetFloatValueFn floatValue;
     size_t count;
-    HIDServiceRef sensors[];
+    HIDTemperatureSensor sensors[];
 };
 
 static CFDictionaryRef createTemperatureMatch(void) {
@@ -103,7 +112,7 @@ HIDTemperatureReader *HIDTemperatureOpen(void) {
     services = copyServices(client);
     if (!services) goto unavailable;
     CFIndex count = CFArrayGetCount(services);
-    if (count <= 0 || (size_t)count > (SIZE_MAX - sizeof(HIDTemperatureReader)) / sizeof(HIDServiceRef))
+    if (count <= 0 || (size_t)count > (SIZE_MAX - sizeof(HIDTemperatureReader)) / sizeof(HIDTemperatureSensor))
         goto unavailable;
 
     HIDTemperatureReader *reader = malloc(sizeof(*reader) + (size_t)count * sizeof(reader->sensors[0]));
@@ -119,10 +128,15 @@ HIDTemperatureReader *HIDTemperatureOpen(void) {
         HIDServiceRef service = (HIDServiceRef)CFArrayGetValueAtIndex(services, i);
         if (!service) continue;
         CFTypeRef product = copyProperty(service, CFSTR("Product"));
-        if (isPMUDieProduct(product)) {
-            // Product names may repeat across domains; keep each service.
+        HIDTemperatureSensor *sensor = &reader->sensors[reader->count];
+        // Product names may repeat across domains; keep each service.
+        if (product && CFGetTypeID(product) == CFStringGetTypeID() &&
+            CFStringGetCString(product, sensor->product, ProductCapacity, kCFStringEncodingUTF8) &&
+            sensor->product[0] != '\0') {
+            sensor->isPMUDie = isPMUDieProduct(product);
             CFRetain(service);
-            reader->sensors[reader->count++] = service;
+            sensor->service = service;
+            reader->count++;
         }
         if (product) CFRelease(product);
     }
@@ -138,25 +152,48 @@ unavailable:
     return NULL;
 }
 
+/* The raw level of one service, or NAN when it reports no temperature event. */
+static double readLevel(const HIDTemperatureReader *reader, HIDServiceRef service) {
+    double value = NAN;
+    HIDEventRef event = reader->copyEvent(service, TemperatureEventType, 0, 0);
+    if (!event) return value;
+    if (reader->eventType(event) == TemperatureEventType)
+        value = reader->floatValue(event, TemperatureLevelField);
+    CFRelease(event);
+    return value;
+}
+
 bool HIDTemperatureRead(HIDTemperatureReader *reader, double *celsius) {
     double hottest = 0.0;
     for (size_t i = 0; i < reader->count; ++i) {
-        HIDEventRef event = reader->copyEvent(reader->sensors[i], TemperatureEventType, 0, 0);
-        if (!event) continue;
-        if (reader->eventType(event) == TemperatureEventType) {
-            double value = reader->floatValue(event, TemperatureLevelField);
-            // Reject missing-field zero and implausible values for a live PMU die.
-            if (isfinite(value) && value > hottest && value < 150.0) hottest = value;
-        }
-        CFRelease(event);
+        if (!reader->sensors[i].isPMUDie) continue;
+        double value = readLevel(reader, reader->sensors[i].service);
+        // Reject missing-field zero and implausible values for a live PMU die.
+        if (isfinite(value) && value > hottest && value < 150.0) hottest = value;
     }
     if (hottest == 0.0) return false;
     *celsius = hottest;
     return true;
 }
 
+size_t HIDTemperatureSensorCount(const HIDTemperatureReader *reader) {
+    return reader->count;
+}
+
+const char *HIDTemperatureSensorProduct(const HIDTemperatureReader *reader, size_t index) {
+    return index < reader->count ? reader->sensors[index].product : "";
+}
+
+bool HIDTemperatureSensorIsPMUDie(const HIDTemperatureReader *reader, size_t index) {
+    return index < reader->count && reader->sensors[index].isPMUDie;
+}
+
+double HIDTemperatureReadService(HIDTemperatureReader *reader, size_t index) {
+    return index < reader->count ? readLevel(reader, reader->sensors[index].service) : NAN;
+}
+
 void HIDTemperatureClose(HIDTemperatureReader *reader) {
-    for (size_t i = 0; i < reader->count; ++i) CFRelease(reader->sensors[i]);
+    for (size_t i = 0; i < reader->count; ++i) CFRelease(reader->sensors[i].service);
     CFRelease(reader->client);
     dlclose(reader->library);
     free(reader);

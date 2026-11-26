@@ -17,6 +17,66 @@ package enum ThermalPressure: String, Sendable {
 package struct TemperatureReading: Sendable {
     package let label: String
     package let celsius: Double
+
+    package init(label: String, celsius: Double) {
+        self.label = label
+        self.celsius = celsius
+    }
+}
+
+/// Grouping only reflects what the sensor's own name or a pinned public source states.
+package enum TemperatureSensorGroup: String, Sendable, CaseIterable {
+    /// IOHID `PMU tdie*` die sensors. Not CPU core temperatures.
+    case soc
+    /// IOHID `NAND*` storage sensors.
+    case storage
+    /// IOHID `gas gauge battery` sensors.
+    case battery
+    /// Other self-named IOHID temperature sensors.
+    case other
+    /// SMC `T***` keys with no verified semantic mapping for this model; shown by raw key.
+    case smcRaw
+}
+
+package struct TemperatureSensor: Identifiable, Sendable, Hashable {
+    /// Stable across samples, e.g. `hid:PMU tdie1` or `smc:TB0T`.
+    package let id: String
+    /// Display name. Raw source is kept separately and must stay visible somewhere in the UI.
+    package let name: String
+    /// Raw HID product name or SMC FourCC.
+    package let source: String
+    package let group: TemperatureSensorGroup
+    package let celsius: Double
+
+    package init(
+        id: String, name: String, source: String, group: TemperatureSensorGroup, celsius: Double
+    ) {
+        self.id = id
+        self.name = name
+        self.source = source
+        self.group = group
+        self.celsius = celsius
+    }
+}
+
+/// Each value is nil when unreadable or implausible; never substituted with zero.
+package struct PowerReadings: Sendable, Equatable {
+    /// SMC `PSTR`, whole-system power in watts.
+    package let systemWatts: Double?
+    /// SMC `PDTR`, power drawn from the external adapter in watts.
+    package let adapterInputWatts: Double?
+    package var battery: BatteryReadings?
+    package var adapter: AdapterReadings?
+
+    package init(
+        systemWatts: Double? = nil, adapterInputWatts: Double? = nil,
+        battery: BatteryReadings? = nil, adapter: AdapterReadings? = nil
+    ) {
+        self.systemWatts = systemWatts
+        self.adapterInputWatts = adapterInputWatts
+        self.battery = battery
+        self.adapter = adapter
+    }
 }
 
 package struct FanReading: Identifiable, Sendable {
@@ -24,6 +84,18 @@ package struct FanReading: Identifiable, Sendable {
     package let rpm: Double?
     package let minimumRPM: Double?
     package let maximumRPM: Double?
+    /// SMC `F#Tg`: the target the fan controller is currently pursuing (system or override).
+    package let targetRPM: Double?
+
+    package init(
+        id: Int, rpm: Double?, minimumRPM: Double?, maximumRPM: Double?, targetRPM: Double? = nil
+    ) {
+        self.id = id
+        self.rpm = rpm
+        self.minimumRPM = minimumRPM
+        self.maximumRPM = maximumRPM
+        self.targetRPM = targetRPM
+    }
 }
 
 package enum FanReadings: Sendable {
@@ -40,6 +112,32 @@ package enum FanReadings: Sendable {
 package struct HardwareSnapshot: Sendable {
     package let model: String
     package let pressure: ThermalPressure
+    /// Primary reading: hottest valid `PMU tdie` on Apple silicon, `TC0P` on Intel.
     package let temperature: TemperatureReading?
     package let fans: FanReadings
+    /// Every validated temperature sensor, sorted by group then name. Empty when none is readable.
+    package let sensors: [TemperatureSensor]
+    package let power: PowerReadings
+    /// Whole-machine CPU busy fraction 0...1 since the previous sample; nil on the first sample or failure.
+    package let cpuUsage: Double?
+    /// Optional because historical/test snapshots may not contain system-wide metrics.
+    package let system: SystemMetrics?
+    package let sampledAt: Date
+
+    package init(
+        model: String, pressure: ThermalPressure, temperature: TemperatureReading?,
+        fans: FanReadings, sensors: [TemperatureSensor] = [],
+        power: PowerReadings = PowerReadings(),
+        cpuUsage: Double? = nil, system: SystemMetrics? = nil, sampledAt: Date = Date()
+    ) {
+        self.model = model
+        self.pressure = pressure
+        self.temperature = temperature
+        self.fans = fans
+        self.sensors = sensors
+        self.power = power
+        self.cpuUsage = cpuUsage
+        self.system = system
+        self.sampledAt = sampledAt
+    }
 }

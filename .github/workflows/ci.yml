@@ -15,9 +15,9 @@ concurrency:
 
 jobs:
   test-and-package:
-    name: Swift 6 tests and app bundle
+    name: Swift 6 tests and both app editions
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -32,23 +32,66 @@ jobs:
           set -euo pipefail
           swift --version | tee /tmp/serein-fan-swift-version.txt
           grep -Eq 'Swift version 6\.' /tmp/serein-fan-swift-version.txt
-          sh -n Scripts/build-app.sh
-          test -f Resources/Info.plist
+          for script in Scripts/*.sh; do sh -n "$script"; done
+          for plist in Resources/*.plist Resources/*.entitlements Resources/Widget/*.plist Resources/Widget/*.entitlements; do
+            plutil -lint "$plist"
+          done
 
-      # These tests use injected in-memory SMC doubles. Do not add commands here
-      # that launch the menu-bar app, request authorization, or write real SMC keys.
+      - name: Check localization coverage
+        run: sh Scripts/check-localization.sh
+
+      # These tests use injected in-memory SMC, helper and licence-storage doubles. Do not add
+      # commands here that launch the menu-bar app, request authorization, touch the keychain or
+      # write real SMC keys.
       - name: Run unit tests
         run: swift test --configuration debug
 
-      - name: Build application bundle
-        run: sh Scripts/build-app.sh release
+      # Without signing material the script signs ad hoc; release signing, notarization and the
+      # App Store package need credentials and run on a release Mac (docs/RELEASING.md).
+      - name: Build direct edition
+        run: sh Scripts/build-app.sh release direct
 
-      - name: Verify application bundle
+      - name: Verify direct edition
         shell: bash
         run: |
           set -euo pipefail
-          test -x .build/Mistwhisper.app/Contents/MacOS/SereinFan
-          plutil -lint .build/Mistwhisper.app/Contents/Info.plist
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' .build/Mistwhisper.app/Contents/Info.plist)" = SereinFan
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' .build/Mistwhisper.app/Contents/Info.plist)" = APPL
-          codesign --verify --deep --strict .build/Mistwhisper.app
+          APP=.build/Fanfold.app
+          INFO=$APP/Contents/Info.plist
+          test -x $APP/Contents/MacOS/SereinFan
+          test -x $APP/Contents/Library/LaunchServices/com.serein.fanfold.helper
+          test -f $APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
+          test -f $APP/Contents/Resources/AppIcon.icns
+          test -f $APP/Contents/Resources/Sparkle-LICENSE.txt
+          test -x $APP/Contents/PlugIns/FanfoldWidget.appex/Contents/MacOS/FanfoldWidget
+          test -f $APP/Contents/Resources/Metadata.appintents/version.json
+          test -f $APP/Contents/Resources/en.lproj/Localizable.strings
+          test -f $APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
+          test ! -e $APP/Contents/Resources/FanfoldWidgetHost.entitlements
+          plutil -lint $INFO
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $INFO)" = com.serein.fanfold
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' $INFO)" = SereinFan
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' $INFO)" = APPL
+          /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' $INFO
+          /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' $INFO
+          codesign --verify --deep --strict $APP
+          codesign -dv $APP 2>&1 | grep -q 'flags=.*runtime'
+          codesign -dv $APP/Contents/PlugIns/FanfoldWidget.appex 2>&1 | grep -q 'flags=.*runtime'
+
+      - name: Build App Store edition
+        run: sh Scripts/build-app.sh release appstore
+
+      - name: Verify App Store edition
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=.build/Fanfold-AppStore.app
+          INFO=$APP/Contents/Info.plist
+          test -x $APP/Contents/MacOS/SereinFan
+          test -x $APP/Contents/PlugIns/FanfoldWidget.appex/Contents/MacOS/FanfoldWidget
+          test -f $APP/Contents/Resources/Metadata.appintents/version.json
+          test -f $APP/Contents/Resources/en.lproj/Localizable.strings
+          test -f $APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
+          plutil -lint $INFO
+          codesign --verify --deep --strict $APP
+          # Bundle id, no helper, Sparkle, installer, SMC-write or licence code, every bundle sandboxed.
+          sh Scripts/check-appstore-app.sh $APP

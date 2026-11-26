@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 struct FixedRPMPreset: Codable, Identifiable, Equatable {
-    static let storageKey = "mistwhisper.fixedRPMPresets.v1"
+    static let storageKey = "fanfold.fixedRPMPresets.v1"
     let id: UUID
     let name: String
     let targets: [Int: Int]
@@ -77,7 +77,8 @@ enum FixedRPMPresetEditing {
     }
 }
 
-enum FixedRPMPresetStorageError: Error {
+/// Why a saved list (presets or curves) was not loaded or replaced.
+enum SavedListError: Error {
     case unreadable
     case writeNotAccepted
 }
@@ -94,7 +95,7 @@ struct FixedRPMPresetStore {
         guard let data = stored as? Data,
             let presets = try? JSONDecoder().decode([FixedRPMPreset].self, from: data),
             Set(presets.map(\.id)).count == presets.count
-        else { throw FixedRPMPresetStorageError.unreadable }
+        else { throw SavedListError.unreadable }
         return presets
     }
 
@@ -104,7 +105,7 @@ struct FixedRPMPresetStore {
         let data = try JSONEncoder().encode(presets)
         defaults.set(data, forKey: FixedRPMPreset.storageKey)
         guard defaults.data(forKey: FixedRPMPreset.storageKey) == data else {
-            throw FixedRPMPresetStorageError.writeNotAccepted
+            throw SavedListError.writeNotAccepted
         }
     }
 }
