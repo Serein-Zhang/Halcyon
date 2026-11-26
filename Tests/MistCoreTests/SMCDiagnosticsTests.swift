@@ -98,7 +98,7 @@ private final class DiagnosticSMCSpy {
 
     @Test func unsupportedModelOrArchitectureDoesNotAccessSMC() {
         let smc = DiagnosticSMCSpy()
-        for (model, isNativeARM64) in [("Mac17,8", true), ("未知机型", true), ("Mac17,9", false)] {
+        for (model, isNativeARM64) in [("Mac17,8", true), ("未知机型", true), ("Mac17,9", false)] { // localization-ignore: unknown hardware identifier test input
             let report = SMCDiagnostics.report(model: model, isNativeARM64: isNativeARM64, read: smc.read)
             #expect(report == "Model: \(model)\nSMC diagnostics: not supported (requires native arm64 Mac17,9)")
         }

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ida_assist": { "enabled": false },
+    "ida_hexrays": { "enabled": false },
+    "ida_pro_mcp": { "enabled": false },
+    "rea": { "enabled": false },
+    "jshook": { "enabled": false },
+    "reqable-mcp": { "enabled": false },
+    "anything-analyzer": { "enabled": false },
+    "protools-mcp-control": { "enabled": false },
+    "zeroize-audit:serena": { "enabled": false }
+  }
+}

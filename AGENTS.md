@@ -1,6 +1,6 @@
 # SereinFan contributor guidance
 
-SereinFan is the engineering name; the app is 听岚 · Mistwhisper.
+SereinFan is the engineering name; the app is 折扇 · Fanfold.
 
 - Build with `swift build`; run hardware-independent tests with `swift test`.
 - Package a local app with `sh Scripts/build-app.sh release`. The signature is ad-hoc, not a Developer ID distribution signature.

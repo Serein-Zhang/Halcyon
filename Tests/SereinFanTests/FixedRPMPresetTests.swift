@@ -79,7 +79,7 @@ func unreadablePresetDataIsNotOverwritten() throws {
     let store = FixedRPMPresetStore(defaults: defaults)
     let replacement = [FixedRPMPreset(id: UUID(), name: "Quiet", targets: [0: 2000])]
 
-    #expect(throws: FixedRPMPresetStorageError.self) { try store.load() }
-    #expect(throws: FixedRPMPresetStorageError.self) { try store.write(replacement) }
+    #expect(throws: SavedListError.self) { try store.load() }
+    #expect(throws: SavedListError.self) { try store.write(replacement) }
     #expect(defaults.data(forKey: FixedRPMPreset.storageKey) == oldData)
 }

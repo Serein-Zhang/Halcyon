@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- App Store edition only; merged into Info.plist by Scripts/build-app.sh. This edition has no
+     networking or cryptography of its own, so it declares no non-exempt encryption. -->
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.serein.fanfold.appstore</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>

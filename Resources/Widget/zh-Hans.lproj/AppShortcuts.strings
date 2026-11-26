@@ -1,0 +1,6 @@
+"用 ${applicationName} 设置风扇模式" = "用 ${applicationName} 设置风扇模式";
+"Set fan mode with ${applicationName}" = "在 ${applicationName} 中设置风扇模式";
+"用 ${applicationName} 获取芯片温度" = "用 ${applicationName} 获取芯片温度";
+"Get chip temperature with ${applicationName}" = "在 ${applicationName} 中获取芯片温度";
+"用 ${applicationName} 获取风扇转速" = "用 ${applicationName} 获取风扇转速";
+"Get fan speed with ${applicationName}" = "在 ${applicationName} 中获取风扇转速";

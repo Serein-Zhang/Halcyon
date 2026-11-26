@@ -1,0 +1,3 @@
+{
+    "gitlens.ai.defaultAgent": "cli:claude-cli"
+}
