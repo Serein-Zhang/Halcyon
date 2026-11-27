@@ -228,7 +228,7 @@ private struct HelperSection: View {
         switch helper {
         case .checking: String(localized: "正在检查…")
         case .notInstalled: String(localized: "未安装")
-        case .outdated: String(localized: "需要更新（折扇已更新）")
+        case .outdated: String(localized: "需要更新（清晏已更新）")
         case .unreachable: String(localized: "已安装，但无法连接")
         case .ready: String(localized: "已安装，正在运行")
         case .installing: String(localized: "正在安装…")
@@ -260,7 +260,7 @@ private struct AboutView: View {
                     .frame(width: 40, height: 25)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("折扇 · Fanfold").font(.app(.headline))
+                    Text("清晏 · Halcyon").font(.app(.headline))
                     Text("版本 \(version)（\(build)）")
                         .font(.app(.caption))
                         .foregroundStyle(.secondary)

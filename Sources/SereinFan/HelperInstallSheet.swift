@@ -13,14 +13,14 @@ struct HelperInstallSheet: View {
             Text("安装后台助手")
                 .font(.app(.headline))
             VStack(alignment: .leading, spacing: 8) {
-                Text("折扇会以管理员身份安装一个后台助手，由它切换风扇模式。安装时输入一次密码，之后开机和切换都不再需要。")
-                Text("退出折扇、Mac 睡眠或芯片温度过高时，后台助手会把风扇交回系统自动。")
+                Text("清晏会以管理员身份安装一个后台助手，由它切换风扇模式。安装时输入一次密码，之后开机和切换都不再需要。")
+                Text("退出清晏、Mac 睡眠或芯片温度过高时，后台助手会把风扇交回系统自动。")
                 Text("随时可以在「设置 › 后台助手」中卸载。")
             }
             .font(.app(.callout))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            Toggle("登录时自动打开折扇", isOn: $openAtLogin)
+            Toggle("登录时自动打开清晏", isOn: $openAtLogin)
                 .disabled(installing)
             HStack(spacing: 10) {
                 if installing {

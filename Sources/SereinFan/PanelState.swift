@@ -63,7 +63,7 @@ enum ControlStatus: Equatable {
         switch self {
         case .automatic: String(localized: "macOS 正在根据温度和负载调节风扇")
         case .applying: String(localized: "正在切换…")
-        case .controlling(_, let targets): String(localized: "折扇正在控制 · \(DisplayFormat.targets(targets))")
+        case .controlling(_, let targets): String(localized: "清晏正在控制 · \(DisplayFormat.targets(targets))")
         case .fallback(let reason), .failed(let reason), .unavailable(let reason): reason
         }
     }
@@ -90,7 +90,7 @@ struct FanCurveInput: Equatable {
 @MainActor
 final class PanelState: ObservableObject {
     static let unreachableMessage = String(
-        localized: "无法连接后台助手。请在「系统设置 › 通用 › 登录项与扩展」中允许「折扇」在后台运行。")
+        localized: "无法连接后台助手。请在「系统设置 › 通用 › 登录项与扩展」中允许「清晏」在后台运行。")
     static let curveSensorUnreadableMessage = String(localized: "曲线使用的传感器读不到，暂时无法切换。")
     static let curveSensorLostMessage = String(localized: "曲线使用的传感器读不到，已交回系统自动。")
     private static let recheckInterval: TimeInterval = 10

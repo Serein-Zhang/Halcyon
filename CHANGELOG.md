@@ -2,6 +2,9 @@
 
 ## 未发布
 
+- 由「折扇 · Fanfold」（SereinFan 仓库，已归档）迁移为「清晏 · Halcyon」：应用显示名、应用包 `Halcyon.app`、链接与 Sparkle 订阅地址（`Serein-Zhang/Halcyon`）、构建脚本环境变量（`HALCYON_*`）与维护者签名材料目录改名；应用、小组件、后台助手、钥匙串、app group、设置键与许可证前缀改用 `com.serein.halcyon`、`halcyon.`、`HALCYON1-`。
+- 清晏不读取折扇、听岚的旧设置、预设、试用记录和许可证（移除旧版设置迁移）。首次启用风扇控制时安装清晏自己的后台助手（一次管理员授权）；折扇时期安装的旧助手 `com.serein.fanfold.helper` 不再被使用，可按 README 中的命令手动移除。
+
 - 移除 Mac App Store 版，保留原直接分发版功能；应用仅通过官网和 GitHub 直接分发。
 
 - 应用、小组件及快捷指令新增英语本地化。

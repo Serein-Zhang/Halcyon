@@ -16,7 +16,7 @@ private func parts(_ text: String) -> (body: String, signature: String) {
 @Test func licenceRoundTripIgnoresWhitespace() throws {
     let key = Curve25519.Signing.PrivateKey()
     let text = try LicenseCodec.encode(payload, signingKey: key)
-    #expect(text.hasPrefix("FANFOLD1-"))
+    #expect(text.hasPrefix("HALCYON1-"))
     #expect(payload.issued.timeIntervalSince1970 == 1_795_000_000)
     #expect(try LicenseCodec.decode(text, publicKey: key.publicKey) == payload)
 
@@ -65,7 +65,7 @@ private func parts(_ text: String) -> (body: String, signature: String) {
         + LicenseCodec.base64URL(try key.signature(for: Data("nonsense".utf8)))
     let candidates = [
         "",
-        "FANFOLD1-",
+        "HALCYON1-",
         "FANFOLD2-" + body + "." + signature,
         LicenseCodec.prefix + body + signature,
         LicenseCodec.prefix + body + "." + signature + ".",

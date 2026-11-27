@@ -127,7 +127,7 @@ private struct ControlHint: View {
                 let outdated = state.helper == .outdated
                 HintRow(
                     text: outdated
-                        ? String(localized: "折扇已更新，需要更新后台助手（输入一次密码）。")
+                        ? String(localized: "清晏已更新，需要更新后台助手（输入一次密码）。")
                         : String(localized: "切换风扇模式需要安装后台助手，只需输入一次密码。"),
                     note: state.message
                 ) {
@@ -660,7 +660,7 @@ private struct PresetNameSheet: View {
 private struct ControlFooter: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
-            Text("切换立即生效。退出折扇、Mac 睡眠或芯片温度过高时，风扇会交回系统自动。")
+            Text("切换立即生效。退出清晏、Mac 睡眠或芯片温度过高时，风扇会交回系统自动。")
                 .font(.app(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -677,7 +677,7 @@ private struct ControlDetails: View {
             bullet(String(localized: "设定的是固定转速，可在最低到最高之间任选。"))
             bullet(String(localized: "后台助手每秒检查一次。系统热压力升高，或芯片温度持续 5 秒达到 95 °C 时（风扇已接近最高转速时除外），会交回系统自动。"))
             bullet(String(localized: "风扇模式被系统或其他风扇软件改动时，会重新设定一次；一分钟内再被改动就交回系统。"))
-            bullet(String(localized: "曲线由折扇计算，退出折扇后交回系统自动。"))
+            bullet(String(localized: "曲线由清晏计算，退出清晏后交回系统自动。"))
             bullet(String(localized: "Apple 芯片且带风扇的 Mac 可使用控制；Mac17,9 经验证，其他机型为测试版。Intel Mac 仅提供监测。"))
         }
         .font(.app(.callout))

@@ -20,10 +20,10 @@ struct KeychainError: LocalizedError {
     }
 }
 
-/// Generic passwords in the user's login keychain under service `com.serein.fanfold.license`.
+/// Generic passwords in the user's login keychain under service `com.serein.halcyon.license`.
 /// The app is not sandboxed, so no keychain entitlement or access group is involved.
 struct KeychainLicenseStorage: LicenseStorage {
-    static let service = "com.serein.fanfold.license"
+    static let service = "com.serein.halcyon.license"
 
     private func query(_ account: String) -> [String: Any] {
         [

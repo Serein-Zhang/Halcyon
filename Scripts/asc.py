@@ -5,9 +5,9 @@ The certificate API also covers Developer ID certificates used for website distr
 Creating or revoking certificates requires separate authorization.
 
 Credentials never live in the repository. By default they are read from
-`~/Library/Application Support/Fanfold/apple-signing/asc.env` (KEY_ID, ISSUER_ID)
+`~/Library/Application Support/Halcyon/apple-signing/asc.env` (KEY_ID, ISSUER_ID)
 and the matching `AuthKey_<KEY_ID>.p8` in the same directory; override the directory
-with FANFOLD_ASC_DIR.
+with HALCYON_ASC_DIR.
 
 Usage:
   asc.py get <path>                     e.g. asc.py get /v1/certificates
@@ -30,8 +30,8 @@ BASE = "https://api.appstoreconnect.apple.com"
 def credentials():
     directory = pathlib.Path(
         os.environ.get(
-            "FANFOLD_ASC_DIR",
-            pathlib.Path.home() / "Library/Application Support/Fanfold/apple-signing",
+            "HALCYON_ASC_DIR",
+            pathlib.Path.home() / "Library/Application Support/Halcyon/apple-signing",
         )
     )
     values = {}

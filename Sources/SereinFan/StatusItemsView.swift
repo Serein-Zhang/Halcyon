@@ -36,7 +36,7 @@ struct MenuBarItemsSection: View {
                         set: { enabled in change { $0.showUnits = enabled } }))
                 }
                 if configuration.items.isEmpty {
-                    Text("当前只显示折扇图标。添加项目后可在菜单栏查看实时读数。")
+                    Text("当前只显示清晏图标。添加项目后可在菜单栏查看实时读数。")
                         .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }

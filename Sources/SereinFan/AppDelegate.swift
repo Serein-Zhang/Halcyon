@@ -14,7 +14,7 @@ private actor Sampler {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
-    private static let windowFrameName = "FanfoldMainWindow"
+    private static let windowFrameName = "HalcyonMainWindow"
     private static let statusImage: NSImage = {
         let image = NSImage(size: NSSize(width: 22, height: 14), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             backing: .buffered,
             defer: false
         )
-        window.title = String(localized: "折扇 · Fanfold")
+        window.title = String(localized: "清晏 · Halcyon")
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
@@ -236,8 +236,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             statusItemShowsControl = controlling
             button.toolTip =
                 controlling
-                ? String(localized: "折扇 · Fanfold — 正在控制风扇")
-                : String(localized: "折扇 · Fanfold")
+                ? String(localized: "清晏 · Halcyon — 正在控制风扇")
+                : String(localized: "清晏 · Halcyon")
         }
         if renderedStatusText != presentation.text || renderedStatusItems != statusItems {
             button.image = StatusItemsRenderer.image(presentation, brandImage: Self.statusImage)
@@ -249,8 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let spoken = presentation.accessibilityText
         button.setAccessibilityLabel(
             spoken.isEmpty
-                ? String(localized: "折扇 · Fanfold")
-                : String(localized: "折扇 · Fanfold, \(spoken)"))
+                ? String(localized: "清晏 · Halcyon")
+                : String(localized: "清晏 · Halcyon, \(spoken)"))
     }
 
     // MARK: Windows
@@ -259,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
         mainMenu.addItem(appItem)
-        let appMenu = NSMenu(title: String(localized: "折扇"))
+        let appMenu = NSMenu(title: String(localized: "清晏"))
         appItem.submenu = appMenu
         let settingsItem = appMenu.addItem(
             withTitle: String(localized: "设置…"), action: #selector(showPageFromMenu(_:)), keyEquivalent: ",")
@@ -268,7 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         settingsItem.tag = SidebarPage.allCases.firstIndex(of: .settings) ?? 0
         appMenu.addItem(.separator())
         let quitItem = appMenu.addItem(
-            withTitle: String(localized: "退出折扇"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
+            withTitle: String(localized: "退出清晏"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
         )
         quitItem.target = NSApp
 
@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let helpMenu = NSMenu(title: String(localized: "帮助"))
         helpItem.submenu = helpMenu
         let showHelp = helpMenu.addItem(
-            withTitle: String(localized: "折扇帮助"), action: #selector(showHelpFromMenu(_:)), keyEquivalent: "")
+            withTitle: String(localized: "清晏帮助"), action: #selector(showHelpFromMenu(_:)), keyEquivalent: "")
         showHelp.target = self
         NSApp.helpMenu = helpMenu
         NSApp.mainMenu = mainMenu
@@ -480,7 +480,7 @@ private enum IntentSelectionFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .busy: String(localized: "风扇控制正在处理其他请求，请稍后再试。")
-        case .needsHelper: String(localized: "请先在折扇中安装并启用后台助手。")
+        case .needsHelper: String(localized: "请先在清晏中安装并启用后台助手。")
         case .missingName: String(localized: "找不到指定名称的预设或曲线。")
         case .ambiguousName: String(localized: "有多个同名预设或曲线，请先改用不同名称。")
         case .failed(let reason): reason

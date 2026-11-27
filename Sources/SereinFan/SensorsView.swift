@@ -140,7 +140,7 @@ struct SensorsView: View {
     private func export(history: Bool) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = history ? String(localized: "折扇-历史.csv") : String(localized: "折扇-传感器.csv")
+        panel.nameFieldStringValue = history ? String(localized: "清晏-历史.csv") : String(localized: "清晏-传感器.csv")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let csv: String
         if history {

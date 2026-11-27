@@ -73,7 +73,7 @@ private func licence(for name: String, key: Curve25519.Signing.PrivateKey) throw
     #expect(access.state == .expired)
     #expect(!access.canControlFans)
     #expect(!access.requestFanControl())
-    #expect(access.fanControlRefusal() == String(localized: "试用已结束，风扇控制需要折扇 Pro。"))
+    #expect(access.fanControlRefusal() == String(localized: "试用已结束，风扇控制需要清晏 Pro。"))
 
     // A relaunch reads the same record.
     #expect(makeAccess(storage, clock, key: Curve25519.Signing.PrivateKey()).state == .expired)
@@ -135,7 +135,7 @@ private func licence(for name: String, key: Curve25519.Signing.PrivateKey) throw
     let valid = try licence(for: "Serein Zhang", key: key)
 
     #expect(throws: LicenseActivationError.malformed) {
-        try access.activate(licenseText: "FANFOLD1-not-a-licence")
+        try access.activate(licenseText: "HALCYON1-not-a-licence")
     }
     #expect(throws: LicenseActivationError.invalidSignature) {
         try access.activate(licenseText: licence(for: "Serein Zhang", key: Curve25519.Signing.PrivateKey()))

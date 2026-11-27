@@ -15,9 +15,9 @@ final class HelperDaemon: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private static let systemHasPoweredOn: UInt32 = 0xE000_0300
     private static let wakeDelay: DispatchTimeInterval = .seconds(5)
 
-    private let queue = DispatchQueue(label: "com.serein.fanfold.helper.control")
+    private let queue = DispatchQueue(label: "com.serein.halcyon.helper.control")
     private let clientRequirement: String
-    private let log = Logger(subsystem: "com.serein.fanfold", category: "helper")
+    private let log = Logger(subsystem: "com.serein.halcyon", category: "helper")
 
     private var controller: FanController?
     private var unavailableReason = "风扇控制不可用。"

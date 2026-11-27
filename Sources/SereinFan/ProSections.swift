@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-private let proPurchaseURL = URL(string: "https://github.com/Serein-Zhang/SereinFan/releases/latest")!
+private let proPurchaseURL = URL(string: "https://github.com/Serein-Zhang/Halcyon/releases/latest")!
 
 struct ProSection: View {
     @ObservedObject private var access = ProAccess.shared
@@ -23,7 +23,7 @@ struct ProSection: View {
                 Text(errorMessage).font(.app(.caption)).foregroundStyle(Theme.alarm)
             }
         } header: {
-            Text("折扇 Pro")
+            Text("清晏 Pro")
         } footer: {
             Text("监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
                 .font(.app(.caption)).foregroundStyle(.secondary)
@@ -81,7 +81,7 @@ struct ProControlNotice: View {
             }
         case .expired:
             notice {
-                Text("试用已结束。监测仍然免费；风扇控制需要折扇 Pro。")
+                Text("试用已结束。监测仍然免费；风扇控制需要清晏 Pro。")
             }
         case .licensed:
             EmptyView()
@@ -90,7 +90,7 @@ struct ProControlNotice: View {
 
     private func notice<Message: View>(@ViewBuilder message: () -> Message) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(String(localized: "折扇 Pro"), symbol: "key")
+            CardHeader(String(localized: "清晏 Pro"), symbol: "key")
             message().foregroundStyle(.secondary)
             HStack {
                 Button("输入许可证…") { showingLicense = true }
@@ -128,7 +128,7 @@ private struct ProLicenseSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("输入许可证").font(.app(.title2).weight(.semibold))
-            Text("粘贴完整的折扇 Pro 许可证。验证在本机完成，不会上传许可证。")
+            Text("粘贴完整的清晏 Pro 许可证。验证在本机完成，不会上传许可证。")
                 .foregroundStyle(.secondary)
             TextEditor(text: $licenseText)
                 .font(.app(.body).monospaced())

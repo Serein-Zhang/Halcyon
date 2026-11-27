@@ -3,16 +3,16 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
-    <key>CFBundleDisplayName</key><string>折扇 · Fanfold</string>
+    <key>CFBundleDisplayName</key><string>清晏 · Halcyon</string>
     <key>CFBundleExecutable</key><string>FanfoldWidget</string>
-    <key>CFBundleIdentifier</key><string>com.serein.fanfold.widget</string>
+    <key>CFBundleIdentifier</key><string>com.serein.halcyon.widget</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleLocalizations</key>
     <array>
         <string>zh-Hans</string>
         <string>en</string>
     </array>
-    <key>CFBundleName</key><string>Fanfold</string>
+    <key>CFBundleName</key><string>Halcyon</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>1</string>

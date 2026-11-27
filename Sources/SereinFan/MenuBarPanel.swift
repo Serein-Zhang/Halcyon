@@ -56,7 +56,7 @@ struct MenuBarPanel: View {
                 .frame(width: 20, height: 12)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text("折扇")
+                Text("清晏")
                     .font(.app(.headline))
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: snapshot?.model ?? String(localized: "等待读取机型"))
@@ -186,7 +186,7 @@ struct MenuBarPanel: View {
     private var footer: some View {
         HStack {
             Spacer()
-            Button("退出折扇") { actions.quit() }
+            Button("退出清晏") { actions.quit() }
                 .buttonStyle(QuietButtonStyle())
         }
         .controlSize(.small)

@@ -24,7 +24,7 @@ enum FanfoldIntentError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .appNotReady: String(localized: "折扇尚未准备好，请先打开应用并等待采样。", table: "FanfoldIntents")
+        case .appNotReady: String(localized: "清晏尚未准备好，请先打开应用并等待采样。", table: "FanfoldIntents")
         case .temperatureUnavailable: String(localized: "当前无法读取芯片温度。", table: "FanfoldIntents")
         case .fansUnavailable: String(localized: "当前无法读取所有风扇的转速。", table: "FanfoldIntents")
         }

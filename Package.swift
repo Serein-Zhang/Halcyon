@@ -4,7 +4,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "SereinFan",
+    name: "Halcyon",
     platforms: [.macOS(.v13)],
     products: [
         .executable(name: "SereinFan", targets: ["SereinFan"]),
@@ -35,7 +35,7 @@ let package = Package(
                 "MistCore", "Brand", "LicenseCore",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
-            // Sparkle.framework is embedded in Fanfold.app/Contents/Frameworks.
+            // Sparkle.framework is embedded in Halcyon.app/Contents/Frameworks.
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]

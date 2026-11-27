@@ -77,7 +77,7 @@ private let fans = [
 private let fullTargets = [0: 7800, 1: 7800]
 
 private func scratchDefaults() throws -> (UserDefaults, String) {
-    let suite = "fanfold.tests.panel.\(UUID().uuidString)"
+    let suite = "halcyon.tests.panel.\(UUID().uuidString)"
     return (try #require(UserDefaults(suiteName: suite)), suite)
 }
 
@@ -421,7 +421,7 @@ private final class ControlGate {
 func aRefusedLicenseSendsNothingButStillHandsTheFansBack() async throws {
     let (defaults, suite) = try scratchDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
-    let trialEnded = "试用已结束，风扇控制需要折扇 Pro。"
+    let trialEnded = "试用已结束，风扇控制需要清晏 Pro。"
     let gate = ControlGate()
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults, controlAllowed: { gate.refusal })
@@ -489,7 +489,7 @@ func helperStatesMapToControlStatus() {
     #expect(ControlStatus.applying(.boost(.full)).detail(presets: []) == String(localized: "正在切换…"))
     #expect(
         ControlStatus.controlling(mode, targets: targets).detail(presets: [])
-            == String(localized: "折扇正在控制 · \(DisplayFormat.targets(targets))"))
+            == String(localized: "清晏正在控制 · \(DisplayFormat.targets(targets))"))
     #expect(ControlStatus.fallback("r").title(presets: []) == String(localized: "已交回系统"))
     #expect(ControlStatus.failed("r").title(presets: []) == String(localized: "需要注意"))
     #expect(ControlStatus.unavailable("r").title(presets: []) == String(localized: "控制不可用"))
@@ -878,7 +878,7 @@ func aManualRequestDuringAutomationRunsAfterTheRule() async throws {
 func aRefusedControlDoesNotRequestHelperInstallation() async throws {
     let (defaults, suite) = try scratchDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
-    let refusal = "试用已结束，风扇控制需要折扇 Pro。"
+    let refusal = "试用已结束，风扇控制需要清晏 Pro。"
     let state = PanelState(defaults: defaults, controlAllowed: { refusal })
     state.snapshot = HardwareSnapshot(
         model: FanController.verifiedModel, pressure: .nominal, temperature: nil,

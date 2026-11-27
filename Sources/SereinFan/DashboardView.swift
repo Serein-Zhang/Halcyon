@@ -199,7 +199,7 @@ private struct FanColumn: View {
             case .fanless:
                 FanStateCard(
                     symbol: "wind", title: String(localized: "此机型没有风扇"),
-                    detail: String(localized: "无风扇机型依靠被动散热；折扇只显示温度与功耗。"))
+                    detail: String(localized: "无风扇机型依靠被动散热；清晏只显示温度与功耗。"))
             case .unsupported:
                 FanStateCard(
                     symbol: "questionmark.circle", title: String(localized: "不支持风扇监测"),

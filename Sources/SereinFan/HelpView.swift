@@ -19,7 +19,7 @@ struct HelpView: View {
                     }
                     DisclosureGroup("何时会交回系统自动？") {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("退出折扇、应用连接中断或 Mac 睡眠时，后台助手会尝试交回；睡眠唤醒后，若原连接仍在，会尝试恢复。")
+                            Text("退出清晏、应用连接中断或 Mac 睡眠时，后台助手会尝试交回；睡眠唤醒后，若原连接仍在，会尝试恢复。")
                             Text("助手每秒检查一次。系统热压力为严重、危急或未知，或芯片温度连续 5 次达到 95 °C 时会交回；当所有目标均达到各自最高转速的 95% 以上时，这两项保护不会降低转速。")
                             Text("连续 3 次读不到风扇状态、20 秒内未达到允许的目标误差、稳定后实际转速连续 5 次低于最低转速的 50%，或一分钟内再次被其他软件改动时也会交回。曲线使用的传感器连续 10 秒不可读时会交回。")
                             Text("芯片温度不可读时不能进行温度保护，助手仍检查系统热压力和风扇状态。若无法确认交回，请重启 Mac。")
@@ -35,13 +35,13 @@ struct HelpView: View {
                             .faqAnswer()
                     }
                     DisclosureGroup("风扇控制如何收费？") {
-                        Text("监测免费；首次使用风扇控制时开始 14 天试用，之后需要折扇 Pro。折扇通过 Sparkle 检查更新。")
+                        Text("监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。清晏通过 Sparkle 检查更新。")
                             .faqAnswer()
                     }
                     DisclosureGroup("如何反馈问题？") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("请在 GitHub Issues 描述机型、系统版本和复现步骤。请勿公开许可证或其他敏感信息。")
-                            Link("打开 GitHub Issues", destination: URL(string: "https://github.com/Serein-Zhang/SereinFan/issues")!)
+                            Link("打开 GitHub Issues", destination: URL(string: "https://github.com/Serein-Zhang/Halcyon/issues")!)
                         }
                         .faqAnswer()
                     }
@@ -75,15 +75,15 @@ struct PrivacyDetailsView: View {
             Text("隐私说明").font(.app(.title2).weight(.semibold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("折扇不收集或上传硬件读数、许可证或个人资料，不包含分析或广告跟踪。")
+                    Text("清晏不收集或上传硬件读数、许可证或个人资料，不包含分析或广告跟踪。")
                     Text("本地保存")
                         .font(.app(.headline))
                     Text("温度单位、采样与历史长度、图表范围、菜单栏显示、快捷键、传感器收藏和提醒、引导状态、窗口位置，以及风扇模式、预设、曲线和自动规则保存在本机偏好设置中。更新检查选择也保存在偏好设置中；登录启动状态由 macOS 管理。")
-                    Text("折扇的离线许可证文本（可能包含持有人姓名和邮箱）及试用记录保存在本机钥匙串。诊断和错误可能写入本机系统日志。")
+                    Text("清晏的离线许可证文本（可能包含持有人姓名和邮箱）及试用记录保存在本机钥匙串。诊断和错误可能写入本机系统日志。")
                     Text("采样历史通常只在内存中，退出后清除；配置小组件共享容器后，应用会在本机保存最近的温度、风扇、功耗、模式摘要和短期温度历史。仅在你主动导出时，CSV 才写入你选择的位置。")
                     Text("联网")
                         .font(.app(.headline))
-                    Text("折扇仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。")
+                    Text("清晏仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)

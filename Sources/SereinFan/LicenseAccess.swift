@@ -19,8 +19,8 @@ enum LicenseActivationError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .malformed: String(localized: "这不是完整的折扇许可证。请粘贴收到的整段许可证文本。")
-        case .invalidSignature: String(localized: "许可证校验失败：内容被改动，或不是为折扇签发的。")
+        case .malformed: String(localized: "这不是完整的清晏许可证。请粘贴收到的整段许可证文本。")
+        case .invalidSignature: String(localized: "许可证校验失败：内容被改动，或不是为清晏签发的。")
         case .storage(let reason): String(localized: "无法保存许可证：\(reason)")
         }
     }
@@ -42,7 +42,7 @@ final class ProAccess: ObservableObject {
     /// the first attempt), otherwise the reason to show.
     func fanControlRefusal() -> String? {
         if requestFanControl() { return nil }
-        return String(localized: "试用已结束，风扇控制需要折扇 Pro。")
+        return String(localized: "试用已结束，风扇控制需要清晏 Pro。")
     }
 
     static let trialDays = 14
@@ -72,7 +72,7 @@ final class ProAccess: ObservableObject {
         var lastSeen: Date
     }
 
-    private static let log = Logger(subsystem: "com.serein.fanfold", category: "license")
+    private static let log = Logger(subsystem: "com.serein.halcyon", category: "license")
     private let storage: any LicenseStorage
     private let publicKey: Curve25519.Signing.PublicKey
     private let now: () -> Date

@@ -18,17 +18,17 @@ package struct LicensePayload: Codable, Equatable, Sendable {
 }
 
 package enum LicenseFormatError: Error, Equatable, Sendable {
-    /// Not a `FANFOLD1-` licence, or a part does not decode.
+    /// Not a `HALCYON1-` licence, or a part does not decode.
     case malformed
     /// Well formed, but the signature does not match the payload under the given public key.
     case invalidSignature
 }
 
-/// Offline licence text: `FANFOLD1-<payload>.<signature>`, both parts unpadded base64url.
+/// Offline licence text: `HALCYON1-<payload>.<signature>`, both parts unpadded base64url.
 /// The payload is JSON; the Ed25519 signature covers exactly the payload bytes carried in the
 /// text, so verification never depends on how the JSON was formatted.
 package enum LicenseCodec {
-    package static let prefix = "FANFOLD1-"
+    package static let prefix = "HALCYON1-"
 
     package static func encode(
         _ payload: LicensePayload, signingKey: Curve25519.Signing.PrivateKey

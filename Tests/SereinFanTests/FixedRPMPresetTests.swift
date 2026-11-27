@@ -27,7 +27,7 @@ func presetRenameAndTargetUpdatePreserveIdentityAndOrder() throws {
     #expect(updated[0].targets == targets)
     #expect(updated[1] == second)
 
-    let suite = "SereinFan.PresetTests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.presets.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = FixedRPMPresetStore(defaults: defaults)
@@ -71,7 +71,7 @@ func presetUpdateRejectsInvalidTargetsAndFanInventories() {
 
 @Test
 func unreadablePresetDataIsNotOverwritten() throws {
-    let suite = "SereinFan.PresetTests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.presets.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let oldData = Data("not JSON".utf8)

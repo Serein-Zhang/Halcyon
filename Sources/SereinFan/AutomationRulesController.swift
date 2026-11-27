@@ -72,7 +72,7 @@ final class AutomationRulesController: ObservableObject {
         defaults: UserDefaults = .standard,
         controlRefusal: @escaping @MainActor () -> String? = {
             ProAccess.shared.canControlFans
-                ? nil : String(localized: "试用已结束，自动规则需要折扇 Pro。")
+                ? nil : String(localized: "试用已结束，自动规则需要清晏 Pro。")
         }
     ) {
         store = AutomationRuleStore(defaults: defaults)

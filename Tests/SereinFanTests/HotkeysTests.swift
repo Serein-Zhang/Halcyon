@@ -5,7 +5,7 @@ import Testing
 
 @Test
 func hotkeysDefaultToDisabled() throws {
-    let suite = "SereinFan.HotkeysTests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -18,7 +18,7 @@ func hotkeysDefaultToDisabled() throws {
 
 @Test
 func hotkeysEncodePersistAndRemoveIndividualBindings() throws {
-    let suite = "SereinFan.HotkeysTests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = HotkeysStore(defaults: defaults)
@@ -109,7 +109,7 @@ func hotkeysEnableAllConfiguredActions() throws {
 
 @Test
 func hotkeysRejectUnreadableAndDuplicateSavedDataWithoutOverwritingIt() throws {
-    let suite = "SereinFan.HotkeysTests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = HotkeysStore(defaults: defaults)

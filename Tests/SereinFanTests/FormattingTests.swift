@@ -141,13 +141,13 @@ private func fans(_ rpms: [Double?]) -> FanReadings {
 }
 
 @Test func settingsKeysUseFanfoldDomain() {
-    #expect(SettingsKey.temperatureUnit == "fanfold.settings.temperatureUnit")
-    #expect(SettingsKey.menuBarDisplay == "fanfold.settings.menuBarDisplay")
-    #expect(SettingsKey.samplingInterval == "fanfold.settings.samplingIntervalSeconds")
-    #expect(SettingsKey.historyLength == "fanfold.settings.historyMinutes")
-    #expect(SettingsKey.chartRange == "fanfold.settings.chartRangeMinutes")
-    #expect(SettingsKey.highTemperatureAlertEnabled == "fanfold.settings.highTemperatureAlert.enabled")
-    #expect(SettingsKey.highTemperatureThreshold == "fanfold.settings.highTemperatureAlert.thresholdCelsius")
+    #expect(SettingsKey.temperatureUnit == "halcyon.settings.temperatureUnit")
+    #expect(SettingsKey.menuBarDisplay == "halcyon.settings.menuBarDisplay")
+    #expect(SettingsKey.samplingInterval == "halcyon.settings.samplingIntervalSeconds")
+    #expect(SettingsKey.historyLength == "halcyon.settings.historyMinutes")
+    #expect(SettingsKey.chartRange == "halcyon.settings.chartRangeMinutes")
+    #expect(SettingsKey.highTemperatureAlertEnabled == "halcyon.settings.highTemperatureAlert.enabled")
+    #expect(SettingsKey.highTemperatureThreshold == "halcyon.settings.highTemperatureAlert.thresholdCelsius")
 }
 
 @Test func highTemperatureAlertsHonorTheThresholdAndCooldown() {
@@ -170,7 +170,7 @@ private func fans(_ rpms: [Double?]) -> FanReadings {
 }
 
 @Test func settingsFallBackToDefaultsForMissingOrInvalidValues() throws {
-    let suite = "fanfold.tests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     #expect(AppSettings(defaults: defaults) == AppSettings.standard)
