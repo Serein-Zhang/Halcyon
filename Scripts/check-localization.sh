@@ -273,6 +273,8 @@ self_test()
 # FanController's Chinese reasons are wire values from the resource-free privileged helper;
 # the app translates them on receipt. Other diagnostic-only MistCore files are not UI sources.
 files = sorted((root / 'Sources/SereinFan').rglob('*.swift'))
+files += sorted((root / 'Sources/HalcyonCore').rglob('*.swift'))
+files += sorted((root / 'Sources/HalcyonUI').rglob('*.swift'))
 files += sorted((root / 'Sources/FanfoldWidget').rglob('*.swift'))
 files += [root / 'Sources/MistCore' / name for name in (
     'FanHelperClient.swift', 'HardwareMonitor.swift', 'HelperInstallation.swift',

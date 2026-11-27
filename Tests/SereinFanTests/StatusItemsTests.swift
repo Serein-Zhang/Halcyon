@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import MistCore
 import Testing
@@ -194,22 +193,4 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
         statusSnapshot(), configuration: .init(items: [.init(kind: .temperature)], layout: .twoLines),
         unit: .celsius, locale: statusLocale)
     #expect(single.lines.count == 1 && single.text == "62°C")
-}
-
-@Test @MainActor func statusItemsRendererBuildsTemplateImagesForBothLayouts() {
-    let single = StatusItemsText.make(
-        statusSnapshot(fans: .available([statusFan(0, 3000)])),
-        configuration: .init(items: [.init(kind: .temperature), .init(kind: .fastestFan)], showIcons: true),
-        unit: .celsius, locale: statusLocale)
-    let double = StatusItemsText.make(
-        statusSnapshot(fans: .available([statusFan(0, 3000)])),
-        configuration: .init(items: [.init(kind: .temperature), .init(kind: .fastestFan)], layout: .twoLines, showIcons: true),
-        unit: .celsius, locale: statusLocale)
-    let brand = NSImage(size: NSSize(width: 22, height: 14))
-    let singleImage = StatusItemsRenderer.image(single, brandImage: brand)
-    let doubleImage = StatusItemsRenderer.image(double, brandImage: brand)
-    #expect(singleImage.isTemplate && doubleImage.isTemplate)
-    #expect(singleImage.size.width > doubleImage.size.width)
-    #expect(doubleImage.size.width > brand.size.width)
-    #expect(doubleImage.size.height >= 22)
 }

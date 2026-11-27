@@ -9,20 +9,6 @@ enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var id: Self { self }
 
-    var page: SidebarPage {
-        switch self {
-        case .performance: .performance
-        case .sensors: .sensors
-        case .batteryPower: .batteryPower
-        case .fanControl: .fanControl
-        case .spaceLens: .spaceLens
-        case .dailyTools: .dailyTools
-        }
-    }
-
-    var title: String { page.title }
-    var symbol: String { page.symbol }
-
     /// What the module covers, under its switch in Settings.
     var settingsDetail: String {
         switch self {
