@@ -3,8 +3,12 @@ import MistCore
 
 /// At `celsius`, the fans run `percent` of the way from their minimum to their maximum speed.
 package struct FanCurvePoint: Codable, Hashable, Sendable {
-    var celsius: Double
-    var percent: Double
+    package var celsius: Double
+    package var percent: Double
+    package init(celsius: Double, percent: Double) {
+        self.celsius = celsius
+        self.percent = percent
+    }
 }
 
 /// Fan speed as a function of one temperature sensor. Fanfold evaluates it after every sample and
@@ -12,15 +16,15 @@ package struct FanCurvePoint: Codable, Hashable, Sendable {
 package struct FanCurve: Codable, Identifiable, Hashable, Sendable {
     static let storageKey = "halcyon.fanCurves.v1"
     /// The snapshot's primary temperature: the hottest chip die.
-    static let primarySensorID = "primary"
+    package static let primarySensorID = "primary"
 
-    let id: UUID
-    var name: String
-    var sensorID: String
-    var points: [FanCurvePoint]
+    package let id: UUID
+    package var name: String
+    package var sensorID: String
+    package var points: [FanCurvePoint]
 
     /// The starting point for a new curve: quiet when cool, full speed just below 100 °C.
-    static func template(id: UUID = UUID(), name: String) -> FanCurve {
+    package static func template(id: UUID = UUID(), name: String) -> FanCurve {
         FanCurve(
             id: id, name: name, sensorID: primarySensorID,
             points: [
@@ -33,11 +37,11 @@ package struct FanCurve: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// Linear between points and held at the first or last point beyond them.
-    func percent(at celsius: Double) -> Double {
+    package func percent(at celsius: Double) -> Double {
         Self.percent(at: celsius, points: points)
     }
 
-    static func percent(at celsius: Double, points: [FanCurvePoint]) -> Double {
+    package static func percent(at celsius: Double, points: [FanCurvePoint]) -> Double {
         // A valid curve always has points; full speed is the safe answer for one that has none.
         guard let first = points.first, let last = points.last else { return 100 }
         if celsius <= first.celsius { return first.percent }
@@ -50,16 +54,16 @@ package struct FanCurve: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// Every fan's target for the output at `celsius`; nil while any fan's range is unknown.
-    func targets(at celsius: Double, for fans: [FanReading]) -> [Int: Int]? {
+    package func targets(at celsius: Double, for fans: [FanReading]) -> [Int: Int]? {
         FanTargetMath.targets(fraction: percent(at: celsius) / 100, for: fans)
     }
 
     /// This curve's sensor in `snapshot`; nil when it is missing or unreadable.
-    func reading(in snapshot: HardwareSnapshot?) -> Double? {
+    package func reading(in snapshot: HardwareSnapshot?) -> Double? {
         Self.reading(sensorID, in: snapshot)
     }
 
-    static func reading(_ sensorID: String, in snapshot: HardwareSnapshot?) -> Double? {
+    package static func reading(_ sensorID: String, in snapshot: HardwareSnapshot?) -> Double? {
         let celsius =
             sensorID == primarySensorID
             ? snapshot?.temperature?.celsius
@@ -69,7 +73,7 @@ package struct FanCurve: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// The sensor's display name; one missing from `snapshot` shows its raw source.
-    static func sensorName(_ sensorID: String, in snapshot: HardwareSnapshot?) -> String {
+    package static func sensorName(_ sensorID: String, in snapshot: HardwareSnapshot?) -> String {
         if sensorID == primarySensorID { return String(localized: "芯片最高温度") }
         if let sensor = snapshot?.sensors.first(where: { $0.id == sensorID }) { return sensor.name }
         guard let colon = sensorID.firstIndex(of: ":") else { return sensorID }
@@ -87,8 +91,8 @@ package struct FanCurve: Codable, Identifiable, Hashable, Sendable {
 /// Edits that keep a curve valid: 2–8 points at whole degrees inside 20…110 °C, strictly rising
 /// in temperature, with whole percentages that never decrease.
 package enum FanCurveEditing {
-    static let temperatureRange: ClosedRange<Double> = 20...110
-    static let pointCount: ClosedRange<Int> = 2...8
+    package static let temperatureRange: ClosedRange<Double> = 20...110
+    package static let pointCount: ClosedRange<Int> = 2...8
 
     static func isValid(_ points: [FanCurvePoint]) -> Bool {
         guard pointCount.contains(points.count) else { return false }
@@ -108,7 +112,7 @@ package enum FanCurveEditing {
 
     /// Moves one point toward `target`, rounded to whole units and held between its neighbors:
     /// at least one degree from each, and no lower or higher than their percentages.
-    static func moving(_ points: [FanCurvePoint], index: Int, to target: FanCurvePoint)
+    package static func moving(_ points: [FanCurvePoint], index: Int, to target: FanCurvePoint)
         -> [FanCurvePoint]
     {
         guard points.indices.contains(index), target.celsius.isFinite, target.percent.isFinite else {
@@ -130,7 +134,7 @@ package enum FanCurveEditing {
 
     /// Adds a point at `celsius` with `percent`, or the curve's own value there when nil, held
     /// between its neighbors. Nil when the curve is full or the degree is taken or out of range.
-    static func inserting(_ points: [FanCurvePoint], celsius: Double, percent: Double? = nil)
+    package static func inserting(_ points: [FanCurvePoint], celsius: Double, percent: Double? = nil)
         -> [FanCurvePoint]?
     {
         guard points.count < pointCount.upperBound, celsius.isFinite else { return nil }
@@ -148,7 +152,7 @@ package enum FanCurveEditing {
     }
 
     /// Adds a point on the line halfway across the widest gap; nil when nothing fits.
-    static func insertingInWidestGap(_ points: [FanCurvePoint]) -> [FanCurvePoint]? {
+    package static func insertingInWidestGap(_ points: [FanCurvePoint]) -> [FanCurvePoint]? {
         let widest = zip(points, points.dropFirst()).max {
             $0.1.celsius - $0.0.celsius < $1.1.celsius - $1.0.celsius
         }
@@ -157,19 +161,19 @@ package enum FanCurveEditing {
     }
 
     /// Nil when the curve would drop below two points.
-    static func removing(_ points: [FanCurvePoint], at index: Int) -> [FanCurvePoint]? {
+    package static func removing(_ points: [FanCurvePoint], at index: Int) -> [FanCurvePoint]? {
         guard points.count > pointCount.lowerBound, points.indices.contains(index) else { return nil }
         var removed = points
         removed.remove(at: index)
         return removed
     }
 
-    static func hasName(_ name: String, in curves: [FanCurve], excluding id: UUID? = nil) -> Bool {
+    package static func hasName(_ name: String, in curves: [FanCurve], excluding id: UUID? = nil) -> Bool {
         curves.contains { $0.id != id && $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     /// 「曲线 1」, 「曲线 2」, …: the first name no saved curve uses.
-    static func newName(in curves: [FanCurve]) -> String {
+    package static func newName(in curves: [FanCurve]) -> String {
         var number = 1
         while hasName(String(localized: "曲线 \(number)"), in: curves) { number += 1 }
         return String(localized: "曲线 \(number)")

@@ -5,24 +5,24 @@ import MistCore
 /// mode does. Shared by every view so drafts survive navigation.
 @MainActor
 package final class FanControlDraft: ObservableObject {
-    @Published private(set) var draftRPM: [Int: String] = [:]
-    @Published private(set) var presets: [FixedRPMPreset] = []
-    @Published private(set) var presetReadFailed = false
-    @Published private(set) var presetWriteFailed = false
-    @Published private(set) var syncAllFans = false
+    @Published package private(set) var draftRPM: [Int: String] = [:]
+    @Published package private(set) var presets: [FixedRPMPreset] = []
+    @Published package private(set) var presetReadFailed = false
+    @Published package private(set) var presetWriteFailed = false
+    @Published package private(set) var syncAllFans = false
     /// The curve open in the editor, saved or not; nil while the editor is closed.
-    @Published var curveDraft: FanCurve?
+    @Published package var curveDraft: FanCurve?
 
     private let store: FixedRPMPresetStore
 
-    init(store: FixedRPMPresetStore = FixedRPMPresetStore()) {
+    package init(store: FixedRPMPresetStore = FixedRPMPresetStore()) {
         self.store = store
         loadPresets()
     }
 
-    func text(for fan: FanReading) -> String { draftRPM[fan.id] ?? "" }
+    package func text(for fan: FanReading) -> String { draftRPM[fan.id] ?? "" }
 
-    func validatedRPM(for fan: FanReading) -> Int? {
+    package func validatedRPM(for fan: FanReading) -> Int? {
         guard let text = draftRPM[fan.id],
             let rpm = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
             let range = FixedRPMPresetEditing.range(for: fan), range.contains(rpm)
@@ -30,12 +30,12 @@ package final class FanControlDraft: ObservableObject {
         return rpm
     }
 
-    func isInvalid(_ fan: FanReading) -> Bool {
+    package func isInvalid(_ fan: FanReading) -> Bool {
         !text(for: fan).isEmpty && FixedRPMPresetEditing.range(for: fan) != nil
             && validatedRPM(for: fan) == nil
     }
 
-    func validatedTargets(for fans: [FanReading]) -> [Int: Int]? {
+    package func validatedTargets(for fans: [FanReading]) -> [Int: Int]? {
         guard !fans.isEmpty else { return nil }
         var targets: [Int: Int] = [:]
         targets.reserveCapacity(fans.count)
@@ -47,7 +47,7 @@ package final class FanControlDraft: ObservableObject {
     }
 
     /// Edits one fan's draft; with sync on, a valid value is mirrored to every other fan.
-    func setText(_ text: String, for fan: FanReading, among fans: [FanReading]) {
+    package func setText(_ text: String, for fan: FanReading, among fans: [FanReading]) {
         draftRPM[fan.id] = text
         guard syncAllFans, let value = validatedRPM(for: fan),
             let range = FixedRPMPresetEditing.range(for: fan)
@@ -55,7 +55,7 @@ package final class FanControlDraft: ObservableObject {
         propagate(value, from: fan.id, range: range, to: fans)
     }
 
-    func setSyncAllFans(_ enabled: Bool, among fans: [FanReading]) {
+    package func setSyncAllFans(_ enabled: Bool, among fans: [FanReading]) {
         syncAllFans = enabled
         guard enabled, let lead = fans.first(where: { validatedRPM(for: $0) != nil }),
             let value = validatedRPM(for: lead), let range = FixedRPMPresetEditing.range(for: lead)
@@ -64,12 +64,12 @@ package final class FanControlDraft: ObservableObject {
     }
 
     /// Replaces the draft with exact targets, e.g. the custom mode in use.
-    func loadDraft(from targets: [Int: Int]) {
+    package func loadDraft(from targets: [Int: Int]) {
         draftRPM = targets.mapValues { String($0) }
     }
 
     /// Saves the current draft as a new preset and returns its id.
-    func savePreset(named name: String, fans: [FanReading]) -> UUID? {
+    package func savePreset(named name: String, fans: [FanReading]) -> UUID? {
         let id = UUID()
         guard let targets = validatedTargets(for: fans),
             let updated = FixedRPMPresetEditing.adding(
@@ -79,7 +79,7 @@ package final class FanControlDraft: ObservableObject {
         return id
     }
 
-    func renamePreset(id: UUID, to name: String) -> Bool {
+    package func renamePreset(id: UUID, to name: String) -> Bool {
         guard let updated = FixedRPMPresetEditing.renaming(id: id, to: name, in: presets) else {
             return false
         }
@@ -88,7 +88,7 @@ package final class FanControlDraft: ObservableObject {
 
     /// Replaces a preset's targets with the current draft.
     @discardableResult
-    func updatePreset(id: UUID, fans: [FanReading]) -> Bool {
+    package func updatePreset(id: UUID, fans: [FanReading]) -> Bool {
         guard let targets = validatedTargets(for: fans),
             let updated = FixedRPMPresetEditing.updating(
                 id: id, targets: targets, fans: fans, in: presets)
@@ -97,12 +97,12 @@ package final class FanControlDraft: ObservableObject {
     }
 
     @discardableResult
-    func deletePreset(id: UUID) -> Bool {
+    package func deletePreset(id: UUID) -> Bool {
         guard presets.contains(where: { $0.id == id }) else { return false }
         return writePresets(presets.filter { $0.id != id })
     }
 
-    func loadPresets() {
+    package func loadPresets() {
         do {
             presets = try store.load()
             presetReadFailed = false

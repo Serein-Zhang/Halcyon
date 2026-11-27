@@ -4,20 +4,20 @@ import MistCore
 package struct FixedRPMPreset: Codable, Identifiable, Equatable {
     static let storageKey = "halcyon.fixedRPMPresets.v1"
     package let id: UUID
-    let name: String
-    let targets: [Int: Int]
+    package let name: String
+    package let targets: [Int: Int]
 }
 
 package enum FixedRPMPresetEditing {
-    static func normalizedName(_ name: String) -> String {
+    package static func normalizedName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func hasName(_ name: String, in presets: [FixedRPMPreset], excluding id: UUID? = nil) -> Bool {
+    package static func hasName(_ name: String, in presets: [FixedRPMPreset], excluding id: UUID? = nil) -> Bool {
         presets.contains { $0.id != id && $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
 
-    static func range(for fan: FanReading) -> ClosedRange<Int>? {
+    package static func range(for fan: FanReading) -> ClosedRange<Int>? {
         guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM,
             minimum >= 0,
             let lower = Int(exactly: minimum.rounded(.up)),
@@ -26,7 +26,7 @@ package enum FixedRPMPresetEditing {
         return lower...upper
     }
 
-    static func matchesFans(_ preset: FixedRPMPreset, fans: [FanReading]) -> Bool {
+    package static func matchesFans(_ preset: FixedRPMPreset, fans: [FanReading]) -> Bool {
         guard preset.targets.count == fans.count else { return false }
         var seen: Set<Int> = []
         return fans.allSatisfy { preset.targets[$0.id] != nil && seen.insert($0.id).inserted }
@@ -83,7 +83,7 @@ enum SavedListError: Error {
     case writeNotAccepted
 }
 
-struct FixedRPMPresetStore {
+package struct FixedRPMPresetStore {
     let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {

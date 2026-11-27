@@ -3,7 +3,7 @@ import Foundation
 import MistCore
 
 /// What the rules are doing, for the section's hint.
-enum AutomationStatus: Equatable, Sendable {
+package enum AutomationStatus: Equatable, Sendable {
     /// The master switch is off and nothing waits to be restored.
     case off
     /// No rule holds.
@@ -22,10 +22,16 @@ enum AutomationStatus: Equatable, Sendable {
 /// A temperature sensor seen since launch. Raw SMC sensors are only sampled on request, so a
 /// condition can pick one seen earlier, e.g. on the sensors page.
 package struct AutomationSensor: Equatable, Sendable {
-    let id: String
-    let name: String
-    let source: String
-    let group: TemperatureSensorGroup
+    package let id: String
+    package let name: String
+    package let source: String
+    package let group: TemperatureSensorGroup
+    package init(id: String, name: String, source: String, group: TemperatureSensorGroup) {
+        self.id = id
+        self.name = name
+        self.source = source
+        self.group = group
+    }
 }
 
 /// Runs the saved rules against every sample and keeps them editable.
@@ -41,20 +47,20 @@ package struct AutomationSensor: Equatable, Sendable {
 @MainActor
 package final class AutomationRulesController: ObservableObject {
     /// The master switch and the rules in priority order, as saved.
-    @Published private(set) var configuration: AutomationRuleSet = .empty
-    @Published private(set) var readFailed = false
-    @Published private(set) var writeFailed = false
-    @Published private(set) var status: AutomationStatus = .watching
+    @Published package private(set) var configuration: AutomationRuleSet = .empty
+    @Published package private(set) var readFailed = false
+    @Published package private(set) var writeFailed = false
+    @Published package private(set) var status: AutomationStatus = .watching
     /// Why rules cannot select now (Pro, helper or model), or nil.
-    @Published private(set) var blockedReason: String?
+    @Published package private(set) var blockedReason: String?
     /// Why the latest selection a rule asked for did not take effect, while it still matters.
-    @Published private(set) var failure: String?
+    @Published package private(set) var failure: String?
     /// The condition of every rule taking part, as of the latest sample.
-    @Published private(set) var conditions: [UUID: AutomationConditionState] = [:]
+    @Published package private(set) var conditions: [UUID: AutomationConditionState] = [:]
     /// Rules the user overrode; each waits until its condition ends.
-    @Published private(set) var pausedRules: Set<UUID> = []
+    @Published package private(set) var pausedRules: Set<UUID> = []
     /// Temperature sensors seen since launch, by id.
-    @Published private(set) var sensors: [String: AutomationSensor] = [:]
+    @Published package private(set) var sensors: [String: AutomationSensor] = [:]
 
     private let store: AutomationRuleStore
     private let controlRefusal: @MainActor () -> String?
@@ -68,7 +74,7 @@ package final class AutomationRulesController: ObservableObject {
 
     /// `controlRefusal` says why rules may not control the fans, or nil. The default reads Pro
     /// without starting the trial; selecting does that, as for any request.
-    init(
+    package init(
         defaults: UserDefaults = .standard,
         controlRefusal: @escaping @MainActor () -> String? = {
             ProAccess.shared.canControlFans
@@ -83,7 +89,7 @@ package final class AutomationRulesController: ObservableObject {
     /// Raw SMC keys the rules need read: sensors their conditions watch, sensors of curves their
     /// actions follow, and the sensor of the user's curve waiting to be restored. The sampler
     /// reads raw keys only on request, and a curve cannot start without its reading.
-    var referencedSMCKeys: Set<String> {
+    package var referencedSMCKeys: Set<String> {
         var keys: Set<String> = []
         var curveIDs: [UUID] = []
         for rule in configuration.activeRules {
@@ -100,7 +106,7 @@ package final class AutomationRulesController: ObservableObject {
     /// Hardware groups the rules need read beyond what every sample reads: CPU load and battery
     /// state their conditions watch, and IOHID sensors their conditions watch, the curves their
     /// actions follow, or the user's curve waiting to be restored read.
-    func samplingGroups(curves: [FanCurve]) -> SamplingGroups {
+    package func samplingGroups(curves: [FanCurve]) -> SamplingGroups {
         var groups: SamplingGroups = []
         var curveIDs: Set<UUID> = []
         for rule in configuration.activeRules {
@@ -125,7 +131,7 @@ package final class AutomationRulesController: ObservableObject {
 
     /// Runs the rules against one sample, already given to `state`. Selects at most once, and
     /// only while control is available.
-    func evaluate(snapshot: HardwareSnapshot, state: PanelState, presets: [FixedRPMPreset]) async {
+    package func evaluate(snapshot: HardwareSnapshot, state: PanelState, presets: [FixedRPMPreset]) async {
         guard !isEvaluating else { return }
         isEvaluating = true
         defer { isEvaluating = false }
@@ -182,7 +188,7 @@ package final class AutomationRulesController: ObservableObject {
 
     /// Turns every rule on or off together. Off hands back to the user's mode at the next sample.
     @discardableResult
-    func setEnabled(_ enabled: Bool) -> Bool {
+    package func setEnabled(_ enabled: Bool) -> Bool {
         var updated = configuration
         updated.isEnabled = enabled
         return write(updated)
@@ -190,20 +196,20 @@ package final class AutomationRulesController: ObservableObject {
 
     /// Saves a new or edited rule. False when the rule is invalid or storage refused it.
     @discardableResult
-    func save(_ rule: AutomationRule) -> Bool {
+    package func save(_ rule: AutomationRule) -> Bool {
         guard let updated = AutomationRuleEditing.saving(rule, in: configuration) else { return false }
         return write(updated)
     }
 
     @discardableResult
-    func setRuleEnabled(id: UUID, _ enabled: Bool) -> Bool {
+    package func setRuleEnabled(id: UUID, _ enabled: Bool) -> Bool {
         guard var rule = configuration.rules.first(where: { $0.id == id }) else { return false }
         rule.isEnabled = enabled
         return save(rule)
     }
 
     @discardableResult
-    func delete(id: UUID) -> Bool {
+    package func delete(id: UUID) -> Bool {
         guard let updated = AutomationRuleEditing.deleting(id: id, in: configuration) else {
             return false
         }
@@ -212,14 +218,14 @@ package final class AutomationRulesController: ObservableObject {
 
     /// Moves a rule up (negative `offset`, higher priority) or down.
     @discardableResult
-    func move(id: UUID, by offset: Int) -> Bool {
+    package func move(id: UUID, by offset: Int) -> Bool {
         guard let updated = AutomationRuleEditing.moving(id: id, by: offset, in: configuration) else {
             return false
         }
         return write(updated)
     }
 
-    func load() {
+    package func load() {
         do {
             let loaded = try store.load()
             if configuration != loaded { configuration = loaded }

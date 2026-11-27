@@ -3,7 +3,7 @@ import MistCore
 
 /// CSV fields use RFC 4180 escaping; numeric values use Swift's locale-independent representation.
 package enum TelemetryCSV {
-    static func history(_ samples: [TelemetrySample], fanIDs: [Int] = []) -> String {
+    package static func history(_ samples: [TelemetrySample], fanIDs: [Int] = []) -> String {
         let fans = Set(fanIDs + samples.flatMap { $0.fanRPM.keys }).sorted()
         let header = ["时间", "主温度 (°C)"] + fans.map { "风扇 \($0 + 1) (RPM)" } // localization-ignore: stable CSV column identifiers
             + ["系统功耗 (W)", "适配器输入 (W)", "CPU (%)", "电池功率 (W)", "电池电量 (%)", // localization-ignore: stable CSV column identifiers
@@ -27,7 +27,7 @@ package enum TelemetryCSV {
         return encode(rows)
     }
 
-    static func sensors(_ sensors: [TemperatureSensor], statistics: [String: SensorStatistics]) -> String {
+    package static func sensors(_ sensors: [TemperatureSensor], statistics: [String: SensorStatistics]) -> String {
         // Column identifiers are stable across locales; names and groups follow the UI language.
         var rows = [["id", "名称", "分组", "来源", "当前 (°C)", "最低 (°C)", "平均 (°C)", "最高 (°C)"]] // localization-ignore: stable CSV column identifiers
         rows.reserveCapacity(sensors.count + 1)

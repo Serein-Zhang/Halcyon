@@ -6,14 +6,14 @@ package enum FanTargetMath {
     static let step = 100
 
     /// Rounds to the nearest `step` RPM, then clamps into the supported range.
-    static func rounded(_ raw: Double, in range: ClosedRange<Int>) -> Int {
+    package static func rounded(_ raw: Double, in range: ClosedRange<Int>) -> Int {
         guard raw.isFinite else { return range.lowerBound }
         let rounded = Int((raw / Double(step)).rounded()) * step
         return min(max(rounded, range.lowerBound), range.upperBound)
     }
 
     /// The RPM at `fraction` of the way from the minimum to the maximum.
-    static func target(fraction: Double, in range: ClosedRange<Int>) -> Int {
+    package static func target(fraction: Double, in range: ClosedRange<Int>) -> Int {
         let span = Double(range.upperBound - range.lowerBound)
         return rounded(Double(range.lowerBound) + fraction * span, in: range)
     }
@@ -51,7 +51,7 @@ package enum BoostLevel: Int, CaseIterable, Codable, Sendable {
 
     var fraction: Double { Double(rawValue) / 100 }
 
-    var title: String {
+    package var title: String {
         switch self {
         case .balanced: String(localized: "均衡")
         case .strong: String(localized: "强劲")
@@ -60,7 +60,7 @@ package enum BoostLevel: Int, CaseIterable, Codable, Sendable {
     }
 
     /// Each fan's target at this share of its own range; nil while any range is unknown.
-    func targets(for fans: [FanReading]) -> [Int: Int]? {
+    package func targets(for fans: [FanReading]) -> [Int: Int]? {
         FanTargetMath.targets(fraction: fraction, for: fans)
     }
 }

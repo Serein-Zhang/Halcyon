@@ -29,9 +29,9 @@ enum LicenseActivationError: LocalizedError, Equatable {
 /// Pro gate for fan control (non-automatic modes, presets, curves, automatic rules).
 @MainActor
 package final class ProAccess: ObservableObject {
-    @Published private(set) var state: ProState
+    @Published package private(set) var state: ProState
 
-    var canControlFans: Bool {
+    package var canControlFans: Bool {
         switch state {
         case .licensed, .trial: true
         case .expired: false
@@ -40,7 +40,7 @@ package final class ProAccess: ObservableObject {
 
     /// For `PanelState(controlAllowed:)`: nil when fan control may proceed (starting the trial on
     /// the first attempt), otherwise the reason to show.
-    func fanControlRefusal() -> String? {
+    package func fanControlRefusal() -> String? {
         if requestFanControl() { return nil }
         return String(localized: "试用已结束，风扇控制需要清晏 Pro。")
     }
@@ -53,7 +53,7 @@ package final class ProAccess: ObservableObject {
     static let licenseAccount = "license"
     static let trialAccount = "trial"
 
-    static let shared: ProAccess = {
+    package static let shared: ProAccess = {
         let access = ProAccess(storage: KeychainLicenseStorage(), publicKey: publicKey, now: Date.init)
         // A running copy notices the trial ending without a relaunch.
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak access] _ in
@@ -106,7 +106,7 @@ package final class ProAccess: ObservableObject {
     }
 
     /// Verifies and stores a licence. Throws `LicenseActivationError`; on failure nothing changes.
-    func activate(licenseText: String) throws {
+    package func activate(licenseText: String) throws {
         let text = licenseText.trimmingCharacters(in: .whitespacesAndNewlines)
         let payload: LicensePayload
         do {
@@ -128,13 +128,13 @@ package final class ProAccess: ObservableObject {
     /// Removes the licence from this Mac; the trial state (usually expired) applies again. When the
     /// keychain item cannot be deleted, throws that error (a `KeychainError`) and keeps the licence,
     /// since it would return at the next launch anyway.
-    func deactivate() throws {
+    package func deactivate() throws {
         try storage.delete(Self.licenseAccount)
         license = nil
         refresh()
     }
 
-    func refresh() {
+    package func refresh() {
         let updated = license.map { ProState.licensed(owner: $0.name) } ?? trialState()
         if state != updated { state = updated }
     }

@@ -7,10 +7,10 @@ import MistCore
 package enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
     case performance, sensors, batteryPower, fanControl, spaceLens, dailyTools
 
-    var id: Self { self }
+    package var id: Self { self }
 
     /// What the module covers, under its switch in Settings.
-    var settingsDetail: String {
+    package var settingsDetail: String {
         switch self {
         case .performance: String(localized: "CPU、内存、GPU、磁盘与网络")
         case .sensors: String(localized: "温度传感器列表、收藏与原始 SMC 键")
@@ -37,7 +37,7 @@ package enum SamplingPlan {
     /// The groups of every module that is on, plus what menu-bar items and alerts still show or
     /// watch. `fanControl` holds the groups that curves and automation rules read; it counts only
     /// while Fan Control is on, because neither runs while it is off.
-    static func groups(
+    package static func groups(
         modules: Set<AppModule>, settings: AppSettings, statusItems: StatusItemsConfiguration,
         fanControl: SamplingGroups
     ) -> SamplingGroups {

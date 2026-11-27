@@ -3,14 +3,14 @@ import MistCore
 
 /// The ordered, independently configurable readings shown alongside the app's menu-bar mark.
 package struct StatusItemsConfiguration: Codable, Equatable {
-    static let defaultsKey = "halcyon.settings.statusItems"
+    package static let defaultsKey = "halcyon.settings.statusItems"
 
-    enum Layout: String, CaseIterable, Codable, Identifiable {
+    package enum Layout: String, CaseIterable, Codable, Identifiable {
         case singleLine, twoLines
 
-        var id: Self { self }
+        package var id: Self { self }
 
-        var title: String {
+        package var title: String {
             switch self {
             case .singleLine: String(localized: "单行")
             case .twoLines: String(localized: "双行紧凑")
@@ -18,13 +18,13 @@ package struct StatusItemsConfiguration: Codable, Equatable {
         }
     }
 
-    enum Kind: String, CaseIterable, Codable, Identifiable {
+    package enum Kind: String, CaseIterable, Codable, Identifiable {
         case temperature, sensor, fastestFan, fan, systemPower
         case cpu, memory, gpu, battery, networkDownload, networkUpload
 
-        var id: Self { self }
+        package var id: Self { self }
 
-        var title: String {
+        package var title: String {
             switch self {
             case .temperature: String(localized: "主温度")
             case .sensor: String(localized: "指定传感器")
@@ -40,7 +40,7 @@ package struct StatusItemsConfiguration: Codable, Equatable {
             }
         }
 
-        var symbol: String {
+        package var symbol: String {
             switch self {
             case .temperature, .sensor: "thermometer.medium"
             case .fastestFan, .fan: "fanblades"
@@ -55,15 +55,15 @@ package struct StatusItemsConfiguration: Codable, Equatable {
         }
     }
 
-    struct Item: Codable, Equatable, Identifiable {
-        var id: UUID
-        var kind: Kind
+    package struct Item: Codable, Equatable, Identifiable {
+        package var id: UUID
+        package var kind: Kind
         /// The stable `hid:…` or `smc:…` sensor ID, including the source prefix.
-        var sensorID: String
+        package var sensorID: String
         /// The actual SMC fan index, not its position in the list of readings.
-        var fanID: Int
+        package var fanID: Int
 
-        init(id: UUID = UUID(), kind: Kind, sensorID: String = "", fanID: Int = 0) {
+        package init(id: UUID = UUID(), kind: Kind, sensorID: String = "", fanID: Int = 0) {
             self.id = id
             self.kind = kind
             self.sensorID = sensorID
@@ -71,12 +71,12 @@ package struct StatusItemsConfiguration: Codable, Equatable {
         }
     }
 
-    var items: [Item]
-    var layout: Layout = .singleLine
-    var showIcons = false
-    var showUnits = true
+    package var items: [Item]
+    package var layout: Layout = .singleLine
+    package var showIcons = false
+    package var showUnits = true
 
-    init(
+    package init(
         items: [Item], layout: Layout = .singleLine, showIcons: Bool = false,
         showUnits: Bool = true
     ) {
@@ -89,7 +89,7 @@ package struct StatusItemsConfiguration: Codable, Equatable {
     /// A stored configuration wins even if it contains no items (the icon-only setting).
     /// Missing configurations are migrated once; an unreadable stored value is never overwritten
     /// just by loading it, so a later compatible version can still recover it.
-    static func load(defaults: UserDefaults = .standard) -> Self {
+    package static func load(defaults: UserDefaults = .standard) -> Self {
         if defaults.object(forKey: defaultsKey) != nil {
             if let stored = defaults.string(forKey: defaultsKey), let decoded = decode(stored) {
                 return decoded
@@ -101,7 +101,7 @@ package struct StatusItemsConfiguration: Codable, Equatable {
         return result
     }
 
-    func save(defaults: UserDefaults = .standard) {
+    package func save(defaults: UserDefaults = .standard) {
         guard let data = try? JSONEncoder().encode(self),
             let string = String(data: data, encoding: .utf8)
         else { return }
@@ -109,7 +109,7 @@ package struct StatusItemsConfiguration: Codable, Equatable {
     }
 
     /// Only raw sensors actually present in the ordered list require background SMC reads.
-    var referencedSMCKeys: Set<String> {
+    package var referencedSMCKeys: Set<String> {
         Set(items.compactMap { item in
             guard item.kind == .sensor, item.sensorID.hasPrefix("smc:") else { return nil }
             let key = String(item.sensorID.dropFirst(4))
@@ -118,7 +118,7 @@ package struct StatusItemsConfiguration: Codable, Equatable {
     }
 
     /// Keep sampling any readings explicitly selected for the menu bar.
-    var samplingGroups: SamplingGroups {
+    package var samplingGroups: SamplingGroups {
         var groups: SamplingGroups = []
         for item in items {
             switch item.kind {
@@ -140,12 +140,12 @@ package struct StatusItemsConfiguration: Codable, Equatable {
     }
 
     /// Used by the settings view before its first appearance without modifying defaults in body.
-    static func decode(_ stored: String) -> Self? {
+    package static func decode(_ stored: String) -> Self? {
         guard let data = stored.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(Self.self, from: data)
     }
 
-    static func migrated(from defaults: UserDefaults) -> Self {
+    package static func migrated(from defaults: UserDefaults) -> Self {
         let display = defaults.string(forKey: SettingsKey.menuBarDisplay)
             .flatMap(MenuBarDisplay.init(rawValue:)) ?? AppSettings.standard.menuBarDisplay
         let sensorID = defaults.string(forKey: SettingsKey.menuBarSensorID) ?? ""
@@ -172,26 +172,26 @@ package struct StatusItemsConfiguration: Codable, Equatable {
 /// Render-independent output: `text` is suitable for copying and `accessibilityText` expands
 /// each reading's name and units. The app delegate adds the app's own accessibility prefix.
 package struct StatusItemsPresentation {
-    struct Part {
-        let symbol: String
-        let value: String
-        let accessibilityValue: String
+    package struct Part {
+        package let symbol: String
+        package let value: String
+        package let accessibilityValue: String
     }
 
-    let lines: [[Part]]
-    let showIcons: Bool
+    package let lines: [[Part]]
+    package let showIcons: Bool
 
-    var text: String {
+    package var text: String {
         lines.map { $0.map(\.value).joined(separator: "  ") }.joined(separator: "\n")
     }
 
-    var accessibilityText: String {
+    package var accessibilityText: String {
         lines.flatMap { $0 }.map(\.accessibilityValue).joined(separator: ", ")
     }
 }
 
 package enum StatusItemsText {
-    static func make(
+    package static func make(
         _ snapshot: HardwareSnapshot?, configuration: StatusItemsConfiguration,
         unit: TemperatureUnit, locale: Locale = .current
     ) -> StatusItemsPresentation {

@@ -10,7 +10,7 @@ package enum FanMode: Codable, Hashable, Sendable {
     /// Follows a saved curve; Fanfold re-targets the fans as the curve's sensor changes.
     case curve(UUID)
 
-    func title(presets: [FixedRPMPreset], curves: [FanCurve] = []) -> String {
+    package func title(presets: [FixedRPMPreset], curves: [FanCurve] = []) -> String {
         switch self {
         case .automatic: String(localized: "系统自动")
         case .boost(let level): level.title
@@ -20,7 +20,7 @@ package enum FanMode: Codable, Hashable, Sendable {
         }
     }
 
-    var curveID: UUID? {
+    package var curveID: UUID? {
         guard case .curve(let id) = self else { return nil }
         return id
     }

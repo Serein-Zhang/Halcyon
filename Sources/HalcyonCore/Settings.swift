@@ -5,22 +5,22 @@ import UserNotifications
 
 /// UserDefaults keys shared by `@AppStorage` views and the app delegate.
 package enum SettingsKey {
-    static let temperatureUnit = "halcyon.settings.temperatureUnit"
+    package static let temperatureUnit = "halcyon.settings.temperatureUnit"
     static let menuBarDisplay = "halcyon.settings.menuBarDisplay"
-    static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
-    static let historyLength = "halcyon.settings.historyMinutes"
-    static let chartRange = "halcyon.settings.chartRangeMinutes"
-    static let highTemperatureAlertEnabled = "halcyon.settings.highTemperatureAlert.enabled"
-    static let highTemperatureThreshold = "halcyon.settings.highTemperatureAlert.thresholdCelsius"
-    static let menuBarSensorID = "halcyon.settings.menuBarSensorID"
+    package static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
+    package static let historyLength = "halcyon.settings.historyMinutes"
+    package static let chartRange = "halcyon.settings.chartRangeMinutes"
+    package static let highTemperatureAlertEnabled = "halcyon.settings.highTemperatureAlert.enabled"
+    package static let highTemperatureThreshold = "halcyon.settings.highTemperatureAlert.thresholdCelsius"
+    package static let menuBarSensorID = "halcyon.settings.menuBarSensorID"
     static let favoriteSensorIDs = "halcyon.sensors.favorites"
     static let sensorThresholds = "halcyon.alerts.sensorThresholds"
-    static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
-    static let lastMode = "halcyon.control.lastMode"
-    static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
+    package static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
+    package static let lastMode = "halcyon.control.lastMode"
+    package static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
 
     /// Missing means on: every module starts enabled.
-    static func moduleEnabled(_ module: AppModule) -> String {
+    package static func moduleEnabled(_ module: AppModule) -> String {
         "halcyon.settings.module.\(module.rawValue).enabled"
     }
 }
@@ -30,9 +30,9 @@ package enum SamplingInterval: Int, CaseIterable, Identifiable, Sendable {
     case twoSeconds = 2
     case fiveSeconds = 5
 
-    var id: Self { self }
-    var seconds: Double { Double(rawValue) }
-    var title: String { String(localized: "\(rawValue) 秒") }
+    package var id: Self { self }
+    package var seconds: Double { Double(rawValue) }
+    package var title: String { String(localized: "\(rawValue) 秒") }
 }
 
 package enum HistoryLength: Int, CaseIterable, Identifiable, Sendable {
@@ -40,8 +40,8 @@ package enum HistoryLength: Int, CaseIterable, Identifiable, Sendable {
     case thirtyMinutes = 30
     case sixtyMinutes = 60
 
-    var id: Self { self }
-    var title: String { String(localized: "\(rawValue) 分钟") }
+    package var id: Self { self }
+    package var title: String { String(localized: "\(rawValue) 分钟") }
 }
 
 package enum ChartRange: Int, CaseIterable, Identifiable, Sendable {
@@ -49,34 +49,34 @@ package enum ChartRange: Int, CaseIterable, Identifiable, Sendable {
     case fifteenMinutes = 15
     case thirtyMinutes = 30
 
-    var id: Self { self }
-    var title: String { String(localized: "\(rawValue) 分钟") }
+    package var id: Self { self }
+    package var title: String { String(localized: "\(rawValue) 分钟") }
 
     /// The displayed window, never longer than the retained history.
-    func seconds(limitedBy history: HistoryLength) -> TimeInterval {
+    package func seconds(limitedBy history: HistoryLength) -> TimeInterval {
         Double(min(rawValue, history.rawValue)) * 60
     }
 }
 
 /// A value snapshot of the persisted settings, with the same defaults the views use.
 package struct AppSettings: Equatable, Sendable {
-    static let standard = AppSettings()
+    package static let standard = AppSettings()
 
-    var temperatureUnit = TemperatureUnit.celsius
+    package var temperatureUnit = TemperatureUnit.celsius
     var menuBarDisplay = MenuBarDisplay.temperatureAndRPM
-    var samplingInterval = SamplingInterval.twoSeconds
-    var historyLength = HistoryLength.thirtyMinutes
+    package var samplingInterval = SamplingInterval.twoSeconds
+    package var historyLength = HistoryLength.thirtyMinutes
     var highTemperatureAlertEnabled = false
     var menuBarSensorID = ""
     var favoriteSensorIDs: [String] = []
     var sensorThresholds: [String: Double] = [:]
     var fanAnomalyEnabled = false
     var highTemperatureThreshold = TemperatureAlertPolicy.defaultThresholdCelsius
-    var enabledModules: Set<AppModule> = Set(AppModule.allCases)
+    package var enabledModules: Set<AppModule> = Set(AppModule.allCases)
 
-    init() {}
+    package init() {}
 
-    init(defaults: UserDefaults) {
+    package init(defaults: UserDefaults) {
         if let raw = defaults.string(forKey: SettingsKey.temperatureUnit),
             let value = TemperatureUnit(rawValue: raw)
         {
@@ -121,7 +121,7 @@ package struct AppSettings: Equatable, Sendable {
 
     /// Raw keys needed while the full sensor page is not visible: those with an alert, and the
     /// favorites while the Sensors module shows them.
-    func referencedSMCKeys(includingFavorites: Bool) -> Set<String> {
+    package func referencedSMCKeys(includingFavorites: Bool) -> Set<String> {
         let ids = (includingFavorites ? favoriteSensorIDs : []) + Array(sensorThresholds.keys)
         return Set(ids.filter { $0.hasPrefix("smc:") }.map { String($0.dropFirst(4)) })
     }
@@ -142,20 +142,20 @@ package struct AppSettings: Equatable, Sendable {
 /// Shared observable settings for sensor favorites and per-sensor alert thresholds.
 @MainActor
 package final class SensorPreferences: ObservableObject {
-    @Published private(set) var favoriteSensorIDs: [String]
-    @Published private(set) var sensorThresholds: [String: Double]
+    @Published package private(set) var favoriteSensorIDs: [String]
+    @Published package private(set) var sensorThresholds: [String: Double]
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    package init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let settings = AppSettings(defaults: defaults)
         favoriteSensorIDs = settings.favoriteSensorIDs
         sensorThresholds = settings.sensorThresholds
     }
 
-    func isFavorite(_ id: String) -> Bool { favoriteSensorIDs.contains(id) }
+    package func isFavorite(_ id: String) -> Bool { favoriteSensorIDs.contains(id) }
 
-    func toggleFavorite(_ id: String) {
+    package func toggleFavorite(_ id: String) {
         if let index = favoriteSensorIDs.firstIndex(of: id) {
             favoriteSensorIDs.remove(at: index)
         } else {
@@ -164,7 +164,7 @@ package final class SensorPreferences: ObservableObject {
         defaults.set(favoriteSensorIDs, forKey: SettingsKey.favoriteSensorIDs)
     }
 
-    func setThreshold(_ value: Double?, for id: String) {
+    package func setThreshold(_ value: Double?, for id: String) {
         if let value, value.isFinite {
             sensorThresholds[id] = value
         } else {
@@ -175,8 +175,8 @@ package final class SensorPreferences: ObservableObject {
 }
 
 package enum TemperatureAlertPolicy {
-    static let defaultThresholdCelsius = 95.0
-    static let thresholdRange: ClosedRange<Double> = 60...110
+    package static let defaultThresholdCelsius = 95.0
+    package static let thresholdRange: ClosedRange<Double> = 60...110
     static let cooldown: TimeInterval = 10 * 60
 
     static func shouldNotify(
@@ -192,16 +192,16 @@ package enum TemperatureAlertPolicy {
 /// Reflects and changes the real `SMAppService.mainApp` registration, only on explicit request.
 @MainActor
 package final class LaunchAtLoginController: ObservableObject {
-    @Published private(set) var status: SMAppService.Status
-    @Published private(set) var errorMessage: String?
+    @Published package private(set) var status: SMAppService.Status
+    @Published package private(set) var errorMessage: String?
 
-    init() {
+    package init() {
         status = SMAppService.mainApp.status
     }
 
-    var isEnabled: Bool { status == .enabled || status == .requiresApproval }
+    package var isEnabled: Bool { status == .enabled || status == .requiresApproval }
 
-    var statusText: String {
+    package var statusText: String {
         switch status {
         case .enabled: String(localized: "已启用：登录 Mac 后自动打开清晏。")
         case .requiresApproval: String(localized: "等待批准：请在「系统设置 › 通用 › 登录项」中允许清晏。")
@@ -210,11 +210,11 @@ package final class LaunchAtLoginController: ObservableObject {
         }
     }
 
-    func refresh() {
+    package func refresh() {
         status = SMAppService.mainApp.status
     }
 
-    func setEnabled(_ enabled: Bool) {
+    package func setEnabled(_ enabled: Bool) {
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -228,7 +228,7 @@ package final class LaunchAtLoginController: ObservableObject {
         refresh()
     }
 
-    func openLoginItemsSettings() {
+    package func openLoginItemsSettings() {
         SMAppService.openSystemSettingsLoginItems()
     }
 }
@@ -236,20 +236,20 @@ package final class LaunchAtLoginController: ObservableObject {
 /// Opt-in notification when the primary temperature reaches the user's threshold.
 @MainActor
 package final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    @Published private(set) var message: String?
-    @Published private(set) var isRequestingAuthorization = false
+    @Published package private(set) var message: String?
+    @Published package private(set) var isRequestingAuthorization = false
 
     private let defaults: UserDefaults
     private var lastNotified: Date?
     private var sensorPolicy = SensorThresholdPolicy()
     private var fanPolicy = FanAnomalyPolicy()
 
-    init(defaults: UserDefaults = .standard) {
+    package init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
     /// Requests permission only in response to enabling a notification.
-    func requestPermission() async -> Bool {
+    package func requestPermission() async -> Bool {
         guard !isRequestingAuthorization else { return false }
         isRequestingAuthorization = true
         defer { isRequestingAuthorization = false }
@@ -265,17 +265,17 @@ package final class TemperatureAlertController: NSObject, ObservableObject, UNUs
         }
     }
 
-    func enable() async {
+    package func enable() async {
         let granted = await requestPermission()
         defaults.set(granted, forKey: SettingsKey.highTemperatureAlertEnabled)
     }
 
-    func disable() {
+    package func disable() {
         defaults.set(false, forKey: SettingsKey.highTemperatureAlertEnabled)
         message = nil
     }
 
-    func evaluate(_ temperature: TemperatureReading?, settings: AppSettings, now: Date = Date()) {
+    package func evaluate(_ temperature: TemperatureReading?, settings: AppSettings, now: Date = Date()) {
         guard settings.highTemperatureAlertEnabled, let temperature,
             TemperatureAlertPolicy.shouldNotify(
                 celsius: temperature.celsius, threshold: settings.highTemperatureThreshold,
@@ -301,7 +301,7 @@ package final class TemperatureAlertController: NSObject, ObservableObject, UNUs
         }
     }
 
-    func evaluateSensorsAndFans(_ snapshot: HardwareSnapshot, settings: AppSettings) {
+    package func evaluateSensorsAndFans(_ snapshot: HardwareSnapshot, settings: AppSettings) {
         let now = snapshot.sampledAt
         if !settings.sensorThresholds.isEmpty {
             let monitored = snapshot.sensors.filter { settings.sensorThresholds[$0.id] != nil }
@@ -349,7 +349,7 @@ package final class TemperatureAlertController: NSObject, ObservableObject, UNUs
         }
     }
 
-    nonisolated func userNotificationCenter(
+    package nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]

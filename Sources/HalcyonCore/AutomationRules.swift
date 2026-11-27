@@ -17,13 +17,13 @@ package enum AutomationCondition: Codable, Hashable, Sendable {
     case temperature(sensorID: String, celsius: Double, seconds: TimeInterval)
 
     /// The sensor a temperature condition reads.
-    var sensorID: String? {
+    package var sensorID: String? {
         guard case .temperature(let id, _, _) = self else { return nil }
         return id
     }
 
     /// How long a CPU or temperature condition must be met before it holds.
-    var duration: TimeInterval? {
+    package var duration: TimeInterval? {
         switch self {
         case .externalPower, .battery: nil
         case .cpu(_, let seconds), .temperature(_, _, let seconds): seconds
@@ -33,35 +33,41 @@ package enum AutomationCondition: Codable, Hashable, Sendable {
 
 /// One condition and the fan mode it asks for while it holds.
 package struct AutomationRule: Codable, Identifiable, Hashable, Sendable {
-    let id: UUID
-    var isEnabled: Bool
-    var condition: AutomationCondition
+    package let id: UUID
+    package var isEnabled: Bool
+    package var condition: AutomationCondition
     /// System automatic, a boost level, a saved preset or a saved curve; never one-off custom
     /// targets.
-    var action: FanMode
+    package var action: FanMode
+    package init(id: UUID, isEnabled: Bool, condition: AutomationCondition, action: FanMode) {
+        self.id = id
+        self.isEnabled = isEnabled
+        self.condition = condition
+        self.action = action
+    }
 }
 
 /// The master switch and the rules in priority order, saved together under `storageKey`.
-struct AutomationRuleSet: Codable, Equatable, Sendable {
+package struct AutomationRuleSet: Codable, Equatable, Sendable {
     static let storageKey = "halcyon.automation.rules.v1"
     /// Nothing saved yet: no rules, with the switch on so the first rule added takes part.
     static let empty = AutomationRuleSet(isEnabled: true, rules: [])
 
-    var isEnabled: Bool
-    var rules: [AutomationRule]
+    package var isEnabled: Bool
+    package var rules: [AutomationRule]
 
     /// The rules that take part, highest priority first; none while the switch is off.
-    var activeRules: [AutomationRule] { isEnabled ? rules.filter(\.isEnabled) : [] }
+    package var activeRules: [AutomationRule] { isEnabled ? rules.filter(\.isEnabled) : [] }
 }
 
 /// Limits that keep a rule meaningful, and edits that respect them.
 package enum AutomationRuleEditing {
-    static let cpuRange: ClosedRange<Double> = 0...100
+    package static let cpuRange: ClosedRange<Double> = 0...100
     /// Sensors include batteries and storage, not just the hot CPU die.
-    static let temperatureRange: ClosedRange<Double> = -20...125
-    static let durationRange: ClosedRange<TimeInterval> = 0...86_400
+    package static let temperatureRange: ClosedRange<Double> = -20...125
+    package static let durationRange: ClosedRange<TimeInterval> = 0...86_400
 
-    static func isValid(_ rule: AutomationRule) -> Bool {
+    package static func isValid(_ rule: AutomationRule) -> Bool {
         if case .custom(let targets) = rule.action,
             targets.isEmpty || targets.contains(where: { $0.key < 0 || $0.value < 0 })
         {
@@ -80,7 +86,7 @@ package enum AutomationRuleEditing {
 
     /// False for a preset or curve that is no longer saved: it can be neither applied nor
     /// restored.
-    static func exists(_ mode: FanMode, presetIDs: Set<UUID>, curveIDs: Set<UUID>) -> Bool {
+    package static func exists(_ mode: FanMode, presetIDs: Set<UUID>, curveIDs: Set<UUID>) -> Bool {
         switch mode {
         case .automatic, .boost, .custom: true
         case .preset(let id): presetIDs.contains(id)
@@ -180,7 +186,7 @@ struct AutomationObservation: Equatable, Sendable {
 }
 
 /// A condition's progress after the latest sample.
-enum AutomationConditionState: Equatable, Sendable {
+package enum AutomationConditionState: Equatable, Sendable {
     /// Not met, or unreadable.
     case idle
     /// Met without a break since `since`; holds once the rule's duration has passed.
@@ -207,9 +213,9 @@ enum AutomationConditionState: Equatable, Sendable {
 /// An unreadable value is no evidence either way: it starts or ends nothing and restarts any
 /// count in progress.
 package struct AutomationRuleTracker: Equatable, Sendable {
-    static let cpuReleaseMargin = 10.0
-    static let temperatureReleaseMargin = 5.0
-    static let releaseDuration: TimeInterval = 30
+    package static let cpuReleaseMargin = 10.0
+    package static let temperatureReleaseMargin = 5.0
+    package static let releaseDuration: TimeInterval = 30
 
     let condition: AutomationCondition
     private(set) var state: AutomationConditionState = .idle

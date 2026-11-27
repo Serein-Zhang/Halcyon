@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 /// Fixed-capacity FIFO that overwrites its oldest element once full. Iterates oldest first.
-struct RingBuffer<Element>: RandomAccessCollection {
+package struct RingBuffer<Element>: RandomAccessCollection {
     private var storage: [Element] = []
     /// Position of the oldest element in `storage`; zero until the buffer first fills.
     private var head = 0
@@ -14,10 +14,10 @@ struct RingBuffer<Element>: RandomAccessCollection {
         storage.reserveCapacity(capacity)
     }
 
-    var startIndex: Int { 0 }
-    var endIndex: Int { storage.count }
+    package var startIndex: Int { 0 }
+    package var endIndex: Int { storage.count }
 
-    subscript(position: Int) -> Element {
+    package subscript(position: Int) -> Element {
         precondition(position >= 0 && position < storage.count, "RingBuffer index out of range")
         return storage[(head + position) % storage.count]
     }
@@ -44,7 +44,7 @@ struct RingBuffer<Element>: RandomAccessCollection {
 }
 
 extension RingBuffer: Equatable where Element: Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    package static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.capacity == rhs.capacity && lhs.elementsEqual(rhs)
     }
 }
@@ -53,25 +53,25 @@ extension RingBuffer: Sendable where Element: Sendable {}
 
 /// One sampler tick. Unreadable values are nil or absent, never zero.
 package struct TelemetrySample: Equatable, Sendable {
-    let date: Date
+    package let date: Date
     /// Primary temperature in °C.
-    let temperature: Double?
+    package let temperature: Double?
     /// Actual RPM of each readable fan, keyed by fan id.
-    let fanRPM: [Int: Double]
-    let systemWatts: Double?
-    let adapterWatts: Double?
+    package let fanRPM: [Int: Double]
+    package let systemWatts: Double?
+    package let adapterWatts: Double?
     /// Busy fraction 0...1.
-    let cpuUsage: Double?
+    package let cpuUsage: Double?
     /// Signed battery power and charge percentage, when available.
-    let batteryWatts: Double?
-    let batteryPercent: Double?
+    package let batteryWatts: Double?
+    package let batteryPercent: Double?
     /// Memory and CPU are fractions; GPU is a percentage. Rates are bytes per second.
-    let memoryUsedFraction: Double?
-    let gpuPercent: Double?
-    let networkDownloadBytesPerSecond: Double?
-    let networkUploadBytesPerSecond: Double?
-    let diskReadBytesPerSecond: Double?
-    let diskWriteBytesPerSecond: Double?
+    package let memoryUsedFraction: Double?
+    package let gpuPercent: Double?
+    package let networkDownloadBytesPerSecond: Double?
+    package let networkUploadBytesPerSecond: Double?
+    package let diskReadBytesPerSecond: Double?
+    package let diskWriteBytesPerSecond: Double?
 
     init(
         date: Date, temperature: Double?, fanRPM: [Int: Double], systemWatts: Double?,
@@ -132,17 +132,17 @@ extension TelemetrySample {
     }
 }
 
-struct SensorPoint: Equatable, Sendable {
-    let date: Date
-    let celsius: Double
+package struct SensorPoint: Equatable, Sendable {
+    package let date: Date
+    package let celsius: Double
 }
 
 /// Running extremes since launch.
 package struct SensorStatistics: Equatable, Sendable {
-    private(set) var minimum: Double
-    private(set) var maximum: Double
-    private(set) var latest: Double
-    private(set) var average: Double
+    package private(set) var minimum: Double
+    package private(set) var maximum: Double
+    package private(set) var latest: Double
+    package private(set) var average: Double
     private var count: Int
 
     init(_ value: Double) {
@@ -164,9 +164,9 @@ package struct SensorStatistics: Equatable, Sendable {
 
 /// A plotted value. Points in different segments are separated by a gap and never joined.
 package struct SeriesPoint: Equatable, Sendable, Identifiable {
-    let date: Date
-    let value: Double
-    let segment: Int
+    package let date: Date
+    package let value: Double
+    package let segment: Int
 
     package var id: Date { date }
 }
@@ -174,18 +174,18 @@ package struct SeriesPoint: Equatable, Sendable, Identifiable {
 /// In-memory telemetry for charts, sparklines and session extremes. Nothing is persisted.
 package struct TelemetryHistory: Sendable {
     /// Window displayed by the compact per-sensor sparklines.
-    static let sparklineDuration: TimeInterval = 5 * 60
+    package static let sparklineDuration: TimeInterval = 5 * 60
 
-    private(set) var historyMinutes: Int
-    private(set) var intervalSeconds: Double
-    private(set) var samples: RingBuffer<TelemetrySample>
+    package private(set) var historyMinutes: Int
+    package private(set) var intervalSeconds: Double
+    package private(set) var samples: RingBuffer<TelemetrySample>
     private(set) var sensorSeries: [String: RingBuffer<SensorPoint>] = [:]
-    private(set) var sensorStatistics: [String: SensorStatistics] = [:]
+    package private(set) var sensorStatistics: [String: SensorStatistics] = [:]
     /// Last discovered sensor metadata; current values must come from the latest snapshot.
-    private(set) var sensorCatalog: [String: TemperatureSensor] = [:]
-    private(set) var temperatureStatistics: SensorStatistics?
+    package private(set) var sensorCatalog: [String: TemperatureSensor] = [:]
+    package private(set) var temperatureStatistics: SensorStatistics?
 
-    init(historyMinutes: Int, intervalSeconds: Double) {
+    package init(historyMinutes: Int, intervalSeconds: Double) {
         self.historyMinutes = historyMinutes
         self.intervalSeconds = intervalSeconds
         samples = RingBuffer(
@@ -203,9 +203,9 @@ package struct TelemetryHistory: Sendable {
         return max(2, Int((sparklineDuration / intervalSeconds).rounded(.up)) + 1)
     }
 
-    var latest: TelemetrySample? { samples.last }
+    package var latest: TelemetrySample? { samples.last }
 
-    mutating func configure(historyMinutes: Int, intervalSeconds: Double) {
+    package mutating func configure(historyMinutes: Int, intervalSeconds: Double) {
         self.historyMinutes = historyMinutes
         self.intervalSeconds = intervalSeconds
         samples.resize(
@@ -216,7 +216,7 @@ package struct TelemetryHistory: Sendable {
         }
     }
 
-    mutating func record(_ snapshot: HardwareSnapshot) {
+    package mutating func record(_ snapshot: HardwareSnapshot) {
         let sample = TelemetrySample(snapshot)
         samples.append(sample)
         if let temperature = sample.temperature {
@@ -240,7 +240,7 @@ package struct TelemetryHistory: Sendable {
     }
 
     /// Samples at or after `cutoff`, oldest first.
-    func samples(since cutoff: Date) -> [TelemetrySample] {
+    package func samples(since cutoff: Date) -> [TelemetrySample] {
         var low = 0
         var high = samples.count
         while low < high {
@@ -251,7 +251,7 @@ package struct TelemetryHistory: Sendable {
     }
 
     /// Retained points within the requested window, relative to the most recent sampling tick.
-    func sensorSeries(for id: String, minutes: Int) -> [SensorPoint] {
+    package func sensorSeries(for id: String, minutes: Int) -> [SensorPoint] {
         guard let end = latest?.date, let points = sensorSeries[id], minutes > 0, historyMinutes > 0 else { return [] }
         let cutoff = end.addingTimeInterval(-Double(min(minutes, historyMinutes)) * 60)
         var low = 0
@@ -270,7 +270,7 @@ package struct TelemetryHistory: Sendable {
     }
 
     /// A gap-aware series: a missing value or a pause longer than `maximumGap` starts a new segment.
-    static func series(
+    package static func series(
         _ samples: [TelemetrySample], maximumGap: TimeInterval,
         value: (TelemetrySample) -> Double?
     ) -> [SeriesPoint] {
@@ -295,7 +295,7 @@ package struct TelemetryHistory: Sendable {
         return points
     }
 
-    static func series(
+    package static func series(
         _ points: some Sequence<SensorPoint>, since cutoff: Date, maximumGap: TimeInterval
     ) -> [SeriesPoint] {
         var result: [SeriesPoint] = []
@@ -310,7 +310,7 @@ package struct TelemetryHistory: Sendable {
     }
 
     /// Averages consecutive points of one segment so a series has about `maximumCount` points.
-    static func downsample(_ points: [SeriesPoint], maximumCount: Int) -> [SeriesPoint] {
+    package static func downsample(_ points: [SeriesPoint], maximumCount: Int) -> [SeriesPoint] {
         guard maximumCount > 0, points.count > maximumCount else { return points }
         let bucket = Int((Double(points.count) / Double(maximumCount)).rounded(.up))
         var result: [SeriesPoint] = []
