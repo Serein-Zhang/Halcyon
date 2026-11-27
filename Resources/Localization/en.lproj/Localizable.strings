@@ -712,3 +712,22 @@
 "没有开启的模块" = "No modules are turned on";
 "可在「设置 › 模块」中开启。" = "Turn them on in Settings › Modules.";
 "主数字为转速最高的风扇的实际转速。" = "The main number is the actual speed of the fastest fan.";
+
+"近 1 分钟" = "Last minute";
+"更新于 %@" = "Updated %@";
+"收藏的传感器" = "Favorite sensors";
+"各组最热的传感器" = "Hottest sensor in each group";
+"内存压力 %@" = "Memory pressure %@";
+"读不到电池信息" = "Battery information unavailable";
+"电池健康" = "Battery health";
+"会话范围" = "Session range";
+"die 平均" = "Die average";
+"最热 %@" = "Hottest: %@";
+"最近 1 分钟" = "Last minute";
+"已在菜单栏显示" = "Shown in menu bar";
+"%@ 起橙色" = "Orange from %@";
+"%@ 起红色" = "Red from %@";
+"显示分档，不是硬件上限" = "Display bands, not hardware limits";
+"四个简短步骤：读数、风扇控制、菜单栏与隐私" = "Four short steps: readings, fan control, the menu bar and privacy";
+"本机保存的内容，以及清晏何时联网" = "What stays on this Mac, and when Halcyon goes online";
+"选择模式" = "Choose a Mode";

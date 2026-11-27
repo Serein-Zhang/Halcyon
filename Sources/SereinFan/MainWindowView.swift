@@ -48,7 +48,7 @@ struct MainWindowView: View {
                 .frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 760, minHeight: 520)
-        .tint(.accentColor)
+        .tint(Theme.accent)
         .environment(\.surfaceIsActive, model.mainWindowVisible)
         .sheet(item: $state.installRequest) { _ in
             HelperInstallSheet()
@@ -83,6 +83,8 @@ private struct PageHost: View {
                 .id(selection)
                 .transition(Motion.pageTransition(reduceMotion: reduceMotion))
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(PageBackdrop())
         .animation(reduceMotion ? Motion.fade : Motion.page, value: selection)
     }
 
@@ -100,7 +102,8 @@ private struct PageHost: View {
         case .dailyTools:
             ModulePlaceholderView(
                 page: .dailyTools,
-                summary: String(localized: "保持唤醒（可定时）、临时隐藏桌面图标、显示或隐藏隐藏文件；每个工具都有到期时间或一键恢复，清晏退出时恢复原状。"))
+                summary: String(
+                    localized: "保持唤醒（可定时）、临时隐藏桌面图标、显示或隐藏隐藏文件；每个工具都有到期时间或一键恢复，清晏退出时恢复原状。"))
         case .settings: SettingsView()
         case .help: HelpView()
         }
@@ -115,9 +118,7 @@ private struct SidebarRows: View {
             Label {
                 Text(page.title).font(.app(.body))
             } icon: {
-                Image(systemName: page.symbol)
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(.secondary)
+                IconTile(page.symbol, tint: page.tint, size: 22)
             }
             .tag(page)
         }
@@ -127,22 +128,44 @@ private struct SidebarRows: View {
 private struct SidebarBrand: View {
     var body: some View {
         HStack(spacing: 10) {
-            BrandGlyph()
-                .foregroundStyle(Color(cgColor: BrandMark.ink))
-                .frame(width: 24, height: 15)
-                .frame(width: 36, height: 36)
-                .background(Color(cgColor: BrandMark.paper), in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            Text("清晏 · Halcyon").font(.app(.headline))
+            BrandPaperTile(size: 34)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("清晏").font(.system(size: 15 + Theme.fontIncrease, weight: .bold))
+                Text(verbatim: "Halcyon")
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
         .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("清晏 · Halcyon"))
     }
 }
 
+/// The brand mark on its paper tile, as at the top of the sidebar.
+struct BrandPaperTile: View {
+    var size: CGFloat = 34
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.265, style: .continuous)
+        BrandGlyph()
+            .foregroundStyle(Color(cgColor: BrandMark.ink))
+            .frame(width: size * 0.65, height: size * 0.41)
+            .frame(width: size, height: size)
+            .background(
+                shape.fill(Color(cgColor: BrandMark.paper))
+                    .shadow(color: .black.opacity(0.12), radius: size * 0.045, y: size * 0.015)
+            )
+            .overlay(shape.strokeBorder(Color(cgColor: BrandMark.edge), lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Who holds the fans, always in view: a dot and the mode, the detail beneath, and the way back
+/// to automatic while 清晏 is controlling.
 private struct SidebarFooter: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var state: PanelState
@@ -151,28 +174,45 @@ private struct SidebarFooter: View {
 
     var body: some View {
         let status = state.status
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if model.isEnabled(.fanControl) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(status.title(presets: draft.presets, curves: state.curves))
-                        .font(.app(.callout).weight(.medium))
-                        .foregroundStyle(
-                            status.isFanfoldControlling ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(
+                                status.isFanfoldControlling ? Theme.accent : Theme.normalTemperature
+                            )
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                        Text(status.title(presets: draft.presets, curves: state.curves))
+                            .font(.app(.callout).weight(.semibold))
+                            .foregroundStyle(
+                                status.isFanfoldControlling ? Theme.accent : Color.primary
+                            )
+                            .lineLimit(1)
+                    }
                     Text(status.detail(presets: draft.presets, curves: state.curves))
                         .font(.app(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                }
-                .motion(Motion.status, value: status, moves: false)
-                .accessibilityElement(children: .combine)
-                if status.isFanfoldControlling {
-                    Button("切回自动") {
-                        Task { await state.select(.automatic, presets: draft.presets) }
+                        .fixedSize(horizontal: false, vertical: true)
+                    if status.isFanfoldControlling {
+                        Button("切回自动") {
+                            Task { await state.select(.automatic, presets: draft.presets) }
+                        }
+                        .buttonStyle(SoftButtonStyle(tint: Theme.accent))
+                        .disabled(state.isBusy)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(QuietButtonStyle())
-                    .disabled(state.isBusy)
-                    .controlSize(.small)
                 }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                )
+                .motion(Motion.status, value: status, moves: false)
+                .accessibilityElement(children: .contain)
             }
             Button {
                 actions.quit()
@@ -182,8 +222,9 @@ private struct SidebarFooter: View {
             .buttonStyle(QuietButtonStyle())
             .foregroundStyle(.secondary)
             .controlSize(.small)
+            .padding(.leading, 4)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

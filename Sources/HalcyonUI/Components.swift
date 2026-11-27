@@ -2,26 +2,106 @@ import HalcyonCore
 import MistCore
 import SwiftUI
 
-/// Shared, flat instrument surface. Callers choose their own content padding.
+/// Shared instrument surface, lit from above: a soft shadow in light mode and a highlight along
+/// the top edge in both. `highlighted` is the pointer-over state of a card that acts; `selected`
+/// rings it in the accent. Callers choose their own content padding.
 private struct InstrumentCard: ViewModifier {
     var selected = false
+    var highlighted = false
+    var tint: Color = Theme.accent
     @Environment(\.displayScale) private var displayScale
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
         content
-            .background(shape.fill(Theme.cardFill))
+            .background {
+                shape.fill(Theme.cardFill)
+                    .shadow(
+                        color: Theme.cardShadow, radius: highlighted ? 14 : 8,
+                        y: highlighted ? 5 : 2
+                    )
+                    .shadow(color: Theme.cardShadow, radius: 0.5, y: 0.5)
+            }
             .overlay {
                 shape.strokeBorder(
-                    selected ? Color.accentColor : Theme.cardStroke,
-                    lineWidth: selected ? 1.5 : 1 / displayScale)
+                    LinearGradient(
+                        colors: [Theme.cardHighlight, Theme.cardStroke],
+                        startPoint: .top, endPoint: .center),
+                    lineWidth: 1)
+            }
+            .overlay {
+                if selected || highlighted {
+                    shape.strokeBorder(
+                        selected ? Theme.accent : tint.opacity(0.45),
+                        lineWidth: selected ? 1.5 : 1)
+                }
+            }
+            .overlay {
+                shape.strokeBorder(Theme.cardStroke, lineWidth: 1 / displayScale)
             }
     }
 }
 
 extension View {
-    package func instrumentCard(selected: Bool = false) -> some View {
-        modifier(InstrumentCard(selected: selected))
+    package func instrumentCard(
+        selected: Bool = false, highlighted: Bool = false, tint: Color = Theme.accent
+    )
+        -> some View
+    {
+        modifier(InstrumentCard(selected: selected, highlighted: highlighted, tint: tint))
+    }
+}
+
+/// A rounded-square symbol tile, filled with its tint like the icons of System Settings. Used for
+/// the sidebar, page headers and anything that stands for a whole module.
+package struct IconTile: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat
+
+    package init(_ symbol: String, tint: Color, size: CGFloat = 22) {
+        self.symbol = symbol
+        self.tint = tint
+        self.size = size
+    }
+
+    package var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .symbolVariant(.fill)
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(shape.fill(tint.gradient))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+            .shadow(color: tint.opacity(0.28), radius: size * 0.08, y: size * 0.03)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A tinted symbol on a soft tinted ground: the module mark inside cards.
+package struct SymbolBadge: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat
+
+    package init(_ symbol: String, tint: Color, size: CGFloat = 26) {
+        self.symbol = symbol
+        self.tint = tint
+        self.size = size
+    }
+
+    package var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                    .fill(tint.opacity(0.14))
+            )
+            .accessibilityHidden(true)
     }
 }
 
@@ -31,7 +111,10 @@ package struct CardHeader<Trailing: View>: View {
     let tint: Color
     let trailing: Trailing
 
-    package init(_ title: String, symbol: String, tint: Color = .secondary, @ViewBuilder trailing: () -> Trailing) {
+    package init(
+        _ title: String, symbol: String, tint: Color = .secondary,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
         self.title = title
         self.symbol = symbol
         self.tint = tint
@@ -39,12 +122,10 @@ package struct CardHeader<Trailing: View>: View {
     }
 
     package var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: 10) {
+            SymbolBadge(symbol, tint: tint == .secondary ? Theme.ink : tint)
             Text(title)
-                .font(.app(.subheadline).weight(.semibold))
+                .font(.app(.headline).weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .accessibilityAddTraits(.isHeader)
@@ -62,6 +143,8 @@ extension CardHeader where Trailing == EmptyView {
     }
 }
 
+/// A state in a word or two, led by a colored dot. The ground carries a trace of the color, so
+/// the pill reads at a glance without relying on color alone.
 package struct StatusPill: View {
     let title: String
     let color: Color
@@ -73,13 +156,18 @@ package struct StatusPill: View {
 
     package var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .background(Circle().fill(color.opacity(0.25)).frame(width: 13, height: 13))
             Text(title).font(.app(.caption).weight(.medium))
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
+        .foregroundStyle(.primary.opacity(0.8))
+        .padding(.leading, 9)
+        .padding(.trailing, 11)
         .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06), in: Capsule())
+        .background(Capsule().fill(color.opacity(0.12)))
+        .overlay(Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.5))
     }
 }
 
@@ -102,7 +190,10 @@ package struct RingGauge<Content: View>: View {
             if let fraction, fraction.isFinite {
                 Circle()
                     .trim(from: 0, to: min(max(fraction, 0), 1) * 0.75)
-                    .stroke(TemperatureScale.ringGradient, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                    .stroke(
+                        TemperatureScale.ringGradient,
+                        style: StrokeStyle(lineWidth: 12, lineCap: .round)
+                    )
                     .rotationEffect(.degrees(135))
             }
             content()
@@ -140,7 +231,7 @@ package struct FanProgressBar: View {
                 }
                 if let target, target.isFinite {
                     RoundedRectangle(cornerRadius: 1)
-                        .fill(controlling ? Color.accentColor : Color.secondary)
+                        .fill(controlling ? Theme.accent : Color.secondary)
                         .frame(width: 2, height: 14)
                         .offset(x: max(0, min(width - 2, width * CGFloat(target) - 1)))
                 }
@@ -181,22 +272,34 @@ extension SectionHeader where Trailing == EmptyView {
     }
 }
 
+/// The top of a main-window page: the module's tile, its title and one line of context, with
+/// page-wide controls or status trailing.
 package struct PageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String?
+    let symbol: String?
+    let tint: Color
     let trailing: Trailing
 
-    package init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    package init(
+        _ title: String, subtitle: String? = nil, symbol: String? = nil, tint: Color = Theme.accent,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.symbol = symbol
+        self.tint = tint
         self.trailing = trailing()
     }
 
     package var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .center, spacing: 14) {
+            if let symbol {
+                IconTile(symbol, tint: tint, size: 40)
+            }
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 22 + Theme.fontIncrease, weight: .semibold))
+                    .font(.system(size: 24 + Theme.fontIncrease, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle)
@@ -212,8 +315,217 @@ package struct PageHeader<Trailing: View>: View {
 }
 
 extension PageHeader where Trailing == EmptyView {
-    package init(_ title: String, subtitle: String? = nil) {
-        self.init(title, subtitle: subtitle) { EmptyView() }
+    package init(
+        _ title: String, subtitle: String? = nil, symbol: String? = nil, tint: Color = Theme.accent
+    ) {
+        self.init(title, subtitle: subtitle, symbol: symbol, tint: tint) { EmptyView() }
+    }
+}
+
+/// A filled level from 0 to 1 on a capsule track. Unknown values leave the track empty.
+package struct MeterBar: View {
+    let fraction: Double?
+    let tint: Color
+    var height: CGFloat
+
+    package init(fraction: Double?, tint: Color, height: CGFloat = 6) {
+        self.fraction = fraction
+        self.tint = tint
+        self.height = height
+    }
+
+    package var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.track)
+                if let fraction, fraction.isFinite {
+                    let clamped = CGFloat(min(max(fraction, 0), 1))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.7), tint], startPoint: .leading,
+                                endPoint: .trailing)
+                        )
+                        .frame(width: max(clamped > 0 ? height : 0, geometry.size.width * clamped))
+                }
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A choice among a few options, drawn as a track with a thumb that slides to the selection.
+/// Assistive technologies see a native segmented picker with the same title and options, so
+/// automation and VoiceOver address it as a radio group. A nil selection shows no thumb.
+package struct SegmentedChoice<Value: Hashable>: View {
+    package struct Option: Identifiable {
+        package let value: Value
+        let title: String
+        /// Shown but not selectable, for an option that does not apply right now.
+        let disabled: Bool
+        package var id: Value { value }
+
+        package init(_ value: Value, title: String, disabled: Bool = false) {
+            self.value = value
+            self.title = title
+            self.disabled = disabled
+        }
+    }
+
+    let title: String
+    let options: [Option]
+    @Binding var selection: Value?
+    var fills: Bool
+
+    @Namespace private var thumb
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlSize) private var controlSize
+
+    /// `fills` stretches the options to share the available width.
+    package init(_ title: String, options: [Option], selection: Binding<Value?>, fills: Bool = true)
+    {
+        self.title = title
+        self.options = options
+        self._selection = selection
+        self.fills = fills
+    }
+
+    package var body: some View {
+        let small = controlSize == .small || controlSize == .mini
+        SegmentsLayout(spacing: 2, fills: fills) {
+            ForEach(options) { option in
+                let selected = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(verbatim: option.title)
+                        .font(
+                            .app(small ? .caption : .callout).weight(
+                                selected ? .semibold : .regular)
+                        )
+                        .lineLimit(1)
+                        .foregroundStyle(
+                            selected
+                                ? Color.primary : option.disabled ? Theme.faint : Color.secondary
+                        )
+                        .padding(.horizontal, small ? 10 : 12)
+                        .padding(.vertical, small ? 4 : 6)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Theme.thumbFill)
+                                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "thumb", in: thumb)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SegmentButtonStyle(selected: selected))
+                .disabled(option.disabled)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.controlFill)
+        )
+        .opacity(isEnabled ? 1 : 0.5)
+        .animation(reduceMotion ? nil : Motion.thumb, value: selection)
+        .accessibilityRepresentation {
+            // A disabled option stays unselectable here too: the binding drops it, and macOS 14
+            // also marks it disabled for assistive technologies.
+            Picker(title, selection: enabledSelection) {
+                ForEach(options) { option in
+                    Text(verbatim: option.title)
+                        .tag(Optional(option.value))
+                        .modifier(SelectionDisabled(option.disabled))
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private var enabledSelection: Binding<Value?> {
+        Binding(
+            get: { selection },
+            set: { value in
+                guard let value, options.contains(where: { $0.value == value && !$0.disabled })
+                else { return }
+                selection = value
+            })
+    }
+}
+
+private struct SelectionDisabled: ViewModifier {
+    let disabled: Bool
+
+    init(_ disabled: Bool) {
+        self.disabled = disabled
+    }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.selectionDisabled(disabled)
+        } else {
+            content
+        }
+    }
+}
+
+/// Lays segments out in a row. Filling segments share the width equally when every label fits,
+/// otherwise each keeps its label's width and the rest is shared, so a long label (as in
+/// English) is not cut while a short neighbor has room to spare.
+private struct SegmentsLayout: Layout {
+    let spacing: CGFloat
+    let fills: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+        let natural = ideals.reduce(0) { $0 + $1.width } + gaps(subviews.count)
+        let height = ideals.map(\.height).max() ?? 0
+        guard fills, let width = proposal.width, width.isFinite else {
+            return CGSize(width: natural, height: height)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let widths = self.widths(for: bounds.width, subviews: subviews)
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(
+                at: CGPoint(x: x, y: bounds.minY),
+                proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
+    }
+
+    private func gaps(_ count: Int) -> CGFloat {
+        spacing * CGFloat(max(count - 1, 0))
+    }
+
+    private func widths(for available: CGFloat, subviews: Subviews) -> [CGFloat] {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard !ideals.isEmpty else { return [] }
+        let room = max(available - gaps(ideals.count), 0)
+        let total = ideals.reduce(0, +)
+        guard fills else {
+            // Narrower than natural: shrink in proportion and let labels truncate.
+            return total > room && total > 0 ? ideals.map { $0 * room / total } : ideals
+        }
+        let equal = room / CGFloat(ideals.count)
+        if ideals.allSatisfy({ $0 <= equal }) {
+            return Array(repeating: equal, count: ideals.count)
+        }
+        if total <= room {
+            let extra = (room - total) / CGFloat(ideals.count)
+            return ideals.map { $0 + extra }
+        }
+        return total > 0 ? ideals.map { $0 * room / total } : ideals
     }
 }
 
@@ -238,11 +550,11 @@ package struct PressureLabel: View {
     package var body: some View {
         let title = pressure?.title ?? String(localized: "等待读取")
         StatusPill(title: String(localized: "系统热压力 \(title)"), color: color)
-        .motion(Motion.status, value: pressure, moves: false)
-        .help("macOS 报告的系统热压力（thermalState），与温度、风扇转速是不同的量。")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("系统热压力")
-        .accessibilityValue(title)
+            .motion(Motion.status, value: pressure, moves: false)
+            .help("macOS 报告的系统热压力（thermalState），与温度、风扇转速是不同的量。")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("系统热压力")
+            .accessibilityValue(title)
     }
 }
 
@@ -311,7 +623,6 @@ package struct InfoPopoverButton<Content: View>: View {
         }
     }
 }
-
 
 /// A fan symbol turning at a speed that tracks RPM. Purely decorative: the rotation runs as a
 /// Core Animation animation, so it costs no per-frame layout, and it stops while the surface is
@@ -395,7 +706,9 @@ private final class SpinningSymbolView: NSView {
     }
 
     func configure(symbol: String, pointSize: CGFloat, tint: NSColor) {
-        guard symbol != self.symbol || pointSize != self.pointSize || tint != self.tint else { return }
+        guard symbol != self.symbol || pointSize != self.pointSize || tint != self.tint else {
+            return
+        }
         self.symbol = symbol
         self.pointSize = pointSize
         self.tint = tint
@@ -464,7 +777,9 @@ package struct ScaleBar: View {
         return minimum...maximum
     }
 
-    package nonisolated static func fraction(_ value: Double?, in range: ClosedRange<Double>?) -> Double? {
+    package nonisolated static func fraction(_ value: Double?, in range: ClosedRange<Double>?)
+        -> Double?
+    {
         guard let value, value.isFinite, value >= 0, let range else { return nil }
         return min(max((value - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1)
     }
@@ -487,24 +802,29 @@ package struct ScaleBar: View {
         VStack(spacing: 0) {
             GaugeBar(
                 fraction: fraction, range: range, secondary: secondary, target: target,
-                tint: NSColor(color), barHeight: height)
-                .frame(height: 12)
+                tint: NSColor(color), barHeight: height
+            )
+            .frame(height: 12)
             switch ticks {
             case .none:
                 EmptyView()
             case .temperature(let unit):
                 GeometryReader { geometry in
                     ForEach(Array(stride(from: 20, through: 110, by: 10)), id: \.self) { celsius in
-                        let x = geometry.size.width * TemperatureScale.gaugeFraction(Double(celsius))
+                        let x =
+                            geometry.size.width * TemperatureScale.gaugeFraction(Double(celsius))
                         Rectangle()
                             .fill(Theme.faint)
                             .frame(width: 1, height: 4)
                             .position(x: x, y: 2)
                         if [40, 60, 80, 100].contains(celsius) {
-                            Text(DisplayFormat.number(unit.value(fromCelsius: Double(celsius)), fractionDigits: 0))
-                                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                                .foregroundStyle(Theme.faint)
-                                .position(x: x, y: 14)
+                            Text(
+                                DisplayFormat.number(
+                                    unit.value(fromCelsius: Double(celsius)), fractionDigits: 0)
+                            )
+                            .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
+                            .foregroundStyle(Theme.faint)
+                            .position(x: x, y: 14)
                         }
                     }
                 }
@@ -548,13 +868,15 @@ struct SparklineShape: Shape {
                 continue
             }
             let first = points[start]
-            path.move(to: CGPoint(
-                x: rect.minX + first.x * rect.width,
-                y: rect.maxY - (0.08 + first.y * 0.84) * rect.height))
+            path.move(
+                to: CGPoint(
+                    x: rect.minX + first.x * rect.width,
+                    y: rect.maxY - (0.08 + first.y * 0.84) * rect.height))
             for point in points[(start + 1)..<end] {
-                path.addLine(to: CGPoint(
-                    x: rect.minX + point.x * rect.width,
-                    y: rect.maxY - (0.08 + point.y * 0.84) * rect.height))
+                path.addLine(
+                    to: CGPoint(
+                        x: rect.minX + point.x * rect.width,
+                        y: rect.maxY - (0.08 + point.y * 0.84) * rect.height))
             }
             if filled {
                 let last = points[end - 1]
@@ -613,12 +935,14 @@ package struct Sparkline: View {
         let normalized = Self.normalize(points, domain: domain, minimumSpan: minimumSpan)
         ZStack {
             SparklineShape(points: normalized, filled: true)
-                .fill(LinearGradient(
-                    colors: [tint.opacity(0.18), tint.opacity(0)],
-                    startPoint: .top, endPoint: .bottom))
+                .fill(
+                    LinearGradient(
+                        colors: [tint.opacity(0.18), tint.opacity(0)],
+                        startPoint: .top, endPoint: .bottom))
             SparklineShape(points: normalized)
                 .stroke(
-                    tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+                    tint,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
         }
         .accessibilityHidden(true)
     }
