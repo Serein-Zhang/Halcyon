@@ -1,5 +1,5 @@
 #!/bin/sh
-# Direct (website) release: Developer ID signing → notarization → stapling → zip and dmg → Sparkle
+# Website release: Developer ID signing → notarization → stapling → zip and dmg → Sparkle
 # appcast. Publishing the files is a separate, deliberate step printed at the end.
 #
 #   FANFOLD_DEVELOPER_ID="Developer ID Application: <Name> (<TEAMID>)" \
@@ -45,11 +45,11 @@ fi
 swift package --package-path "$ROOT" resolve
 SPARKLE_BIN="$ROOT/.build/artifacts/sparkle/Sparkle/bin"
 [ -x "$SPARKLE_BIN/generate_appcast" ] || fail "Sparkle tools missing at $SPARKLE_BIN"
-FEED_KEY=$("$PLIST" -c 'Print :SUPublicEDKey' "$ROOT/Resources/Info-Direct.plist")
+FEED_KEY=$("$PLIST" -c 'Print :SUPublicEDKey' "$ROOT/Resources/Info.plist")
 KEYCHAIN_KEY=$("$SPARKLE_BIN/generate_keys" --account "$ACCOUNT" -p) \
     || fail "no Sparkle EdDSA key for account '$ACCOUNT' in the login keychain"
 [ "$KEYCHAIN_KEY" = "$FEED_KEY" ] \
-    || fail "the keychain's Sparkle key ($KEYCHAIN_KEY) does not match SUPublicEDKey in Info-Direct.plist ($FEED_KEY)"
+    || fail "the keychain's Sparkle key ($KEYCHAIN_KEY) does not match SUPublicEDKey in Info.plist ($FEED_KEY)"
 
 VERSION=$("$PLIST" -c 'Print :CFBundleShortVersionString' "$ROOT/Resources/Info.plist")
 BUILD=$("$PLIST" -c 'Print :CFBundleVersion' "$ROOT/Resources/Info.plist")
@@ -58,7 +58,7 @@ OUT="$ROOT/dist/$VERSION"
 TAG="v$VERSION"
 
 FANFOLD_SIGN_IDENTITY="$IDENTITY" FANFOLD_ARCHS="${FANFOLD_ARCHS:-arm64 x86_64}" \
-    sh "$ROOT/Scripts/build-app.sh" release direct
+    sh "$ROOT/Scripts/build-app.sh" release
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fanfold-release.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM

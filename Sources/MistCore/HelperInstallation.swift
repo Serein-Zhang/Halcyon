@@ -1,5 +1,3 @@
-// Direct (website) edition only; App Store builds (`-DAPP_STORE`) install no helper.
-#if !APP_STORE
 internal import CSMC
 import Darwin
 import Dispatch
@@ -438,4 +436,3 @@ private struct InstallationError: LocalizedError {
         }
     }
 }
-#endif

@@ -411,7 +411,7 @@ func betaMacsAreControlledAndSupportFollowsTheSampledFans() async throws {
     #expect(state.status == .controlling(.boost(.full), targets: targets))
 }
 
-/// What the edition and license allow, changed by hand.
+/// What the license allows, changed by hand.
 @MainActor
 private final class ControlGate {
     var refusal: String?
@@ -875,10 +875,10 @@ func aManualRequestDuringAutomationRunsAfterTheRule() async throws {
 }
 
 @Test @MainActor
-func monitoringOnlyStateHasNoHelperAndRefusesFanControl() async throws {
+func aRefusedControlDoesNotRequestHelperInstallation() async throws {
     let (defaults, suite) = try scratchDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
-    let refusal = "风扇控制仅在官网版提供。"
+    let refusal = "试用已结束，风扇控制需要折扇 Pro。"
     let state = PanelState(defaults: defaults, controlAllowed: { refusal })
     state.snapshot = HardwareSnapshot(
         model: FanController.verifiedModel, pressure: .nominal, temperature: nil,

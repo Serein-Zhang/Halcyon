@@ -2,9 +2,6 @@ import Combine
 import Foundation
 import MistCore
 
-// The App Store edition (`-DAPP_STORE`) has no helper: it compiles none of the helper types or
-// members below, and its `PanelState` only monitors while the fans stay with the system.
-#if !APP_STORE
 protocol HelperControlling: Sendable {
     func send(_ request: HelperRequest) async throws -> HelperReply
     func connectionGeneration() async -> Int
@@ -36,7 +33,6 @@ struct InstallRequest: Identifiable, Equatable {
     let id = UUID()
     let mode: FanMode
 }
-#endif
 
 /// Manual requests represent user intent; automation only changes the effective mode.
 enum SelectionOrigin: Equatable {
@@ -90,19 +86,14 @@ struct FanCurveInput: Equatable {
 }
 
 /// The selected fan mode and what the resident helper reports. Only `select`, the install flow and
-/// an active curve change the fans; the helper itself enforces every safety rule. In the App Store
-/// edition the mode stays system automatic and every other mode is refused.
+/// an active curve change the fans; the helper itself enforces every safety rule.
 @MainActor
 final class PanelState: ObservableObject {
-    #if !APP_STORE
     static let unreachableMessage = String(
         localized: "无法连接后台助手。请在「系统设置 › 通用 › 登录项与扩展」中允许「折扇」在后台运行。")
-    #endif
     static let curveSensorUnreadableMessage = String(localized: "曲线使用的传感器读不到，暂时无法切换。")
     static let curveSensorLostMessage = String(localized: "曲线使用的传感器读不到，已交回系统自动。")
-    #if !APP_STORE
     private static let recheckInterval: TimeInterval = 10
-    #endif
 
     @Published var snapshot: HardwareSnapshot? {
         didSet { updateControlSupport() }
@@ -113,10 +104,8 @@ final class PanelState: ObservableObject {
         FanController.isNativeAppleSilicon ? .beta : .unsupported(FanController.appleSiliconOnly)
     @Published private(set) var mode: FanMode
     @Published private(set) var status: ControlStatus = .automatic
-    #if !APP_STORE
     @Published private(set) var helper: HelperAvailability = .checking
     @Published var installRequest: InstallRequest?
-    #endif
     @Published private(set) var message: String?
     /// Changes even for a repeated or refused manual request, so automation yields to the user.
     @Published private(set) var manualSelectionToken: UInt64 = 0
@@ -131,13 +120,11 @@ final class PanelState: ObservableObject {
     private var isQuitting = false
     private var automationSelectionInFlight = false
     private var manualSelectionWaiters: [CheckedContinuation<Void, Never>] = []
-    #if !APP_STORE
-    // Monitoring-only builds have no helper client or installer at all.
     private let client: (any HelperControlling)?
     private let installer: (any HelperInstalling)?
     private let defaults: UserDefaults
-    /// Why Fanfold may not take the fans now (edition or license), or nil. Handing them back to
-    /// the system is never refused.
+    /// Why Fanfold may not take the fans now (license), or nil. Handing them back to the system
+    /// is never refused.
     private let controlAllowed: @MainActor () -> String?
     private let now: () -> Date
     /// Bumped by every request that changes control; replies to reads started earlier are dropped.
@@ -150,15 +137,6 @@ final class PanelState: ObservableObject {
     /// The newest control request. Each waits for the one before it, so the helper receives them
     /// in the order they were made even when a curve update and a click overlap.
     private var controlQueue: Task<Void, Never>?
-    #endif
-
-    #if APP_STORE
-    init(defaults: UserDefaults = .standard) {
-        curveStore = FanCurveStore(defaults: defaults)
-        mode = .automatic
-        loadCurves()
-    }
-    #else
     init(
         client: (any HelperControlling)? = nil, installer: (any HelperInstalling)? = nil,
         defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() },
@@ -195,7 +173,6 @@ final class PanelState: ObservableObject {
         case .unsupported(let reason): .unavailable(HelperReason.localized(reason))
         }
     }
-    #endif
 
     /// The temperature a curve's output follows: the smoothed reading while that curve, with that
     /// sensor, is in control, otherwise the raw reading.
@@ -215,7 +192,6 @@ final class PanelState: ObservableObject {
         return [key]
     }
 
-    #if !APP_STORE
     // MARK: Helper
 
     /// Reads whether the helper is installed and, if so, what it is doing.
@@ -298,7 +274,6 @@ final class PanelState: ObservableObject {
         }
         await checkHelper()
     }
-    #endif
 
     // MARK: Modes
 
@@ -329,7 +304,6 @@ final class PanelState: ObservableObject {
         await change(to: mode, presets: presets, origin: origin)
     }
 
-    #if !APP_STORE
     /// Called after every sample: follows the helper's state, moves the fans along an active curve,
     /// and re-sends the last targets once when a new connection finds the helper idle, i.e. after
     /// the helper restarted. Skipped while a selection is in progress; the next sample catches up.
@@ -408,7 +382,6 @@ final class PanelState: ObservableObject {
             break
         }
     }
-    #endif
 
     // MARK: Curves
 
@@ -447,9 +420,6 @@ final class PanelState: ObservableObject {
     func restoreForQuit() -> Task<String?, Never>? {
         guard !isQuitting else { return nil }
         isQuitting = true
-        #if APP_STORE
-        return Task<String?, Never> { nil }
-        #else
         revision &+= 1
         guard helper == .ready, status.isFanfoldControlling else {
             return Task<String?, Never> { nil }
@@ -468,7 +438,6 @@ final class PanelState: ObservableObject {
                 return error.localizedDescription
             }
         }
-        #endif
     }
 
     func keepOpenAfterFailedQuit() {
@@ -481,10 +450,6 @@ final class PanelState: ObservableObject {
         to requested: FanMode, presets: [FixedRPMPreset], origin: SelectionOrigin
     ) async {
         guard !isQuitting else { return }
-        #if APP_STORE
-        // No helper: the fans always stay with the system.
-        message = requested == .automatic ? nil : String(localized: "风扇控制仅在官网版提供。")
-        #else
         revision &+= 1
         guard requested != .automatic else {
             message = nil
@@ -553,10 +518,8 @@ final class PanelState: ObservableObject {
         case .checking, .installing:
             break
         }
-        #endif
     }
 
-    #if !APP_STORE
     /// Moves the fans along the active curve, from its smoothed reading, when the governor says
     /// this sample warrants it. Curve updates never change the saved mode.
     private func followCurve(_ id: UUID) async {
@@ -681,7 +644,6 @@ final class PanelState: ObservableObject {
     private func clearCurveInput() {
         if curveInput != nil { curveInput = nil }
     }
-    #endif
 
     /// A sample without a fan inventory keeps the last answer.
     private func updateControlSupport() {
@@ -697,14 +659,12 @@ final class PanelState: ObservableObject {
         if support != controlSupport { controlSupport = support }
     }
 
-    #if !APP_STORE
     private func remember(_ mode: FanMode, persist: Bool = true) {
         self.mode = mode
         guard persist, let data = try? JSONEncoder().encode(mode) else { return }
         defaults.set(data, forKey: SettingsKey.lastMode)
         if mode != .automatic { defaults.set(data, forKey: SettingsKey.lastNonAutomaticMode) }
     }
-    #endif
 
     private func writeCurves(_ updated: [FanCurve]) -> Bool {
         guard !curveReadFailed else { return false }
@@ -830,7 +790,6 @@ enum HelperReason {
     }
 }
 
-#if !APP_STORE
 extension HelperControlState {
     /// The helper is holding, or settling on, targets Fanfold sent.
     fileprivate var isHeld: Bool {
@@ -840,4 +799,3 @@ extension HelperControlState {
         }
     }
 }
-#endif

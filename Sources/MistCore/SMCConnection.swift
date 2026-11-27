@@ -85,8 +85,7 @@ final class SMCConnection {
         return SMCValue(type: type, bytes: bytes, attributes: value.attributes)
     }
 
-    #if !APP_STORE
-    /// The resident helper's only write path; the App Store edition never writes SMC keys.
+    /// The resident helper's only write path.
     func write(_ key: String, bytes: [UInt8]) throws {
         let code = try Self.keyCode(key)
         let status = bytes.withUnsafeBufferPointer {
@@ -94,7 +93,6 @@ final class SMCConnection {
         }
         try SMCError.check(status, operation: "write")
     }
-    #endif
 
     /// Number of keys the firmware lists in `#KEY` (`ui32`, big-endian). Read-only.
     func keyCount() throws -> Int {

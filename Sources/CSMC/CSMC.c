@@ -208,8 +208,6 @@ CSMCStatus CSMCReadSized(uint32_t connection, uint32_t key, uint32_t size, uint8
     return ok;
 }
 
-// The App Store edition (-DAPP_STORE) never writes SMC keys.
-#ifndef APP_STORE
 CSMCStatus CSMCWrite(uint32_t connection, uint32_t key, const uint8_t *bytes, size_t size) {
     if (bytes == NULL || size == 0 || size > CSMCMaxValueSize) {
         return invalid_value;
@@ -229,4 +227,3 @@ CSMCStatus CSMCWrite(uint32_t connection, uint32_t key, const uint8_t *bytes, si
     memcpy(request.bytes, bytes, size);
     return call_key_method(connection, &request, &response);
 }
-#endif

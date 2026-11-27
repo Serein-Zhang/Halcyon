@@ -26,10 +26,6 @@ enum HotkeyAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .toggleLastMode: 4
         }
     }
-
-    static func available(in edition: AppEdition) -> [HotkeyAction] {
-        edition.allowsFanControl ? allCases : [.togglePanel]
-    }
 }
 
 /// Carbon virtual key codes and modifiers are independent of the displayed keyboard label.
@@ -165,8 +161,8 @@ struct HotkeysConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    func enabled(in edition: AppEdition) -> [(HotkeyAction, HotkeyShortcut)] {
-        HotkeyAction.available(in: edition).compactMap { action in
+    func enabled() -> [(HotkeyAction, HotkeyShortcut)] {
+        HotkeyAction.allCases.compactMap { action in
             guard let shortcut = self[action] else { return nil }
             return (action, shortcut)
         }

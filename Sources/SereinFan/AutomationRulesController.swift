@@ -31,8 +31,8 @@ struct AutomationSensor: Equatable, Sendable {
 /// Runs the saved rules against every sample and keeps them editable.
 ///
 /// AppDelegate calls `evaluate` after each sample, once `PanelState` has refreshed, and adds
-/// `referencedSMCKeys` to the keys the sampler reads. Rules act only in the website edition,
-/// with Pro, a ready helper and a supported Mac; they never ask to install the helper.
+/// `referencedSMCKeys` to the keys the sampler reads. Rules require Pro, a ready helper and a
+/// supported Mac; they never ask to install the helper.
 ///
 /// Rules select through `PanelState.select(_:presets:origin: .automation)`, which changes only the
 /// mode in effect and never `SettingsKey.lastMode`. The saved mode therefore stays the user's
@@ -45,7 +45,7 @@ final class AutomationRulesController: ObservableObject {
     @Published private(set) var readFailed = false
     @Published private(set) var writeFailed = false
     @Published private(set) var status: AutomationStatus = .watching
-    /// Why rules cannot select now (edition, Pro, helper or model), or nil.
+    /// Why rules cannot select now (Pro, helper or model), or nil.
     @Published private(set) var blockedReason: String?
     /// Why the latest selection a rule asked for did not take effect, while it still matters.
     @Published private(set) var failure: String?
@@ -66,15 +66,12 @@ final class AutomationRulesController: ObservableObject {
     private var curveKeys: [UUID: String] = [:]
     private var observedMode: FanMode = .automatic
 
-    /// `controlRefusal` says why rules may not control the fans (edition or Pro), or nil. The
-    /// default reads Pro without starting the trial; selecting does that, as for any request.
+    /// `controlRefusal` says why rules may not control the fans, or nil. The default reads Pro
+    /// without starting the trial; selecting does that, as for any request.
     init(
         defaults: UserDefaults = .standard,
         controlRefusal: @escaping @MainActor () -> String? = {
-            guard AppEdition.current.allowsFanControl else {
-                return String(localized: "自动规则仅在官网版提供。")
-            }
-            return ProAccess.shared.canControlFans
+            ProAccess.shared.canControlFans
                 ? nil : String(localized: "试用已结束，自动规则需要折扇 Pro。")
         }
     ) {
@@ -87,7 +84,6 @@ final class AutomationRulesController: ObservableObject {
     /// actions follow, and the sensor of the user's curve waiting to be restored. The sampler
     /// reads raw keys only on request, and a curve cannot start without its reading.
     var referencedSMCKeys: Set<String> {
-        guard AppEdition.current.allowsFanControl else { return [] }
         var keys: Set<String> = []
         var curveIDs: [UUID] = []
         for rule in configuration.activeRules {
@@ -233,10 +229,6 @@ final class AutomationRulesController: ObservableObject {
     private func blockReason(_ state: PanelState) -> String? {
         if let refusal = controlRefusal() { return refusal }
         if case .unsupported(let reason) = state.controlSupport { return HelperReason.localized(reason) }
-        #if APP_STORE
-        // No helper carries out rules in this edition.
-        return String(localized: "自动规则仅在官网版提供。")
-        #else
         switch state.helper {
         case .ready: return nil
         case .checking: return String(localized: "正在检查后台助手…")
@@ -245,7 +237,6 @@ final class AutomationRulesController: ObservableObject {
         case .unreachable: return PanelState.unreachableMessage
         case .installing: return String(localized: "正在安装后台助手…")
         }
-        #endif
     }
 
     /// Publishes only real changes; every assignment to a published property redraws the views.

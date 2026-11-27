@@ -1,6 +1,3 @@
-// Helper installation, direct (website) edition only; App Store builds (-DAPP_STORE) compile
-// none of it.
-#ifndef APP_STORE
 #include "PrivilegedLaunch.h"
 
 #include <Security/AuthorizationTags.h>
@@ -105,4 +102,3 @@ OSStatus CSMCVerifyPrivilegedLaunch(void) {
     return errAuthorizationSuccess;
 }
 #pragma clang diagnostic pop
-#endif

@@ -1,7 +1,6 @@
 import AppIntents
 import Foundation
 
-#if !APP_STORE
 enum IntentFanMode: String, AppEnum {
     case automatic, balanced, strong, full, preset, curve
 
@@ -39,7 +38,6 @@ struct SetFanModeIntent: AppIntent {
         return .result()
     }
 }
-#endif
 
 struct GetChipTemperatureIntent: AppIntent {
     static let title = LocalizedStringResource("获取芯片温度", table: "FanfoldIntents")
@@ -79,12 +77,10 @@ struct GetFanSpeedsIntent: AppIntent {
 struct FanfoldShortcuts: AppShortcutsProvider {
     @AppShortcutsBuilder
     static var appShortcuts: [AppShortcut] {
-        #if !APP_STORE
         AppShortcut(
             intent: SetFanModeIntent(),
             phrases: ["用 \(.applicationName) 设置风扇模式", "Set fan mode with \(.applicationName)"],
             shortTitle: LocalizedStringResource("设置风扇模式", table: "FanfoldIntents"), systemImageName: "fanblades")
-        #endif
         AppShortcut(
             intent: GetChipTemperatureIntent(),
             phrases: ["用 \(.applicationName) 获取芯片温度", "Get chip temperature with \(.applicationName)"],

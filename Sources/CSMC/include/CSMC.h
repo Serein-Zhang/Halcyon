@@ -39,9 +39,6 @@ CSMCStatus CSMCKeyInfo(uint32_t connection, uint32_t key, CSMCValue * _Nonnull i
 /* Read `size` payload bytes of a key whose info is already known, skipping the info call.
  * `bytes` must hold at least `size` bytes. */
 CSMCStatus CSMCReadSized(uint32_t connection, uint32_t key, uint32_t size, uint8_t * _Nonnull bytes);
-/* Direct (website) edition only; App Store builds (-DAPP_STORE) never write SMC keys. */
-#ifndef APP_STORE
 CSMCStatus CSMCWrite(uint32_t connection, uint32_t key, const uint8_t * _Nullable bytes, size_t size);
-#endif
 
 #endif

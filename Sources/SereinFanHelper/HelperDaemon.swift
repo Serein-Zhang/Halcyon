@@ -1,4 +1,3 @@
-#if !APP_STORE
 import Darwin
 import Dispatch
 import Foundation
@@ -264,4 +263,3 @@ private final class HelperSession: NSObject, FanHelperXPC {
         daemon.serve(request, from: id, reply: reply)
     }
 }
-#endif

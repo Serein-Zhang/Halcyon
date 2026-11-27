@@ -12,7 +12,7 @@ plutil -lint .build/Fanfold.app/Contents/Info.plist
 codesign --verify --deep --strict .build/Fanfold.app
 ```
 
-`sh Scripts/build-app.sh debug` 可构建调试版官网包 `.build/Fanfold.app`，会覆盖该路径下的 bundle；默认优先使用可用的 Developer ID Application 身份，其余签名选择及商店版构建见[发布说明](docs/RELEASING.md)。需要强制 ad-hoc 时可设置 `FANFOLD_SIGN_IDENTITY=-`。`swift run SereinFan --diagnostics` 和 `swift run SereinFan --smc-diagnostics` 是只读诊断，会读取本机硬件。需要检查菜单栏时运行 `open .build/Fanfold.app`。不要把真实机器的诊断输出、凭证或签名私钥提交到仓库。
+`sh Scripts/build-app.sh debug` 可构建调试包 `.build/Fanfold.app`，会覆盖该路径下的 bundle；默认优先使用可用的 Developer ID Application 身份，其余签名选择见[发布说明](docs/RELEASING.md)。需要强制 ad-hoc 时可设置 `FANFOLD_SIGN_IDENTITY=-`。`swift run SereinFan --diagnostics` 和 `swift run SereinFan --smc-diagnostics` 是只读诊断，会读取本机硬件。需要检查菜单栏时运行 `open .build/Fanfold.app`。不要把真实机器的诊断输出、凭证或签名私钥提交到仓库。
 
 CI 运行 Swift 测试、release 打包、plist 和签名校验，不启动 GUI、不申请管理员授权，也不写真实 SMC。单元测试通过不等于 GUI 或硬件控制通过。变更时针对受影响的解码、状态、事务和错误处理增加有意义的测试；报告实际运行的检查及未覆盖的行为。需要真实硬件写入、签发证书或发布时，遵循 `.omp/RULES.md` 的单独授权要求。
 
@@ -20,6 +20,6 @@ CI 运行 Swift 测试、release 打包、plist 和签名校验，不启动 GUI�
 
 ## 分支与集成
 
-`main` 保存已通过自动化检查的集成版本。日常工作从最新 `main` 创建 `feat/…`、`fix/…` 或 `docs/…` 分支，通过 pull request 描述和审查变更；等待 `Swift 6 tests and app bundle` 检查通过后合并。提交信息用简短前缀说明目的，例如 `fix: preserve unavailable sensor readings`。合并后删除已完成分支，发布前更新变更记录。CI 也会在直接推送 `main` 后运行；仓库设置是否强制检查取决于 GitHub 账户提供的保护能力。
+`main` 保存已通过自动化检查的集成版本。日常工作从最新 `main` 创建 `feat/…`、`fix/…` 或 `docs/…` 分支，通过 pull request 描述和审查变更；等待 CI 测试与打包检查通过后合并。提交信息用简短前缀说明目的，例如 `fix: preserve unavailable sensor readings`。合并后删除已完成分支，发布前更新变更记录。CI 也会在直接推送 `main` 后运行；仓库设置是否强制检查取决于 GitHub 账户提供的保护能力。
 
 发布准备和本地包的限制见 [发布流程](docs/RELEASING.md)。安全问题按 [SECURITY.md](SECURITY.md) 私下报告。

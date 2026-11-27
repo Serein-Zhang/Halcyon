@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- Keys shared by both editions. Scripts/build-app.sh merges Info-Direct.plist or
-     Info-AppStore.plist (bundle identifier and edition-only keys) into the bundle's copy. -->
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
@@ -14,6 +12,8 @@
 	<string>AppIcon</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.serein.fanfold</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>zh-Hans</string>
@@ -35,5 +35,14 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Serein Zhang</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/Serein-Zhang/SereinFan/releases/latest/download/appcast.xml</string>
+	<!-- Public half of the Sparkle EdDSA key kept in the release machine's login keychain. -->
+	<key>SUPublicEDKey</key>
+	<string>AuKroSMmTc29FOimxuFOad1U+Fm4sLnNmIUPrDDaTwM=</string>
 </dict>
 </plist>

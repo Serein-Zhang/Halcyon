@@ -1,12 +1,11 @@
-// Sparkle 2 updates for the direct (website) edition. The App Store updates the other edition.
-#if !APP_STORE
+// Sparkle 2 updates.
 import AppKit
 import Combine
 import Sparkle
 
 /// Wraps `SPUStandardUpdaterController`. The feed URL, EdDSA public key and automatic-check
 /// default come from Info.plist (`SUFeedURL`, `SUPublicEDKey`, `SUEnableAutomaticChecks`), which
-/// `Scripts/build-app.sh` writes for the direct edition only.
+/// `Scripts/build-app.sh` writes.
 @MainActor
 final class Updater: ObservableObject {
     private let controller: SPUStandardUpdaterController
@@ -49,4 +48,3 @@ final class Updater: ObservableObject {
         return item
     }
 }
-#endif

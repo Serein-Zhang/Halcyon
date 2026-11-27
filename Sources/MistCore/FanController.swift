@@ -1,13 +1,11 @@
 import Foundation
 
-#if !APP_STORE
 package struct FanControlError: LocalizedError {
     package let message: String
     package var errorDescription: String? { message }
 
     package init(_ message: String) { self.message = message }
 }
-#endif
 
 /// Whether Fanfold offers fan control on a Mac. Only Mac17,9 was verified on hardware; every other
 /// Apple silicon Mac with one to four fans runs under the same helper safety rules as a beta.
@@ -19,10 +17,8 @@ package enum ControlSupport: Equatable, Sendable {
 
 /// Long-lived fixed-RPM control owned by the resident helper. Not thread-safe: the owner
 /// calls every method from one serial queue. Every limit below is software policy, not an
-/// Apple hardware threshold. The App Store edition (`-DAPP_STORE`) never writes SMC: it compiles
-/// only the support checks in the extension at the end of this file.
+/// Apple hardware threshold.
 package final class FanController {
-    #if !APP_STORE
     package struct Conditions {
         package let pressure: ThermalPressure
         /// Hottest die temperature in °C; nil when unreadable, never substituted.
@@ -514,10 +510,9 @@ package final class FanController {
             throw FanControlError("无法写入 \(key)：\(error.localizedDescription)")
         }
     }
-    #endif
 }
 
-// MARK: Support (both editions)
+// MARK: Support
 
 extension FanController {
     /// The one model whose fan control was verified on hardware.

@@ -1,5 +1,3 @@
-// The App Store edition has no licensing; `-DAPP_STORE` builds compile this module empty.
-#if !APP_STORE
 import CryptoKit
 import Foundation
 
@@ -85,4 +83,3 @@ package enum LicenseCodec {
         return Data(base64Encoded: base64 + String(repeating: "=", count: (4 - base64.count % 4) % 4))
     }
 }
-#endif

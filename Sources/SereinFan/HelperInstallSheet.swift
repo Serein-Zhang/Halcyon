@@ -1,5 +1,3 @@
-// Direct (website) edition only; the App Store edition has no helper to install.
-#if !APP_STORE
 import SwiftUI
 
 /// Asks once before installing the resident helper; presented by the main window.
@@ -45,4 +43,3 @@ struct HelperInstallSheet: View {
         .interactiveDismissDisabled(installing)
     }
 }
-#endif

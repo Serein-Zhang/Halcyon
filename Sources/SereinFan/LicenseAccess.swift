@@ -1,33 +1,27 @@
 import Foundation
-#if !APP_STORE
 import CryptoKit
 import LicenseCore
 import os
-#endif
 
-/// Whether this copy may control fans. Monitoring is free in every edition.
+/// Whether this copy may control fans. Monitoring is free.
 enum ProState: Equatable, Sendable {
     case licensed(owner: String)
     /// Days left in the trial, a started day counting as a whole one. Shows the full length until
     /// the trial starts, which is the first attempt to control the fans.
     case trial(daysLeft: Int)
     case expired
-    /// App Store edition: fan control is not offered, so there is nothing to unlock.
-    case notApplicable
 }
 
 enum LicenseActivationError: LocalizedError, Equatable {
     case malformed
     case invalidSignature
     case storage(String)
-    case notAvailable
 
     var errorDescription: String? {
         switch self {
         case .malformed: String(localized: "这不是完整的折扇许可证。请粘贴收到的整段许可证文本。")
         case .invalidSignature: String(localized: "许可证校验失败：内容被改动，或不是为折扇签发的。")
         case .storage(let reason): String(localized: "无法保存许可证：\(reason)")
-        case .notAvailable: String(localized: "App Store 版不提供风扇控制，无需许可证。")
         }
     }
 }
@@ -40,7 +34,7 @@ final class ProAccess: ObservableObject {
     var canControlFans: Bool {
         switch state {
         case .licensed, .trial: true
-        case .expired, .notApplicable: false
+        case .expired: false
         }
     }
 
@@ -48,22 +42,9 @@ final class ProAccess: ObservableObject {
     /// the first attempt), otherwise the reason to show.
     func fanControlRefusal() -> String? {
         if requestFanControl() { return nil }
-        return state == .notApplicable
-            ? String(localized: "风扇控制仅在官网版提供。")
-            : String(localized: "试用已结束，风扇控制需要折扇 Pro。")
+        return String(localized: "试用已结束，风扇控制需要折扇 Pro。")
     }
 
-    #if APP_STORE
-    static let shared = ProAccess()
-
-    private init() { state = .notApplicable }
-
-    /// Never allowed in the App Store edition.
-    func requestFanControl() -> Bool { false }
-    func activate(licenseText: String) throws { throw LicenseActivationError.notAvailable }
-    func deactivate() throws {}
-    func refresh() {}
-    #else
     static let trialDays = 14
     /// Ed25519 public key of the licence signer (`LicenseTool keygen`). The private key stays outside
     /// the repository; see docs/RELEASING.md.
@@ -200,5 +181,4 @@ final class ProAccess: ObservableObject {
     private func writeTrial(_ record: TrialRecord) throws {
         try storage.write(try JSONEncoder().encode(record), account: Self.trialAccount)
     }
-    #endif
 }

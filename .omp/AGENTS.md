@@ -8,6 +8,8 @@
 
 当前应用提供原生菜单栏实时监测；`swift run SereinFan --diagnostics` 是非 GUI 的只读诊断。当前固定转速会话仍需用户确认并取得管理员授权；计划中的后台助手首次安装需要管理员授权，之后切换模式不再授权。控制仅对通过预检的 `Mac17,9` 开放，真实写入与恢复支持以该机型的实机验证为准。
 
+分发决策（2026-11-26 用户确认）：不再上架 Mac App Store，只通过官网与 GitHub 直接分发（Developer ID 签名、公证、Sparkle 更新），仓库只保留单一版本。App Store 版代码（`-DAPP_STORE` 分支、`AppEdition`、沙盒 entitlements 与打包脚本）已于同日清理；新功能不必兼顾 App Store 沙盒，也不要重新引入版本分支。
+
 - `Package.swift` 声明平台和 targets；在 Xcode 中直接打开此文件。
 - `Sources/SereinFan/Fanfold.swift` 区分菜单栏应用、诊断与受授权的短生命周期控制进程。`sh Scripts/build-app.sh` 生成 `.build/Fanfold.app`，`swift test` 不写硬件。
 - 项目硬性边界见同目录 `RULES.md`。不需要下载额外工具或申请签名身份即可本地开发当前版本。

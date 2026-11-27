@@ -55,15 +55,10 @@ struct OnboardingView: View {
             case 1:
                 Text("风扇控制")
                     .font(.title2.weight(.semibold))
-                #if APP_STORE
-                Text("App Store 版提供硬件监测，不提供风扇控制或后台助手。")
-                Link("了解官网版", destination: AppEdition.websiteURL)
-                #else
-                Text("官网版可在支持的 Apple 芯片 Mac 上切换风扇模式；首次安装后台助手时需要管理员授权。")
+                Text("折扇可在支持的 Apple 芯片 Mac 上切换风扇模式；首次安装后台助手时需要管理员授权。")
                 Text("监测永久免费。首次使用风扇控制时开始 14 天试用，试用结束后需要折扇 Pro 许可证。")
                 Text("除 Mac17,9 外的机型为测试版；后台助手会在异常情况下尝试交回系统自动控制。")
                     .foregroundStyle(.secondary)
-                #endif
             case 2:
                 Text("菜单栏与登录启动")
                     .font(.title2.weight(.semibold))
@@ -85,10 +80,8 @@ struct OnboardingView: View {
                 Text("隐私")
                     .font(.title2.weight(.semibold))
                 Text("折扇不收集或上传你的硬件读数、许可证或个人数据。")
-                #if !APP_STORE
-                Text("官网版检查更新时会访问 GitHub 发布地址；网络服务可看到请求所需的连接信息。可在设置中关闭自动检查。")
+                Text("折扇检查更新时会访问 GitHub 发布地址；网络服务可看到请求所需的连接信息。可在设置中关闭自动检查。")
                     .foregroundStyle(.secondary)
-                #endif
                 Text("你可以在「设置 › 关于 › 隐私说明」中查看本地存储与联网的完整说明。")
                     .foregroundStyle(.secondary)
             }

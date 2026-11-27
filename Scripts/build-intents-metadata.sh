@@ -1,14 +1,13 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 3 ] || { [ "$#" -eq 3 ] && [ "$3" != appstore ]; }; then
-    echo "Usage: sh Scripts/build-intents-metadata.sh <app-path> [swiftpm-scratch-path] [appstore]" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "Usage: sh Scripts/build-intents-metadata.sh <app-path> [swiftpm-scratch-path]" >&2
     exit 2
 fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP=$1
 SCRATCH=${2:-$ROOT/.build}
-EDITION=${3:-direct}
 CONFIG=${FANFOLD_BUILD_CONFIGURATION:-release}
 [ -f "$APP/Contents/Info.plist" ] || { echo "Not an app bundle: $APP" >&2; exit 1; }
 APP=$(CDPATH= cd -- "$APP" && pwd)
@@ -51,7 +50,6 @@ set -- -frontend -c -primary-file "$PRIMARY" -filelist "$WORK/secondary.txt" \
     -const-gather-protocols-file "$WORK/protocols.json" \
     -emit-const-values-path "$WORK/intents.swiftconstvalues" -o /dev/null
 if [ "$CONFIG" = debug ]; then set -- "$@" -D DEBUG; fi
-if [ "$EDITION" = appstore ]; then set -- "$@" -D APP_STORE -Xcc -DAPP_STORE; fi
 xcrun swiftc "$@"
 [ -s "$WORK/intents.swiftconstvalues" ] || { echo "Swift emitted no intent constant values" >&2; exit 1; }
 xcrun appintentsmetadataprocessor \

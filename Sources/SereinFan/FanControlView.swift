@@ -6,7 +6,6 @@ struct FanControlView: View {
     @EnvironmentObject private var draft: FanControlDraft
     @State private var editingCustom = false
     @State private var naming: PresetNaming?
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let snapshot = state.snapshot
@@ -20,74 +19,52 @@ struct FanControlView: View {
             VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
                 PageHeader(String(localized: "风扇控制"), subtitle: subtitle(snapshot)) {
                     HStack(spacing: 8) {
-                        if case .beta = state.controlSupport, AppEdition.current.allowsFanControl {
+                        if case .beta = state.controlSupport {
                             StatusPill(title: String(localized: "测试版"), color: Theme.power)
                                 .help("此机型的风扇控制尚在测试，请留意风扇状态。")
                                 .accessibilityLabel("测试版")
                                 .accessibilityHint("此机型的风扇控制尚在测试，请留意风扇状态")
                         }
-                        if AppEdition.current.allowsFanControl {
-                            Text(state.status.title(presets: draft.presets, curves: state.curves))
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(
-                                    state.status.isFanfoldControlling ? Color.accentColor : Color.secondary)
-                                .motion(Motion.status, value: state.status, moves: false)
-                        }
+                        Text(state.status.title(presets: draft.presets, curves: state.curves))
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(
+                                state.status.isFanfoldControlling ? Color.accentColor : Color.secondary)
+                            .motion(Motion.status, value: state.status, moves: false)
                     }
                 }
-                #if !APP_STORE
                 ProControlNotice()
-                #endif
-                if AppEdition.current.allowsFanControl, case .beta = state.controlSupport {
+                if case .beta = state.controlSupport {
                     Text("此机型的风扇控制尚在测试，请留意风扇状态。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if AppEdition.current.allowsFanControl {
-                    if showsControlBanner {
-                        ControlBanner()
-                    }
-                    #if !APP_STORE
-                    ControlHint(unsupportedReason: unsupportedReason)
-                    #endif
-                    ModeList(fans: fans, locked: locked, naming: $naming)
-                    CustomSection(
-                        fans: fans, locked: locked, naming: $naming, editing: $editingCustom)
-                    if let curve = draft.curveDraft {
-                        FanCurveEditor(
-                            curve: Binding(
-                                get: { draft.curveDraft ?? curve },
-                                // A late write from a closed or replaced editor must not reopen it.
-                                set: { edited in
-                                    if draft.curveDraft?.id == edited.id { draft.curveDraft = edited }
-                                }),
-                            fans: fans, locked: locked
-                        )
-                        .id(curve.id)
-                        .padding(20)
-                        .instrumentCard()
-                    }
-                    #if !APP_STORE
-                    AutomationRulesSection()
-                    #endif
-                    ControlFooter()
-                } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        CardHeader(String(localized: "风扇控制仅在官网版提供"), symbol: "fanblades")
-                        Text("App Store 版提供硬件监测。使用风扇控制，请前往官网版。")
-                            .foregroundStyle(.secondary)
-                        Button("前往官网") { openURL(AppEdition.websiteURL) }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if showsControlBanner {
+                    ControlBanner()
+                }
+                ControlHint(unsupportedReason: unsupportedReason)
+                ModeList(fans: fans, locked: locked, naming: $naming)
+                CustomSection(
+                    fans: fans, locked: locked, naming: $naming, editing: $editingCustom)
+                if let curve = draft.curveDraft {
+                    FanCurveEditor(
+                        curve: Binding(
+                            get: { draft.curveDraft ?? curve },
+                            // A late write from a closed or replaced editor must not reopen it.
+                            set: { edited in
+                                if draft.curveDraft?.id == edited.id { draft.curveDraft = edited }
+                            }),
+                        fans: fans, locked: locked
+                    )
+                    .id(curve.id)
                     .padding(20)
                     .instrumentCard()
                 }
+                AutomationRulesSection()
+                ControlFooter()
             }
             .padding(Theme.pagePadding)
         }
         .onAppear {
-            guard AppEdition.current.allowsFanControl else { return }
             draft.loadPresets()
             state.loadCurves()
             if let targets = state.mode.customTargets, draft.validatedTargets(for: fans) == nil {
@@ -104,21 +81,15 @@ struct FanControlView: View {
     }
 
     private var showsControlBanner: Bool {
-        #if !APP_STORE
         if case .unavailable = state.status, state.helper == .notInstalled || state.helper == .outdated {
             return false
         }
-        #endif
         return true
     }
 
-    /// Installing the helper locks the mode controls. The App Store edition has no helper.
+    /// Installing the helper locks the mode controls.
     private var helperInstalling: Bool {
-        #if APP_STORE
-        false
-        #else
         state.helper == .installing
-        #endif
     }
 
     private func subtitle(_ snapshot: HardwareSnapshot?) -> String {
@@ -138,7 +109,6 @@ private extension FanMode {
     }
 }
 
-#if !APP_STORE
 // MARK: - Hint
 
 /// At most one line about what stands between the user and fan control.
@@ -234,7 +204,6 @@ extension HintRow where Actions == EmptyView {
         self.init(text: text, color: color, note: note) { EmptyView() }
     }
 }
-#endif
 
 // MARK: - Modes
 

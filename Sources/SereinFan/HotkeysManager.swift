@@ -223,7 +223,7 @@ final class HotkeysManager {
                 error: String(localized: "快捷键配置无法读取；未注册任何快捷键。"))
             return
         }
-        let enabled = configuration.enabled(in: AppEdition.current)
+        let enabled = configuration.enabled()
         guard !enabled.isEmpty else {
             HotkeysRuntime.shared.report = HotkeysRegistrationReport(
                 configuration: configuration, states: [:], error: nil)
