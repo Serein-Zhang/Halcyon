@@ -54,7 +54,7 @@ private func fan(_ rpm: Double?, target: Double? = 2400) -> FanReadings {
 
 @MainActor
 @Test func favoritesToggleInOrderAndPersist() throws {
-    let suite = "fanfold.sensors.tests.\(UUID().uuidString)"
+    let suite = "halcyon.sensors.tests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let preferences = SensorPreferences(defaults: defaults)

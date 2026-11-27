@@ -32,7 +32,7 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
         (.selectedSensorAndRPM, [.sensor, .fastestFan]),
     ]
     for (display, expected) in cases {
-        let suite = "fanfold.status.migration.\(UUID().uuidString)"
+        let suite = "halcyon.status.migration.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(display.rawValue, forKey: SettingsKey.menuBarDisplay)
@@ -50,7 +50,7 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
 }
 
 @Test func statusItemsDefaultMigrationAndStoredConfigurationRoundTrip() throws {
-    let suite = "fanfold.status.store.\(UUID().uuidString)"
+    let suite = "halcyon.status.store.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let migrated = StatusItemsConfiguration.load(defaults: defaults)
@@ -68,7 +68,7 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
 }
 
 @Test func statusItemsDoNotOverwriteUnreadableStoredConfigurationOnLoad() throws {
-    let suite = "fanfold.status.corrupt.\(UUID().uuidString)"
+    let suite = "halcyon.status.corrupt.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(MenuBarDisplay.selectedSensor.rawValue, forKey: SettingsKey.menuBarDisplay)

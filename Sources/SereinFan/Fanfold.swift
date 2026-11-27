@@ -17,9 +17,7 @@ enum Fanfold {
         case ["--smc-diagnostics"]:
             print(SMCDiagnostics.report())
         case [], ["--background"]:
-            if Bundle.main.bundleIdentifier == "com.serein.fanfold" {
-                LegacyMigration.migrateIfNeeded(
-                    into: .standard, from: UserDefaults(suiteName: LegacyMigration.legacyDomain))
+            if Bundle.main.bundleIdentifier == FanHelper.appBundleIdentifier {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
                 let delegate = AppDelegate(activateOnLaunch: arguments.isEmpty)

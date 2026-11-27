@@ -24,7 +24,7 @@ struct WidgetSnapshot: Codable, Sendable {
 }
 
 enum WidgetSharedStorage {
-    static let groupInfoKey = "FanfoldAppGroupIdentifier"
+    static let groupInfoKey = "HalcyonAppGroupIdentifier"
     private static let filename = "widget-snapshot-v1.json"
 
     static func fileURL(bundle: Bundle = .main) -> URL? {
@@ -51,7 +51,7 @@ import WidgetKit
 /// Owned by AppDelegate. Publish once after each hardware sample and status refresh.
 @MainActor
 final class WidgetBridge {
-    private let logger = Logger(subsystem: "com.serein.fanfold", category: "widget")
+    private let logger = Logger(subsystem: "com.serein.halcyon", category: "widget")
     private var history: [WidgetSnapshot.TemperaturePoint] = []
     private var lastReload: Date?
     private var reportedStorageFailure = false

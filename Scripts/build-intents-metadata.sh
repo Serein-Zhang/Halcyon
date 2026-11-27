@@ -8,12 +8,12 @@ fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP=$1
 SCRATCH=${2:-$ROOT/.build}
-CONFIG=${FANFOLD_BUILD_CONFIGURATION:-release}
+CONFIG=${HALCYON_BUILD_CONFIGURATION:-release}
 [ -f "$APP/Contents/Info.plist" ] || { echo "Not an app bundle: $APP" >&2; exit 1; }
 APP=$(CDPATH= cd -- "$APP" && pwd)
-# FANFOLD_ARCHS (as in build-app.sh) selects the same products directory as the app's build.
+# HALCYON_ARCHS (as in build-app.sh) selects the same products directory as the app's build.
 ARCH_ARGS=
-for arch in ${FANFOLD_ARCHS:-}; do ARCH_ARGS="$ARCH_ARGS --arch $arch"; done
+for arch in ${HALCYON_ARCHS:-}; do ARCH_ARGS="$ARCH_ARGS --arch $arch"; done
 # shellcheck disable=SC2086 # ARCH_ARGS holds whole words only.
 BIN_DIR=$(swift build --package-path "$ROOT" --scratch-path "$SCRATCH" --configuration "$CONFIG" \
     $ARCH_ARGS --show-bin-path)
@@ -30,9 +30,9 @@ TOOLCHAIN="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain"
 XCODE_BUILD=$(xcodebuild -version | awk '/Build version/ { print $3; exit }')
 # The metadata does not depend on the architecture; type-check for the first one built.
 # shellcheck disable=SC2086
-ARCH=$(printf '%s\n' ${FANFOLD_ARCHS:-$(uname -m)} | head -n 1)
+ARCH=$(printf '%s\n' ${HALCYON_ARCHS:-$(uname -m)} | head -n 1)
 case "$ARCH" in arm64|x86_64) ;; *) echo "Unsupported architecture: $ARCH" >&2; exit 1;; esac
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/fanfold-intents.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/halcyon-intents.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 PRIMARY="$ROOT/Sources/SereinFan/Intents/FanfoldIntents.swift"
 find "$ROOT/Sources/SereinFan" -name '*.swift' -type f | sort > "$WORK/secondary.txt"
@@ -43,7 +43,7 @@ printf '%s\n' "$WORK/intents.swiftconstvalues" > "$WORK/const-values.txt"
 # Compile only the primary intent file; other app sources are supplied for type checking.
 # SwiftPM has already built MistCore and Brand in this scratch directory.
 set -- -frontend -c -primary-file "$PRIMARY" -filelist "$WORK/secondary.txt" \
-    -parse-as-library -module-name SereinFan -package-name sereinfan -swift-version 6 \
+    -parse-as-library -module-name SereinFan -package-name halcyon -swift-version 6 \
     -target "$ARCH-apple-macosx13.0" -sdk "$SDK" -I "$MODULE_DIR" \
     -Xcc "-fmodule-map-file=$ROOT/Sources/CSMC/include/module.modulemap" \
     -Xcc "-I$ROOT/Sources/CSMC/include" -F "$BIN_DIR" -D SWIFT_PACKAGE \

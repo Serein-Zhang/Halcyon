@@ -4,13 +4,13 @@
 # Scripts/build-app.sh runs it before signing the app and moves that file out of the bundle.
 #
 # Environment (all optional):
-#   FANFOLD_ARCHS                      as in build-app.sh; several make a universal extension.
-#   FANFOLD_TEAM_ID                    signing team; the app group becomes <TEAMID>.com.serein.fanfold.
-#   FANFOLD_APP_GROUP_ID               a different app group (Team ID prefix, or a provisioned group.*).
-#   FANFOLD_LOCAL_WIDGET_GROUP=1       local signing only: a development app group.
-#   FANFOLD_WIDGET_PROVISIONING_PROFILE embedded in the extension; its App ID must be <host id>.widget.
-#   FANFOLD_HOST_ENTITLEMENTS          the host's own entitlements, extended rather than replaced.
-#   FANFOLD_CODESIGN_TIMESTAMP         --timestamp or --timestamp=none (default: none for ad-hoc "-").
+#   HALCYON_ARCHS                      as in build-app.sh; several make a universal extension.
+#   HALCYON_TEAM_ID                    signing team; the app group becomes <TEAMID>.com.serein.halcyon.
+#   HALCYON_APP_GROUP_ID               a different app group (Team ID prefix, or a provisioned group.*).
+#   HALCYON_LOCAL_WIDGET_GROUP=1       local signing only: a development app group.
+#   HALCYON_WIDGET_PROVISIONING_PROFILE embedded in the extension; its App ID must be <host id>.widget.
+#   HALCYON_HOST_ENTITLEMENTS          the host's own entitlements, extended rather than replaced.
+#   HALCYON_CODESIGN_TIMESTAMP         --timestamp or --timestamp=none (default: none for ad-hoc "-").
 set -eu
 
 if [ "$#" -ne 2 ]; then
@@ -23,49 +23,49 @@ IDENTITY=$2
 [ -f "$APP/Contents/Info.plist" ] || { echo "Not an app bundle: $APP" >&2; exit 1; }
 APP=$(CDPATH= cd -- "$APP" && pwd)
 SDK=$(xcrun --sdk macosx --show-sdk-path)
-ARCHS=${FANFOLD_ARCHS:-$(uname -m)}
+ARCHS=${HALCYON_ARCHS:-$(uname -m)}
 for arch in $ARCHS; do
     case "$arch" in arm64|x86_64) ;; *) echo "Unsupported architecture: $arch" >&2; exit 1;; esac
 done
 PLIST=/usr/libexec/PlistBuddy
 HOST_INFO="$APP/Contents/Info.plist"
 HOST_ID=$($PLIST -c 'Print :CFBundleIdentifier' "$HOST_INFO")
-[ "$HOST_ID" = com.serein.fanfold ] \
+[ "$HOST_ID" = com.serein.halcyon ] \
     || { echo "Unexpected host bundle identifier: $HOST_ID" >&2; exit 1; }
 
 # A TEAMID-prefixed macOS group needs no provisioning profile, but its prefix must match
 # the actual signing team. A group.* identifier requires provisioning for distribution.
 # The opt-in local group was tested with two ad-hoc sandboxed processes. It is
 # for development, not a substitute for provisioned or Team ID based release signing.
-TEAM=${FANFOLD_TEAM_ID:-}
-GROUP=${FANFOLD_APP_GROUP_ID:-}
-LOCAL_GROUP=${FANFOLD_LOCAL_WIDGET_GROUP:-0}
+TEAM=${HALCYON_TEAM_ID:-}
+GROUP=${HALCYON_APP_GROUP_ID:-}
+LOCAL_GROUP=${HALCYON_LOCAL_WIDGET_GROUP:-0}
 case "$LOCAL_GROUP" in
     0) ;;
     1)
         [ -z "$TEAM" ] && [ -z "$GROUP" ] || {
             echo "Local app group is only for development without a Team ID or custom group" >&2; exit 1; }
-        GROUP=group.com.serein.fanfold.localdev
+        GROUP=group.com.serein.halcyon.localdev
         echo "Warning: local ad-hoc app group is for development only, not distribution." >&2 ;;
-    *) echo "FANFOLD_LOCAL_WIDGET_GROUP must be 0 or 1" >&2; exit 1 ;;
+    *) echo "HALCYON_LOCAL_WIDGET_GROUP must be 0 or 1" >&2; exit 1 ;;
 esac
 if [ -n "$TEAM" ]; then
-    case "$TEAM" in *[!A-Za-z0-9]*|'') echo "Invalid FANFOLD_TEAM_ID" >&2; exit 1;; esac
-    [ ${#TEAM} -eq 10 ] || { echo "FANFOLD_TEAM_ID must contain 10 characters" >&2; exit 1; }
-    GROUP=${GROUP:-$TEAM.com.serein.fanfold}
+    case "$TEAM" in *[!A-Za-z0-9]*|'') echo "Invalid HALCYON_TEAM_ID" >&2; exit 1;; esac
+    [ ${#TEAM} -eq 10 ] || { echo "HALCYON_TEAM_ID must contain 10 characters" >&2; exit 1; }
+    GROUP=${GROUP:-$TEAM.com.serein.halcyon}
 fi
 if [ -n "$GROUP" ]; then
     case "$GROUP" in
         "$TEAM".*) [ -n "$TEAM" ] || { echo "A Team ID is required" >&2; exit 1; } ;;
-        group.*) [ "$LOCAL_GROUP" = 1 ] || [ -n "${FANFOLD_WIDGET_PROVISIONING_PROFILE:-}" ] || {
-            echo "group.* requires FANFOLD_WIDGET_PROVISIONING_PROFILE and a matching host profile" >&2; exit 1; } ;;
+        group.*) [ "$LOCAL_GROUP" = 1 ] || [ -n "${HALCYON_WIDGET_PROVISIONING_PROFILE:-}" ] || {
+            echo "group.* requires HALCYON_WIDGET_PROVISIONING_PROFILE and a matching host profile" >&2; exit 1; } ;;
         *) echo "App group must use the signing Team ID prefix or a provisioned group.* identifier" >&2; exit 1;;
     esac
 else
-    echo "Warning: no app group configured; widget installs but shows no live data. Set FANFOLD_TEAM_ID for signed distribution." >&2
+    echo "Warning: no app group configured; widget installs but shows no live data. Set HALCYON_TEAM_ID for signed distribution." >&2
 fi
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/fanfold-widget.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/halcyon-widget.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 PLUGIN="$APP/Contents/PlugIns/FanfoldWidget.appex"
 mkdir -p "$PLUGIN/Contents/MacOS" "$PLUGIN/Contents/Resources" "$APP/Contents/Resources"
@@ -76,17 +76,17 @@ for key in CFBundleVersion CFBundleShortVersionString; do
     value=$($PLIST -c "Print :$key" "$HOST_INFO")
     $PLIST -c "Set :$key $value" "$INFO"
 done
-$PLIST -c "Delete :FanfoldAppGroupIdentifier" "$HOST_INFO" 2>/dev/null || true
+$PLIST -c "Delete :HalcyonAppGroupIdentifier" "$HOST_INFO" 2>/dev/null || true
 cp "$ROOT/Resources/Widget/Widget.entitlements" "$WORK/widget.entitlements"
 HOST_ENTITLEMENTS="$APP/Contents/Resources/FanfoldWidgetHost.entitlements"
-if [ -n "${FANFOLD_HOST_ENTITLEMENTS:-}" ]; then
-    cp "$FANFOLD_HOST_ENTITLEMENTS" "$HOST_ENTITLEMENTS"
+if [ -n "${HALCYON_HOST_ENTITLEMENTS:-}" ]; then
+    cp "$HALCYON_HOST_ENTITLEMENTS" "$HOST_ENTITLEMENTS"
 else
     /usr/bin/plutil -create xml1 "$HOST_ENTITLEMENTS"
 fi
 if [ -n "$GROUP" ]; then
-    $PLIST -c "Add :FanfoldAppGroupIdentifier string $GROUP" "$HOST_INFO"
-    $PLIST -c "Add :FanfoldAppGroupIdentifier string $GROUP" "$INFO"
+    $PLIST -c "Add :HalcyonAppGroupIdentifier string $GROUP" "$HOST_INFO"
+    $PLIST -c "Add :HalcyonAppGroupIdentifier string $GROUP" "$INFO"
     for entitlements in "$WORK/widget.entitlements" "$HOST_ENTITLEMENTS"; do
         if ! $PLIST -c 'Print :com.apple.security.application-groups' "$entitlements" >/dev/null 2>&1; then
             $PLIST -c 'Add :com.apple.security.application-groups array' "$entitlements"
@@ -94,8 +94,8 @@ if [ -n "$GROUP" ]; then
         $PLIST -c "Add :com.apple.security.application-groups:0 string $GROUP" "$entitlements"
     done
 fi
-if [ -n "${FANFOLD_WIDGET_PROVISIONING_PROFILE:-}" ]; then
-    PROFILE=$FANFOLD_WIDGET_PROVISIONING_PROFILE
+if [ -n "${HALCYON_WIDGET_PROVISIONING_PROFILE:-}" ]; then
+    PROFILE=$HALCYON_WIDGET_PROVISIONING_PROFILE
     [ -f "$PROFILE" ] || { echo "No widget provisioning profile at $PROFILE" >&2; exit 1; }
     /usr/bin/security cms -D -i "$PROFILE" > "$WORK/profile.plist" || { echo "Cannot decode $PROFILE" >&2; exit 1; }
     PROFILE_APP_ID=$($PLIST -c 'Print :Entitlements:com.apple.application-identifier' "$WORK/profile.plist") \
@@ -129,7 +129,7 @@ else
 fi
 # The Hardened Runtime, which notarization requires of every executable.
 case "$IDENTITY" in -) TIMESTAMP=--timestamp=none ;; *) TIMESTAMP=--timestamp ;; esac
-/usr/bin/codesign --force --sign "$IDENTITY" --options runtime "${FANFOLD_CODESIGN_TIMESTAMP:-$TIMESTAMP}" \
+/usr/bin/codesign --force --sign "$IDENTITY" --options runtime "${HALCYON_CODESIGN_TIMESTAMP:-$TIMESTAMP}" \
     --entitlements "$WORK/widget.entitlements" "$PLUGIN"
 /usr/bin/codesign --verify --strict "$PLUGIN"
 printf 'Widget: %s\nHost entitlements (use when signing the app): %s\n' "$PLUGIN" "$HOST_ENTITLEMENTS"

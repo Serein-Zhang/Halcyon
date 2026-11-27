@@ -69,7 +69,7 @@ package enum HelperInstallation {
         try await inBackground {
             try launchPrivileged(
                 argument: "--install-helper",
-                prompt: String(localized: "折扇需要安装后台助手。之后切换风扇模式不再需要密码。"),
+                prompt: String(localized: "清晏需要安装后台助手。之后切换风扇模式不再需要密码。"),
                 incomplete: String(localized: "后台助手安装未完成"))
         }
     }
@@ -77,7 +77,7 @@ package enum HelperInstallation {
     package static func uninstall() async throws {
         try await inBackground {
             try launchPrivileged(
-                argument: "--uninstall-helper", prompt: String(localized: "折扇需要移除后台助手。"),
+                argument: "--uninstall-helper", prompt: String(localized: "清晏需要移除后台助手。"),
                 incomplete: String(localized: "后台助手卸载未完成"))
         }
     }
@@ -113,22 +113,22 @@ package enum HelperInstallation {
         var code: SecCode?
         var status = SecCodeCopySelf([], &code)
         guard status == errSecSuccess, let code else {
-            throw securityFailure("无法读取折扇自身的签名", status) // localization-ignore: privileged error identifier
+            throw securityFailure("无法读取清晏自身的签名", status) // localization-ignore: privileged error identifier
         }
         var staticCode: SecStaticCode?
         status = SecCodeCopyStaticCode(code, [], &staticCode)
         guard status == errSecSuccess, let staticCode else {
-            throw securityFailure("无法读取折扇自身的签名", status) // localization-ignore: privileged error identifier
+            throw securityFailure("无法读取清晏自身的签名", status) // localization-ignore: privileged error identifier
         }
         var requirement: SecRequirement?
         status = SecCodeCopyDesignatedRequirement(staticCode, [], &requirement)
         guard status == errSecSuccess, let requirement else {
-            throw securityFailure("无法读取折扇的指定要求", status) // localization-ignore: privileged error identifier
+            throw securityFailure("无法读取清晏的指定要求", status) // localization-ignore: privileged error identifier
         }
         var text: CFString?
         status = SecRequirementCopyString(requirement, [], &text)
         guard status == errSecSuccess, let text else {
-            throw securityFailure("无法读取折扇的指定要求", status) // localization-ignore: privileged error identifier
+            throw securityFailure("无法读取清晏的指定要求", status) // localization-ignore: privileged error identifier
         }
         return text as String
     }
@@ -154,7 +154,7 @@ package enum HelperInstallation {
         let path = try appExecutablePath()
         let validation = CSMCValidateExecutable(path)
         guard validation == errSecSuccess else {
-            throw securityFailure("无法验证折扇可执行文件的签名", validation) // localization-ignore: error identifier
+            throw securityFailure("无法验证清晏可执行文件的签名", validation) // localization-ignore: error identifier
         }
         var reference: AuthorizationRef?
         let created = AuthorizationCreate(nil, nil, [], &reference)
@@ -172,7 +172,7 @@ package enum HelperInstallation {
         let launched = CSMCLaunchPrivileged(authorization, path, argument, &pipe)
         guard launched == errAuthorizationSuccess, let pipe else {
             if let pipe { fclose(pipe) }
-            throw securityFailure("无法以管理员身份启动折扇", launched) // localization-ignore: error identifier
+            throw securityFailure("无法以管理员身份启动清晏", launched) // localization-ignore: error identifier
         }
         var output = Data()
         var buffer = [UInt8](repeating: 0, count: 4_096)
@@ -196,11 +196,11 @@ package enum HelperInstallation {
         guard bundle.bundleIdentifier == FanHelper.appBundleIdentifier,
             bundle.bundleURL.pathExtension.lowercased() == "app",
             let executable = bundle.executableURL, executable.lastPathComponent == "SereinFan"
-        else { throw InstallationError("后台助手只能从已签名的折扇应用安装。") } // localization-ignore: error identifier
+        else { throw InstallationError("后台助手只能从已签名的清晏应用安装。") } // localization-ignore: error identifier
         let path = executable.resolvingSymlinksInPath().path
         let expected = bundle.bundleURL.resolvingSymlinksInPath().path + executableSuffix
         guard path.hasPrefix("/"), path == expected, geteuid() != 0 else {
-            throw InstallationError("安装后台助手需要未提权的折扇应用及其固定的可执行文件。") // localization-ignore: error identifier
+            throw InstallationError("安装后台助手需要未提权的清晏应用及其固定的可执行文件。") // localization-ignore: error identifier
         }
         return path
     }
@@ -212,10 +212,10 @@ package enum HelperInstallation {
         var code: SecCode?
         var status = SecCodeCopySelf([], &code)
         guard status == errSecSuccess, let code else {
-            throw securityFailure("无法读取折扇自身的签名", status) // localization-ignore: privileged error identifier
+            throw securityFailure("无法读取清晏自身的签名", status) // localization-ignore: privileged error identifier
         }
         status = SecCodeCheckValidity(code, [], nil)
-        guard status == errSecSuccess else { throw securityFailure("折扇自身的签名无效", status) } // localization-ignore: privileged error identifier
+        guard status == errSecSuccess else { throw securityFailure("清晏自身的签名无效", status) } // localization-ignore: privileged error identifier
         let requirement = try designatedRequirementOfSelf()
 
         let source = bundle + "/" + FanHelper.bundledHelperRelativePath
@@ -263,14 +263,14 @@ package enum HelperInstallation {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0,
             let resolved = realpath(buffer, nil)
-        else { throw posixFailure("无法确定折扇可执行文件的位置") } // localization-ignore: privileged error identifier
+        else { throw posixFailure("无法确定清晏可执行文件的位置") } // localization-ignore: privileged error identifier
         defer { free(resolved) }
         let path = String(cString: resolved)
         guard path.hasSuffix(executableSuffix) else {
-            throw InstallationError("折扇可执行文件不在应用包内：\(path)") // localization-ignore: privileged error identifier
+            throw InstallationError("清晏可执行文件不在应用包内：\(path)") // localization-ignore: privileged error identifier
         }
         let bundle = String(path.dropLast(executableSuffix.count))
-        guard bundle.hasSuffix(".app") else { throw InstallationError("折扇不在 .app 应用包内：\(bundle)") } // localization-ignore: privileged error identifier
+        guard bundle.hasSuffix(".app") else { throw InstallationError("清晏不在 .app 应用包内：\(bundle)") } // localization-ignore: privileged error identifier
         return bundle
     }
 
@@ -360,8 +360,8 @@ private struct InstallationError: LocalizedError {
     private static let patterns: [NSRegularExpression] = [
         #"^(.+)：(.+) \((-?[0-9]+)\)$"#, // localization-ignore: privileged wire format
         #"^launchctl bootstrap 失败（退出码 (-?[0-9]+)）$"#, // localization-ignore: privileged error pattern
-        #"^折扇可执行文件不在应用包内：(.+)$"#, // localization-ignore: privileged error pattern
-        #"^折扇不在 \.app 应用包内：(.+)$"#, // localization-ignore: privileged error pattern
+        #"^清晏可执行文件不在应用包内：(.+)$"#, // localization-ignore: privileged error pattern
+        #"^清晏不在 \.app 应用包内：(.+)$"#, // localization-ignore: privileged error pattern
         #"^(.+) 不是目录。$"#, // localization-ignore: privileged error pattern
         #"^无法删除 (.+)$"#, // localization-ignore: privileged error pattern
         #"^无法检查 (.+)$"#, // localization-ignore: privileged error pattern
@@ -377,19 +377,19 @@ private struct InstallationError: LocalizedError {
         switch message {
         case "未收到有效的管理员授权": return String(localized: "未收到有效的管理员授权") // localization-ignore: privileged error identifier
         case "已取消管理员授权。": return String(localized: "已取消管理员授权。") // localization-ignore: error identifier
-        case "无法读取折扇自身的签名": return String(localized: "无法读取折扇自身的签名") // localization-ignore: privileged error identifier
-        case "无法读取折扇的指定要求": return String(localized: "无法读取折扇的指定要求") // localization-ignore: privileged error identifier
-        case "无法验证折扇可执行文件的签名": return String(localized: "无法验证折扇可执行文件的签名") // localization-ignore: error identifier
+        case "无法读取清晏自身的签名": return String(localized: "无法读取清晏自身的签名") // localization-ignore: privileged error identifier
+        case "无法读取清晏的指定要求": return String(localized: "无法读取清晏的指定要求") // localization-ignore: privileged error identifier
+        case "无法验证清晏可执行文件的签名": return String(localized: "无法验证清晏可执行文件的签名") // localization-ignore: error identifier
         case "无法创建管理员授权": return String(localized: "无法创建管理员授权") // localization-ignore: error identifier
         case "管理员授权未完成": return String(localized: "管理员授权未完成") // localization-ignore: error identifier
-        case "无法以管理员身份启动折扇": return String(localized: "无法以管理员身份启动折扇") // localization-ignore: error identifier
-        case "后台助手只能从已签名的折扇应用安装。": return String(localized: "后台助手只能从已签名的折扇应用安装。") // localization-ignore: error identifier
-        case "安装后台助手需要未提权的折扇应用及其固定的可执行文件。": // localization-ignore: error identifier
-            return String(localized: "安装后台助手需要未提权的折扇应用及其固定的可执行文件。")
-        case "折扇自身的签名无效": return String(localized: "折扇自身的签名无效") // localization-ignore: privileged error identifier
+        case "无法以管理员身份启动清晏": return String(localized: "无法以管理员身份启动清晏") // localization-ignore: error identifier
+        case "后台助手只能从已签名的清晏应用安装。": return String(localized: "后台助手只能从已签名的清晏应用安装。") // localization-ignore: error identifier
+        case "安装后台助手需要未提权的清晏应用及其固定的可执行文件。": // localization-ignore: error identifier
+            return String(localized: "安装后台助手需要未提权的清晏应用及其固定的可执行文件。")
+        case "清晏自身的签名无效": return String(localized: "清晏自身的签名无效") // localization-ignore: privileged error identifier
         case "找不到随附的后台助手": return String(localized: "找不到随附的后台助手") // localization-ignore: privileged error identifier
         case "随附的后台助手签名无效": return String(localized: "随附的后台助手签名无效") // localization-ignore: privileged error identifier
-        case "无法确定折扇可执行文件的位置": return String(localized: "无法确定折扇可执行文件的位置") // localization-ignore: privileged error identifier
+        case "无法确定清晏可执行文件的位置": return String(localized: "无法确定清晏可执行文件的位置") // localization-ignore: privileged error identifier
         default: break
         }
         let range = NSRange(message.startIndex..., in: message)
@@ -405,8 +405,8 @@ private struct InstallationError: LocalizedError {
                 guard operation != values[0] || isKnownOperation(values[0]) else { continue }
                 return String(localized: "\(operation)：\(values[1]) (\(values[2]))")
             case 1: return String(localized: "launchctl bootstrap 失败（退出码 \(values[0])）")
-            case 2: return String(localized: "折扇可执行文件不在应用包内：\(values[0])")
-            case 3: return String(localized: "折扇不在 .app 应用包内：\(values[0])")
+            case 2: return String(localized: "清晏可执行文件不在应用包内：\(values[0])")
+            case 3: return String(localized: "清晏不在 .app 应用包内：\(values[0])")
             case 4: return String(localized: "\(values[0]) 不是目录。")
             case 5: return String(localized: "无法删除 \(values[0])")
             case 6: return String(localized: "无法检查 \(values[0])")
@@ -425,10 +425,10 @@ private struct InstallationError: LocalizedError {
     /// On the Chinese development language, a known operation can legitimately be unchanged.
     private static func isKnownOperation(_ operation: String) -> Bool {
         switch operation {
-        case "无法读取折扇自身的签名", "无法读取折扇的指定要求", // localization-ignore: privileged error identifiers
-             "无法验证折扇可执行文件的签名", "无法创建管理员授权", // localization-ignore: privileged error identifiers
-             "管理员授权未完成", "无法以管理员身份启动折扇", "折扇自身的签名无效", // localization-ignore: privileged error identifiers
-             "找不到随附的后台助手", "随附的后台助手签名无效", "无法确定折扇可执行文件的位置": // localization-ignore: privileged error identifiers
+        case "无法读取清晏自身的签名", "无法读取清晏的指定要求", // localization-ignore: privileged error identifiers
+             "无法验证清晏可执行文件的签名", "无法创建管理员授权", // localization-ignore: privileged error identifiers
+             "管理员授权未完成", "无法以管理员身份启动清晏", "清晏自身的签名无效", // localization-ignore: privileged error identifiers
+             "找不到随附的后台助手", "随附的后台助手签名无效", "无法确定清晏可执行文件的位置": // localization-ignore: privileged error identifiers
             return true
         default:
             let range = NSRange(operation.startIndex..., in: operation)

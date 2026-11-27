@@ -170,11 +170,11 @@ struct HotkeysConfiguration: Codable, Equatable, Sendable {
 }
 
 extension Notification.Name {
-    static let hotkeysConfigurationDidChange = Notification.Name("fanfold.hotkeys.configurationDidChange")
+    static let hotkeysConfigurationDidChange = Notification.Name("halcyon.hotkeys.configurationDidChange")
 }
 
 struct HotkeysStore {
-    static let storageKey = "fanfold.hotkeys.configuration"
+    static let storageKey = "halcyon.hotkeys.configuration"
     let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {

@@ -17,6 +17,6 @@
 "按风扇编号顺序获取最新实测转速，单位为 RPM。" = "Get the latest fan speeds in RPM, ordered by fan number.";
 "芯片温度" = "Chip Temperature";
 "风扇转速" = "Fan Speeds";
-"折扇尚未准备好，请先打开应用并等待采样。" = "Fanfold is not ready. Open the app and wait for a sample.";
+"清晏尚未准备好，请先打开应用并等待采样。" = "Halcyon is not ready. Open the app and wait for a sample.";
 "当前无法读取芯片温度。" = "The chip temperature is currently unavailable.";
 "当前无法读取所有风扇的转速。" = "One or more fan speeds are currently unavailable.";

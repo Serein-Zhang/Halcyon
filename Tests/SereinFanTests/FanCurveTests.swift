@@ -138,7 +138,7 @@ private func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seco
 }
 
 @Test func unreadableOrInvalidCurveDataIsNotOverwritten() throws {
-    let suite = "fanfold.tests.curves.\(UUID().uuidString)"
+    let suite = "halcyon.tests.curves.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = FanCurveStore(defaults: defaults)

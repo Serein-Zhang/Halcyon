@@ -365,7 +365,7 @@ private final class Driver {
 // MARK: - Storage
 
 private func ruleDefaults() throws -> (UserDefaults, String) {
-    let suite = "fanfold.tests.automation.\(UUID().uuidString)"
+    let suite = "halcyon.tests.automation.\(UUID().uuidString)"
     return (try #require(UserDefaults(suiteName: suite)), suite)
 }
 
@@ -588,7 +588,7 @@ func rulesNeverSelectWithoutPermission() async throws {
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     let permission = Permission()
-    permission.refusal = "试用已结束，自动规则需要折扇 Pro。" // localization-ignore: injected test fixture
+    permission.refusal = "试用已结束，自动规则需要清晏 Pro。" // localization-ignore: injected test fixture
     let rules = AutomationRulesController(defaults: defaults, controlRefusal: { permission.refusal })
     let unplugged = rule(.battery, .boost(.full))
     #expect(rules.save(unplugged))
@@ -598,7 +598,7 @@ func rulesNeverSelectWithoutPermission() async throws {
     #expect(await helper.requests.count == requests)
     #expect(state.mode == .automatic)
     #expect(rules.status == .pending(rule: unplugged.id))
-    #expect(rules.blockedReason == "试用已结束，自动规则需要折扇 Pro。") // localization-ignore: injected test fixture
+    #expect(rules.blockedReason == "试用已结束，自动规则需要清晏 Pro。") // localization-ignore: injected test fixture
 
     permission.refusal = nil
     await feed(rules, state, snapshot(at: 1, external: false))

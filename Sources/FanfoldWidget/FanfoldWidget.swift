@@ -47,7 +47,7 @@ private struct FanfoldWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("折扇", systemImage: "fanblades")
+                Label("清晏", systemImage: "fanblades")
                     .font(.caption.weight(.semibold))
                 Spacer(minLength: 0)
                 if entry.isStale {
@@ -156,10 +156,10 @@ private struct TemperatureChart: View {
 @main
 struct FanfoldWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "FanfoldOverview", provider: FanfoldProvider()) { entry in
+        StaticConfiguration(kind: "HalcyonOverview", provider: FanfoldProvider()) { entry in
             FanfoldWidgetView(entry: entry)
         }
-        .configurationDisplayName("折扇监测")
+        .configurationDisplayName("清晏监测")
         .description("查看芯片温度、风扇转速和当前模式。")
         .supportedFamilies([.systemSmall, .systemMedium])
     }

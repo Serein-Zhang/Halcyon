@@ -4,7 +4,7 @@ import MistCore
 
 /// The ordered, independently configurable readings shown alongside the app's menu-bar mark.
 struct StatusItemsConfiguration: Codable, Equatable {
-    static let defaultsKey = "fanfold.settings.statusItems"
+    static let defaultsKey = "halcyon.settings.statusItems"
 
     enum Layout: String, CaseIterable, Codable, Identifiable {
         case singleLine, twoLines

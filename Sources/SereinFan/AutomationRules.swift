@@ -43,7 +43,7 @@ struct AutomationRule: Codable, Identifiable, Hashable, Sendable {
 
 /// The master switch and the rules in priority order, saved together under `storageKey`.
 struct AutomationRuleSet: Codable, Equatable, Sendable {
-    static let storageKey = "fanfold.automation.rules.v1"
+    static let storageKey = "halcyon.automation.rules.v1"
     /// Nothing saved yet: no rules, with the switch on so the first rule added takes part.
     static let empty = AutomationRuleSet(isEnabled: true, rules: [])
 

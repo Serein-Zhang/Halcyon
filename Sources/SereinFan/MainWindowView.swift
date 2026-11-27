@@ -7,7 +7,7 @@ struct MainWindowView: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
-    @AppStorage("fanfold.onboarding.completed.v1") private var onboardingCompleted = false
+    @AppStorage("halcyon.onboarding.completed.v1") private var onboardingCompleted = false
 
     var body: some View {
         NavigationSplitView {
@@ -100,7 +100,7 @@ private struct SidebarBrand: View {
                 .frame(width: 36, height: 36)
                 .background(Color(cgColor: BrandMark.paper), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            Text("折扇 · Fanfold").font(.app(.headline))
+            Text("清晏 · Halcyon").font(.app(.headline))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
@@ -141,7 +141,7 @@ private struct SidebarFooter: View {
             Button {
                 actions.quit()
             } label: {
-                Label("退出折扇", systemImage: "power")
+                Label("退出清晏", systemImage: "power")
             }
             .buttonStyle(QuietButtonStyle())
             .foregroundStyle(.secondary)

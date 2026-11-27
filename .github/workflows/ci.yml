@@ -30,8 +30,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          swift --version | tee /tmp/serein-fan-swift-version.txt
-          grep -Eq 'Swift version 6\.' /tmp/serein-fan-swift-version.txt
+          swift --version | tee /tmp/halcyon-swift-version.txt
+          grep -Eq 'Swift version 6\.' /tmp/halcyon-swift-version.txt
           for script in Scripts/*.sh; do sh -n "$script"; done
           for plist in Resources/*.plist Resources/*.entitlements Resources/Widget/*.plist Resources/Widget/*.entitlements; do
             plutil -lint "$plist"
@@ -55,10 +55,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APP=.build/Fanfold.app
+          APP=.build/Halcyon.app
           INFO=$APP/Contents/Info.plist
           test -x $APP/Contents/MacOS/SereinFan
-          test -x $APP/Contents/Library/LaunchServices/com.serein.fanfold.helper
+          test -x $APP/Contents/Library/LaunchServices/com.serein.halcyon.helper
           test -f $APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
           test -f $APP/Contents/Resources/AppIcon.icns
           test -f $APP/Contents/Resources/Sparkle-LICENSE.txt
@@ -68,7 +68,7 @@ jobs:
           test -f $APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
           test ! -e $APP/Contents/Resources/FanfoldWidgetHost.entitlements
           plutil -lint $INFO
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $INFO)" = com.serein.fanfold
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $INFO)" = com.serein.halcyon
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' $INFO)" = SereinFan
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' $INFO)" = APPL
           /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' $INFO

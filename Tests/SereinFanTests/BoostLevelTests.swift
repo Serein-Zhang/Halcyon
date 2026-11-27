@@ -85,7 +85,7 @@ private func fan(
 
 @Test @MainActor
 func syncedDraftsMirrorOnlyValidTargets() throws {
-    let suite = "fanfold.tests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let draft = FanControlDraft(store: FixedRPMPresetStore(defaults: defaults))
@@ -115,7 +115,7 @@ func syncedDraftsMirrorOnlyValidTargets() throws {
 
 @Test @MainActor
 func presetsAreRenamedUpdatedAndRejectedById() throws {
-    let suite = "fanfold.tests.\(UUID().uuidString)"
+    let suite = "halcyon.tests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let draft = FanControlDraft(store: FixedRPMPresetStore(defaults: defaults))

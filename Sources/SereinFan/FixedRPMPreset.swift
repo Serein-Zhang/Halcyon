@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 struct FixedRPMPreset: Codable, Identifiable, Equatable {
-    static let storageKey = "fanfold.fixedRPMPresets.v1"
+    static let storageKey = "halcyon.fixedRPMPresets.v1"
     let id: UUID
     let name: String
     let targets: [Int: Int]

@@ -1,18 +1,18 @@
 #!/bin/sh
-# Builds and signs .build/Fanfold.app.
+# Builds and signs .build/Halcyon.app.
 #
 #   sh Scripts/build-app.sh [debug|release]     (default: release)
 #
 # Environment (all optional):
-#   FANFOLD_SIGN_IDENTITY        codesign identity, e.g. "Developer ID Application: … (TEAMID)";
+#   HALCYON_SIGN_IDENTITY        codesign identity, e.g. "Developer ID Application: … (TEAMID)";
 #                                adds a secure timestamp. Unset: use an available Developer ID,
-#                                local "Fanfold Local Signing" identity, or ad-hoc, in that order.
-#   FANFOLD_ARCHS                "arm64 x86_64" for a universal build (default: this Mac's).
-#   FANFOLD_TEAM_ID              signing team, which names the widget's app group; when unset, the
+#                                local "Halcyon Local Signing" identity, or ad-hoc, in that order.
+#   HALCYON_ARCHS                "arm64 x86_64" for a universal build (default: this Mac's).
+#   HALCYON_TEAM_ID              signing team, which names the widget's app group; when unset, the
 #                                identity's "(TEAMID)" suffix.
-#   FANFOLD_APP_GROUP_ID, FANFOLD_LOCAL_WIDGET_GROUP, FANFOLD_WIDGET_PROVISIONING_PROFILE
+#   HALCYON_APP_GROUP_ID, HALCYON_LOCAL_WIDGET_GROUP, HALCYON_WIDGET_PROVISIONING_PROFILE
 #                                passed to Scripts/build-widget.sh. A locally signed build without
-#                                a Team ID defaults to FANFOLD_LOCAL_WIDGET_GROUP=1.
+#                                a Team ID defaults to HALCYON_LOCAL_WIDGET_GROUP=1.
 # Key material never lives in the repository (docs/RELEASING.md).
 set -eu
 
@@ -31,18 +31,18 @@ fail() {
 }
 [ "$#" -le 1 ] || usage
 case "$CONFIG" in debug|release) ;; *) usage ;; esac
-[ -z "${FANFOLD_PROVISIONING_PROFILE:-}" ] \
-    || fail "FANFOLD_PROVISIONING_PROFILE is not supported for this build"
-APP_NAME=Fanfold
-BUNDLE_ID=com.serein.fanfold
+[ -z "${HALCYON_PROVISIONING_PROFILE:-}" ] \
+    || fail "HALCYON_PROVISIONING_PROFILE is not supported for this build"
+APP_NAME=Halcyon
+BUNDLE_ID=com.serein.halcyon
 SCRATCH="$ROOT/.build"
 PRODUCTS="SereinFan SereinFanHelper"
 APP="$ROOT/.build/$APP_NAME.app"
 
 # Several --arch flags make SwiftPM produce universal binaries in one bin directory. Without
-# FANFOLD_ARCHS no --arch is passed, so products are shared with `swift build`.
+# HALCYON_ARCHS no --arch is passed, so products are shared with `swift build`.
 ARCH_ARGS=
-for arch in ${FANFOLD_ARCHS:-}; do
+for arch in ${HALCYON_ARCHS:-}; do
     case "$arch" in arm64|x86_64) ARCH_ARGS="$ARCH_ARGS --arch $arch" ;; *) fail "unsupported architecture: $arch" ;; esac
 done
 for product in $PRODUCTS; do
@@ -59,7 +59,7 @@ BIN_DIR=$(swift build --package-path "$ROOT" --scratch-path "$SCRATCH" --configu
 # name this machine's build paths; their dSYMs go to .build/<app name>.dSYMs for symbolication.
 install_binary() {
     cp "$BIN_DIR/$1" "$2"
-    for arch in ${FANFOLD_ARCHS:-}; do
+    for arch in ${HALCYON_ARCHS:-}; do
         xcrun lipo "$2" -verify_arch "$arch" || fail "$1 was not built for $arch"
     done
     xcrun otool -l "$2" | awk '$1 == "path" { sub(/^ *path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print }' \
@@ -101,7 +101,7 @@ for localization in "$ROOT"/Resources/Localization/*.lproj; do
     ditto "$localization" "$CONTENTS/Resources/$(basename "$localization")"
 done
 
-HELPER="$CONTENTS/Library/LaunchServices/com.serein.fanfold.helper"
+HELPER="$CONTENTS/Library/LaunchServices/com.serein.halcyon.helper"
 mkdir -p "$(dirname -- "$HELPER")" "$CONTENTS/Frameworks"
 install_binary SereinFanHelper "$HELPER"
 SPARKLE_SOURCE="$BIN_DIR/Sparkle.framework"
@@ -128,27 +128,27 @@ done
 SIGN_ENTITLEMENTS="$WORK/entitlements.plist"
 cp "$ROOT/Resources/Fanfold.entitlements" "$SIGN_ENTITLEMENTS"
 
-# Signing identity: FANFOLD_SIGN_IDENTITY if set; otherwise, the first valid "Developer ID
-# Application" identity in the keychains (set FANFOLD_LOCAL_SIGNING=1 to skip it);
-# otherwise the optional local self-signed "Fanfold Local Signing" identity (see docs/RELEASING.md),
+# Signing identity: HALCYON_SIGN_IDENTITY if set; otherwise, the first valid "Developer ID
+# Application" identity in the keychains (set HALCYON_LOCAL_SIGNING=1 to skip it);
+# otherwise the optional local self-signed "Halcyon Local Signing" identity (see docs/RELEASING.md),
 # so rebuilds keep the same designated requirement and the installed helper keeps accepting the
 # app; otherwise ad-hoc ("-").
-if [ -z "${FANFOLD_SIGN_IDENTITY:-}" ] && [ -z "${FANFOLD_LOCAL_SIGNING:-}" ]; then
-    FANFOLD_SIGN_IDENTITY=$(/usr/bin/security find-identity -v -p codesigning \
+if [ -z "${HALCYON_SIGN_IDENTITY:-}" ] && [ -z "${HALCYON_LOCAL_SIGNING:-}" ]; then
+    HALCYON_SIGN_IDENTITY=$(/usr/bin/security find-identity -v -p codesigning \
         | awk -F'"' '/"Developer ID Application: / { print $2; exit }')
 fi
-SIGN_IDENTITY=${FANFOLD_SIGN_IDENTITY:-}
-LOCAL_KEYCHAIN="$HOME/Library/Keychains/fanfold-dev-signing.keychain-db"
-LOCAL_PASSWORD="$HOME/Library/Application Support/Fanfold/dev-signing/keychain-password"
+SIGN_IDENTITY=${HALCYON_SIGN_IDENTITY:-}
+LOCAL_KEYCHAIN="$HOME/Library/Keychains/halcyon-dev-signing.keychain-db"
+LOCAL_PASSWORD="$HOME/Library/Application Support/Halcyon/dev-signing/keychain-password"
 if [ -z "$SIGN_IDENTITY" ] && [ -f "$LOCAL_KEYCHAIN" ] && [ -f "$LOCAL_PASSWORD" ]; then
     /usr/bin/security unlock-keychain -p "$(cat "$LOCAL_PASSWORD")" "$LOCAL_KEYCHAIN" 2>/dev/null \
-        || fail "cannot unlock $LOCAL_KEYCHAIN with the saved password. Fix the local signing setup (docs/RELEASING.md, 本地签名) or set FANFOLD_SIGN_IDENTITY=- for an ad-hoc build (the installed helper then asks to be updated)."
+        || fail "cannot unlock $LOCAL_KEYCHAIN with the saved password. Fix the local signing setup (docs/RELEASING.md, 本地签名) or set HALCYON_SIGN_IDENTITY=- for an ad-hoc build (the installed helper then asks to be updated)."
     SIGN_IDENTITY=$(/usr/bin/security find-identity -p codesigning "$LOCAL_KEYCHAIN" \
-        | awk '/"Fanfold Local Signing"/ { print $2; exit }')
+        | awk '/"Halcyon Local Signing"/ { print $2; exit }')
 fi
 SIGN_IDENTITY=${SIGN_IDENTITY:--}
-# Local signatures (FANFOLD_SIGN_IDENTITY unset or "-") have no Team ID and no secure timestamp.
-if [ -z "${FANFOLD_SIGN_IDENTITY:-}" ] || [ "$SIGN_IDENTITY" = - ]; then
+# Local signatures (HALCYON_SIGN_IDENTITY unset or "-") have no Team ID and no secure timestamp.
+if [ -z "${HALCYON_SIGN_IDENTITY:-}" ] || [ "$SIGN_IDENTITY" = - ]; then
     LOCAL_SIGNATURE=1
     TIMESTAMP=--timestamp=none
 else
@@ -164,23 +164,23 @@ fi
 
 # App Intents metadata and the widget extension go in before the app is signed. The widget script
 # signs the extension and extends SIGN_ENTITLEMENTS with the shared app group.
-TEAM_ID=${FANFOLD_TEAM_ID:-}
+TEAM_ID=${HALCYON_TEAM_ID:-}
 if [ -z "$TEAM_ID" ] && [ -z "$LOCAL_SIGNATURE" ]; then
-    # Apple certificate names end in "(TEAMID)"; other identities need FANFOLD_TEAM_ID.
+    # Apple certificate names end in "(TEAMID)"; other identities need HALCYON_TEAM_ID.
     TEAM_ID=$(printf '%s\n' "$SIGN_IDENTITY" | sed -n 's/.*(\([A-Z0-9]\{10\}\))$/\1/p')
 fi
 # A local build without a Team ID shares data with its widget through a development-only app group;
 # Team ID builds never use it.
 if [ -n "$LOCAL_SIGNATURE" ] && [ -z "$TEAM_ID" ] \
-    && [ -z "${FANFOLD_APP_GROUP_ID:-}" ]; then
-    LOCAL_WIDGET_GROUP=${FANFOLD_LOCAL_WIDGET_GROUP:-1}
+    && [ -z "${HALCYON_APP_GROUP_ID:-}" ]; then
+    LOCAL_WIDGET_GROUP=${HALCYON_LOCAL_WIDGET_GROUP:-1}
 else
-    LOCAL_WIDGET_GROUP=${FANFOLD_LOCAL_WIDGET_GROUP:-0}
+    LOCAL_WIDGET_GROUP=${HALCYON_LOCAL_WIDGET_GROUP:-0}
 fi
-FANFOLD_BUILD_CONFIGURATION="$CONFIG" \
+HALCYON_BUILD_CONFIGURATION="$CONFIG" \
     sh "$SCRIPT_DIR/build-intents-metadata.sh" "$STAGE" "$SCRATCH"
-FANFOLD_TEAM_ID="$TEAM_ID" FANFOLD_LOCAL_WIDGET_GROUP="$LOCAL_WIDGET_GROUP" \
-    FANFOLD_HOST_ENTITLEMENTS="$SIGN_ENTITLEMENTS" FANFOLD_CODESIGN_TIMESTAMP="$TIMESTAMP" \
+HALCYON_TEAM_ID="$TEAM_ID" HALCYON_LOCAL_WIDGET_GROUP="$LOCAL_WIDGET_GROUP" \
+    HALCYON_HOST_ENTITLEMENTS="$SIGN_ENTITLEMENTS" HALCYON_CODESIGN_TIMESTAMP="$TIMESTAMP" \
     sh "$SCRIPT_DIR/build-widget.sh" "$STAGE" "$SIGN_IDENTITY"
 mv "$CONTENTS/Resources/FanfoldWidgetHost.entitlements" "$SIGN_ENTITLEMENTS"
 
@@ -189,7 +189,7 @@ mv "$CONTENTS/Resources/FanfoldWidgetHost.entitlements" "$SIGN_ENTITLEMENTS"
 sign() {
     /usr/bin/codesign --force --sign "$SIGN_IDENTITY" --options runtime "$TIMESTAMP" "$@"
 }
-sign --identifier com.serein.fanfold.helper "$HELPER"
+sign --identifier com.serein.halcyon.helper "$HELPER"
 sign "$SPARKLE/Versions/B/Autoupdate"
 sign "$SPARKLE/Versions/B/Updater.app"
 sign "$SPARKLE"
@@ -197,7 +197,7 @@ sign --entitlements "$SIGN_ENTITLEMENTS" "$STAGE"
 /usr/bin/codesign --verify --deep --strict "$STAGE"
 if [ -z "$LOCAL_SIGNATURE" ] \
     && /usr/bin/codesign -dv "$STAGE" 2>&1 | grep -q '^TeamIdentifier=not set'; then
-    fail "$SIGN_IDENTITY has no Team ID, so library validation would refuse Sparkle at launch. Use a Developer ID identity, or leave FANFOLD_SIGN_IDENTITY unset for a local build."
+    fail "$SIGN_IDENTITY has no Team ID, so library validation would refuse Sparkle at launch. Use a Developer ID identity, or leave HALCYON_SIGN_IDENTITY unset for a local build."
 fi
 
 rm -rf "$APP" "$ROOT/.build/$APP_NAME.dSYMs"

@@ -10,7 +10,7 @@ struct FanCurvePoint: Codable, Hashable, Sendable {
 /// Fan speed as a function of one temperature sensor. Fanfold evaluates it after every sample and
 /// sends the resulting fixed targets to the helper, so a curve only runs while Fanfold is open.
 struct FanCurve: Codable, Identifiable, Hashable, Sendable {
-    static let storageKey = "fanfold.fanCurves.v1"
+    static let storageKey = "halcyon.fanCurves.v1"
     /// The snapshot's primary temperature: the hottest chip die.
     static let primarySensorID = "primary"
 

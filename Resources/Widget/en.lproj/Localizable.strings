@@ -1,4 +1,4 @@
-"折扇" = "Fanfold";
+"清晏" = "Halcyon";
 "等待数据" = "Waiting for data";
 "数据已过期" = "Data is stale";
 "系统功耗" = "System Power";
@@ -7,5 +7,5 @@
 "芯片温度" = "Chip temperature";
 "风扇转速" = "Fan speed";
 "无风扇" = "No fans";
-"折扇监测" = "Fanfold Monitor";
+"清晏监测" = "Halcyon Monitor";
 "查看芯片温度、风扇转速和当前模式。" = "View chip temperature, fan speed and the current mode.";

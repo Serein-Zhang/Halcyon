@@ -2,14 +2,14 @@ import Foundation
 
 /// Fixed identities shared by the app, the one-shot installer and the resident helper.
 package enum FanHelper {
-    package static let label = "com.serein.fanfold.helper"
+    package static let label = "com.serein.halcyon.helper"
     /// 2: any Apple silicon Mac with one to four fans, mode keys `F#md` or `F#Md`.
     package static let protocolVersion = 2
-    package static let installedHelperPath = "/Library/PrivilegedHelperTools/com.serein.fanfold.helper"
-    package static let launchDaemonPlistPath = "/Library/LaunchDaemons/com.serein.fanfold.helper.plist"
-    package static let bundledHelperRelativePath = "Contents/Library/LaunchServices/com.serein.fanfold.helper"
+    package static let installedHelperPath = "/Library/PrivilegedHelperTools/com.serein.halcyon.helper"
+    package static let launchDaemonPlistPath = "/Library/LaunchDaemons/com.serein.halcyon.helper.plist"
+    package static let bundledHelperRelativePath = "Contents/Library/LaunchServices/com.serein.halcyon.helper"
     package static let clientRequirementArgument = "--client-requirement"
-    package static let appBundleIdentifier = "com.serein.fanfold"
+    package static let appBundleIdentifier = "com.serein.halcyon"
 }
 
 /// One JSON-encoded `HelperRequest` in, one JSON-encoded `HelperReply` out.

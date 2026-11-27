@@ -5,19 +5,19 @@ import UserNotifications
 
 /// UserDefaults keys shared by `@AppStorage` views and the app delegate.
 enum SettingsKey {
-    static let temperatureUnit = "fanfold.settings.temperatureUnit"
-    static let menuBarDisplay = "fanfold.settings.menuBarDisplay"
-    static let samplingInterval = "fanfold.settings.samplingIntervalSeconds"
-    static let historyLength = "fanfold.settings.historyMinutes"
-    static let chartRange = "fanfold.settings.chartRangeMinutes"
-    static let highTemperatureAlertEnabled = "fanfold.settings.highTemperatureAlert.enabled"
-    static let highTemperatureThreshold = "fanfold.settings.highTemperatureAlert.thresholdCelsius"
-    static let menuBarSensorID = "fanfold.settings.menuBarSensorID"
-    static let favoriteSensorIDs = "fanfold.sensors.favorites"
-    static let sensorThresholds = "fanfold.alerts.sensorThresholds"
-    static let fanAnomalyEnabled = "fanfold.alerts.fanAnomaly.enabled"
-    static let lastMode = "fanfold.control.lastMode"
-    static let lastNonAutomaticMode = "fanfold.control.lastNonAutomaticMode"
+    static let temperatureUnit = "halcyon.settings.temperatureUnit"
+    static let menuBarDisplay = "halcyon.settings.menuBarDisplay"
+    static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
+    static let historyLength = "halcyon.settings.historyMinutes"
+    static let chartRange = "halcyon.settings.chartRangeMinutes"
+    static let highTemperatureAlertEnabled = "halcyon.settings.highTemperatureAlert.enabled"
+    static let highTemperatureThreshold = "halcyon.settings.highTemperatureAlert.thresholdCelsius"
+    static let menuBarSensorID = "halcyon.settings.menuBarSensorID"
+    static let favoriteSensorIDs = "halcyon.sensors.favorites"
+    static let sensorThresholds = "halcyon.alerts.sensorThresholds"
+    static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
+    static let lastMode = "halcyon.control.lastMode"
+    static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
 }
 
 enum SamplingInterval: Int, CaseIterable, Identifiable, Sendable {
@@ -180,8 +180,8 @@ final class LaunchAtLoginController: ObservableObject {
 
     var statusText: String {
         switch status {
-        case .enabled: String(localized: "已启用：登录 Mac 后自动打开折扇。")
-        case .requiresApproval: String(localized: "等待批准：请在「系统设置 › 通用 › 登录项」中允许折扇。")
+        case .enabled: String(localized: "已启用：登录 Mac 后自动打开清晏。")
+        case .requiresApproval: String(localized: "等待批准：请在「系统设置 › 通用 › 登录项」中允许清晏。")
         case .notRegistered, .notFound: String(localized: "未启用。")
         @unknown default: String(localized: "状态未知。")
         }
@@ -234,7 +234,7 @@ final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotifi
         center.delegate = self
         do {
             let granted = try await center.requestAuthorization(options: [.alert, .sound])
-            message = granted ? nil : String(localized: "通知权限未开启。请在「系统设置 › 通知」中允许折扇，然后再打开提醒。")
+            message = granted ? nil : String(localized: "通知权限未开启。请在「系统设置 › 通知」中允许清晏，然后再打开提醒。")
             return granted
         } catch {
             message = String(localized: "无法请求通知权限：\(error.localizedDescription)")
@@ -261,12 +261,12 @@ final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotifi
         lastNotified = now
         let unit = settings.temperatureUnit
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "折扇：温度偏高")
+        content.title = String(localized: "清晏：温度偏高")
         content.body = String(localized:
             "\(temperature.label) 当前 \(DisplayFormat.temperature(temperature.celsius, unit: unit))，已达到提醒阈值 \(DisplayFormat.temperature(settings.highTemperatureThreshold, unit: unit, fractionDigits: 0))。")
         content.sound = .default
         let request = UNNotificationRequest(
-            identifier: "fanfold.highTemperature", content: content, trigger: nil)
+            identifier: "halcyon.highTemperature", content: content, trigger: nil)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         Task {
@@ -287,7 +287,7 @@ final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotifi
             for id in sensorPolicy.triggered(values: values, thresholds: settings.sensorThresholds, now: now) {
                 guard let value = values[id], let threshold = settings.sensorThresholds[id] else { continue }
                 let body = String(localized: "\(names[id] ?? id) 当前 \(DisplayFormat.temperature(value, unit: settings.temperatureUnit))，已达到提醒阈值 \(DisplayFormat.temperature(threshold, unit: settings.temperatureUnit))。")
-                sendNotification(identifier: "fanfold.sensor.\(id)", title: String(localized: "折扇：传感器温度偏高"), body: body)
+                sendNotification(identifier: "halcyon.sensor.\(id)", title: String(localized: "清晏：传感器温度偏高"), body: body)
             }
         } else {
             sensorPolicy = SensorThresholdPolicy()
@@ -303,7 +303,7 @@ final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotifi
                 case .slow(let id):
                     body = String(localized: "风扇 \(id + 1) 转速连续 30 秒低于最低转速的一半，请检查风扇状态。")
                 }
-                sendNotification(identifier: "fanfold.fanAnomaly.\(anomaly.identifier)", title: String(localized: "折扇：风扇状态异常"), body: body)
+                sendNotification(identifier: "halcyon.fanAnomaly.\(anomaly.identifier)", title: String(localized: "清晏：风扇状态异常"), body: body)
             }
         } else {
             fanPolicy = FanAnomalyPolicy()
