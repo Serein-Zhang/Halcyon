@@ -1,6 +1,6 @@
 # 架构与信任边界
 
-清晏是 Swift Package 构建的原生 macOS 应用，提供带侧边栏的主窗口（概览、传感器、功耗与电池、风扇控制、设置）与菜单栏弹出面板，两者共用 `AppModel`（采样、遥测历史、设置）和 `PanelState`（控制状态机）。`Resources/Info.plist` 保留 `LSUIElement` 声明，GUI 启动后切换到普通应用模式并显示主窗口和 Dock 图标；关闭窗口不终止后台监测。入口 `Sources/SereinFan/Fanfold.swift` 根据参数进入 GUI、只读诊断或内部控制进程；直接运行未打包的可执行文件且无参数时会输出诊断。
+清晏是 Swift Package 构建的原生 macOS 应用，提供带侧边栏的主窗口（总览｜监测：性能、传感器、电池与电源｜工具：风扇控制、空间透镜、日常工具｜设置、帮助，模块可在设置中关闭）与菜单栏弹出面板，两者共用 `AppModel`（采样、遥测历史、设置、模块开关）和 `PanelState`（控制状态机）。`Resources/Info.plist` 保留 `LSUIElement` 声明，GUI 启动后切换到普通应用模式并显示主窗口和 Dock 图标；关闭窗口不终止后台监测。入口 `Sources/SereinFan/Fanfold.swift` 根据参数进入 GUI、只读诊断或内部控制进程；直接运行未打包的可执行文件且无参数时会输出诊断。
 
 清晏包含 Pro 离线许可证与 14 天试用、后台助手及 Sparkle 更新，并提供本地监测、系统监测、菜单栏多项显示、小组件、快捷指令、双语界面和引导；小组件通过 app group 读取本地摘要。自动规则和曲线在应用侧计算并经同一控制状态机发送目标。
 
