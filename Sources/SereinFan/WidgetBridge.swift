@@ -44,6 +44,7 @@ enum WidgetSharedStorage {
 }
 
 #if !FANFOLD_WIDGET
+import HalcyonCore
 import MistCore
 import OSLog
 import WidgetKit

@@ -1,3 +1,4 @@
+import HalcyonUI
 import SwiftUI
 
 /// A planned module that is not built yet. It only describes the plan: no buttons, no switches,

@@ -1,3 +1,4 @@
+import HalcyonCore
 import MistCore
 import SwiftUI
 
@@ -54,6 +55,22 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .overview, .settings, .help: nil
         }
     }
+}
+
+extension AppModule {
+    var page: SidebarPage {
+        switch self {
+        case .performance: .performance
+        case .sensors: .sensors
+        case .batteryPower: .batteryPower
+        case .fanControl: .fanControl
+        case .spaceLens: .spaceLens
+        case .dailyTools: .dailyTools
+        }
+    }
+
+    var title: String { page.title }
+    var symbol: String { page.symbol }
 }
 
 /// Sidebar groups in display order. The overview and the app's own pages have no heading.
@@ -150,19 +167,9 @@ private struct AppActionsKey: EnvironmentKey {
     static var defaultValue: AppActions { AppActions() }
 }
 
-private struct SurfaceIsActiveKey: EnvironmentKey {
-    static var defaultValue: Bool { true }
-}
-
 extension EnvironmentValues {
     var appActions: AppActions {
         get { self[AppActionsKey.self] }
         set { self[AppActionsKey.self] = newValue }
-    }
-
-    /// False while the hosting window or popover is hidden or fully covered; pauses decorative motion.
-    var surfaceIsActive: Bool {
-        get { self[SurfaceIsActiveKey.self] }
-        set { self[SurfaceIsActiveKey.self] = newValue }
     }
 }
