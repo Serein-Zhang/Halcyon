@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Edits a draft without submitting it, including writes through AXValue.
-struct AccessibleDraftTextField: NSViewRepresentable {
+package struct AccessibleDraftTextField: NSViewRepresentable {
     let placeholder: String
     @Binding var text: String
     var monospacedDigits = false
@@ -10,16 +10,32 @@ struct AccessibleDraftTextField: NSViewRepresentable {
     var accessibilityLabel: String? = nil
     var accessibilityHint: String? = nil
 
+    package init(
+        placeholder: String,
+        text: Binding<String>,
+        monospacedDigits: Bool = false,
+        alignment: NSTextAlignment = .left,
+        accessibilityLabel: String? = nil,
+        accessibilityHint: String? = nil
+    ) {
+        self.placeholder = placeholder
+        self._text = text
+        self.monospacedDigits = monospacedDigits
+        self.alignment = alignment
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
+    }
+
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
 
-    func makeNSView(context: Context) -> DraftNSTextField {
+    package func makeNSView(context: Context) -> DraftNSTextField {
         let field = DraftNSTextField(text: $text)
         updateNSView(field, context: context)
         return field
     }
 
-    func updateNSView(_ field: DraftNSTextField, context: Context) {
+    package func updateNSView(_ field: DraftNSTextField, context: Context) {
         field.update(text: $text, isEnabled: isEnabled)
         field.placeholderString = placeholder
         field.alignment = alignment
@@ -42,7 +58,7 @@ struct AccessibleDraftTextField: NSViewRepresentable {
 }
 
 @MainActor
-final class DraftNSTextField: NSTextField, NSTextFieldDelegate {
+package final class DraftNSTextField: NSTextField, NSTextFieldDelegate {
     private var text: Binding<String>
     private var lastModelValue: String
 
@@ -61,11 +77,11 @@ final class DraftNSTextField: NSTextField, NSTextFieldDelegate {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    package required init?(coder: NSCoder) {
         fatalError("Use init(text:)")
     }
 
-    override var intrinsicContentSize: NSSize {
+    package override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
     }
 
@@ -84,7 +100,7 @@ final class DraftNSTextField: NSTextField, NSTextFieldDelegate {
         }
     }
 
-    override func setAccessibilityValue(_ accessibilityValue: Any?) {
+    package override func setAccessibilityValue(_ accessibilityValue: Any?) {
         guard isEnabled, isEditable, let value = accessibilityValue as? String else { return }
         replaceDisplayedText(value)
         lastModelValue = value
@@ -93,7 +109,7 @@ final class DraftNSTextField: NSTextField, NSTextFieldDelegate {
         }
     }
 
-    func controlTextDidChange(_ notification: Notification) {
+    package func controlTextDidChange(_ notification: Notification) {
         guard isEnabled, isEditable, notification.object as? NSTextField === self else { return }
         lastModelValue = stringValue
         if text.wrappedValue != stringValue {

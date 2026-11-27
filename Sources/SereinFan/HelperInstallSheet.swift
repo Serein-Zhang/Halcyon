@@ -1,4 +1,5 @@
 import HalcyonCore
+import HalcyonUI
 import SwiftUI
 
 /// Asks once before installing the resident helper; presented by the main window.

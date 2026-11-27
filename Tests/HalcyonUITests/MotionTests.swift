@@ -1,6 +1,6 @@
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonUI
 
 @Test func hoverAndPressNeedAnEnabledControl() {
     let disabled = InteractionState(isHovered: true, isPressed: true, isEnabled: false)

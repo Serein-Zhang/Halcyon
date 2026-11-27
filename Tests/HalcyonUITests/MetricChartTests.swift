@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonUI
 
 @Test func chartTicksFallOnWholeStepsAwayFromTheEdges() {
     func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSinceReferenceDate: seconds) }

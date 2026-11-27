@@ -3,13 +3,21 @@ import HalcyonCore
 import SwiftUI
 
 /// A compact time-series chart with a live/hovered readout. Missing samples break the line.
-struct MetricChart: View {
-    struct Line: Identifiable {
-        let id: String
+package struct MetricChart: View {
+    package struct Line: Identifiable {
+        package let id: String
         let label: String
         let color: Color
         let points: [SeriesPoint]
         var dash: [CGFloat] = []
+        package init(id: String, label: String, color: Color, points: [SeriesPoint], dash: [CGFloat] = []) {
+            self.id = id
+            self.label = label
+            self.color = color
+            self.points = points
+            self.dash = dash
+        }
+
     }
 
     let title: String
@@ -26,7 +34,24 @@ struct MetricChart: View {
 
     @State private var hoverDate: Date?
 
-    var body: some View {
+    package init(
+        title: String, lines: [Line], domain: ClosedRange<Date>,
+        format: @escaping (Double) -> String, minimumSpan: Double,
+        floor: Double? = nil, axisFormat: ((Double) -> String)? = nil,
+        height: CGFloat = 120
+    ) {
+        self.title = title
+        self.lines = lines
+        self.domain = domain
+        self.format = format
+        self.minimumSpan = minimumSpan
+        self.floor = floor
+        self.axisFormat = axisFormat
+        self.height = height
+        self._hoverDate = State(initialValue: nil)
+    }
+
+    package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if lines.allSatisfy({ $0.points.isEmpty }) {

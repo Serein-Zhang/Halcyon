@@ -1,5 +1,6 @@
 import Foundation
 import HalcyonCore
+import HalcyonUI
 import SwiftUI
 
 private let proPurchaseURL = URL(string: "https://github.com/Serein-Zhang/Halcyon/releases/latest")!

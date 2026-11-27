@@ -2,43 +2,43 @@ import AppKit
 import MistCore
 import SwiftUI
 
-enum Theme {
-    static let fontIncrease: CGFloat = 2
-    static let pagePadding: CGFloat = 28
-    static let sectionSpacing: CGFloat = 28
-    static let rowSpacing: CGFloat = 12
-    static let controlRadius: CGFloat = 8
-    static let panelRadius: CGFloat = 14
+package enum Theme {
+    package static let fontIncrease: CGFloat = 2
+    package static let pagePadding: CGFloat = 28
+    package static let sectionSpacing: CGFloat = 28
+    package static let rowSpacing: CGFloat = 12
+    package static let controlRadius: CGFloat = 8
+    package static let panelRadius: CGFloat = 14
     static let cardFill = Color(
         nsColor: dynamic(
             light: NSColor.white.withAlphaComponent(0.70),
             dark: NSColor.white.withAlphaComponent(0.045)))
     static let cardStroke = Color.primary.opacity(0.07)
 
-    static let heat = Color(
+    package static let heat = Color(
         nsColor: dynamic(
             light: NSColor(srgbRed: 0.761, green: 0.384, blue: 0.106, alpha: 1),
             dark: NSColor(srgbRed: 0.941, green: 0.627, blue: 0.294, alpha: 1)))
     static let normalTemperature = Color(nsColor: .systemGreen)
-    static let power = Color(
+    package static let power = Color(
         nsColor: dynamic(
             light: NSColor(srgbRed: 0.678, green: 0.471, blue: 0, alpha: 1),
             dark: .systemYellow))
-    static let cpu = Color(nsColor: .systemPurple)
-    static let memory = Color(nsColor: .systemPink)
-    static let gpu = Color(nsColor: .systemTeal)
-    static let disk = Color(nsColor: .systemIndigo)
-    static let networkDownload = Color(nsColor: .systemBlue)
-    static let networkUpload = Color(nsColor: .systemOrange)
-    static let battery = Color(nsColor: .systemGreen)
+    package static let cpu = Color(nsColor: .systemPurple)
+    package static let memory = Color(nsColor: .systemPink)
+    package static let gpu = Color(nsColor: .systemTeal)
+    package static let disk = Color(nsColor: .systemIndigo)
+    package static let networkDownload = Color(nsColor: .systemBlue)
+    package static let networkUpload = Color(nsColor: .systemOrange)
+    package static let battery = Color(nsColor: .systemGreen)
 
-    static func fanColor(_ id: Int) -> Color {
+    package static func fanColor(_ id: Int) -> Color {
         Color(nsColor: id == 1 ? .systemCyan : .systemBlue)
     }
-    static let alarm = Color(nsColor: .systemRed)
-    static let faint = Color(nsColor: .tertiaryLabelColor)
-    static let rule = Color(nsColor: .separatorColor)
-    static let panel = Color.primary.opacity(0.035)
+    package static let alarm = Color(nsColor: .systemRed)
+    package static let faint = Color(nsColor: .tertiaryLabelColor)
+    package static let rule = Color(nsColor: .separatorColor)
+    package static let panel = Color.primary.opacity(0.035)
     static var trackColor: NSColor {
         dynamic(light: NSColor(white: 0, alpha: 0.08), dark: NSColor(white: 1, alpha: 0.10))
     }
@@ -53,7 +53,7 @@ enum Theme {
 
 extension Font {
     /// macOS text style enlarged by `Theme.fontIncrease` points.
-    static func app(_ style: Font.TextStyle) -> Font {
+    package static func app(_ style: Font.TextStyle) -> Font {
         let nativeStyle: NSFont.TextStyle
         switch style {
         case .largeTitle: nativeStyle = .largeTitle
@@ -80,7 +80,7 @@ enum TemperatureLevel: Equatable, Sendable {
 }
 
 /// Display bands, not Apple hardware limits.
-enum TemperatureScale {
+package enum TemperatureScale {
     static let warmFrom = 50.0
     static let hotFrom = 80.0
     static let criticalFrom = 95.0
@@ -107,12 +107,12 @@ enum TemperatureScale {
         }
     }
 
-    static func gaugeFraction(_ celsius: Double) -> Double {
+    package static func gaugeFraction(_ celsius: Double) -> Double {
         let span = gaugeRange.upperBound - gaugeRange.lowerBound
         return min(max((celsius - gaugeRange.lowerBound) / span, 0), 1)
     }
 
-    static func valueColor(_ celsius: Double?) -> Color {
+    package static func valueColor(_ celsius: Double?) -> Color {
         guard let celsius, celsius.isFinite else { return .secondary }
         switch celsius {
         case ..<hotFrom: return Theme.normalTemperature

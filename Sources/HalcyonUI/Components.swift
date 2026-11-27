@@ -20,25 +20,25 @@ private struct InstrumentCard: ViewModifier {
 }
 
 extension View {
-    func instrumentCard(selected: Bool = false) -> some View {
+    package func instrumentCard(selected: Bool = false) -> some View {
         modifier(InstrumentCard(selected: selected))
     }
 }
 
-struct CardHeader<Trailing: View>: View {
+package struct CardHeader<Trailing: View>: View {
     let title: String
     let symbol: String
     let tint: Color
     let trailing: Trailing
 
-    init(_ title: String, symbol: String, tint: Color = .secondary, @ViewBuilder trailing: () -> Trailing) {
+    package init(_ title: String, symbol: String, tint: Color = .secondary, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.symbol = symbol
         self.tint = tint
         self.trailing = trailing()
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(alignment: .center, spacing: 8) {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
@@ -57,16 +57,21 @@ struct CardHeader<Trailing: View>: View {
 }
 
 extension CardHeader where Trailing == EmptyView {
-    init(_ title: String, symbol: String, tint: Color = .secondary) {
+    package init(_ title: String, symbol: String, tint: Color = .secondary) {
         self.init(title, symbol: symbol, tint: tint) { EmptyView() }
     }
 }
 
-struct StatusPill: View {
+package struct StatusPill: View {
     let title: String
     let color: Color
 
-    var body: some View {
+    package init(title: String, color: Color) {
+        self.title = title
+        self.color = color
+    }
+
+    package var body: some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(title).font(.app(.caption).weight(.medium))
@@ -79,11 +84,16 @@ struct StatusPill: View {
 }
 
 /// A 270-degree temperature scale. Unknown values leave the track empty.
-struct RingGauge<Content: View>: View {
+package struct RingGauge<Content: View>: View {
     let fraction: Double?
     @ViewBuilder var content: () -> Content
 
-    var body: some View {
+    package init(fraction: Double?, @ViewBuilder content: @escaping () -> Content) {
+        self.fraction = fraction
+        self.content = content
+    }
+
+    package var body: some View {
         ZStack {
             Circle()
                 .trim(from: 0, to: 0.75)
@@ -103,13 +113,23 @@ struct RingGauge<Content: View>: View {
 }
 
 /// Actual RPM fills the fan-colored track; the separate target remains visible as a tick.
-struct FanProgressBar: View {
+package struct FanProgressBar: View {
     let fraction: Double?
     let target: Double?
     var controlling = false
     var tint: Color = Theme.fanColor(0)
 
-    var body: some View {
+    package init(
+        fraction: Double?, target: Double?, controlling: Bool = false,
+        tint: Color = Theme.fanColor(0)
+    ) {
+        self.fraction = fraction
+        self.target = target
+        self.controlling = controlling
+        self.tint = tint
+    }
+
+    package var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             ZStack(alignment: .leading) {
@@ -132,16 +152,16 @@ struct FanProgressBar: View {
     }
 }
 
-struct SectionHeader<Trailing: View>: View {
+package struct SectionHeader<Trailing: View>: View {
     let title: String
     let trailing: Trailing
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+    package init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.trailing = trailing()
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
                 .font(.system(size: 13 + Theme.fontIncrease, weight: .semibold))
@@ -156,23 +176,23 @@ struct SectionHeader<Trailing: View>: View {
 }
 
 extension SectionHeader where Trailing == EmptyView {
-    init(_ title: String) {
+    package init(_ title: String) {
         self.init(title) { EmptyView() }
     }
 }
 
-struct PageHeader<Trailing: View>: View {
+package struct PageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String?
     let trailing: Trailing
 
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    package init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing()
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -192,14 +212,14 @@ struct PageHeader<Trailing: View>: View {
 }
 
 extension PageHeader where Trailing == EmptyView {
-    init(_ title: String, subtitle: String? = nil) {
+    package init(_ title: String, subtitle: String? = nil) {
         self.init(title, subtitle: subtitle) { EmptyView() }
     }
 }
 
 // MARK: - Indicators
 
-struct PressureLabel: View {
+package struct PressureLabel: View {
     let pressure: ThermalPressure?
 
     private var color: Color {
@@ -211,7 +231,11 @@ struct PressureLabel: View {
         }
     }
 
-    var body: some View {
+    package init(pressure: ThermalPressure?) {
+        self.pressure = pressure
+    }
+
+    package var body: some View {
         let title = pressure?.title ?? String(localized: "等待读取")
         StatusPill(title: String(localized: "系统热压力 \(title)"), color: color)
         .motion(Motion.status, value: pressure, moves: false)
@@ -222,7 +246,7 @@ struct PressureLabel: View {
     }
 }
 
-struct Readout: View {
+package struct Readout: View {
     let label: String
     let value: String
     var unit: String? = nil
@@ -230,7 +254,19 @@ struct Readout: View {
     var color: Color = .primary
     var help: String? = nil
 
-    var body: some View {
+    package init(
+        label: String, value: String, unit: String? = nil, size: CGFloat = 22,
+        color: Color = .primary, help: String? = nil
+    ) {
+        self.label = label
+        self.value = value
+        self.unit = unit
+        self.size = size
+        self.color = color
+        self.help = help
+    }
+
+    package var body: some View {
         let weight: NSFont.Weight = size >= 30 ? .light : .regular
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
@@ -248,12 +284,18 @@ struct Readout: View {
     }
 }
 
-struct InfoPopoverButton<Content: View>: View {
+package struct InfoPopoverButton<Content: View>: View {
     let label: String
     @ViewBuilder let content: () -> Content
     @State private var isPresented = false
 
-    var body: some View {
+    package init(label: String, @ViewBuilder content: @escaping () -> Content) {
+        self.label = label
+        self.content = content
+        self._isPresented = State(initialValue: false)
+    }
+
+    package var body: some View {
         Button {
             isPresented.toggle()
         } label: {
@@ -274,7 +316,7 @@ struct InfoPopoverButton<Content: View>: View {
 /// A fan symbol turning at a speed that tracks RPM. Purely decorative: the rotation runs as a
 /// Core Animation animation, so it costs no per-frame layout, and it stops while the surface is
 /// hidden or Reduce Motion is on.
-struct FanGlyph: View {
+package struct FanGlyph: View {
     let rpm: Double?
     var tint: Color = Theme.fanColor(0)
 
@@ -288,7 +330,12 @@ struct FanGlyph: View {
         return (min(rpm, 12_000) * 0.1 / 10).rounded() * 10
     }
 
-    var body: some View {
+    package init(rpm: Double?, tint: Color = Theme.fanColor(0)) {
+        self.rpm = rpm
+        self.tint = tint
+    }
+
+    package var body: some View {
         SpinningSymbol(
             symbol: "fanblades", pointSize: 18, tint: NSColor(tint),
             degreesPerSecond: surfaceIsActive && !reduceMotion ? Self.degreesPerSecond(rpm) : 0
@@ -395,8 +442,8 @@ private final class SpinningSymbolView: NSView {
 }
 
 /// A track with a moving value marker and optional range and target markers.
-struct ScaleBar: View {
-    enum Ticks {
+package struct ScaleBar: View {
+    package enum Ticks {
         case none
         case temperature(TemperatureUnit)
         case endpoints(String, String)
@@ -410,19 +457,33 @@ struct ScaleBar: View {
     var ticks: Ticks = .none
     var height: CGFloat = 4
 
-    nonisolated static func fanRange(_ fan: FanReading) -> ClosedRange<Double>? {
+    package nonisolated static func fanRange(_ fan: FanReading) -> ClosedRange<Double>? {
         guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, minimum.isFinite,
             maximum.isFinite, minimum >= 0, maximum > minimum
         else { return nil }
         return minimum...maximum
     }
 
-    nonisolated static func fraction(_ value: Double?, in range: ClosedRange<Double>?) -> Double? {
+    package nonisolated static func fraction(_ value: Double?, in range: ClosedRange<Double>?) -> Double? {
         guard let value, value.isFinite, value >= 0, let range else { return nil }
         return min(max((value - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1)
     }
 
-    var body: some View {
+    package init(
+        fraction: Double?, color: Color, range: ClosedRange<Double>? = nil,
+        secondary: Double? = nil, target: Double? = nil, ticks: Ticks = .none,
+        height: CGFloat = 4
+    ) {
+        self.fraction = fraction
+        self.color = color
+        self.range = range
+        self.secondary = secondary
+        self.target = target
+        self.ticks = ticks
+        self.height = height
+    }
+
+    package var body: some View {
         VStack(spacing: 0) {
             GaugeBar(
                 fraction: fraction, range: range, secondary: secondary, target: target,
@@ -509,7 +570,7 @@ struct SparklineShape: Shape {
 
 /// A tiny trend line. It starts at the oldest point inside `domain`, so a short history still
 /// fills the width, and it never magnifies changes smaller than `minimumSpan` into a full swing.
-struct Sparkline: View {
+package struct Sparkline: View {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
     var tint: Color
@@ -537,7 +598,18 @@ struct Sparkline: View {
         }
     }
 
-    var body: some View {
+    package init(
+        points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
+        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5
+    ) {
+        self.points = points
+        self.domain = domain
+        self.tint = tint
+        self.minimumSpan = minimumSpan
+        self.lineWidth = lineWidth
+    }
+
+    package var body: some View {
         let normalized = Self.normalize(points, domain: domain, minimumSpan: minimumSpan)
         ZStack {
             SparklineShape(points: normalized, filled: true)

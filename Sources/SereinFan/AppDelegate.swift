@@ -2,6 +2,7 @@ import AppKit
 import Brand
 import Combine
 import HalcyonCore
+import HalcyonUI
 import MistCore
 import SwiftUI
 

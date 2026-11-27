@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonUI
 
 @Test @MainActor
 func accessibilityValueWritesUpdateTheDraftWithoutSubmission() {

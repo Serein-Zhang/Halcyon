@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Combine
+import HalcyonUI
 import SwiftUI
 
 /// Embeds directly in the grouped settings Form and reads the same store as HotkeysManager.

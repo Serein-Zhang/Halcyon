@@ -3,7 +3,7 @@ import MistCore
 import SwiftUI
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonUI
 
 @Test func temperatureBandsAreOrdered() {
     #expect(TemperatureScale.level(35) == .cool)

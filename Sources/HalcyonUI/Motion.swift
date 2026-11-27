@@ -5,13 +5,13 @@ import SwiftUI
 
 /// Shared motion for page changes, pointer feedback and status changes.
 /// Per-sample readings animate in Core Animation; Reduce Motion suppresses movement.
-enum Motion {
+package enum Motion {
     /// The incoming page in the main window.
-    static let page = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    package static let page = Animation.spring(response: 0.34, dampingFraction: 0.88)
     /// The outgoing page leaves quickly so two pages never read as one.
     static let pageExit = Animation.easeOut(duration: 0.12)
     /// Reduce Motion: pages crossfade in place.
-    static let fade = Animation.easeInOut(duration: 0.18)
+    package static let fade = Animation.easeInOut(duration: 0.18)
     static let pageOffset: CGFloat = 8
 
 
@@ -22,12 +22,12 @@ enum Motion {
     static let pressOut = Animation.spring(response: 0.3, dampingFraction: 0.65)
 
     /// Status colors and labels crossfading.
-    static let status = Animation.easeInOut(duration: 0.3)
+    package static let status = Animation.easeInOut(duration: 0.3)
     /// Disclosure chevrons and the rows they reveal.
-    static let disclosure = Animation.easeInOut(duration: 0.2)
+    package static let disclosure = Animation.easeInOut(duration: 0.2)
 
 
-    static func pageTransition(reduceMotion: Bool) -> AnyTransition {
+    package static func pageTransition(reduceMotion: Bool) -> AnyTransition {
         if reduceMotion { return .opacity }
         return .asymmetric(
             insertion: .opacity.combined(with: .offset(y: pageOffset)),
@@ -131,10 +131,14 @@ private struct ControlSizeFont: ViewModifier {
 
 /// Text and icon buttons without a border. The highlight reaches past the label, so the label
 /// keeps its alignment with its neighbors. `isLink` tints it and shows the pointing hand.
-struct QuietButtonStyle: ButtonStyle {
+package struct QuietButtonStyle: ButtonStyle {
     var isLink = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    package init(isLink: Bool = false) {
+        self.isLink = isLink
+    }
+
+    package func makeBody(configuration: Configuration) -> some View {
         InteractiveButton(isPressed: configuration.isPressed, showsLinkCursor: isLink) { state in
             QuietButtonAppearance(label: configuration.label, state: state, isLink: isLink)
         }
@@ -173,10 +177,14 @@ struct QuietButtonAppearance<Label: View>: View {
 }
 
 /// Compact controls with neutral pointer feedback.
-struct SoftButtonStyle: ButtonStyle {
+package struct SoftButtonStyle: ButtonStyle {
     var tint: Color?
 
-    func makeBody(configuration: Configuration) -> some View {
+    package init(tint: Color? = nil) {
+        self.tint = tint
+    }
+
+    package func makeBody(configuration: Configuration) -> some View {
         InteractiveButton(isPressed: configuration.isPressed) { state in
             SoftButtonAppearance(label: configuration.label, state: state, tint: tint)
         }
@@ -215,10 +223,14 @@ struct SoftButtonAppearance<Label: View>: View {
 }
 
 /// A selectable card responds to pointer and press with fill only, never elevation.
-struct CardButtonStyle: ButtonStyle {
+package struct CardButtonStyle: ButtonStyle {
     var selected = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    package init(selected: Bool = false) {
+        self.selected = selected
+    }
+
+    package func makeBody(configuration: Configuration) -> some View {
         InteractiveButton(isPressed: configuration.isPressed) { state in
             configuration.label
                 .background(
@@ -233,11 +245,16 @@ struct CardButtonStyle: ButtonStyle {
 
 /// List rows and section headers: a highlight under the pointer, a deeper one while pressed.
 /// Negative `highlightInsets` let the highlight reach past the label.
-struct RowButtonStyle: ButtonStyle {
+package struct RowButtonStyle: ButtonStyle {
     var tint: Color = .primary
     var highlightInsets = EdgeInsets()
 
-    func makeBody(configuration: Configuration) -> some View {
+    package init(tint: Color = .primary, highlightInsets: EdgeInsets = EdgeInsets()) {
+        self.tint = tint
+        self.highlightInsets = highlightInsets
+    }
+
+    package func makeBody(configuration: Configuration) -> some View {
         InteractiveButton(isPressed: configuration.isPressed) { state in
             RowButtonAppearance(
                 label: configuration.label, state: state, tint: tint,
@@ -289,7 +306,7 @@ private struct HoverHighlight: ViewModifier {
 }
 
 extension View {
-    func hoverHighlight(horizontalBleed: CGFloat = 8) -> some View {
+    package func hoverHighlight(horizontalBleed: CGFloat = 8) -> some View {
         modifier(HoverHighlight(horizontalBleed: horizontalBleed))
     }
 }
@@ -315,7 +332,7 @@ private struct ValueMotion<Value: Equatable>: ViewModifier {
 }
 
 extension View {
-    func motion<Value: Equatable>(_ animation: Animation, value: Value, moves: Bool = true)
+    package func motion<Value: Equatable>(_ animation: Animation, value: Value, moves: Bool = true)
         -> some View
     {
         modifier(ValueMotion(animation: animation, value: value, moves: moves))

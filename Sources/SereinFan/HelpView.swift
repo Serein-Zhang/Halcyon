@@ -1,3 +1,4 @@
+import HalcyonUI
 import SwiftUI
 
 struct HelpView: View {

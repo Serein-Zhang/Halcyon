@@ -29,7 +29,7 @@ extension EnvironmentValues {
 }
 
 extension NSFont {
-    static func instrumentDigits(size: CGFloat, weight: NSFont.Weight) -> NSFont {
+    package static func instrumentDigits(size: CGFloat, weight: NSFont.Weight) -> NSFont {
         .monospacedDigitSystemFont(ofSize: size + Theme.fontIncrease, weight: weight)
     }
 }
@@ -38,14 +38,25 @@ extension NSFont {
 
 /// A reading whose changed characters roll in from below, drawn by Core Animation. An optional
 /// unit sits on the same baseline and never rolls.
-struct RollingReadout: View {
+package struct RollingReadout: View {
     let text: String
     let font: NSFont
     var color: NSColor = .labelColor
     var unit: String? = nil
     var unitFont: NSFont? = nil
 
-    var body: some View {
+    package init(
+        text: String, font: NSFont, color: NSColor = .labelColor,
+        unit: String? = nil, unitFont: NSFont? = nil
+    ) {
+        self.text = text
+        self.font = font
+        self.color = color
+        self.unit = unit
+        self.unitFont = unitFont
+    }
+
+    package var body: some View {
         RollingTextRepresentable(
             content: RollingTextView.Content(
                 text: text, font: font, color: color, unit: unit, unitFont: unitFont ?? font,
