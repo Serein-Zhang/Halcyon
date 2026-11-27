@@ -183,7 +183,7 @@
 
 ### 现有分层（沿用）
 
-- **SereinFan**：应用本体：生命周期、主窗口与菜单栏视图、遥测历史、设置、曲线计算、自动规则。AppModel（采样、历史、设置）和 PanelState（控制状态机）由主窗口与菜单栏共用。
+- **SereinFan**：应用外壳：生命周期、主窗口与菜单栏视图和各模块页面。不依赖界面框架的逻辑（PanelState 控制状态机、遥测历史、设置、曲线计算、自动规则）在 **HalcyonCore**，共享界面组件在 **HalcyonUI**，依赖方向为 MistCore ← HalcyonCore ← HalcyonUI ← SereinFan。AppModel（采样、历史、设置）和 PanelState 由主窗口与菜单栏共用。
 - **MistCore**：只读硬件快照与诊断（HardwareMonitor、SystemMetricsSampler、CPUUsageSampler、电池读数、温度传感器目录），加上助手客户端、安装器和风扇控制器。
 - **SereinFanHelper**：root LaunchDaemon。XPC 只收一个 JSON 请求，只有三种：status、automatic、fixed（各风扇目标转速）。只接受符合安装时记录的代码签名要求的连接。
 - **CSMC**：SMC、IOHID 温度和特权安装的 C 桥接。这些都不是稳定的公开接口。

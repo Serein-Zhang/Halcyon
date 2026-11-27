@@ -50,7 +50,7 @@ CI（[工作流](../.github/workflows/ci.yml)）运行测试，并以 ad-hoc 签
 - 风扇控制（非自动模式、预设、曲线、自动规则）需要 Pro，监测免费。首次尝试控制风扇时开始 14 天试用。
 - 应用内「购买」链接目前仅打开网站，尚未接入收款或自动交付许可证；不要将其描述为已可购买。正式销售前由账号持有人落实收款、交付、退款和支持流程。
 - 许可证文本为 `HALCYON1-<payload>.<signature>`，两段都是无填充 base64url。payload 是 JSON `{"email", "id", "issued", "name"}`；签名为 Ed25519（CryptoKit `Curve25519.Signing`），覆盖 payload 的原始字节。粘贴时的空白和换行会被忽略。格式实现在 `Sources/LicenseCore`：App 只验证，签发只在 `LicenseTool` 中进行。
-- App 内嵌公钥 `ProAccess.publicKey`（`Sources/SereinFan/LicenseAccess.swift`）。私钥不进仓库，保存在维护者 Mac 的 `~/Library/Application Support/Halcyon/license-signing/license-signing.key`（目录 700，文件 600）；同目录还有公钥 `license-signing.pub` 和仓库主人的许可证 `owner.license`。**务必离线备份私钥**：丢失后无法再签发与已发行版本匹配的许可证。更换密钥对必须同时更新 App 内的公钥，旧许可证随之失效。
+- App 内嵌公钥 `ProAccess.publicKey`（`Sources/HalcyonCore/LicenseAccess.swift`）。私钥不进仓库，保存在维护者 Mac 的 `~/Library/Application Support/Halcyon/license-signing/license-signing.key`（目录 700，文件 600）；同目录还有公钥 `license-signing.pub` 和仓库主人的许可证 `owner.license`。**务必离线备份私钥**：丢失后无法再签发与已发行版本匹配的许可证。更换密钥对必须同时更新 App 内的公钥，旧许可证随之失效。
 - 存储位置：登录钥匙串中的通用密码项，service 为 `com.serein.halcyon.license`；account `license` 存许可证文本，`trial` 存试用记录。删除这些项会重置试用，离线试用无法完全防止这一点。
 - 试用记录为 `{used, lastSeen}`。已用时间只在时钟前进时累计；把时钟调回去只会让 `lastSeen` 移到新的读数，已用时间不减少，之后照常累计。记录每小时写回一次，检测到回拨时立即写回。记录存在但读不出（例如由签名不同的构建创建、用户拒绝了访问）时按「试用已结束」处理。
 - 本地开发：钥匙串项的访问控制绑定创建它的代码签名。换签名身份后（ad-hoc 每次重建都会换），首次读取会弹出钥匙串授权对话框；Developer ID 发布版之间不受影响。
