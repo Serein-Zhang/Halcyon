@@ -36,9 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let access = ProAccess.shared
     private let automationRules = AutomationRulesController()
     private let widgetBridge = WidgetBridge()
-    #if !APP_STORE
     private let updater = Updater()
-    #endif
     private lazy var hotkeys = HotkeysManager { [weak self] action in
         self?.performHotkey(action)
     }
@@ -56,13 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     init(activateOnLaunch: Bool = true) {
         self.activateOnLaunch = activateOnLaunch
-        #if APP_STORE
-        state = PanelState()
-        #else
         state = PanelState(
             client: FanHelperClient(), installer: LiveHelperInstaller(),
             controlAllowed: { ProAccess.shared.fanControlRefusal() })
-        #endif
         let settings = AppSettings(defaults: .standard)
         self.settings = settings
         model = AppModel(settings: settings)
@@ -134,7 +128,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
             .store(in: &observers)
 
-        #if !APP_STORE
         // Recheck after a request finishes as well as when the licence changes: expiry can occur
         // while a helper reply is in flight. Failure remains visible in PanelState.
         access.$state.combineLatest(state.$status, state.$isBusy)
@@ -147,7 +140,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
             .store(in: &observers)
         Task { await state.checkHelper() }
-        #endif
         restartSampling()
         if activateOnLaunch {
             showMainWindow(nil)
@@ -167,11 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environmentObject(sensorPreferences)
             .environmentObject(automationRules)
             .environment(\.appActions, actions)
-        #if !APP_STORE
         return base.environmentObject(updater)
-        #else
-        return base
-        #endif
     }
 
     // MARK: Sampling
@@ -193,7 +181,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 model.record(snapshot)
                 alerts.evaluate(snapshot.temperature, settings: settings)
                 alerts.evaluateSensorsAndFans(snapshot, settings: settings)
-                #if !APP_STORE
                 // Trial expiry can occur while a fixed or curve mode is already active. Check
                 // before curve re-targeting; licensed and monitoring-only sessions do not repeat
                 // Keychain reads.
@@ -208,7 +195,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 }
                 await enforceAccess()
                 await automationRules.evaluate(snapshot: snapshot, state: state, presets: draft.presets)
-                #endif
                 widgetBridge.publish(
                     snapshot: snapshot, status: state.status,
                     presets: draft.presets, curves: state.curves)
@@ -277,9 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let settingsItem = appMenu.addItem(
             withTitle: String(localized: "设置…"), action: #selector(showPageFromMenu(_:)), keyEquivalent: ",")
         settingsItem.target = self
-        #if !APP_STORE
         appMenu.addItem(updater.makeMenuItem())
-        #endif
         settingsItem.tag = SidebarPage.allCases.firstIndex(of: .settings) ?? 0
         appMenu.addItem(.separator())
         let quitItem = appMenu.addItem(
@@ -377,18 +361,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             showPanel()
         }
     }
-    #if !APP_STORE
     private func enforceAccess() async {
         guard !access.canControlFans, !state.isBusy, state.status.isFanfoldControlling else { return }
         await state.select(.automatic, presets: draft.presets, origin: .automation)
     }
-    #endif
 
     private func performHotkey(_ action: HotkeyAction) {
         switch action {
         case .togglePanel:
             togglePanel()
-        #if !APP_STORE
         case .automatic, .fullSpeed, .toggleLastMode:
             let requested: FanMode
             switch action {
@@ -418,10 +399,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 await state.select(requested, presets: draft.presets)
                 if state.installRequest != nil { showMainWindow(.fanControl) }
             }
-        #else
-        case .automatic, .fullSpeed, .toggleLastMode:
-            break
-        #endif
         }
     }
 
@@ -513,7 +490,6 @@ private enum IntentSelectionFailure: LocalizedError {
 extension AppDelegate: IntentBridge {
     var snapshot: HardwareSnapshot? { state.snapshot }
 
-    #if !APP_STORE
     func selectMode(_ selection: IntentFanMode, named name: String?) async throws {
         guard !state.isBusy else { throw IntentSelectionFailure.busy }
         guard state.installRequest == nil else { throw IntentSelectionFailure.needsHelper }
@@ -547,5 +523,4 @@ extension AppDelegate: IntentBridge {
                 state.status.detail(presets: draft.presets, curves: state.curves))
         }
     }
-    #endif
 }

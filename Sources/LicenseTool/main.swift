@@ -3,12 +3,6 @@
 //   swift run LicenseTool keygen <dir>
 //   swift run LicenseTool issue --key <private-key-file> --name <name> --email <email>
 //   swift run LicenseTool verify --public-key <base64> [<licence-file>]
-#if APP_STORE
-import Foundation
-
-FileHandle.standardError.write(Data("LicenseTool is not part of App Store builds.\n".utf8))
-exit(1)
-#else
 import CryptoKit
 import Darwin
 import Foundation
@@ -135,4 +129,3 @@ do {
     FileHandle.standardError.write(Data("LicenseTool: \(error)\n".utf8))
     exit(1)
 }
-#endif

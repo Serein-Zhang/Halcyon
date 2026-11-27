@@ -1,5 +1,7 @@
-#if !APP_STORE
+import Foundation
 import SwiftUI
+
+private let proPurchaseURL = URL(string: "https://github.com/Serein-Zhang/SereinFan/releases/latest")!
 
 struct ProSection: View {
     @ObservedObject private var access = ProAccess.shared
@@ -12,7 +14,7 @@ struct ProSection: View {
             LabeledContent("状态") { ProStateText(state: access.state) }
             HStack {
                 Button("输入许可证…") { showingLicense = true }
-                Link("购买…", destination: AppEdition.websiteURL)
+                Link("购买…", destination: proPurchaseURL)
                 if case .licensed = access.state {
                     Button("停用许可证", role: .destructive) { confirmingDeactivation = true }
                 }
@@ -81,7 +83,7 @@ struct ProControlNotice: View {
             notice {
                 Text("试用已结束。监测仍然免费；风扇控制需要折扇 Pro。")
             }
-        case .licensed, .notApplicable:
+        case .licensed:
             EmptyView()
         }
     }
@@ -92,7 +94,7 @@ struct ProControlNotice: View {
             message().foregroundStyle(.secondary)
             HStack {
                 Button("输入许可证…") { showingLicense = true }
-                Link("购买…", destination: AppEdition.websiteURL)
+                Link("购买…", destination: proPurchaseURL)
             }
         }
         .padding(20)
@@ -113,7 +115,6 @@ private struct ProStateText: View {
                 ? String(localized: "试用剩余 1 天")
                 : String(localized: "试用剩余 \(String(daysLeft)) 天"))
         case .expired: Text("试用已结束")
-        case .notApplicable: Text("不适用")
         }
     }
 }
@@ -156,4 +157,3 @@ private struct ProLicenseSheet: View {
         .frame(width: 500)
     }
 }
-#endif

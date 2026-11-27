@@ -1,6 +1,3 @@
-// The helper exists in the direct (website) edition only; App Store builds (`-DAPP_STORE`) compile
-// none of the wire protocol.
-#if !APP_STORE
 import Foundation
 
 /// Fixed identities shared by the app, the one-shot installer and the resident helper.
@@ -49,4 +46,3 @@ package struct HelperReply: Codable, Sendable, Equatable {
         self.error = error
     }
 }
-#endif

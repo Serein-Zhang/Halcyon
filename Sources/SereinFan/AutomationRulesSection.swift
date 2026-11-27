@@ -26,7 +26,7 @@ enum AutomationFormat {
 /// Rules that switch the fan mode on their own: the master switch, what is in effect now, and
 /// the rules in priority order with add, edit, delete and reorder. Reads
 /// `AutomationRulesController`, `PanelState` and `FanControlDraft` from the environment and
-/// checks the edition and Pro itself.
+/// checks Pro access itself.
 struct AutomationRulesSection: View {
     @EnvironmentObject private var rules: AutomationRulesController
     @EnvironmentObject private var state: PanelState
@@ -40,33 +40,23 @@ struct AutomationRulesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             CardHeader(String(localized: "自动规则"), symbol: "wand.and.stars") {
-                if AppEdition.current.allowsFanControl {
-                    Toggle(
-                        "启用自动规则",
-                        isOn: Binding(
-                            get: { rules.configuration.isEnabled },
-                            set: { _ = rules.setEnabled($0) })
-                    )
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .disabled(!canEdit)
-                }
+                Toggle(
+                    "启用自动规则",
+                    isOn: Binding(
+                        get: { rules.configuration.isEnabled },
+                        set: { _ = rules.setEnabled($0) })
+                )
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .disabled(!canEdit)
             }
-            if AppEdition.current.allowsFanControl {
-                details
-            } else {
-                Text("自动规则仅在官网版提供。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+            details
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
         .instrumentCard(selected: isApplied)
-        .onAppear {
-            if AppEdition.current.allowsFanControl { rules.load() }
-        }
+        .onAppear { rules.load() }
         .confirmationDialog(
             "删除这条规则？",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

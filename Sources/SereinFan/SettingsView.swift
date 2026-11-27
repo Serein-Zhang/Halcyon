@@ -157,11 +157,9 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            #if !APP_STORE
             HelperSection()
             ProSection()
             UpdateSection()
-            #endif
 
             Section {
                 AboutView()
@@ -173,7 +171,6 @@ struct SettingsView: View {
     }
 }
 
-#if !APP_STORE
 /// Install state of the resident helper, with install, update and uninstall.
 private struct HelperSection: View {
     @EnvironmentObject private var state: PanelState
@@ -247,7 +244,6 @@ private struct HelperSection: View {
         }
     }
 }
-#endif
 
 
 private struct AboutView: View {
@@ -275,11 +271,7 @@ private struct AboutView: View {
                 note("风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。")
                 note("系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。")
                 note("读不到或不可信的值显示为「—」，不会以 0 代替。")
-                if AppEdition.current.allowsFanControl {
-                    note("风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。")
-                } else {
-                    note("App Store 版只提供监测；风扇控制仅在官网版提供。")
-                }
+                note("风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。")
             }
             .font(.caption)
             .foregroundStyle(.secondary)

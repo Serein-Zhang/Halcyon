@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Minimal App Store Connect API client used for Fanfold release provisioning.
+"""Minimal Apple Developer API client for certificate and release provisioning.
+
+The certificate API also covers Developer ID certificates used for website distribution.
+Creating or revoking certificates requires separate authorization.
 
 Credentials never live in the repository. By default they are read from
 `~/Library/Application Support/Fanfold/apple-signing/asc.env` (KEY_ID, ISSUER_ID)

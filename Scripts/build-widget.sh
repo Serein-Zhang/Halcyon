@@ -7,20 +7,19 @@
 #   FANFOLD_ARCHS                      as in build-app.sh; several make a universal extension.
 #   FANFOLD_TEAM_ID                    signing team; the app group becomes <TEAMID>.com.serein.fanfold.
 #   FANFOLD_APP_GROUP_ID               a different app group (Team ID prefix, or a provisioned group.*).
-#   FANFOLD_LOCAL_WIDGET_GROUP=1       direct edition, local signing only: a development app group.
+#   FANFOLD_LOCAL_WIDGET_GROUP=1       local signing only: a development app group.
 #   FANFOLD_WIDGET_PROVISIONING_PROFILE embedded in the extension; its App ID must be <host id>.widget.
 #   FANFOLD_HOST_ENTITLEMENTS          the host's own entitlements, extended rather than replaced.
 #   FANFOLD_CODESIGN_TIMESTAMP         --timestamp or --timestamp=none (default: none for ad-hoc "-").
 set -eu
 
-if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || { [ "$#" -eq 3 ] && [ "$3" != appstore ]; }; then
-    echo "Usage: sh Scripts/build-widget.sh <app-path> <sign-identity> [appstore]" >&2
+if [ "$#" -ne 2 ]; then
+    echo "Usage: sh Scripts/build-widget.sh <app-path> <sign-identity>" >&2
     exit 2
 fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP=$1
 IDENTITY=$2
-EDITION=${3:-direct}
 [ -f "$APP/Contents/Info.plist" ] || { echo "Not an app bundle: $APP" >&2; exit 1; }
 APP=$(CDPATH= cd -- "$APP" && pwd)
 SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -31,14 +30,12 @@ done
 PLIST=/usr/libexec/PlistBuddy
 HOST_INFO="$APP/Contents/Info.plist"
 HOST_ID=$($PLIST -c 'Print :CFBundleIdentifier' "$HOST_INFO")
-case "$EDITION:$HOST_ID" in
-    direct:com.serein.fanfold|appstore:com.serein.fanfold.appstore) ;;
-    *) echo "Bundle identifier $HOST_ID does not match edition $EDITION" >&2; exit 1;;
-esac
+[ "$HOST_ID" = com.serein.fanfold ] \
+    || { echo "Unexpected host bundle identifier: $HOST_ID" >&2; exit 1; }
 
 # A TEAMID-prefixed macOS group needs no provisioning profile, but its prefix must match
 # the actual signing team. A group.* identifier requires provisioning for distribution.
-# The opt-in, direct-only local group was tested with two ad-hoc sandboxed processes. It is
+# The opt-in local group was tested with two ad-hoc sandboxed processes. It is
 # for development, not a substitute for provisioned or Team ID based release signing.
 TEAM=${FANFOLD_TEAM_ID:-}
 GROUP=${FANFOLD_APP_GROUP_ID:-}
@@ -46,8 +43,8 @@ LOCAL_GROUP=${FANFOLD_LOCAL_WIDGET_GROUP:-0}
 case "$LOCAL_GROUP" in
     0) ;;
     1)
-        [ "$EDITION" = direct ] && [ -z "$TEAM" ] && [ -z "$GROUP" ] || {
-            echo "Local app group is only for direct development without a Team ID or custom group" >&2; exit 1; }
+        [ -z "$TEAM" ] && [ -z "$GROUP" ] || {
+            echo "Local app group is only for development without a Team ID or custom group" >&2; exit 1; }
         GROUP=group.com.serein.fanfold.localdev
         echo "Warning: local ad-hoc app group is for development only, not distribution." >&2 ;;
     *) echo "FANFOLD_LOCAL_WIDGET_GROUP must be 0 or 1" >&2; exit 1 ;;
@@ -87,10 +84,6 @@ if [ -n "${FANFOLD_HOST_ENTITLEMENTS:-}" ]; then
 else
     /usr/bin/plutil -create xml1 "$HOST_ENTITLEMENTS"
 fi
-if [ "$EDITION" = appstore ]; then
-    $PLIST -c 'Delete :com.apple.security.app-sandbox' "$HOST_ENTITLEMENTS" 2>/dev/null || true
-    $PLIST -c 'Add :com.apple.security.app-sandbox bool true' "$HOST_ENTITLEMENTS"
-fi
 if [ -n "$GROUP" ]; then
     $PLIST -c "Add :FanfoldAppGroupIdentifier string $GROUP" "$HOST_INFO"
     $PLIST -c "Add :FanfoldAppGroupIdentifier string $GROUP" "$INFO"
@@ -114,7 +107,7 @@ if [ -n "${FANFOLD_WIDGET_PROVISIONING_PROFILE:-}" ]; then
     [ -z "$TEAM" ] || [ "$TEAM" = "$PROFILE_TEAM" ] \
         || { echo "The widget profile belongs to team $PROFILE_TEAM, not $TEAM" >&2; exit 1; }
     cp "$PROFILE" "$PLUGIN/Contents/embedded.provisionprofile"
-    # As for the host (build-app.sh): the signature must name the profile's App ID and team.
+    # The widget signature must name the profile's App ID and team.
     $PLIST -c "Add :com.apple.application-identifier string $PROFILE_APP_ID" \
         -c "Add :com.apple.developer.team-identifier string $PROFILE_TEAM" "$WORK/widget.entitlements"
 fi

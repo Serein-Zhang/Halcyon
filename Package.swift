@@ -13,9 +13,7 @@ let package = Package(
         .executable(name: "LicenseTool", targets: ["LicenseTool"]),
     ],
     dependencies: [
-        // Direct (website) edition updates. Pinned exactly; source and licence: docs/RELEASING.md.
-        // App Store builds compile no Sparkle code and drop the unused framework at link time
-        // (Scripts/build-app.sh … appstore).
+        // Website updates. Pinned exactly; source and licence: docs/RELEASING.md.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [

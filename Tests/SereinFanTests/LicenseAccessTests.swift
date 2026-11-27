@@ -73,6 +73,7 @@ private func licence(for name: String, key: Curve25519.Signing.PrivateKey) throw
     #expect(access.state == .expired)
     #expect(!access.canControlFans)
     #expect(!access.requestFanControl())
+    #expect(access.fanControlRefusal() == String(localized: "试用已结束，风扇控制需要折扇 Pro。"))
 
     // A relaunch reads the same record.
     #expect(makeAccess(storage, clock, key: Curve25519.Signing.PrivateKey()).state == .expired)

@@ -1,5 +1,3 @@
-// Direct (website) edition only; App Store builds (`-DAPP_STORE`) have no helper to connect to.
-#if !APP_STORE
 import Foundation
 import os
 
@@ -103,4 +101,3 @@ private final class ResumeOnce: Sendable {
         }
     }
 }
-#endif

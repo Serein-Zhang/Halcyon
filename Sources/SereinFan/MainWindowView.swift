@@ -42,14 +42,12 @@ struct MainWindowView: View {
         .frame(minWidth: 760, minHeight: 520)
         .tint(.accentColor)
         .environment(\.surfaceIsActive, model.mainWindowVisible)
-        #if !APP_STORE
         .sheet(item: $state.installRequest) { _ in
             HelperInstallSheet()
                 .environmentObject(state)
                 .environmentObject(draft)
                 .environmentObject(launchAtLogin)
         }
-        #endif
         .sheet(isPresented: $model.showOnboarding) {
             OnboardingView {
                 onboardingCompleted = true

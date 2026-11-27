@@ -33,11 +33,9 @@ struct MenuBarPanel: View {
             }
             .padding(12)
             .instrumentCard()
-            #if !APP_STORE
             QuickControl()
                 .padding(12)
                 .instrumentCard()
-            #endif
             footer
         }
         .padding(14)
@@ -230,7 +228,6 @@ private struct MiniStat: View {
     }
 }
 
-#if !APP_STORE
 /// System automatic and the boost levels; presets and custom targets live in the main window,
 /// which also presents the install sheet when a mode needs the helper.
 private struct QuickControl: View {
@@ -286,4 +283,3 @@ private struct QuickControl: View {
             })
     }
 }
-#endif

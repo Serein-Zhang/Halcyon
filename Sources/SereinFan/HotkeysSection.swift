@@ -21,7 +21,7 @@ struct HotkeysSection: View {
                     .foregroundStyle(Theme.alarm)
                 Button("删除无法读取的快捷键配置…", role: .destructive) { confirmingReset = true }
             } else {
-                ForEach(HotkeyAction.available(in: AppEdition.current)) { action in
+                ForEach(HotkeyAction.allCases) { action in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Text(action.title)
@@ -57,7 +57,7 @@ struct HotkeysSection: View {
             }
             if runtime.manager != nil,
                 runtime.report?.error != nil
-                    || HotkeyAction.available(in: AppEdition.current).contains(where: { configuration[$0] != nil })
+                    || HotkeyAction.allCases.contains(where: { configuration[$0] != nil })
             {
                 Button("重新检查快捷键") { runtime.manager?.reload() }
                     .disabled(recording != nil)

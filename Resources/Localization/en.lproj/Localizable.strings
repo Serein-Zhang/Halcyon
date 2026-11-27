@@ -30,11 +30,6 @@
 "%lld 小时" = "%lld hr";
 "%lld 小时 %lld 分钟" = "%lld hr %lld min";
 "%lld 秒" = "%lld sec";
-"App Store 版不提供风扇控制，无需许可证。" = "The App Store edition does not offer fan control and does not require a license.";
-"App Store 版只提供监测；风扇控制仅在官网版提供。" = "The App Store edition supports monitoring only; fan control is available in the website edition.";
-"App Store 版提供硬件监测。使用风扇控制，请前往官网版。" = "The App Store edition provides hardware monitoring. Download the website edition to control your fans.";
-"App Store 版提供硬件监测，不提供风扇控制或后台助手。" = "The App Store edition provides hardware monitoring, but not fan control or the helper.";
-"App Store 版由 App Store 管理更新。点击官网或反馈链接会在浏览器中打开相应网站。" = "Updates to the App Store edition are managed by the App Store. Website and feedback links open their respective sites in your browser.";
 "Apple 芯片且带风扇的 Mac 可使用控制；Mac17,9 经验证，其他机型为测试版。Intel Mac 仅提供监测。" = "Fan control is available on Macs with Apple silicon and fans. Mac17,9 has been verified; other models are in beta. Intel Macs support monitoring only.";
 "Apple 芯片机型的主温度来自芯片 die 传感器，Intel 机型使用 TC0P；系统热压力由 macOS 单独报告，并不是温度或风扇转速。风扇实际转速与目标转速也可能不同。不可读取的数据以「—」显示。" = "On Apple silicon Macs, the primary temperature comes from the chip die sensor; Intel Macs use TC0P. macOS reports Thermal Pressure separately; it is neither temperature nor fan speed. Actual and target fan speeds may also differ. Unreadable values are shown as ‘—’.";
 "CPU 占用" = "CPU Usage";
@@ -74,9 +69,7 @@
 "下载" = "Download";
 "不可用" = "Unavailable";
 "不支持风扇监测" = "Fan monitoring is not supported";
-"不适用" = "Not applicable";
 "与当前风扇不匹配" = "Doesn’t match the current fans";
-"两个版本均可免费监测。App Store 版只提供监测；官网版提供风扇控制与后台助手，首次使用控制时开始 14 天试用，之后需要折扇 Pro。官网版通过 Sparkle 检查更新，App Store 版由 App Store 更新。" = "Both editions offer free monitoring. The App Store edition supports monitoring only. The website edition offers fan control and the helper, with a 14-day trial beginning when fan control is first used; Fanfold Pro is required afterward. The website edition checks for updates through Sparkle; the App Store edition is updated through the App Store.";
 "严重" = "Serious";
 "为每台风扇设定目标转速" = "Set a target speed for each fan";
 "主温度" = "Primary temperature";
@@ -84,7 +77,6 @@
 "主温度的最近 30 分钟变化。" = "Primary temperature over the last 30 minutes.";
 "主物理接口" = "Primary physical interface";
 "也可输入以 T 开头的四字符 SMC 温度键；名称按原始键显示。" = "You can also enter a four-character SMC temperature key beginning with T; its raw key is shown as its name.";
-"了解官网版" = "Learn About the Website Edition";
 "交换已用 / 总量" = "Swap used / total";
 "仅图标" = "Icon only";
 "仍然退出" = "Quit Anyway";
@@ -140,7 +132,6 @@
 "删除这条规则？" = "Delete this rule?";
 "删除配置" = "Delete Configuration";
 "刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。" = "The scale spans the fan’s reported minimum and maximum speeds; the marker shows the controller’s current target speed.";
-"前往官网" = "Visit Website";
 "剩余时间" = "Time remaining";
 "剪切" = "Cut";
 "功耗与电池" = "Power & Battery";
@@ -208,12 +199,6 @@
 "安装后台助手后，规则才会生效。" = "Install the background helper to use automation rules.";
 "安装后台助手需要未提权的折扇应用及其固定的可执行文件。" = "Installing the helper requires the unprivileged Fanfold app and its expected executable.";
 "完成" = "Done";
-"官网版与 App Store 版有何区别？" = "How do the website and App Store editions differ?";
-"官网版仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。" = "The website edition contacts GitHub release URLs and their redirected download URLs only when checking for updates through Sparkle, automatically or manually. You can turn off automatic checks in Settings. Network services receive information needed for the connection, such as your IP address and request headers. Website and feedback links open their respective sites in your browser.";
-"官网版可在支持的 Apple 芯片 Mac 上切换风扇模式；首次安装后台助手时需要管理员授权。" = "The website edition can change fan modes on supported Apple silicon Macs. Installing the helper for the first time requires administrator authorization.";
-"官网版检查更新时会访问 GitHub 发布地址；网络服务可看到请求所需的连接信息。可在设置中关闭自动检查。" = "The website edition contacts GitHub release URLs when checking for updates. Network services can see the connection information needed for the request. You can turn off automatic checks in Settings.";
-"官网版的离线许可证文本（可能包含持有人姓名和邮箱）及试用记录保存在本机钥匙串。诊断和错误可能写入本机系统日志。" = "The website edition’s offline license text (which may contain the holder’s name and email address) and trial records are stored in the local keychain. Diagnostics and errors may be written to the local system log.";
-"官网版首次切换到非自动模式时可安装后台助手，安装需要管理员授权；之后可在「设置 › 后台助手」中更新、重新安装或卸载。卸载前会尝试交回系统自动，并再次请求管理员授权。" = "In the website edition, you can install the helper when first switching to a non-automatic mode; installation requires administrator authorization. You can subsequently update, reinstall or uninstall it in Settings › Helper. Uninstalling attempts to return control to System Auto and requests administrator authorization again.";
 "实测 %@" = "Actual %@";
 "实际转速" = "Actual speed";
 "实际转速 %@，%@，目标转速 %@，最低 %@，最高 %@，%@" = "Actual speed %@, %@, target speed %@, minimum %@, maximum %@, %@";
@@ -425,12 +410,16 @@
 "折扇不在 .app 应用包内：%@" = "Fanfold is not inside an .app bundle: %@";
 "折扇不收集或上传你的硬件读数、许可证或个人数据。" = "Fanfold does not collect or upload your hardware readings, license or personal data.";
 "折扇不收集或上传硬件读数、许可证或个人资料，不包含分析或广告跟踪。" = "Fanfold does not collect or upload hardware readings, licenses or personal information, and includes no analytics or advertising tracking.";
+"折扇仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。" = "Fanfold contacts GitHub release URLs and their redirected download URLs only when checking for updates through Sparkle, automatically or manually. You can turn off automatic checks in Settings. Network services receive information needed for the connection, such as your IP address and request headers. Website and feedback links open their respective sites in your browser.";
 "折扇会以管理员身份安装一个后台助手，由它切换风扇模式。安装时输入一次密码，之后开机和切换都不再需要。" = "Fanfold installs a helper with administrator privileges to change fan modes. Enter your password once during installation; it won’t be needed at startup or when switching modes afterward.";
+"折扇可在支持的 Apple 芯片 Mac 上切换风扇模式；首次安装后台助手时需要管理员授权。" = "Fanfold can change fan modes on supported Apple silicon Macs. Installing the helper for the first time requires administrator authorization.";
 "折扇可在菜单栏显示读数；显示项目和快捷键可在设置中调整。" = "Fanfold can show readings in the menu bar. Customize the items and shortcuts in Settings.";
 "折扇可执行文件不在应用包内：%@" = "The Fanfold executable is not inside the app bundle: %@";
 "折扇已更新，需要更新后台助手（输入一次密码）。" = "Fanfold has been updated. Update the helper by entering your password once.";
 "折扇帮助" = "Fanfold Help";
+"折扇检查更新时会访问 GitHub 发布地址；网络服务可看到请求所需的连接信息。可在设置中关闭自动检查。" = "Fanfold contacts GitHub release URLs when checking for updates. Network services can see the connection information needed for the request. You can turn off automatic checks in Settings.";
 "折扇正在控制 · %@" = "Fanfold in control · %@";
+"折扇的离线许可证文本（可能包含持有人姓名和邮箱）及试用记录保存在本机钥匙串。诊断和错误可能写入本机系统日志。" = "Fanfold’s offline license text (which may contain the holder’s name and email address) and trial records are stored in the local keychain. Diagnostics and errors may be written to the local system log.";
 "折扇自身的签名无效" = "Fanfold’s own signature is invalid";
 "折扇需要安装后台助手。之后切换风扇模式不再需要密码。" = "Fanfold needs to install a helper. You won’t need your password to change fan modes afterward.";
 "折扇需要移除后台助手。" = "Fanfold needs to remove the helper.";
@@ -485,7 +474,7 @@
 "温度、热压力与转速分别是什么意思？" = "What are temperature, Thermal Pressure and fan speed?";
 "温度传感器" = "Temperature sensors";
 "温度单位" = "Temperature Unit";
-"温度单位、采样与历史长度、图表范围、菜单栏显示、快捷键、传感器收藏和提醒、引导状态、窗口位置，以及风扇模式、预设、曲线和自动规则保存在本机偏好设置中。官网版的更新检查选择也保存在偏好设置中；登录启动状态由 macOS 管理。" = "Temperature units, sampling and history lengths, chart range, menu bar display, shortcuts, sensor favorites and alerts, onboarding status, window position, and fan modes, presets, curves and automation rules are saved in local preferences. Update-check preferences for the website edition are also saved there; macOS manages the login item state.";
+"温度单位、采样与历史长度、图表范围、菜单栏显示、快捷键、传感器收藏和提醒、引导状态、窗口位置，以及风扇模式、预设、曲线和自动规则保存在本机偏好设置中。更新检查选择也保存在偏好设置中；登录启动状态由 macOS 管理。" = "Temperature units, sampling and history lengths, chart range, menu bar display, shortcuts, sensor favorites and alerts, onboarding status, window position, and fan modes, presets, curves and automation rules are saved in local preferences. Update-check preferences are also saved there; macOS manages the login item state.";
 "温度读数不可用" = "Temperature reading unavailable";
 "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。" = "Temperature: IOHID temperature sensors (chip die, NAND, battery, etc.), grouped by their names. Raw SMC T*** keys are shown as-is without inferring their meaning.";
 "满充容量" = "Full charge capacity";
@@ -514,6 +503,7 @@
 "登录时启动" = "Open at Login";
 "登录时自动打开折扇" = "Open Fanfold at Login";
 "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。" = "Monitoring is free. Your 14-day trial starts when you first use fan control. Licenses are verified offline on this Mac.";
+"监测免费；首次使用风扇控制时开始 14 天试用，之后需要折扇 Pro。折扇通过 Sparkle 检查更新。" = "Monitoring is free. A 14-day trial starts when fan control is first used; Fanfold Pro is required afterward. Fanfold checks for updates through Sparkle.";
 "监测永久免费。首次使用风扇控制时开始 14 天试用，试用结束后需要折扇 Pro 许可证。" = "Monitoring is free forever. A 14-day trial begins when you first use fan control; a Fanfold Pro license is required after the trial.";
 "目标 %@" = "Target %@";
 "磁盘" = "Disk";
@@ -560,7 +550,6 @@
 "自动与上次手动模式切换" = "Toggle between System Auto and the last manual mode";
 "自动检查更新" = "Automatically check for updates";
 "自动规则" = "Automation Rules";
-"自动规则仅在官网版提供。" = "Automation rules are available only in the direct edition.";
 "自动规则已关闭，风扇保持你选择的模式。" = "Automation rules are off. Fans remain in your selected mode.";
 "自定义" = "Custom";
 "芯片" = "Chip";
@@ -633,7 +622,7 @@
 "通知权限未开启。请在「系统设置 › 通知」中允许折扇，然后再打开提醒。" = "Notifications are not allowed. Allow Fanfold in System Settings › Notifications, then turn alerts on again.";
 "速率为可读取的物理网卡合计，不包括回环和虚拟接口。" = "Rates are totals across readable physical network interfaces, excluding loopback and virtual interfaces.";
 "采样与历史" = "Sampling & History";
-"采样历史通常只在内存中，退出后清除；配置小组件共享容器后，应用会在本机保存最近的温度、风扇、功耗、模式摘要和短期温度历史。仅在你主动导出时，CSV 才写入你选择的位置。" = "Sample history is normally kept only in memory and cleared on quit. When a shared widget container is configured, the app stores recent temperature, fan, power and mode summaries and short-term temperature history locally. CSV is written to a location you choose only when you explicitly export it.";
+"采样历史通常只在内存中，退出后清除；配置小组件共享容器后，应用会在本机保存最近的温度、风扇、功耗、模式摘要和短期温度历史。仅在你主动导出时，CSV 才写入你选择的位置。" = "Sample history is normally kept only in memory and cleared on quit. When a shared widget container is configured, the app saves recent temperature, fan, power and mode summaries and short-term temperature history locally. CSV is written to a location you choose only when you explicitly export it.";
 "采样间隔" = "Sampling Interval";
 "重做" = "Redo";
 "重命名" = "Rename";
@@ -683,10 +672,9 @@
 "风扇接口存在，但没有读到可信的风扇数量。" = "A fan interface was found, but a reliable fan count could not be read.";
 "风扇控制" = "Fan Control";
 "风扇控制不可用。" = "Fan control is unavailable.";
-"风扇控制仅在官网版提供" = "Fan Control Is Available in the Website Edition";
-"风扇控制仅在官网版提供。" = "Fan control is available only in the direct edition.";
 "风扇控制只支持 Apple 芯片的 Mac，监测功能不受影响。" = "Fan control requires a Mac with Apple silicon. Monitoring remains available.";
 "风扇控制器当前追随的目标转速（SMC F%lldTg）" = "The fan controller’s current target speed (SMC F%lldTg)";
+"风扇控制如何收费？" = "How much does fan control cost?";
 "风扇控制正在处理其他请求，请稍后再试。" = "Fan control is processing another request. Try again later.";
 "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。" = "Fan control is performed by the helper. Among supported Apple silicon Macs, only Mac17,9 has been validated; other models are in beta. Intel Macs support monitoring only.";
 "风扇控制面向具有一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证；其他符合条件的机型为测试版。Intel Mac 和无风扇机型只提供监测。" = "Fan control is intended for Macs running natively on Apple silicon with one to four fans. Mac17,9 has been validated on hardware; other eligible models are in beta. Intel and fanless Macs support monitoring only.";
@@ -698,6 +686,7 @@
 "风扇读数不可用" = "Fan readings unavailable";
 "风扇转速" = "Fan speed";
 "风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。" = "Fans: SMC actual, minimum, maximum and controller target speeds (F#Ac/F#Mn/F#Mx/F#Tg). Power: SMC PSTR and PDTR. CPU: host processor load statistics.";
+"首次切换到非自动模式时可安装后台助手，安装需要管理员授权；之后可在「设置 › 后台助手」中更新、重新安装或卸载。卸载前会尝试交回系统自动，并再次请求管理员授权。" = "You can install the helper when first switching to a non-automatic mode; installation requires administrator authorization. You can subsequently update, reinstall or uninstall it in Settings › Helper. Uninstalling attempts to return control to System Auto and requests administrator authorization again.";
 "首次采样完成后显示。" = "Shown after the first sample.";
 "高温提醒" = "High Temperature Alert";
 "高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。" = "The high-temperature alert uses the primary temperature. Sensor alerts are configured individually, with at most one alert per sensor every 10 minutes. Fan alerts fire when speed is too low or unreadable for 30 seconds. Alerts do not change fan behavior; notification permission is requested only when an alert is enabled.";

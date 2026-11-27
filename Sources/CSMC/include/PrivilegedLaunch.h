@@ -1,9 +1,6 @@
 #ifndef FANFOLD_PRIVILEGED_LAUNCH_H
 #define FANFOLD_PRIVILEGED_LAUNCH_H
 
-/* Helper installation, direct (website) edition only: App Store builds (-DAPP_STORE) declare none
- * of it. */
-#ifndef APP_STORE
 #include <Security/Authorization.h>
 #include <stdio.h>
 
@@ -17,6 +14,5 @@ OSStatus CSMCVerifyPrivilegedLaunch(void);
 /* Runs `path argument` as root; `output` receives the child's standard output. */
 OSStatus CSMCLaunchPrivileged(AuthorizationRef _Nonnull authorization, const char * _Nonnull path,
                               const char * _Nonnull argument, FILE * _Nullable * _Nonnull output);
-#endif
 
 #endif

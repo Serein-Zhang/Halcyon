@@ -6,11 +6,9 @@ import MistCore
 @MainActor
 protocol IntentBridge: AnyObject {
     var snapshot: HardwareSnapshot? { get }
-    #if !APP_STORE
     /// Resolve a preset/curve name without ambiguity, then await the actual selection. Throw if the
     /// request is refused, needs installation or is otherwise not confirmed by PanelState.
     func selectMode(_ mode: IntentFanMode, named: String?) async throws
-    #endif
 }
 
 @MainActor

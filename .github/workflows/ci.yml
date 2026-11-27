@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   test-and-package:
-    name: Swift 6 tests and both app editions
+    name: Swift 6 tests and app package
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -46,12 +46,12 @@ jobs:
       - name: Run unit tests
         run: swift test --configuration debug
 
-      # Without signing material the script signs ad hoc; release signing, notarization and the
-      # App Store package need credentials and run on a release Mac (docs/RELEASING.md).
-      - name: Build direct edition
-        run: sh Scripts/build-app.sh release direct
+      # Without signing material the script signs ad hoc; release signing and notarization need
+      # credentials and run on a release Mac (docs/RELEASING.md).
+      - name: Build app
+        run: sh Scripts/build-app.sh release
 
-      - name: Verify direct edition
+      - name: Verify app
         shell: bash
         run: |
           set -euo pipefail
@@ -77,21 +77,3 @@ jobs:
           codesign -dv $APP 2>&1 | grep -q 'flags=.*runtime'
           codesign -dv $APP/Contents/PlugIns/FanfoldWidget.appex 2>&1 | grep -q 'flags=.*runtime'
 
-      - name: Build App Store edition
-        run: sh Scripts/build-app.sh release appstore
-
-      - name: Verify App Store edition
-        shell: bash
-        run: |
-          set -euo pipefail
-          APP=.build/Fanfold-AppStore.app
-          INFO=$APP/Contents/Info.plist
-          test -x $APP/Contents/MacOS/SereinFan
-          test -x $APP/Contents/PlugIns/FanfoldWidget.appex/Contents/MacOS/FanfoldWidget
-          test -f $APP/Contents/Resources/Metadata.appintents/version.json
-          test -f $APP/Contents/Resources/en.lproj/Localizable.strings
-          test -f $APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
-          plutil -lint $INFO
-          codesign --verify --deep --strict $APP
-          # Bundle id, no helper, Sparkle, installer, SMC-write or licence code, every bundle sandboxed.
-          sh Scripts/check-appstore-app.sh $APP

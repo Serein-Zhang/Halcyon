@@ -8,18 +8,16 @@ enum Fanfold {
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         switch arguments {
-        #if !APP_STORE
-            case ["--install-helper"]:
-                exit(HelperInstallation.runPrivileged(.install))
-            case ["--uninstall-helper"]:
-                exit(HelperInstallation.runPrivileged(.uninstall))
-        #endif
+        case ["--install-helper"]:
+            exit(HelperInstallation.runPrivileged(.install))
+        case ["--uninstall-helper"]:
+            exit(HelperInstallation.runPrivileged(.uninstall))
         case ["--diagnostics"]:
             printDiagnostics()
         case ["--smc-diagnostics"]:
             print(SMCDiagnostics.report())
         case [], ["--background"]:
-            if Bundle.main.bundleIdentifier == AppEdition.current.bundleIdentifier {
+            if Bundle.main.bundleIdentifier == "com.serein.fanfold" {
                 LegacyMigration.migrateIfNeeded(
                     into: .standard, from: UserDefaults(suiteName: LegacyMigration.legacyDomain))
                 let app = NSApplication.shared

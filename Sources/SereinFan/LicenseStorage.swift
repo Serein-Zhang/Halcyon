@@ -1,4 +1,3 @@
-#if !APP_STORE
 import Foundation
 import Security
 
@@ -22,7 +21,7 @@ struct KeychainError: LocalizedError {
 }
 
 /// Generic passwords in the user's login keychain under service `com.serein.fanfold.license`.
-/// The direct edition is not sandboxed, so no keychain entitlement or access group is involved.
+/// The app is not sandboxed, so no keychain entitlement or access group is involved.
 struct KeychainLicenseStorage: LicenseStorage {
     static let service = "com.serein.fanfold.license"
 
@@ -78,4 +77,3 @@ struct KeychainLicenseStorage: LicenseStorage {
         }
     }
 }
-#endif

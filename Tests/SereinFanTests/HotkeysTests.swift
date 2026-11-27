@@ -4,7 +4,7 @@ import Testing
 @testable import SereinFan
 
 @Test
-func hotkeysDefaultToDisabledInBothEditions() throws {
+func hotkeysDefaultToDisabled() throws {
     let suite = "SereinFan.HotkeysTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -12,8 +12,7 @@ func hotkeysDefaultToDisabledInBothEditions() throws {
     let configuration = try HotkeysStore(defaults: defaults).load()
     #expect(HotkeyAction.allCases.count == 4)
     #expect(HotkeyAction.allCases.allSatisfy { configuration[$0] == nil })
-    #expect(configuration.enabled(in: .direct).isEmpty)
-    #expect(configuration.enabled(in: .appStore).isEmpty)
+    #expect(configuration.enabled().isEmpty)
     #expect(defaults.object(forKey: HotkeysStore.storageKey) == nil)
 }
 
@@ -91,17 +90,20 @@ func hotkeysRejectInvalidKeysAndUnsafeModifierCombinations() throws {
 }
 
 @Test
-func hotkeysAppStoreOnlyEnablesPanelWithoutDiscardingOtherBindings() throws {
+func hotkeysEnableAllConfiguredActions() throws {
     var configuration = HotkeysConfiguration()
     let panel = HotkeyShortcut(keyCode: 12, modifiers: HotkeyShortcut.command)
     let fan = HotkeyShortcut(keyCode: 0, modifiers: HotkeyShortcut.control)
+    let automatic = HotkeyShortcut(keyCode: 1, modifiers: HotkeyShortcut.control)
+    let lastMode = HotkeyShortcut(keyCode: 2, modifiers: HotkeyShortcut.control)
     try configuration.set(panel, for: .togglePanel)
     try configuration.set(fan, for: .fullSpeed)
+    try configuration.set(automatic, for: .automatic)
+    try configuration.set(lastMode, for: .toggleLastMode)
 
-    #expect(HotkeyAction.available(in: .appStore) == [.togglePanel])
-    #expect(HotkeyAction.available(in: .direct) == HotkeyAction.allCases)
-    #expect(configuration.enabled(in: .appStore).map(\.0) == [.togglePanel])
-    #expect(configuration.enabled(in: .direct).map(\.0) == [.togglePanel, .fullSpeed])
+    let enabled = configuration.enabled()
+    #expect(enabled.map(\.0) == HotkeyAction.allCases)
+    #expect(enabled.map(\.1) == [panel, automatic, fan, lastMode])
     #expect(configuration[.fullSpeed] == fan)
 }
 
