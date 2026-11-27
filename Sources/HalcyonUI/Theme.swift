@@ -2,24 +2,68 @@ import AppKit
 import MistCore
 import SwiftUI
 
+/// 清晏's visual language: ink and paper neutrals with one celadon (天青) accent. Surfaces sit on a
+/// faint accent wash; cards are lit from above (shadow in light mode, a highlight edge in dark).
 package enum Theme {
     package static let fontIncrease: CGFloat = 2
     package static let pagePadding: CGFloat = 28
-    package static let sectionSpacing: CGFloat = 28
+    package static let sectionSpacing: CGFloat = 24
     package static let rowSpacing: CGFloat = 12
+    package static let cardPadding: CGFloat = 18
+    package static let gridSpacing: CGFloat = 14
     package static let controlRadius: CGFloat = 8
-    package static let panelRadius: CGFloat = 14
+    package static let panelRadius: CGFloat = 16
+
+    /// Brand accent for tint, selection and links (天青, celadon).
+    package static let accent = Color(nsColor: accentColor)
+    static let accentColor = dynamic(
+        light: NSColor(srgbRed: 0.078, green: 0.463, blue: 0.529, alpha: 1),
+        dark: NSColor(srgbRed: 0.380, green: 0.788, blue: 0.835, alpha: 1))
+    /// Fill behind white labels: deep enough for contrast in both appearances.
+    package static let accentFill = Color(
+        nsColor: dynamic(
+            light: NSColor(srgbRed: 0.078, green: 0.463, blue: 0.529, alpha: 1),
+            dark: NSColor(srgbRed: 0.137, green: 0.541, blue: 0.600, alpha: 1)))
+    /// Ink of the brand tile and of neutral icon tiles.
+    package static let ink = Color(
+        nsColor: dynamic(
+            light: NSColor(srgbRed: 0.322, green: 0.353, blue: 0.392, alpha: 1),
+            dark: NSColor(srgbRed: 0.427, green: 0.459, blue: 0.502, alpha: 1)))
+
     static let cardFill = Color(
         nsColor: dynamic(
-            light: NSColor.white.withAlphaComponent(0.70),
-            dark: NSColor.white.withAlphaComponent(0.045)))
-    static let cardStroke = Color.primary.opacity(0.07)
+            light: NSColor.white.withAlphaComponent(0.86),
+            dark: NSColor.white.withAlphaComponent(0.055)))
+    static let cardStroke = Color(
+        nsColor: dynamic(
+            light: NSColor.black.withAlphaComponent(0.07),
+            dark: NSColor.white.withAlphaComponent(0.07)))
+    /// Top edge of a card: a faint highlight, as if lit from above.
+    static let cardHighlight = Color(
+        nsColor: dynamic(
+            light: NSColor.white.withAlphaComponent(0.9),
+            dark: NSColor.white.withAlphaComponent(0.14)))
+    static let cardShadow = Color(
+        nsColor: dynamic(
+            light: NSColor.black.withAlphaComponent(0.06),
+            dark: NSColor.black.withAlphaComponent(0.25)))
+    /// Neutral control fill at rest, under the pointer and while pressed.
+    static let controlFill = Color.primary.opacity(0.06)
+    static let controlHover = Color.primary.opacity(0.10)
+    static let controlPress = Color.primary.opacity(0.15)
+    /// Selected thumb of a segmented choice.
+    static let thumbFill = Color(
+        nsColor: dynamic(light: .white, dark: NSColor.white.withAlphaComponent(0.16)))
 
     package static let heat = Color(
         nsColor: dynamic(
             light: NSColor(srgbRed: 0.761, green: 0.384, blue: 0.106, alpha: 1),
             dark: NSColor(srgbRed: 0.941, green: 0.627, blue: 0.294, alpha: 1)))
-    static let normalTemperature = Color(nsColor: .systemGreen)
+    /// Normal readings. A deeper green in light mode keeps small text legible on white cards.
+    package static let normalTemperature = Color(
+        nsColor: dynamic(
+            light: NSColor(srgbRed: 0.157, green: 0.576, blue: 0.267, alpha: 1),
+            dark: .systemGreen))
     package static let power = Color(
         nsColor: dynamic(
             light: NSColor(srgbRed: 0.678, green: 0.471, blue: 0, alpha: 1),
@@ -44,10 +88,34 @@ package enum Theme {
     }
     static let track = Color(nsColor: trackColor)
 
-    private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+    package static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
         }
+    }
+}
+
+/// The window and popover backdrop: the system background under a faint accent wash that fades
+/// out below the page header.
+package struct PageBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    package init() {}
+
+    package var body: some View {
+        ZStack(alignment: .top) {
+            Color(nsColor: .windowBackgroundColor)
+            LinearGradient(
+                colors: [
+                    Theme.accent.opacity(colorScheme == .dark ? 0.10 : 0.07),
+                    Theme.accent.opacity(0),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: 280)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
@@ -81,10 +149,10 @@ enum TemperatureLevel: Equatable, Sendable {
 
 /// Display bands, not Apple hardware limits.
 package enum TemperatureScale {
-    static let warmFrom = 50.0
-    static let hotFrom = 80.0
-    static let criticalFrom = 95.0
-    static let gaugeRange: ClosedRange<Double> = 20...110
+    package static let warmFrom = 50.0
+    package static let hotFrom = 80.0
+    package static let criticalFrom = 95.0
+    package static let gaugeRange: ClosedRange<Double> = 20...110
 
     /// The small blends end exactly at the display-band thresholds on the 20–110 °C arc.
     static let ringStops: [Gradient.Stop] = [

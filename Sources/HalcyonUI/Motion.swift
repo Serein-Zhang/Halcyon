@@ -14,18 +14,20 @@ package enum Motion {
     package static let fade = Animation.easeInOut(duration: 0.18)
     static let pageOffset: CGFloat = 8
 
-
     /// Pointer entering or leaving a control.
-    static let hover = Animation.easeOut(duration: 0.15)
+    package static let hover = Animation.easeOut(duration: 0.15)
     /// Mouse down sinks at once; mouse up springs back.
-    static let pressIn = Animation.easeOut(duration: 0.08)
-    static let pressOut = Animation.spring(response: 0.3, dampingFraction: 0.65)
+    package static let pressIn = Animation.easeOut(duration: 0.08)
+    package static let pressOut = Animation.spring(response: 0.3, dampingFraction: 0.65)
 
     /// Status colors and labels crossfading.
     package static let status = Animation.easeInOut(duration: 0.3)
     /// Disclosure chevrons and the rows they reveal.
     package static let disclosure = Animation.easeInOut(duration: 0.2)
-
+    /// The thumb of a segmented choice sliding to the new option.
+    package static let thumb = Animation.spring(response: 0.3, dampingFraction: 0.82)
+    /// A card rising under the pointer.
+    static let lift = Animation.spring(response: 0.28, dampingFraction: 0.8)
 
     package static func pageTransition(reduceMotion: Bool) -> AnyTransition {
         if reduceMotion { return .opacity }
@@ -155,11 +157,14 @@ struct QuietButtonAppearance<Label: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        return tinted
+        return
+            tinted
             .modifier(ControlSizeFont())
             .padding(.horizontal, Self.horizontalBleed)
             .padding(.vertical, Self.verticalBleed)
-            .background(shape.fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0)))
+            .background(
+                shape.fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0))
+            )
             .contentShape(shape)
             .scaleEffect(state.scale(pressed: 0.96))
             .opacity(state.isEnabled ? 1 : 0.4)
@@ -169,14 +174,15 @@ struct QuietButtonAppearance<Label: View>: View {
 
     @ViewBuilder private var tinted: some View {
         if isLink {
-            label.foregroundStyle(Color.primary)
+            label.foregroundStyle(Theme.accent)
         } else {
             label
         }
     }
 }
 
-/// Compact controls with neutral pointer feedback.
+/// Secondary actions: a filled lozenge that reads as a button at rest. With a tint the fill and
+/// label take that color (for example the accent for "back to automatic").
 package struct SoftButtonStyle: ButtonStyle {
     var tint: Color?
 
@@ -199,46 +205,163 @@ struct SoftButtonAppearance<Label: View>: View {
     @Environment(\.controlSize) private var controlSize
 
     var body: some View {
-        let metrics = metrics
-        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        return label
+        let metrics = ButtonMetrics(controlSize)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        return
+            label
             .modifier(ControlSizeFont())
+            .fontWeight(.medium)
             .lineLimit(1)
             .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
             .padding(.horizontal, metrics.horizontal)
             .padding(.vertical, metrics.vertical)
-            .background(shape.fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0)))
+            .background(shape.fill(fill))
+            .overlay(
+                shape.strokeBorder(Color.primary.opacity(tint == nil ? 0.06 : 0), lineWidth: 0.5)
+            )
             .contentShape(shape)
             .scaleEffect(state.scale(pressed: 0.97))
             .opacity(state.isEnabled ? 1 : 0.45)
     }
 
-    private var metrics: (horizontal: CGFloat, vertical: CGFloat, radius: CGFloat) {
-        switch controlSize {
-        case .mini, .small: (9, 3, 6)
-        case .large: (14, 7, 8)
-        default: (12, 5, 7)
+    private var fill: Color {
+        if let tint {
+            return tint.opacity(state.pressed ? 0.26 : state.hovered ? 0.19 : 0.13)
         }
+        return state.pressed
+            ? Theme.controlPress : state.hovered ? Theme.controlHover : Theme.controlFill
     }
 }
 
-/// A selectable card responds to pointer and press with fill only, never elevation.
-package struct CardButtonStyle: ButtonStyle {
-    var selected = false
+/// The one action a surface is for: white on the accent, with a light top edge.
+package struct PrimaryButtonStyle: ButtonStyle {
+    var tint: Color
 
-    package init(selected: Bool = false) {
-        self.selected = selected
+    package init(tint: Color = Theme.accentFill) {
+        self.tint = tint
     }
 
     package func makeBody(configuration: Configuration) -> some View {
         InteractiveButton(isPressed: configuration.isPressed) { state in
+            PrimaryButtonAppearance(label: configuration.label, state: state, tint: tint)
+        }
+    }
+}
+
+struct PrimaryButtonAppearance<Label: View>: View {
+    let label: Label
+    let state: InteractionState
+    var tint: Color
+
+    @Environment(\.controlSize) private var controlSize
+
+    var body: some View {
+        let metrics = ButtonMetrics(controlSize)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        return
+            label
+            .modifier(ControlSizeFont())
+            .fontWeight(.semibold)
+            .lineLimit(1)
+            .foregroundStyle(state.isEnabled ? Color.white : Color.secondary)
+            .padding(.horizontal, metrics.horizontal + 2)
+            .padding(.vertical, metrics.vertical)
+            .background {
+                if state.isEnabled {
+                    shape.fill(tint)
+                        .overlay(
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.16), .white.opacity(0)],
+                                    startPoint: .top, endPoint: .center))
+                        )
+                        .overlay(shape.fill(Color.black.opacity(state.pressed ? 0.16 : 0)))
+                        .overlay(
+                            shape.fill(
+                                Color.white.opacity(state.hovered && !state.pressed ? 0.08 : 0))
+                        )
+                        .shadow(
+                            color: tint.opacity(state.hovered ? 0.35 : 0.22),
+                            radius: state.hovered ? 5 : 2, y: 1)
+                } else {
+                    shape.fill(Theme.controlFill)
+                }
+            }
+            .overlay(
+                shape.strokeBorder(Color.white.opacity(state.isEnabled ? 0.14 : 0), lineWidth: 0.5)
+            )
+            .contentShape(shape)
+            .scaleEffect(state.scale(pressed: 0.97))
+    }
+}
+
+/// Padding and corner radius shared by filled buttons.
+private struct ButtonMetrics {
+    let horizontal: CGFloat
+    let vertical: CGFloat
+    let radius: CGFloat
+
+    init(_ controlSize: ControlSize) {
+        switch controlSize {
+        case .mini, .small: (horizontal, vertical, radius) = (10, 4, 7)
+        case .large: (horizontal, vertical, radius) = (16, 8, 10)
+        default: (horizontal, vertical, radius) = (13, 6, 8)
+        }
+    }
+}
+
+/// A card that acts: under the pointer it rises a little and its edge takes the tint; pressing
+/// settles it back. Reduce Motion keeps the edge and drops the movement.
+package struct CardButtonStyle: ButtonStyle {
+    var selected = false
+    var tint: Color = Theme.accent
+
+    package init(selected: Bool = false, tint: Color = Theme.accent) {
+        self.selected = selected
+        self.tint = tint
+    }
+
+    package func makeBody(configuration: Configuration) -> some View {
+        InteractiveButton(isPressed: configuration.isPressed) { state in
+            CardButtonAppearance(
+                label: configuration.label, state: state, selected: selected, tint: tint)
+        }
+    }
+}
+
+struct CardButtonAppearance<Label: View>: View {
+    let label: Label
+    let state: InteractionState
+    var selected = false
+    var tint: Color = Theme.accent
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        label
+            .background(shape.fill(tint.opacity(state.pressed ? 0.08 : state.hovered ? 0.04 : 0)))
+            .instrumentCard(selected: selected, highlighted: state.hovered, tint: tint)
+            .contentShape(shape)
+            .offset(y: state.hovered && !state.pressed && state.allowsMotion ? -1.5 : 0)
+            .scaleEffect(state.scale(pressed: 0.985))
+            .opacity(state.isEnabled ? 1 : 0.5)
+            .animation(state.allowsMotion ? Motion.lift : nil, value: state.hovered)
+    }
+}
+
+/// An option inside `SegmentedChoice`: the thumb marks the selection, the pointer a faint fill.
+struct SegmentButtonStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        InteractiveButton(isPressed: configuration.isPressed) { state in
             configuration.label
                 .background(
-                    RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
-                        .fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.055 : 0)))
-                .instrumentCard(selected: selected)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
-                .opacity(state.isEnabled ? 1 : 0.5)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            Color.primary.opacity(
+                                selected ? 0 : state.pressed ? 0.08 : state.hovered ? 0.05 : 0))
+                )
+                .scaleEffect(state.scale(pressed: 0.97))
         }
     }
 }
@@ -274,7 +397,8 @@ struct RowButtonAppearance<Label: View>: View {
             .background(
                 RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
                     .fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0))
-                    .padding(highlightInsets))
+                    .padding(highlightInsets)
+            )
             .scaleEffect(state.scale(pressed: 0.99))
             .opacity(state.isEnabled ? 1 : 0.5)
     }
@@ -300,7 +424,8 @@ private struct HoverHighlight: ViewModifier {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.primary.opacity(isHovered ? 0.055 : 0))
                     .padding(.horizontal, -horizontalBleed)
-                    .animation(Motion.hover, value: isHovered))
+                    .animation(Motion.hover, value: isHovered)
+            )
             .onHover { isHovered = $0 }
     }
 }
@@ -338,4 +463,3 @@ extension View {
         modifier(ValueMotion(animation: animation, value: value, moves: moves))
     }
 }
-

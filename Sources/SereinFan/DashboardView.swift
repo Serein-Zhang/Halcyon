@@ -7,109 +7,129 @@ struct DashboardView: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var draft: FanControlDraft
+    @EnvironmentObject private var preferences: SensorPreferences
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
 
     var body: some View {
         let snapshot = state.snapshot
         let history = model.history
+        let end = history.latest?.date ?? Date()
+        let domain = end.addingTimeInterval(-60)...end
+        let samples = history.samples(since: domain.lowerBound)
+        let gap = max(history.intervalSeconds * 3, 6)
         let hasCards = model.isEnabled(.performance) || model.isEnabled(.sensors)
             || model.isEnabled(.fanControl) || model.isEnabled(.batteryPower)
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
-                PageHeader(String(localized: "总览"), subtitle: subtitle(snapshot)) {
-                    PressureLabel(pressure: snapshot?.pressure)
-                }
+                PageHeader(
+                    String(localized: "总览"), subtitle: subtitle(snapshot),
+                    symbol: SidebarPage.overview.symbol, tint: SidebarPage.overview.tint)
                 if model.isEnabled(.fanControl), state.status != .automatic {
                     ControlBanner()
                         .transition(.opacity)
                 }
-                if hasCards {
-                    let end = history.latest?.date ?? Date()
-                    let domain = end.addingTimeInterval(-60)...end
-                    let samples = history.samples(since: domain.lowerBound)
-                    let gap = max(history.intervalSeconds * 3, 6)
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 230), spacing: 12)],
-                        alignment: .leading, spacing: 12
-                    ) {
-                        if model.isEnabled(.performance) {
-                            let usage = snapshot?.cpuUsage
-                            let cores = snapshot?.system?.cpuCoreUsage?.count ?? 0
-                            let caption: String = {
-                                guard let usage, usage.isFinite, usage >= 0, cores > 0 else {
-                                    return String(localized: "整机 CPU 占用")
+                VStack(alignment: .leading, spacing: Theme.gridSpacing) {
+                    ThermalNowCard(
+                        snapshot: snapshot, unit: unit, statistics: history.temperatureStatistics,
+                        points: TelemetryHistory.series(samples, maximumGap: gap, value: \.temperature),
+                        domain: domain)
+                    if hasCards {
+                        ModuleGrid {
+                            if model.isEnabled(.performance) {
+                                let usage = snapshot?.cpuUsage
+                                let cores = snapshot?.system?.cpuCoreUsage?.count ?? 0
+                                let value = DisplayFormat.percentValue(usage)
+                                let caption: String = {
+                                    guard let usage, usage.isFinite, usage >= 0, cores > 0 else {
+                                        return String(localized: "整机 CPU 占用")
+                                    }
+                                    return String(localized: "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核")
+                                }()
+                                ModuleCard(
+                                    page: .performance,
+                                    spokenValue: MetricBody.spoken(value: value, unit: "%", caption: caption)
+                                ) {
+                                    MetricBody(
+                                        value: value, unit: "%", caption: caption,
+                                        points: TelemetryHistory.series(samples, maximumGap: gap, value: \.cpuUsage),
+                                        domain: domain, tint: SidebarPage.performance.tint, minimumSpan: 0.1)
                                 }
-                                return String(localized: "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核")
-                            }()
-                            CategoryCard(
-                                page: .performance, tint: Theme.cpu,
-                                value: DisplayFormat.percentValue(usage), unit: "%",
-                                caption: caption,
-                                points: TelemetryHistory.series(samples, maximumGap: gap, value: \.cpuUsage),
-                                domain: domain, minimumSpan: 0.1)
-                        }
-                        if model.isEnabled(.sensors) {
-                            let reading = snapshot?.temperature
-                            let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-                            let color = TemperatureScale.valueColor(celsius)
-                            let stats = history.temperatureStatistics
-                            CategoryCard(
-                                page: .sensors, tint: color,
-                                value: DisplayFormat.temperatureValue(celsius, unit: unit),
-                                unit: unit.symbol, valueColor: color,
-                                caption: String(localized: "会话最低 \(DisplayFormat.temperature(stats?.minimum, unit: unit)) · 最高 \(DisplayFormat.temperature(stats?.maximum, unit: unit))"),
-                                points: TelemetryHistory.series(samples, maximumGap: gap, value: \.temperature),
-                                domain: domain, minimumSpan: 3)
-                        }
-                        if model.isEnabled(.fanControl) {
-                            let fastestRPM = (snapshot?.fanList ?? []).lazy.compactMap(\.rpm)
-                                .filter { $0.isFinite }.max()
-                            let caption: String = {
-                                switch snapshot?.fans {
-                                case .available(let fans) where !fans.isEmpty:
-                                    return String(localized: "\(state.status.title(presets: draft.presets, curves: state.curves)) · \(fans.count) 台风扇")
-                                case .fanless:
-                                    return String(localized: "此机型没有风扇")
-                                case .unsupported:
-                                    return String(localized: "不支持风扇监测")
-                                case .available, .unavailable, .notSampled:
-                                    return String(localized: "风扇读数不可用")
-                                case nil:
-                                    return String(localized: "正在读取风扇")
+                            }
+                            if model.isEnabled(.sensors) {
+                                let items = Array(
+                                    KeySensorSelection.items(
+                                        sensors: snapshot?.sensors ?? [],
+                                        favoriteIDs: preferences.favoriteSensorIDs,
+                                        catalog: history.sensorCatalog
+                                    ).prefix(3))
+                                ModuleCard(
+                                    page: .sensors,
+                                    spokenValue: KeySensorRows.spoken(items, unit: unit, waiting: snapshot == nil)
+                                ) {
+                                    KeySensorRows(
+                                        items: items, unit: unit, waiting: snapshot == nil,
+                                        favorites: !preferences.favoriteSensorIDs.isEmpty)
                                 }
-                            }()
-                            CategoryCard(
-                                page: .fanControl, tint: Theme.fanColor(0),
-                                value: DisplayFormat.rpmValue(fastestRPM), unit: "RPM",
-                                caption: caption,
-                                points: TelemetryHistory.series(samples, maximumGap: gap) {
-                                    $0.fanRPM.values.max()
-                                },
-                                domain: domain, minimumSpan: 400,
-                                help: String(localized: "主数字为转速最高的风扇的实际转速。"))
-                        }
-                        if model.isEnabled(.batteryPower) {
-                            let power = snapshot?.power
-                            let battery = power?.battery
-                            let percent = battery?.chargePercent
-                            CategoryCard(
-                                page: .batteryPower, tint: Theme.battery,
-                                value: percent.map { DisplayFormat.percentValue($0 / 100) }
-                                    ?? DisplayFormat.wattsValue(power?.systemWatts),
-                                unit: percent == nil ? "W" : "%",
-                                caption: battery != nil
+                            }
+                            if model.isEnabled(.fanControl) {
+                                let fastestRPM = (snapshot?.fanList ?? []).lazy.compactMap(\.rpm)
+                                    .filter { $0.isFinite }.max()
+                                let value = DisplayFormat.rpmValue(fastestRPM)
+                                let caption: String = {
+                                    switch snapshot?.fans {
+                                    case .available(let fans) where !fans.isEmpty:
+                                        return String(localized: "\(state.status.title(presets: draft.presets, curves: state.curves)) · \(fans.count) 台风扇")
+                                    case .fanless:
+                                        return String(localized: "此机型没有风扇")
+                                    case .unsupported:
+                                        return String(localized: "不支持风扇监测")
+                                    case .available, .unavailable, .notSampled:
+                                        return String(localized: "风扇读数不可用")
+                                    case nil:
+                                        return String(localized: "正在读取风扇")
+                                    }
+                                }()
+                                ModuleCard(
+                                    page: .fanControl,
+                                    spokenValue: MetricBody.spoken(value: value, unit: "RPM", caption: caption),
+                                    help: String(localized: "主数字为转速最高的风扇的实际转速。")
+                                ) {
+                                    MetricBody(
+                                        value: value, unit: "RPM", caption: caption,
+                                        points: TelemetryHistory.series(samples, maximumGap: gap) {
+                                            $0.fanRPM.values.max()
+                                        },
+                                        domain: domain, tint: SidebarPage.fanControl.tint, minimumSpan: 400)
+                                }
+                            }
+                            if model.isEnabled(.batteryPower) {
+                                let power = snapshot?.power
+                                let battery = power?.battery
+                                let percent = battery?.chargePercent
+                                let value = percent.map { DisplayFormat.percentValue($0 / 100) }
+                                    ?? DisplayFormat.wattsValue(power?.systemWatts)
+                                let valueUnit = percent == nil ? "W" : "%"
+                                let caption = battery != nil
                                     ? String(localized: "整机功耗 \(DisplayFormat.watts(power?.systemWatts))")
-                                    : String(localized: "适配器输入 \(DisplayFormat.watts(power?.adapterInputWatts))"),
-                                points: TelemetryHistory.series(samples, maximumGap: gap) {
-                                    battery != nil ? $0.batteryPercent : $0.systemWatts
-                                },
-                                domain: domain, minimumSpan: 5)
+                                    : String(localized: "适配器输入 \(DisplayFormat.watts(power?.adapterInputWatts))")
+                                ModuleCard(
+                                    page: .batteryPower,
+                                    spokenValue: MetricBody.spoken(value: value, unit: valueUnit, caption: caption)
+                                ) {
+                                    MetricBody(
+                                        value: value, unit: valueUnit, caption: caption,
+                                        points: TelemetryHistory.series(samples, maximumGap: gap) {
+                                            battery != nil ? $0.batteryPercent : $0.systemWatts
+                                        },
+                                        domain: domain, tint: SidebarPage.batteryPower.tint, minimumSpan: 5)
+                                }
+                            }
                         }
+                    } else {
+                        FanStateCard(
+                            symbol: "square.grid.2x2", title: String(localized: "没有开启的模块"),
+                            detail: String(localized: "可在「设置 › 模块」中开启。"))
                     }
-                } else {
-                    FanStateCard(
-                        symbol: "square.grid.2x2", title: String(localized: "没有开启的模块"),
-                        detail: String(localized: "可在「设置 › 模块」中开启。"))
                 }
             }
             .padding(Theme.pagePadding)
@@ -126,83 +146,398 @@ struct DashboardView: View {
     }
 }
 
-/// One line whenever the fans are not simply under system control.
+/// The thermal state at a glance: the primary temperature on its scale, macOS's own thermal
+/// pressure beside it, the session's range and the last minute. It reads only what is always
+/// sampled, so it stays when every module is off.
+private struct ThermalNowCard: View {
+    let snapshot: HardwareSnapshot?
+    let unit: TemperatureUnit
+    let statistics: SensorStatistics?
+    let points: [SeriesPoint]
+    let domain: ClosedRange<Date>
+
+    var body: some View {
+        let reading = snapshot?.temperature
+        let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+        let color = TemperatureScale.valueColor(celsius)
+        HStack(alignment: .center, spacing: 26) {
+            RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
+                VStack(spacing: 1) {
+                    RollingReadout(
+                        text: DisplayFormat.temperatureValue(celsius, unit: unit),
+                        font: .instrumentDigits(size: 32, weight: .light),
+                        color: celsius == nil ? .secondaryLabelColor : NSColor(color))
+                    if celsius != nil {
+                        Text(verbatim: unit.symbol)
+                            .font(.app(.caption))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(width: 150, height: 150)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("主温度")
+            .accessibilityValue(spokenTemperature(celsius))
+            VStack(alignment: .leading, spacing: 16) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        title(reading)
+                        Spacer(minLength: 12)
+                        PressureLabel(pressure: snapshot?.pressure)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        title(reading)
+                        PressureLabel(pressure: snapshot?.pressure)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            sessionRange
+                            Spacer(minLength: 12)
+                            Text("近 1 分钟")
+                                .font(.app(.caption2))
+                                .foregroundStyle(.tertiary)
+                        }
+                        sessionRange
+                    }
+                    Sparkline(
+                        points: points, domain: domain, tint: color, minimumSpan: 3, lineWidth: 2
+                    )
+                    .frame(height: 60)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(Theme.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .instrumentCard()
+        .accessibilityElement(children: .contain)
+    }
+
+    private func title(_ reading: TemperatureReading?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("主温度")
+                .font(.app(.headline).weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(
+                verbatim: reading?.label
+                    ?? (snapshot == nil ? String(localized: "等待读取") : String(localized: "不可用"))
+            )
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+    }
+
+    private var sessionRange: some View {
+        Text(
+            verbatim: String(
+                localized: "会话最低 \(DisplayFormat.temperature(statistics?.minimum, unit: unit)) · 最高 \(DisplayFormat.temperature(statistics?.maximum, unit: unit))")
+        )
+        .font(.app(.caption))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private func spokenTemperature(_ celsius: Double?) -> String {
+        let text = DisplayFormat.temperature(celsius, unit: unit)
+        return text == DisplayFormat.unavailable ? String(localized: "不可用") : text
+    }
+}
+
+/// Module cards: all in one row while each keeps `minimumWidth`, otherwise two to a row. Cards
+/// in a row share the tallest height, and a lone last card spans its row, so no card is left
+/// hanging beside a gap.
+private struct ModuleGrid: Layout {
+    var spacing = Theme.gridSpacing
+    var minimumWidth: CGFloat = 185
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+            ?? CGFloat(subviews.count) * (minimumWidth + spacing) - spacing
+        let heights = rows(count: subviews.count, width: width).map {
+            rowHeight($0, subviews: subviews, width: width)
+        }
+        return CGSize(
+            width: max(width, 0),
+            height: heights.reduce(0, +) + spacing * CGFloat(max(heights.count - 1, 0)))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        var y = bounds.minY
+        for row in rows(count: subviews.count, width: bounds.width) {
+            let width = itemWidth(row, in: bounds.width)
+            let height = rowHeight(row, subviews: subviews, width: bounds.width)
+            for (column, index) in row.enumerated() {
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX + CGFloat(column) * (width + spacing), y: y),
+                    anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
+            }
+            y += height + spacing
+        }
+    }
+
+    private func rows(count: Int, width: CGFloat) -> [Range<Int>] {
+        guard count > 0 else { return [] }
+        let columns: Int
+        if CGFloat(count) * (minimumWidth + spacing) - spacing <= width {
+            columns = count
+        } else {
+            columns = 2 * minimumWidth + spacing <= width ? 2 : 1
+        }
+        return stride(from: 0, to: count, by: columns).map { $0..<min($0 + columns, count) }
+    }
+
+    private func itemWidth(_ row: Range<Int>, in width: CGFloat) -> CGFloat {
+        max(0, (width - spacing * CGFloat(row.count - 1)) / CGFloat(row.count))
+    }
+
+    private func rowHeight(_ row: Range<Int>, subviews: Subviews, width: CGFloat) -> CGFloat {
+        let proposal = ProposedViewSize(width: itemWidth(row, in: width), height: nil)
+        return row.map { subviews[$0].sizeThatFits(proposal).height }.max() ?? 0
+    }
+}
+
+/// A module's way in from the overview: its badge and name over what it reads now. The whole
+/// card opens the module; under the pointer the chevron leans toward the module's color.
+private struct ModuleCard<Content: View>: View {
+    let page: SidebarPage
+    let spokenValue: String
+    let help: String?
+    let content: Content
+
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    init(
+        page: SidebarPage, spokenValue: String, help: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.page = page
+        self.spokenValue = spokenValue
+        self.help = help
+        self.content = content()
+    }
+
+    var body: some View {
+        Button {
+            model.selection = page
+        } label: {
+            VStack(alignment: .leading, spacing: 14) {
+                CardHeader(page.title, symbol: page.symbol, tint: page.tint) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11 + Theme.fontIncrease, weight: .semibold))
+                        .foregroundStyle(isHovered ? page.tint : Color.secondary)
+                        .offset(x: isHovered && !reduceMotion ? 2 : 0)
+                        .motion(Motion.disclosure, value: isHovered)
+                }
+                .minimumScaleFactor(0.85)
+                content
+            }
+            .padding(Theme.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle(tint: page.tint))
+        .onHover { isHovered = $0 }
+        .help(help ?? "")
+        .accessibilityLabel(Text(verbatim: page.title))
+        .accessibilityValue(Text(verbatim: spokenValue))
+        .accessibilityHint("打开「\(page.title)」")
+    }
+}
+
+/// A reading, a line on what it means, and its last minute. The curve sits at the card's foot,
+/// so the curves of one row line up whatever the captions do.
+private struct MetricBody: View {
+    let value: String
+    let unit: String
+    let caption: String
+    let points: [SeriesPoint]
+    let domain: ClosedRange<Date>
+    let tint: Color
+    let minimumSpan: Double
+
+    static func spoken(value: String, unit: String, caption: String) -> String {
+        [value, value == DisplayFormat.unavailable ? nil : unit, caption]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
+    var body: some View {
+        let known = value != DisplayFormat.unavailable
+        VStack(alignment: .leading, spacing: 0) {
+            RollingReadout(
+                text: value, font: .instrumentDigits(size: 30, weight: .light),
+                color: known ? .labelColor : .secondaryLabelColor, unit: known ? unit : nil,
+                unitFont: .instrumentDigits(size: 13, weight: .regular))
+            ViewThatFits(in: .horizontal) {
+                captionText(caption)
+                captionText(caption.replacingOccurrences(of: " · ", with: "\n"))
+            }
+            .padding(.top, 5)
+            Spacer(minLength: 14)
+            Sparkline(points: points, domain: domain, tint: tint, minimumSpan: minimumSpan)
+                .frame(height: 44)
+        }
+    }
+
+    /// One line when it fits; otherwise it breaks at its separators rather than mid-phrase.
+    private func captionText(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The favorite sensors, or the hottest of each group, each against the temperature scale, and
+/// which of the two the card is showing.
+private struct KeySensorRows: View {
+    let items: [KeySensorItem]
+    let unit: TemperatureUnit
+    let waiting: Bool
+    let favorites: Bool
+
+    static func spoken(_ items: [KeySensorItem], unit: TemperatureUnit, waiting: Bool) -> String {
+        guard !items.isEmpty else {
+            return waiting
+                ? String(localized: "正在读取传感器…") : String(localized: "没有可用的温度传感器")
+        }
+        return items.map { item in
+            let text = DisplayFormat.temperature(item.sensor?.celsius, unit: unit)
+            return "\(item.name) \(text == DisplayFormat.unavailable ? String(localized: "不可用") : text)"
+        }
+        .joined(separator: ", ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if items.isEmpty {
+                Group {
+                    if waiting {
+                        Text("正在读取传感器…")
+                    } else {
+                        Text("没有可用的温度传感器")
+                    }
+                }
+                .font(.app(.caption))
+                .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(items) { item in
+                        let celsius = item.sensor.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+                        let color = TemperatureScale.valueColor(celsius)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(verbatim: item.name)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                Text(verbatim: DisplayFormat.temperature(celsius, unit: unit))
+                                    .monospacedDigit()
+                                    .foregroundStyle(color)
+                            }
+                            .font(.app(.subheadline))
+                            MeterBar(
+                                fraction: celsius.map(TemperatureScale.gaugeFraction), tint: color,
+                                height: 4)
+                        }
+                    }
+                }
+                Spacer(minLength: 14)
+                Group {
+                    if favorites {
+                        Text("收藏的传感器")
+                    } else {
+                        Text("各组最热的传感器")
+                    }
+                }
+                .font(.app(.caption))
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// How a control status reads at a glance — a symbol and a color — shared by the banner and the
+/// menu-bar panel, matching the sidebar's dot.
+struct ControlStatusTone {
+    let symbol: String
+    let color: Color
+    /// True when the status deserves a tinted surface: 清晏 holds the fans, or it had to let go.
+    let emphasized: Bool
+
+    init(_ status: ControlStatus) {
+        switch status {
+        case .automatic:
+            (symbol, color, emphasized) = ("fanblades", Theme.normalTemperature, false)
+        case .applying, .controlling:
+            (symbol, color, emphasized) = ("fanblades.fill", Theme.accent, true)
+        case .fallback:
+            (symbol, color, emphasized) = ("arrow.uturn.backward", Theme.power, true)
+        case .failed:
+            (symbol, color, emphasized) = ("exclamationmark.triangle.fill", Theme.alarm, true)
+        case .unavailable:
+            (symbol, color, emphasized) = ("slash.circle", Theme.ink, false)
+        }
+    }
+}
+
+/// Who holds the fans and why, with the way back to automatic while 清晏 holds them. A switch in
+/// progress shows a spinner in place of the badge.
 struct ControlBanner: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
 
     var body: some View {
         let status = state.status
+        let tone = ControlStatusTone(status)
+        let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
         HStack(alignment: .center, spacing: Theme.rowSpacing) {
+            ZStack {
+                if case .applying = status {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    SymbolBadge(tone.symbol, tint: tone.color, size: 32)
+                }
+            }
+            .frame(width: 32, height: 32)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(status.title(presets: draft.presets, curves: state.curves))
-                    .font(.app(.subheadline).weight(.medium))
-                    .foregroundStyle(
-                        status.isFanfoldControlling ? Color.accentColor : Color.primary)
+                    .font(.app(.headline).weight(.semibold))
+                    .foregroundStyle(status.isFanfoldControlling ? Theme.accent : Color.primary)
                 Text(status.detail(presets: draft.presets, curves: state.curves))
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             if status.isFanfoldControlling {
                 Button("切回自动") {
                     Task { await state.select(.automatic, presets: draft.presets) }
                 }
-                .buttonStyle(SoftButtonStyle())
+                .buttonStyle(SoftButtonStyle(tint: Theme.accent))
                 .disabled(state.isBusy)
             }
         }
-        .padding(16)
+        .padding(.horizontal, Theme.cardPadding)
+        .padding(.vertical, 14)
+        .background(shape.fill(tone.color.opacity(tone.emphasized ? 0.06 : 0)))
         .instrumentCard()
-        .motion(Motion.status, value: status, moves: false)
-    }
-}
-
-private struct CategoryCard: View {
-    let page: SidebarPage
-    let tint: Color
-    let value: String
-    let unit: String?
-    var valueColor: Color = .primary
-    let caption: String
-    let points: [SeriesPoint]
-    let domain: ClosedRange<Date>
-    let minimumSpan: Double
-    var help: String? = nil
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let spokenValue = [value, value == DisplayFormat.unavailable ? nil : unit, caption]
-            .compactMap { $0 }
-            .joined(separator: ", ")
-        Button {
-            model.selection = page
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                CardHeader(page.title, symbol: page.symbol, tint: tint) {
-                    Image(systemName: "chevron.right")
-                }
-                RollingReadout(
-                    text: value, font: .instrumentDigits(size: 30, weight: .light),
-                    color: NSColor(valueColor), unit: value == DisplayFormat.unavailable ? nil : unit,
-                    unitFont: .instrumentDigits(size: 13, weight: .regular))
-                Text(verbatim: caption)
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Sparkline(points: points, domain: domain, tint: tint, minimumSpan: minimumSpan)
-                    .frame(height: 28)
+        .overlay {
+            if tone.emphasized {
+                shape.strokeBorder(tone.color.opacity(0.3), lineWidth: 1)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(CardButtonStyle())
-        .help(help ?? "")
-        .accessibilityLabel(Text(verbatim: page.title))
-        .accessibilityValue(Text(verbatim: spokenValue))
-        .accessibilityHint("打开「\(page.title)」")
+        .motion(Motion.status, value: status, moves: false)
     }
 }
 
@@ -212,18 +547,19 @@ struct FanStateCard: View {
     let detail: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.rowSpacing) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: Theme.rowSpacing) {
+            SymbolBadge(symbol, tint: Theme.ink, size: 32)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.app(.subheadline).weight(.medium))
-                Text(detail).font(.app(.caption)).foregroundStyle(.secondary)
+                Text(title).font(.app(.subheadline).weight(.semibold))
+                Text(detail)
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
+        .padding(Theme.cardPadding)
         .instrumentCard()
         .accessibilityElement(children: .combine)
     }
@@ -254,4 +590,3 @@ enum KeySensorSelection {
         }
     }
 }
-

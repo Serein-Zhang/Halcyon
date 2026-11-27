@@ -194,7 +194,7 @@ def check(path, source, fragment=None, base=0, helpers=None):
                 # unrelated functions named value are not assumed to localize.
                 chart_label = (callee == 'value' and len(stack) >= 2
                                and stack[-2][0] == '('
-                               and stack[-2][1] in ('LineMark', 'PointMark', 'RuleMark'))
+                               and stack[-2][1] in ('LineMark', 'PointMark', 'RuleMark', 'AreaMark'))
                 prompt = callee == 'searchable' and label == 'prompt'
                 # Constructing a key from an interpolated runtime String loses its format key.
                 # Plain literal conditional arms remain valid individual lookup keys.

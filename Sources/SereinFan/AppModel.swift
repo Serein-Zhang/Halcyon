@@ -1,4 +1,5 @@
 import HalcyonCore
+import HalcyonUI
 import MistCore
 import SwiftUI
 
@@ -34,12 +35,26 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .overview: "gauge.with.dots.needle.67percent"
         case .performance: "cpu"
         case .sensors: "thermometer.medium"
-        case .batteryPower: "battery.100percent"
+        case .batteryPower: "bolt.batteryblock"
         case .fanControl: "fanblades"
         case .spaceLens: "internaldrive"
         case .dailyTools: "wrench.and.screwdriver"
         case .settings: "gearshape"
         case .help: "questionmark.circle"
+        }
+    }
+
+    /// The page's color in the sidebar tile, the page header and cards that open it.
+    var tint: Color {
+        switch self {
+        case .overview: Theme.accent
+        case .performance: Theme.cpu
+        case .sensors: Theme.heat
+        case .batteryPower: Theme.battery
+        case .fanControl: Theme.fanColor(0)
+        case .spaceLens: Theme.disk
+        case .dailyTools: Color(nsColor: .systemPink)
+        case .settings, .help: Theme.ink
         }
     }
 
@@ -135,7 +150,8 @@ final class AppModel: ObservableObject {
 
     /// Saves one module's switch and applies it at once. Turning Fan Control off must first go
     /// through `PanelState.prepareForModuleOff`.
-    func setModuleEnabled(_ module: AppModule, _ enabled: Bool, defaults: UserDefaults = .standard) {
+    func setModuleEnabled(_ module: AppModule, _ enabled: Bool, defaults: UserDefaults = .standard)
+    {
         defaults.set(enabled, forKey: SettingsKey.moduleEnabled(module))
         var modules = enabledModules
         if enabled {

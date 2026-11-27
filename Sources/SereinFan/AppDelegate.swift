@@ -163,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environmentObject(alerts)
             .environmentObject(sensorPreferences)
             .environmentObject(automationRules)
+            .environmentObject(access)
             .environment(\.appActions, actions)
         return base.environmentObject(updater)
     }
