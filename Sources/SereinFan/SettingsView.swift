@@ -60,7 +60,7 @@ struct SettingsView: View {
                 Text("采样与历史")
             } footer: {
                 Text("应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键仅在传感器页读取；收藏、菜单栏或提醒引用的键会持续读取。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -72,14 +72,14 @@ struct SettingsView: View {
                         get: { launchAtLogin.isEnabled },
                         set: { launchAtLogin.setEnabled($0) }))
                 Text(launchAtLogin.statusText)
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                 if launchAtLogin.status == .requiresApproval {
                     Button("打开登录项设置…") { launchAtLogin.openLoginItemsSettings() }
                 }
                 if let error = launchAtLogin.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(Theme.alarm)
                 }
             } header: {
@@ -129,13 +129,13 @@ struct SettingsView: View {
                 .disabled(alerts.isRequestingAuthorization)
                 if !sensorPreferences.sensorThresholds.isEmpty {
                     Text("已设置的传感器提醒")
-                        .font(.subheadline.weight(.medium))
+                        .font(.app(.subheadline).weight(.medium))
                     ForEach(sensorPreferences.sensorThresholds.keys.sorted(), id: \.self) { id in
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(state.snapshot?.sensors.first { $0.id == id }?.name ?? id)
                                 Text(DisplayFormat.temperature(sensorPreferences.sensorThresholds[id], unit: unit))
-                                    .font(.caption)
+                                    .font(.app(.caption))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -145,14 +145,14 @@ struct SettingsView: View {
                 }
                 if let message = alerts.message {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(Theme.heat)
                 }
             } header: {
                 Text("通知")
             } footer: {
                 Text("高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -204,14 +204,14 @@ private struct HelperSection: View {
             }
             if let message = state.message {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             }
         } header: {
             Text("后台助手")
         } footer: {
             Text("后台助手以管理员身份运行，只负责切换风扇模式。")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -260,9 +260,9 @@ private struct AboutView: View {
                     .frame(width: 40, height: 25)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("折扇 · Fanfold").font(.headline)
+                    Text("折扇 · Fanfold").font(.app(.headline))
                     Text("版本 \(version)（\(build)）")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -273,7 +273,7 @@ private struct AboutView: View {
                 note("读不到或不可信的值显示为「—」，不会以 0 代替。")
                 note("风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。")
             }
-            .font(.caption)
+            .font(.app(.caption))
             .foregroundStyle(.secondary)
             Button("隐私说明…") { showingPrivacy = true }
         }

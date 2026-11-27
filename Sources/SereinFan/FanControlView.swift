@@ -26,7 +26,7 @@ struct FanControlView: View {
                                 .accessibilityHint("此机型的风扇控制尚在测试，请留意风扇状态")
                         }
                         Text(state.status.title(presets: draft.presets, curves: state.curves))
-                            .font(.callout.weight(.medium))
+                            .font(.app(.callout).weight(.medium))
                             .foregroundStyle(
                                 state.status.isFanfoldControlling ? Color.accentColor : Color.secondary)
                             .motion(Motion.status, value: state.status, moves: false)
@@ -35,7 +35,7 @@ struct FanControlView: View {
                 ProControlNotice()
                 if case .beta = state.controlSupport {
                     Text("此机型的风扇控制尚在测试，请留意风扇状态。")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }
                 if showsControlBanner {
@@ -180,12 +180,12 @@ private struct HintRow<Actions: View>: View {
         HStack(alignment: .center, spacing: Theme.rowSpacing) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(text)
-                    .font(.callout)
+                    .font(.app(.callout))
                     .foregroundStyle(color)
                     .fixedSize(horizontal: false, vertical: true)
                 if let note, note != text {
                     Text(note)
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -235,7 +235,7 @@ private struct ModeList: View {
                 CardHeader(String(localized: "预设"), symbol: "slider.horizontal.3")
                 if draft.presets.isEmpty {
                     Text("尚无预设。可在自定义中设定转速并存储。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.app(.callout)).foregroundStyle(.secondary)
                 } else {
                     ForEach(draft.presets) { preset in presetRow(preset) }
                 }
@@ -281,20 +281,20 @@ private struct ModeList: View {
                 HStack {
                     Image(systemName: "speedometer")
                         .foregroundStyle(.secondary)
-                    Text(level.title).font(.subheadline.weight(.semibold))
+                    Text(level.title).font(.app(.subheadline).weight(.semibold))
                     Spacer(minLength: 4)
-                    Text("\(level.rawValue)%").font(.caption.monospacedDigit())
+                    Text("\(level.rawValue)%").font(.app(.caption).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 Text(targets)
-                    .font(.system(size: 17, weight: .medium).monospacedDigit())
+                    .font(.system(size: 17 + Theme.fontIncrease, weight: .medium).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 if state.status == .applying(mode) {
                     ProgressView().controlSize(.mini)
                 } else {
                     Text(selected ? String(localized: "当前选中") : String(localized: "点击切换"))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.app(.caption)).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
@@ -309,7 +309,7 @@ private struct ModeList: View {
 
     private func storageProblem(_ text: String) -> some View {
         Text(text)
-            .font(.caption)
+            .font(.app(.caption))
             .foregroundStyle(Theme.alarm)
     }
 
@@ -404,14 +404,14 @@ private struct ModeRow: View {
                     .frame(width: 16)
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(.body)
+                    .font(.app(.body))
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 if applying {
                     ProgressView().controlSize(.mini)
                 } else {
                     Text(detail)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                         .foregroundStyle(Theme.faint)
                         .lineLimit(1)
                 }
@@ -473,11 +473,11 @@ private struct CustomEditor: View {
         let targets = draft.validatedTargets(for: fans)
         VStack(alignment: .leading, spacing: Theme.rowSpacing) {
             Text("为每台风扇设定目标转速")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
             if fans.isEmpty {
                 Text("读不到风扇信息，暂时无法设定。")
-                    .font(.callout)
+                    .font(.app(.callout))
                     .foregroundStyle(.secondary)
             }
             ForEach(fans) { fan in
@@ -520,7 +520,7 @@ private struct FanTargetRow: View {
             HStack(alignment: .center, spacing: 10) {
                 Text("风扇 \(fan.id + 1)")
                 Text("实测 \(DisplayFormat.rpm(fan.rpm))")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                     .foregroundStyle(Theme.faint)
                 Spacer(minLength: 8)
                 AccessibleDraftTextField(
@@ -534,9 +534,9 @@ private struct FanTargetRow: View {
                     accessibilityHint: range.map { String(localized: "请输入 \($0.lowerBound) 至 \($0.upperBound) 的整数") }
                         ?? String(localized: "支持范围不可用")
                 )
-                .frame(width: 80)
+                .frame(width: 92)
                 .disabled(range == nil)
-                Text("RPM").font(.caption).foregroundStyle(.secondary)
+                Text("RPM").font(.app(.caption)).foregroundStyle(.secondary)
             }
             if let range, range.lowerBound < range.upperBound {
                 // Values snap to whole hundreds through the binding.
@@ -556,16 +556,16 @@ private struct FanTargetRow: View {
                     Text(DisplayFormat.rpm(range.upperBound))
                 }
                 .labelsHidden()
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                 .foregroundStyle(Theme.faint)
                 .opacity(value == nil ? 0.55 : 1)
                 .accessibilityHidden(true)
             } else if range == nil {
-                Text("支持范围不可用").font(.caption).foregroundStyle(.secondary)
+                Text("支持范围不可用").font(.app(.caption)).foregroundStyle(.secondary)
             }
             if draft.isInvalid(fan), let range {
                 Text("请输入 \(DisplayFormat.rpm(range.lowerBound))–\(DisplayFormat.rpm(range.upperBound)) 的整数")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
         }
@@ -607,12 +607,12 @@ private struct PresetNameSheet: View {
     var body: some View {
         let renaming = naming.presetID != nil
         VStack(alignment: .leading, spacing: 12) {
-            Text(renaming ? String(localized: "重命名预设") : String(localized: "存为预设")).font(.headline)
+            Text(renaming ? String(localized: "重命名预设") : String(localized: "存为预设")).font(.app(.headline))
             AccessibleDraftTextField(
                 placeholder: String(localized: "预设名称"), text: $name, accessibilityLabel: String(localized: "预设名称"))
             if let problem {
                 Text(problem)
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
             HStack {
@@ -624,7 +624,7 @@ private struct PresetNameSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .frame(width: 390)
     }
 
     private func commit() {
@@ -661,7 +661,7 @@ private struct ControlFooter: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             Text("切换立即生效。退出折扇、Mac 睡眠或芯片温度过高时，风扇会交回系统自动。")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             InfoPopoverButton(label: String(localized: "说明")) {
@@ -680,7 +680,7 @@ private struct ControlDetails: View {
             bullet(String(localized: "曲线由折扇计算，退出折扇后交回系统自动。"))
             bullet(String(localized: "Apple 芯片且带风扇的 Mac 可使用控制；Mac17,9 经验证，其他机型为测试版。Intel Mac 仅提供监测。"))
         }
-        .font(.callout)
+        .font(.app(.callout))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }

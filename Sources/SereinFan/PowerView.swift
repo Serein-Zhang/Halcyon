@@ -31,7 +31,7 @@ struct PowerView: View {
                 }
                 if chartRange.rawValue > historyLength.rawValue {
                     Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 16) {
@@ -77,7 +77,7 @@ struct PowerView: View {
                             minimumSpan: 5, floor: 0, height: 110)
                     }
                     Text("电池功率和电流为带符号读数：负值表示放电。")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }
                 .padding(20)

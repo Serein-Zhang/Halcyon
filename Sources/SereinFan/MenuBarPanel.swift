@@ -23,13 +23,18 @@ struct MenuBarPanel: View {
                 .padding(12)
                 .instrumentCard()
             HStack(spacing: 8) {
-                MiniStat(title: String(localized: "系统功耗"), value: DisplayFormat.watts(snapshot?.power.systemWatts))
-                Divider().frame(height: 16)
-                MiniStat(title: String(localized: "CPU 占用"), value: DisplayFormat.percent(snapshot?.cpuUsage))
-                Divider().frame(height: 16)
+                MiniStat(
+                    title: String(localized: "系统功耗"),
+                    value: DisplayFormat.watts(snapshot?.power.systemWatts))
+                Divider().frame(height: 30)
+                MiniStat(
+                    title: String(localized: "CPU 占用"),
+                    value: DisplayFormat.percent(snapshot?.cpuUsage))
+                Divider().frame(height: 30)
                 MiniStat(
                     title: String(localized: "电池"),
-                    value: DisplayFormat.percent((snapshot?.power.battery?.chargePercent).map { $0 / 100 }))
+                    value: DisplayFormat.percent(
+                        (snapshot?.power.battery?.chargePercent).map { $0 / 100 }))
             }
             .padding(12)
             .instrumentCard()
@@ -39,7 +44,7 @@ struct MenuBarPanel: View {
             footer
         }
         .padding(14)
-        .frame(width: 360)
+        .frame(width: 414)
         .tint(.accentColor)
         .environment(\.surfaceIsActive, model.popoverVisible)
     }
@@ -52,10 +57,10 @@ struct MenuBarPanel: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("折扇")
-                    .font(.headline)
+                    .font(.app(.headline))
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: snapshot?.model ?? String(localized: "等待读取机型"))
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -91,22 +96,30 @@ struct MenuBarPanel: View {
                 Spacer(minLength: 8)
                 PressureLabel(pressure: snapshot?.pressure)
             }
-            Text(verbatim: reading?.label ?? (snapshot == nil ? String(localized: "等待读取") : String(localized: "不可用")))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text(
+                verbatim: reading?.label
+                    ?? (snapshot == nil ? String(localized: "等待读取") : String(localized: "不可用"))
+            )
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
             ScaleBar(
                 fraction: celsius.map { min(max(($0 - 20) / 90, 0), 1) },
                 color: TemperatureScale.valueColor(celsius))
             HStack(spacing: 8) {
                 Text("近 30 分钟")
-                    .font(.caption2)
+                    .font(.app(.caption2))
                     .foregroundStyle(.secondary)
-                Sparkline(points: points, domain: start...end, tint: TemperatureScale.valueColor(celsius), minimumSpan: 3)
-                    .frame(height: 24)
+                Sparkline(
+                    points: points, domain: start...end, tint: TemperatureScale.valueColor(celsius),
+                    minimumSpan: 3
+                )
+                .frame(height: 24)
             }
-            .help(history.historyMinutes < 30
-                ? String(localized: "当前历史长度为 \(history.historyMinutes) 分钟；图中仅显示已保留的数据。")
-                : String(localized: "主温度的最近 30 分钟变化。"))
+            .help(
+                history.historyMinutes < 30
+                    ? String(localized: "当前历史长度为 \(history.historyMinutes) 分钟；图中仅显示已保留的数据。")
+                    : String(localized: "主温度的最近 30 分钟变化。")
+            )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("最近 30 分钟温度变化")
             .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
@@ -114,14 +127,16 @@ struct MenuBarPanel: View {
     }
 
     private func keySensors(_ snapshot: HardwareSnapshot?) -> some View {
-        let items = Array(KeySensorSelection.items(
-            sensors: snapshot?.sensors ?? [], favoriteIDs: preferences.favoriteSensorIDs,
-            catalog: model.history.sensorCatalog).prefix(4))
+        let items = Array(
+            KeySensorSelection.items(
+                sensors: snapshot?.sensors ?? [], favoriteIDs: preferences.favoriteSensorIDs,
+                catalog: model.history.sensorCatalog
+            ).prefix(4))
         return VStack(alignment: .leading, spacing: 6) {
             SectionHeader(String(localized: "关键传感器"))
             if items.isEmpty {
                 Text("—")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(items) { item in
@@ -136,7 +151,7 @@ struct MenuBarPanel: View {
                                 .monospacedDigit()
                                 .foregroundStyle(TemperatureScale.valueColor(item.sensor?.celsius))
                         }
-                        .font(.caption)
+                        .font(.app(.caption))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(RowButtonStyle())
@@ -150,7 +165,7 @@ struct MenuBarPanel: View {
 
     private func fans(_ snapshot: HardwareSnapshot?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("风扇实际转速").font(.subheadline.weight(.semibold))
+            Text("风扇实际转速").font(.app(.subheadline).weight(.semibold))
             switch snapshot?.fans {
             case .available(let fans) where !fans.isEmpty:
                 ForEach(fans) { fan in
@@ -192,9 +207,9 @@ private struct CompactFanRow: View {
                 Text("风扇 \(fan.id + 1)")
                 Spacer(minLength: 8)
                 Text(DisplayFormat.rpmValue(fan.rpm))
-                    .font(.system(size: 15, weight: .medium).monospacedDigit())
+                    .font(.system(size: 15 + Theme.fontIncrease, weight: .medium).monospacedDigit())
                 Text("RPM")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             }
             FanProgressBar(
@@ -204,7 +219,8 @@ private struct CompactFanRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("风扇 \(fan.id + 1)")
-        .accessibilityValue(spokenSpeed == DisplayFormat.unavailable ? String(localized: "不可用") : spokenSpeed)
+        .accessibilityValue(
+            spokenSpeed == DisplayFormat.unavailable ? String(localized: "不可用") : spokenSpeed)
     }
 }
 
@@ -213,17 +229,17 @@ private struct MiniStat: View {
     let value: String
 
     var body: some View {
-        HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
+                .lineLimit(1)
             Text(verbatim: value)
-                .font(.callout.monospacedDigit())
+                .font(.app(.callout).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -256,12 +272,14 @@ private struct QuickControl: View {
                     .buttonStyle(QuietButtonStyle(isLink: true))
                     .controlSize(.small)
             }
-            Text("当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(status.detail(presets: draft.presets, curves: state.curves))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .motion(Motion.status, value: status, moves: false)
+            Text(
+                "当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(status.detail(presets: draft.presets, curves: state.curves))"
+            )
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .motion(Motion.status, value: status, moves: false)
         }
     }
 

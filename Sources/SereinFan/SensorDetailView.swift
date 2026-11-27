@@ -27,8 +27,8 @@ struct SensorDetailView: View {
         let content = VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(sensor.name).font(.title2.weight(.semibold))
-                    Text("\(sensor.group.title) · \(sensor.source)").font(.caption).foregroundStyle(
+                    Text(sensor.name).font(.app(.title2).weight(.semibold))
+                    Text("\(sensor.group.title) · \(sensor.source)").font(.app(.caption)).foregroundStyle(
                         .secondary)
                 }
                 Spacer()
@@ -73,7 +73,7 @@ struct SensorDetailView: View {
                     AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.faint)
                         AxisValueLabel(format: .dateTime.hour().minute(), anchor: .top)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                             .foregroundStyle(Theme.faint)
                     }
                 }
@@ -81,7 +81,7 @@ struct SensorDetailView: View {
                     AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.faint)
                         AxisValueLabel()
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                             .foregroundStyle(Theme.faint)
                     }
                 }
@@ -104,7 +104,7 @@ struct SensorDetailView: View {
                     Text(sensor.source)
                     Spacer()
                     Text("原始键").foregroundStyle(.secondary)
-                    Text(sensor.id).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    Text(sensor.id).font(.app(.body).monospaced()).textSelection(.enabled)
                 }
                 HStack(spacing: 20) {
                     Toggle(
@@ -161,13 +161,13 @@ struct SensorDetailView: View {
                     .disabled(preferences.sensorThresholds[sensor.id] == nil)
                 }
                 if let message = alerts.message {
-                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Text(message).font(.app(.caption)).foregroundStyle(.secondary)
                 }
             }
             .padding(16)
             .instrumentCard()
             Text("统计为本次启动以来的值；历史仅保留设置中指定的时长。提醒阈值按摄氏度保存，不改变风扇行为。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.app(.caption)).foregroundStyle(.secondary)
         }
         .padding(24)
         ScrollView { content }
@@ -176,7 +176,7 @@ struct SensorDetailView: View {
 
     private func statistic(_ title: String, _ value: Double?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.app(.caption)).foregroundStyle(.secondary)
             Text(DisplayFormat.temperature(value, unit: unit)).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

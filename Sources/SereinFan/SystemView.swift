@@ -31,7 +31,7 @@ struct SystemView: View {
                 }
                 if chartRange.rawValue > historyLength.rawValue {
                     Text("图表受设置中的历史长度限制。")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }
                 CPUCard(metrics: metrics, charts: charts)
@@ -81,7 +81,7 @@ private struct CPUCard: View {
                                 Spacer()
                                 Text(DisplayFormat.percent(fraction)).monospacedDigit()
                             }
-                            .font(.caption)
+                            .font(.app(.caption))
                             if fraction.isFinite, (0...1).contains(fraction) {
                                 ProgressView(value: fraction)
                                     .tint(Theme.cpu)
@@ -112,10 +112,10 @@ private struct CPUCard: View {
                             Text("—")
                         }
                     }
-                    .font(.callout)
+                    .font(.app(.callout))
                 }
                 Text("核心编号与性能级别的对应关系不可读，因此不推断分组。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             } else {
                 Text("—").foregroundStyle(.secondary)
@@ -127,7 +127,7 @@ private struct CPUCard: View {
                     .map { SystemValue.load($0) }.joined(separator: " / "))
                     .monospacedDigit()
             }
-            .font(.callout)
+            .font(.app(.callout))
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,9 +142,9 @@ private struct MemoryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             CardHeader(String(localized: "内存"), symbol: "memorychip", tint: Theme.memory)
-            Text("已用 / 总量").font(.caption).foregroundStyle(.secondary)
+            Text("已用 / 总量").font(.app(.caption)).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(SystemValue.memory(metrics?.memoryUsedBytes)).font(.title2.monospacedDigit())
+                Text(SystemValue.memory(metrics?.memoryUsedBytes)).font(.app(.title2).monospacedDigit())
                 Text("/").foregroundStyle(.secondary)
                 Text(SystemValue.memory(metrics?.memoryTotalBytes)).foregroundStyle(.secondary)
             }
@@ -163,7 +163,7 @@ private struct MemoryCard: View {
                     LabeledContent("内存压力") { MemoryPressureText(pressure: metrics?.memoryPressure) }
                 }
             }
-            .font(.callout)
+            .font(.app(.callout))
             MetricChart(
                 title: String(localized: "内存占用历史"),
                 lines: [.init(id: "memory", label: String(localized: "已用"), color: Theme.memory, points: charts.points(\.memoryUsedFraction))],
@@ -203,7 +203,7 @@ private struct GPUCard: View {
                 domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
                 minimumSpan: 10, floor: 0, axisFormat: { DisplayFormat.percent($0 / 100) }, height: 105)
             Text("显示首个可读取 GPU 的设备占用；部分机型可能不可读。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.app(.caption)).foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,7 +232,7 @@ private struct DiskCard: View {
                 domain: charts.domain, format: { SystemValue.rate($0) },
                 minimumSpan: 1024, floor: 0, height: 105)
             Text("容量为启动卷；可用容量取系统报告的「重要用途」值。速率为可读取的磁盘设备合计。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.app(.caption)).foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,7 +261,7 @@ private struct NetworkCard: View {
                 domain: charts.domain, format: { SystemValue.rate($0) },
                 minimumSpan: 1024, floor: 0, height: 105)
             Text("速率为可读取的物理网卡合计，不包括回环和虚拟接口。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.app(.caption)).foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

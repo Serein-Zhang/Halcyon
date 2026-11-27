@@ -18,7 +18,7 @@ struct MainWindowView: View {
             ) {
                 ForEach(SidebarPage.allCases) { page in
                     Label {
-                        Text(page.title)
+                        Text(page.title).font(.app(.body))
                     } icon: {
                         Image(systemName: page.symbol)
                             .symbolRenderingMode(.monochrome)
@@ -100,7 +100,7 @@ private struct SidebarBrand: View {
                 .frame(width: 36, height: 36)
                 .background(Color(cgColor: BrandMark.paper), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            Text("折扇 · Fanfold").font(.headline)
+            Text("折扇 · Fanfold").font(.app(.headline))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
@@ -120,10 +120,11 @@ private struct SidebarFooter: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(status.title(presets: draft.presets, curves: state.curves))
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(status.isFanfoldControlling ? Color.accentColor : Color.secondary)
+                    .font(.app(.callout).weight(.medium))
+                    .foregroundStyle(
+                        status.isFanfoldControlling ? Color.accentColor : Color.secondary)
                 Text(status.detail(presets: draft.presets, curves: state.curves))
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }

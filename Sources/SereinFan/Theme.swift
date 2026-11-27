@@ -3,6 +3,7 @@ import MistCore
 import SwiftUI
 
 enum Theme {
+    static let fontIncrease: CGFloat = 2
     static let pagePadding: CGFloat = 28
     static let sectionSpacing: CGFloat = 28
     static let rowSpacing: CGFloat = 12
@@ -47,6 +48,30 @@ enum Theme {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
         }
+    }
+}
+
+extension Font {
+    /// macOS text style enlarged by `Theme.fontIncrease` points.
+    static func app(_ style: Font.TextStyle) -> Font {
+        let nativeStyle: NSFont.TextStyle
+        switch style {
+        case .largeTitle: nativeStyle = .largeTitle
+        case .title: nativeStyle = .title1
+        case .title2: nativeStyle = .title2
+        case .title3: nativeStyle = .title3
+        case .headline: nativeStyle = .headline
+        case .subheadline: nativeStyle = .subheadline
+        case .body: nativeStyle = .body
+        case .callout: nativeStyle = .callout
+        case .footnote: nativeStyle = .footnote
+        case .caption: nativeStyle = .caption1
+        case .caption2: nativeStyle = .caption2
+        @unknown default: nativeStyle = .body
+        }
+        return .system(
+            size: NSFont.preferredFont(forTextStyle: nativeStyle).pointSize + Theme.fontIncrease,
+            weight: style == .headline ? .bold : .regular)
     }
 }
 

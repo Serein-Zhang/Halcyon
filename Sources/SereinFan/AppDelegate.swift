@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func hosted<Content: View>(_ content: Content, actions: AppActions) -> some View {
         let base = content
+            .font(.app(.body))
             .environmentObject(state)
             .environmentObject(model)
             .environmentObject(draft)

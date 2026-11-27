@@ -50,8 +50,10 @@ struct DashboardView: View {
 
     private func subtitle(_ snapshot: HardwareSnapshot?) -> String {
         guard let snapshot else { return String(localized: "正在读取传感器…") }
-        return String(localized:
-            "\(snapshot.model) · 更新于 \(snapshot.sampledAt.formatted(date: .omitted, time: .standard))")
+        return String(
+            localized:
+                "\(snapshot.model) · 更新于 \(snapshot.sampledAt.formatted(date: .omitted, time: .standard))"
+        )
     }
 }
 
@@ -65,10 +67,11 @@ struct ControlBanner: View {
         HStack(alignment: .center, spacing: Theme.rowSpacing) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(status.title(presets: draft.presets, curves: state.curves))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(status.isFanfoldControlling ? Color.accentColor : Color.primary)
+                    .font(.app(.subheadline).weight(.medium))
+                    .foregroundStyle(
+                        status.isFanfoldControlling ? Color.accentColor : Color.primary)
                 Text(status.detail(presets: draft.presets, curves: state.curves))
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -104,7 +107,9 @@ private struct TemperatureOverview: View {
             ? nil : dieSensors.reduce(0.0) { $0 + $1.celsius } / Double(dieSensors.count)
         let hottestDie = dieSensors.max { $0.celsius < $1.celsius }
         VStack(alignment: .leading, spacing: Theme.rowSpacing) {
-            CardHeader(String(localized: "温度"), symbol: "thermometer.medium", tint: TemperatureScale.valueColor(celsius))
+            CardHeader(
+                String(localized: "温度"), symbol: "thermometer.medium",
+                tint: TemperatureScale.valueColor(celsius))
             RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
                 VStack(spacing: 4) {
                     RollingReadout(
@@ -113,10 +118,14 @@ private struct TemperatureOverview: View {
                         color: NSColor(TemperatureScale.valueColor(celsius)),
                         unit: celsius == nil ? nil : unit.symbol,
                         unitFont: .instrumentDigits(size: 18, weight: .regular))
-                    Text(verbatim: reading?.label ?? (snapshot == nil ? String(localized: "正在读取传感器") : String(localized: "温度读数不可用")))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    Text(
+                        verbatim: reading?.label
+                            ?? (snapshot == nil
+                                ? String(localized: "正在读取传感器") : String(localized: "温度读数不可用"))
+                    )
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("温度")
@@ -148,7 +157,7 @@ private struct TemperatureOverview: View {
                     .accessibilityLabel("最近 1 分钟温度变化")
                     .accessibilityValue(minuteTrend)
             }
-            .font(.caption)
+            .font(.app(.caption))
             .foregroundStyle(.secondary)
             .monospacedDigit()
         }
@@ -196,7 +205,9 @@ private struct FanColumn: View {
                     symbol: "questionmark.circle", title: String(localized: "不支持风扇监测"),
                     detail: String(localized: "没有找到此机型受支持的风扇接口。"))
             case nil:
-                FanStateCard(symbol: "hourglass", title: String(localized: "正在读取风扇"), detail: String(localized: "首次采样完成后显示。"))
+                FanStateCard(
+                    symbol: "hourglass", title: String(localized: "正在读取风扇"),
+                    detail: String(localized: "首次采样完成后显示。"))
             }
         }
     }
@@ -213,8 +224,8 @@ struct FanStateCard: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.medium))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.app(.subheadline).weight(.medium))
+                Text(detail).font(.app(.caption)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
@@ -238,37 +249,42 @@ private struct FanOverview: View {
             HStack(alignment: .top, spacing: 10) {
                 FanGlyph(rpm: fan.rpm, tint: Theme.fanColor(fan.id))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("风扇 \(fan.id + 1)").font(.subheadline.weight(.semibold))
-                    Text("实际转速").font(.caption).foregroundStyle(.secondary)
+                    Text("风扇 \(fan.id + 1)").font(.app(.subheadline).weight(.semibold))
+                    Text("实际转速").font(.app(.caption)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
                     RollingReadout(
                         text: rpmValue,
                         font: .instrumentDigits(size: 30, weight: .light),
-                        color: .labelColor, unit: rpmValue == DisplayFormat.unavailable ? nil : "RPM",
+                        color: .labelColor,
+                        unit: rpmValue == DisplayFormat.unavailable ? nil : "RPM",
                         unitFont: .instrumentDigits(size: 12, weight: .regular))
-                    Text(shareOfMaximum).font(.caption).foregroundStyle(.secondary)
+                    Text(shareOfMaximum).font(.app(.caption)).foregroundStyle(.secondary)
                 }
             }
             FanProgressBar(
                 fraction: ScaleBar.fraction(fan.rpm, in: range),
                 target: ScaleBar.fraction(target, in: range),
-                controlling: state.status.isFanfoldControlling, tint: Theme.fanColor(fan.id))
+                controlling: state.status.isFanfoldControlling, tint: Theme.fanColor(fan.id)
+            )
             .help("刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。")
             HStack {
-                Text(range.map { DisplayFormat.rpmValue($0.lowerBound) } ?? String(localized: "范围不可用"))
+                Text(
+                    range.map { DisplayFormat.rpmValue($0.lowerBound) }
+                        ?? String(localized: "范围不可用"))
                 Spacer(minLength: 6)
                 Text("目标 \(DisplayFormat.rpm(target))")
                     .help("风扇控制器当前追随的目标转速（SMC F\(fan.id)Tg）")
                 Spacer(minLength: 6)
                 Text(range.map { DisplayFormat.rpmValue($0.upperBound) } ?? "")
             }
-            .font(.caption.monospacedDigit())
+            .font(.app(.caption).monospacedDigit())
             .foregroundStyle(.secondary)
             Text(state.status.title(presets: draft.presets, curves: state.curves))
-                .font(.caption)
-                .foregroundStyle(state.status.isFanfoldControlling ? Color.accentColor : Color.secondary)
+                .font(.app(.caption))
+                .foregroundStyle(
+                    state.status.isFanfoldControlling ? Color.accentColor : Color.secondary)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -301,7 +317,7 @@ private struct SystemReadouts: View {
         let samples = history.samples(since: domain.lowerBound)
         let gap = max(history.intervalSeconds * 3, 6)
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], alignment: .leading,
+            columns: [GridItem(.adaptive(minimum: 175), spacing: 12)], alignment: .leading,
             spacing: 12
         ) {
             StatCard(
@@ -331,19 +347,22 @@ private struct SystemReadouts: View {
             StatCard(
                 title: String(localized: "电池健康"), symbol: "heart",
                 value: DisplayFormat.percentValue(
-                    (snapshot?.power.battery?.healthPercent).map { $0 / 100 }), unit: "%", tint: Theme.battery)
+                    (snapshot?.power.battery?.healthPercent).map { $0 / 100 }), unit: "%",
+                tint: Theme.battery)
             VStack(alignment: .leading, spacing: 10) {
                 CardHeader(String(localized: "风扇模式"), symbol: "fanblades", tint: Theme.fanColor(0))
                 Text(state.status.title(presets: draft.presets, curves: state.curves))
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(state.status.isFanfoldControlling ? Color.accentColor : Color.primary)
+                    .font(.system(size: 20 + Theme.fontIncrease, weight: .medium))
+                    .foregroundStyle(
+                        state.status.isFanfoldControlling ? Color.accentColor : Color.primary
+                    )
                     .lineLimit(1)
                 Text(state.status.detail(presets: draft.presets, curves: state.curves))
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 128, maxHeight: 128, alignment: .topLeading)
             .padding(16)
             .instrumentCard()
             .accessibilityElement(children: .combine)
@@ -379,15 +398,16 @@ private struct HistorySection: View {
             }
             if range.rawValue > historyLength.rawValue {
                 Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 20)], spacing: 24) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 370), spacing: 20)], spacing: 24) {
                 MetricChart(
                     title: String(localized: "温度"),
                     lines: [
                         .init(
-                            id: "temperature", label: String(localized: "主温度"), color: TemperatureScale.valueColor(history.latest?.temperature),
+                            id: "temperature", label: String(localized: "主温度"),
+                            color: TemperatureScale.valueColor(history.latest?.temperature),
                             points: points(samples, gap: gap) {
                                 $0.temperature.map(unit.value(fromCelsius:))
                             })
@@ -488,11 +508,14 @@ private struct KeySensorsGrid: View {
         let domain = end.addingTimeInterval(-5 * 60)...end
         VStack(alignment: .leading, spacing: Theme.rowSpacing) {
             CardHeader(String(localized: "关键传感器"), symbol: "thermometer.medium") {
-                Text(favoriteIDs.isEmpty ? String(localized: "各分组最高温度") : String(localized: "已收藏 \(favoriteIDs.count) 个"))
+                Text(
+                    favoriteIDs.isEmpty
+                        ? String(localized: "各分组最高温度")
+                        : String(localized: "已收藏 \(favoriteIDs.count) 个"))
             }
             if items.isEmpty {
                 Text("没有可用的温度传感器")
-                    .font(.callout)
+                    .font(.app(.callout))
                     .foregroundStyle(.secondary)
             } else {
                 // Up to four tiles share the row evenly; more fall back to adaptive columns.
@@ -511,13 +534,13 @@ private struct KeySensorsGrid: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                                     Text(verbatim: item.name)
-                                        .font(.callout)
+                                        .font(.app(.callout))
                                         .lineLimit(1)
                                     Spacer(minLength: 4)
                                     Text(
                                         DisplayFormat.temperature(item.sensor?.celsius, unit: unit)
                                     )
-                                    .font(.callout.weight(.medium).monospacedDigit())
+                                    .font(.app(.callout).weight(.medium).monospacedDigit())
                                     .foregroundStyle(
                                         TemperatureScale.valueColor(item.sensor?.celsius)
                                     )
@@ -526,14 +549,16 @@ private struct KeySensorsGrid: View {
                                 Sparkline(
                                     points: KeySensorSelection.points(
                                         id: item.id, history: history, since: domain.lowerBound),
-                                    domain: domain, tint: TemperatureScale.valueColor(item.sensor?.celsius), minimumSpan: 3,
+                                    domain: domain,
+                                    tint: TemperatureScale.valueColor(item.sensor?.celsius),
+                                    minimumSpan: 3,
                                     lineWidth: 1.25
                                 )
                                 .frame(height: 24)
                                 Text(
                                     "最低 \(DisplayFormat.temperatureValue(statistics?.minimum, unit: unit)) · 最高 \(DisplayFormat.temperature(statistics?.maximum, unit: unit))"
                                 )
-                                .font(.caption2.monospacedDigit())
+                                .font(.app(.caption2).monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             }

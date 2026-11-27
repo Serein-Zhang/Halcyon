@@ -43,13 +43,13 @@ struct CardHeader<Trailing: View>: View {
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.subheadline.weight(.semibold))
+                .font(.app(.subheadline).weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             trailing
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
         }
     }
@@ -68,7 +68,7 @@ struct StatusPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(title).font(.caption.weight(.medium))
+            Text(title).font(.app(.caption).weight(.medium))
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
@@ -143,12 +143,12 @@ struct SectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 13 + Theme.fontIncrease, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             trailing
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
         }
     }
@@ -175,11 +175,11 @@ struct PageHeader<Trailing: View>: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 22 + Theme.fontIncrease, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.callout)
+                        .font(.app(.callout))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -233,7 +233,7 @@ struct Readout: View {
         let weight: NSFont.Weight = size >= 30 ? .light : .regular
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
             RollingReadout(
                 text: value,
@@ -271,7 +271,7 @@ struct StatCard: View {
                     .frame(height: 24)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 128, maxHeight: 128, alignment: .topLeading)
         .padding(16)
         .instrumentCard()
         .help(help ?? "")
@@ -296,7 +296,7 @@ struct InfoPopoverButton<Content: View>: View {
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             content()
                 .padding(16)
-                .frame(width: 340, alignment: .leading)
+                .frame(width: 390, alignment: .leading)
         }
     }
 }
@@ -472,7 +472,7 @@ struct ScaleBar: View {
                             .position(x: x, y: 2)
                         if [40, 60, 80, 100].contains(celsius) {
                             Text(DisplayFormat.number(unit.value(fromCelsius: Double(celsius)), fractionDigits: 0))
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                                 .foregroundStyle(Theme.faint)
                                 .position(x: x, y: 14)
                         }
@@ -485,7 +485,7 @@ struct ScaleBar: View {
                     Spacer()
                     Text(maximum)
                 }
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                 .foregroundStyle(Theme.faint)
                 .padding(.top, 3)
             }

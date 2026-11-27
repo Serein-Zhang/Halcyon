@@ -81,7 +81,7 @@ struct AutomationRulesSection: View {
     @ViewBuilder private var details: some View {
         if !access.canControlFans {
             Text("试用已结束，自动规则需要折扇 Pro。")
-                .font(.callout)
+                .font(.app(.callout))
                 .foregroundStyle(Theme.heat)
         }
         statusLines
@@ -133,19 +133,19 @@ struct AutomationRulesSection: View {
     @ViewBuilder private var statusLines: some View {
         let line = statusLine
         Text(line.text)
-            .font(.callout)
+            .font(.app(.callout))
             .foregroundStyle(line.color)
             .fixedSize(horizontal: false, vertical: true)
             .motion(Motion.status, value: rules.status, moves: false)
         if showsBlockedReason, let reason = rules.blockedReason {
             Text(reason)
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         if let failure = rules.failure {
             Label(failure, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(Theme.alarm)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -192,9 +192,9 @@ struct AutomationRulesSection: View {
         let badge = badge(for: rule)
         return HStack(alignment: .center, spacing: 10) {
             Text(verbatim: "\(index + 1)")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.system(size: 11 + Theme.fontIncrease, weight: .medium, design: .monospaced))
                 .foregroundStyle(Theme.faint)
-                .frame(width: 14, alignment: .trailing)
+                .frame(width: 16, alignment: .trailing)
                 .accessibilityHidden(true)
             Toggle(
                 "启用",
@@ -209,11 +209,11 @@ struct AutomationRulesSection: View {
             .accessibilityLabel(String(localized: "启用规则 \(String(index + 1))"))
             VStack(alignment: .leading, spacing: 3) {
                 Text(conditionTitle(rule.condition))
-                    .font(.body)
+                    .font(.app(.body))
                     .foregroundStyle(rule.isEnabled ? .primary : .secondary)
                     .lineLimit(1)
                 Text(detail(rule))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                     .foregroundStyle(Theme.faint)
                     .lineLimit(1)
             }
@@ -402,7 +402,7 @@ struct AutomationRulesSection: View {
 
     private func problem(_ text: String) -> some View {
         Text(text)
-            .font(.caption)
+            .font(.app(.caption))
             .foregroundStyle(Theme.alarm)
     }
 
@@ -413,7 +413,7 @@ struct AutomationRulesSection: View {
         return Text(
             "排在前面的规则优先。CPU 低于阈值 10 个百分点、温度低于阈值 \(delta) \(unit.symbol)，并持续 30 秒后规则才结束；电源规则随电源切换立即开始或结束；读不到的数值既不会触发，也不会结束规则。规则结束后恢复你自己选择的模式；你手动切换后，满足中的规则暂停到条件结束。规则只在折扇运行、Pro 有效且后台助手就绪时生效，不会改变下次启动时恢复的模式。"
         )
-        .font(.caption)
+        .font(.app(.caption))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -527,7 +527,7 @@ private struct AutomationRuleEditor: View {
         let edited = form.rule
         VStack(alignment: .leading, spacing: 12) {
             Text(isNew ? String(localized: "新建规则") : String(localized: "编辑规则"))
-                .font(.subheadline.weight(.semibold))
+                .font(.app(.subheadline).weight(.semibold))
             Picker("条件", selection: $form.kind) {
                 ForEach(RuleForm.Kind.allCases) { kind in
                     Text(kind.title).tag(kind)
@@ -540,12 +540,12 @@ private struct AutomationRuleEditor: View {
             }
             if customTargets == nil {
                 Text("可先在自定义区域设置每台风扇的转速，再选为规则动作。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             }
             if saveFailed {
                 Text("无法保存规则。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
             HStack(spacing: 8) {
@@ -605,7 +605,7 @@ private struct AutomationRuleEditor: View {
                 Text("持续 \(AutomationFormat.duration(form.seconds))")
             }
             TextField("秒", value: $form.seconds, format: .number.precision(.fractionLength(0)))
-                .frame(width: 70)
+                .frame(width: 81)
                 .accessibilityLabel("持续秒数")
         }
     }
@@ -648,7 +648,7 @@ private struct AutomationRuleEditor: View {
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.caption)
+            .font(.app(.caption))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
