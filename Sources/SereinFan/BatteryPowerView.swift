@@ -2,7 +2,7 @@ import MistCore
 import SwiftUI
 
 /// Live power and battery measurements; an unavailable reading remains an em dash.
-struct PowerView: View {
+struct BatteryPowerView: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
@@ -19,7 +19,7 @@ struct PowerView: View {
         let domain = start...end
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
-                PageHeader(String(localized: "功耗与电池"), subtitle: snapshot?.model ?? String(localized: "正在读取电源信息…")) {
+                PageHeader(String(localized: "电池与电源"), subtitle: snapshot?.model ?? String(localized: "正在读取电源信息…")) {
                     Picker("时间范围", selection: $chartRange) {
                         ForEach(ChartRange.allCases) { range in
                             Text(range.title).tag(range)

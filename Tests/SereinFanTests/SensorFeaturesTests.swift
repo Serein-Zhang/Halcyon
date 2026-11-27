@@ -77,3 +77,14 @@ private func fan(_ rpm: Double?, target: Double? = 2400) -> FanReadings {
     #expect(StatusItemsText.make(snapshot, configuration: missing, unit: .celsius).text == "—")
     #expect(StatusItemsText.make(nil, configuration: selected, unit: .celsius).text == "—")
 }
+
+@Test func aSkippedFanSampleResetsTheUnavailableAnomalyTimer() {
+    var policy = FanAnomalyPolicy()
+    let start = Date(timeIntervalSinceReferenceDate: 0)
+    #expect(policy.evaluate(.unavailable, now: start, interval: 5).isEmpty)
+    #expect(policy.evaluate(.notSampled, now: start.addingTimeInterval(5), interval: 5).isEmpty)
+    for second in stride(from: 10, through: 35, by: 5) {
+        #expect(policy.evaluate(.unavailable, now: start.addingTimeInterval(Double(second)), interval: 5).isEmpty)
+    }
+    #expect(policy.evaluate(.unavailable, now: start.addingTimeInterval(40), interval: 5) == [.unavailable(nil)])
+}

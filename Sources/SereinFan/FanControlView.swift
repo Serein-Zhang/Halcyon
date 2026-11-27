@@ -32,6 +32,7 @@ struct FanControlView: View {
                             .motion(Motion.status, value: state.status, moves: false)
                     }
                 }
+                FanColumn(snapshot: snapshot)
                 ProControlNotice()
                 if case .beta = state.controlSupport {
                     Text("此机型的风扇控制尚在测试，请留意风扇状态。")
@@ -60,6 +61,7 @@ struct FanControlView: View {
                     .instrumentCard()
                 }
                 AutomationRulesSection()
+                HistoryCard(metric: .fanSpeed)
                 ControlFooter()
             }
             .padding(Theme.pagePadding)
@@ -97,7 +99,43 @@ struct FanControlView: View {
         switch snapshot.fans {
         case .available(let fans): return String(localized: "\(snapshot.model) · \(fans.count) 台风扇")
         case .fanless: return String(localized: "\(snapshot.model) · 没有风扇")
-        case .unsupported, .unavailable: return String(localized: "\(snapshot.model) · 风扇读数不可用")
+        case .unsupported, .unavailable, .notSampled: return String(localized: "\(snapshot.model) · 风扇读数不可用")
+        }
+    }
+}
+
+private struct FanColumn: View {
+    let snapshot: HardwareSnapshot?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.rowSpacing) {
+            switch snapshot?.fans {
+            case .available(let fans) where !fans.isEmpty:
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 300), spacing: Theme.rowSpacing)],
+                    alignment: .leading, spacing: Theme.rowSpacing
+                ) {
+                    ForEach(fans) { fan in
+                        FanOverview(fan: fan)
+                    }
+                }
+            case .available, .unavailable:
+                FanStateCard(
+                    symbol: "exclamationmark.triangle", title: String(localized: "风扇读数不可用"),
+                    detail: String(localized: "风扇接口存在，但没有读到可信的风扇数量。"))
+            case .fanless:
+                FanStateCard(
+                    symbol: "wind", title: String(localized: "此机型没有风扇"),
+                    detail: String(localized: "无风扇机型依靠被动散热；清晏只显示温度与功耗。"))
+            case .unsupported:
+                FanStateCard(
+                    symbol: "questionmark.circle", title: String(localized: "不支持风扇监测"),
+                    detail: String(localized: "没有找到此机型受支持的风扇接口。"))
+            case .notSampled, nil:
+                FanStateCard(
+                    symbol: "hourglass", title: String(localized: "正在读取风扇"),
+                    detail: String(localized: "首次采样完成后显示。"))
+            }
         }
     }
 }
@@ -106,6 +144,74 @@ private extension FanMode {
     var customTargets: [Int: Int]? {
         guard case .custom(let targets) = self else { return nil }
         return targets
+    }
+}
+
+private struct FanOverview: View {
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
+    let fan: FanReading
+
+    var body: some View {
+        let range = ScaleBar.fanRange(fan)
+        let rpmValue = DisplayFormat.rpmValue(fan.rpm)
+        let target = fan.targetRPM.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        VStack(alignment: .leading, spacing: Theme.rowSpacing) {
+            HStack(alignment: .top, spacing: 10) {
+                FanGlyph(rpm: fan.rpm, tint: Theme.fanColor(fan.id))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("风扇 \(fan.id + 1)").font(.app(.subheadline).weight(.semibold))
+                    Text("实际转速").font(.app(.caption)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 3) {
+                    RollingReadout(
+                        text: rpmValue,
+                        font: .instrumentDigits(size: 30, weight: .light),
+                        color: .labelColor,
+                        unit: rpmValue == DisplayFormat.unavailable ? nil : "RPM",
+                        unitFont: .instrumentDigits(size: 12, weight: .regular))
+                    Text(shareOfMaximum).font(.app(.caption)).foregroundStyle(.secondary)
+                }
+            }
+            FanProgressBar(
+                fraction: ScaleBar.fraction(fan.rpm, in: range),
+                target: ScaleBar.fraction(target, in: range),
+                controlling: state.status.isFanfoldControlling, tint: Theme.fanColor(fan.id)
+            )
+            .help("刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。")
+            HStack {
+                Text(
+                    range.map { DisplayFormat.rpmValue($0.lowerBound) }
+                        ?? String(localized: "范围不可用"))
+                Spacer(minLength: 6)
+                Text("目标 \(DisplayFormat.rpm(target))")
+                    .help("风扇控制器当前追随的目标转速（SMC F\(fan.id)Tg）")
+                Spacer(minLength: 6)
+                Text(range.map { DisplayFormat.rpmValue($0.upperBound) } ?? "")
+            }
+            .font(.app(.caption).monospacedDigit())
+            .foregroundStyle(.secondary)
+            Text(state.status.title(presets: draft.presets, curves: state.curves))
+                .font(.app(.caption))
+                .foregroundStyle(
+                    state.status.isFanfoldControlling ? Color.accentColor : Color.secondary)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .instrumentCard()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("风扇 \(fan.id + 1)")
+        .accessibilityValue(
+            "实际转速 \(DisplayFormat.rpm(fan.rpm))，\(shareOfMaximum)，目标转速 \(DisplayFormat.rpm(target))，最低 \(DisplayFormat.rpm(range?.lowerBound))，最高 \(DisplayFormat.rpm(range?.upperBound))，\(state.status.title(presets: draft.presets, curves: state.curves))"
+        )
+    }
+
+    private var shareOfMaximum: String {
+        guard let rpm = fan.rpm, rpm.isFinite, rpm >= 0, let maximum = fan.maximumRPM,
+            maximum.isFinite, maximum > 0
+        else { return String(localized: "占最高转速 —") }
+        return String(localized: "占最高转速 \(DisplayFormat.percent(rpm / maximum))")
     }
 }
 

@@ -73,7 +73,7 @@ final class WidgetBridge {
         case .fanless:
             fans = []
             fanState = .fanless
-        case .unavailable:
+        case .unavailable, .notSampled:
             fans = []
             fanState = .unavailable
         case .unsupported:

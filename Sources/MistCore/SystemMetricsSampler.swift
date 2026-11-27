@@ -92,6 +92,13 @@ final class SystemMetricsSampler {
         gpuServices?.forEach { IOObjectRelease($0) }
     }
 
+    /// Discard old baselines after sampling resumes so the first rates are nil, not gap averages.
+    func resetBaselines() {
+        cpu.reset()
+        previousDisk = nil
+        previousNetwork = nil
+    }
+
     static func classifyCoreCounts(_ levels: [CPUPerformanceLevel]?) -> (performance: Int, efficiency: Int)? {
         guard let levels, !levels.isEmpty else { return nil }
         // On the tested Mac17,9, ioreg logical CPUs 0...9 are M and 10...14 P, while sysctl

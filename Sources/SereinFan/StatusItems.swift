@@ -118,6 +118,28 @@ struct StatusItemsConfiguration: Codable, Equatable {
         })
     }
 
+    /// Keep sampling any readings explicitly selected for the menu bar.
+    var samplingGroups: SamplingGroups {
+        var groups: SamplingGroups = []
+        for item in items {
+            switch item.kind {
+            case .temperature:
+                break
+            case .sensor:
+                if item.sensorID.hasPrefix("hid:") { groups.insert(.auxiliarySensors) }
+            case .fastestFan, .fan:
+                groups.insert(.fans)
+            case .systemPower:
+                groups.insert(.smcPower)
+            case .battery:
+                groups.insert(.battery)
+            case .cpu, .memory, .gpu, .networkDownload, .networkUpload:
+                groups.insert(.systemMetrics)
+            }
+        }
+        return groups
+    }
+
     /// Used by the settings view before its first appearance without modifying defaults in body.
     static func decode(_ stored: String) -> Self? {
         guard let data = stored.data(using: .utf8) else { return nil }
@@ -226,7 +248,7 @@ enum StatusItemsText {
                 } else {
                     rpm = validRPM(fans.first { $0.id == item.fanID }?.rpm)
                 }
-            case .unavailable, .unsupported, .none:
+            case .unavailable, .unsupported, .notSampled, .none:
                 rpm = nil
             }
             let number = fanless ? String(localized: "无风扇") : DisplayFormat.rpmValue(rpm, locale: locale)

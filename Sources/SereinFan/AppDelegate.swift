@@ -7,8 +7,8 @@ import SwiftUI
 private actor Sampler {
     private let monitor = HardwareMonitor()
 
-    func read(includeSMCSensors: Bool, smcSensorKeys: Set<String>) -> HardwareSnapshot {
-        monitor.snapshot(includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys)
+    func read(groups: SamplingGroups, includeSMCSensors: Bool, smcSensorKeys: Set<String>) -> HardwareSnapshot {
+        monitor.snapshot(groups: groups, includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys)
     }
 }
 
@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var mainWindow: NSWindow?
     private var statusItem: NSStatusItem?
     private var statusItemShowsControl: Bool?
+    /// View-menu items by page; a turned-off module's item is hidden.
+    private var viewMenuItems: [SidebarPage: NSMenuItem] = [:]
     private var samples: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
 
@@ -165,37 +167,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     // MARK: Sampling
 
-    /// Samples off the main actor; a restart takes a fresh sample immediately.
+    /// Samples off the main actor; a restart takes a fresh sample immediately. Each sample reads
+    /// what enabled modules, menu-bar items and alerts need, plus what curves and rules read while
+    /// Fan Control is on.
     private func restartSampling() {
         samples?.cancel()
         samples = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                let fanControl = model.isEnabled(.fanControl)
+                let groups = SamplingPlan.groups(
+                    modules: model.enabledModules, settings: settings, statusItems: statusItems,
+                    fanControl: automationRules.samplingGroups(curves: state.curves)
+                        .union(state.curveSamplingGroups))
                 let snapshot = await sampler.read(
-                    includeSMCSensors: model.wantsRawSensors,
-                    smcSensorKeys: settings.referencedSMCKeys
-                        .union(state.curveSMCKeys)
+                    groups: groups, includeSMCSensors: model.wantsRawSensors,
+                    smcSensorKeys: settings.referencedSMCKeys(includingFavorites: model.isEnabled(.sensors))
                         .union(statusItems.referencedSMCKeys)
-                        .union(automationRules.referencedSMCKeys))
+                        .union(fanControl ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []))
                 guard !Task.isCancelled else { return }
                 state.snapshot = snapshot
                 model.record(snapshot)
                 alerts.evaluate(snapshot.temperature, settings: settings)
                 alerts.evaluateSensorsAndFans(snapshot, settings: settings)
-                // Trial expiry can occur while a fixed or curve mode is already active. Check
-                // before curve re-targeting; licensed and monitoring-only sessions do not repeat
-                // Keychain reads.
-                if case .trial = access.state, state.status.isFanfoldControlling {
-                    access.refresh()
+                if model.isEnabled(.fanControl) {
+                    // Trial expiry can occur while a fixed or curve mode is already active. Check
+                    // before curve re-targeting; licensed and monitoring-only sessions do not repeat
+                    // Keychain reads.
+                    if case .trial = access.state, state.status.isFanfoldControlling {
+                        access.refresh()
+                    }
+                    await enforceAccess()
+                    await state.refresh(presets: draft.presets)
+                    // Only the first call resumes; it waits until the fan ranges are known.
+                    if !snapshot.fanList.isEmpty {
+                        await state.resumeAtLaunch(presets: draft.presets)
+                    }
+                    await enforceAccess()
+                    await automationRules.evaluate(snapshot: snapshot, state: state, presets: draft.presets)
+                } else {
+                    // Halcyon holds no fans while Fan Control is off. An unconfirmed hand-back keeps
+                    // following the helper's state and is retried on the next sample.
+                    if state.status.isFanfoldControlling { await state.refresh(presets: draft.presets) }
+                    _ = await state.prepareForModuleOff(presets: draft.presets)
                 }
-                await enforceAccess()
-                await state.refresh(presets: draft.presets)
-                // Only the first call resumes; it waits until the fan ranges are known.
-                if !snapshot.fanList.isEmpty {
-                    await state.resumeAtLaunch(presets: draft.presets)
-                }
-                await enforceAccess()
-                await automationRules.evaluate(snapshot: snapshot, state: state, presets: draft.presets)
                 widgetBridge.publish(
                     snapshot: snapshot, status: state.status,
                     presets: draft.presets, curves: state.curves)
@@ -213,13 +228,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let previousItems = statusItems
         settings = updated
         statusItems = updatedItems
+        let modulesChanged = updated.enabledModules != previous.enabledModules
+        if modulesChanged {
+            model.applyModules(updated.enabledModules)
+            updateViewMenu()
+        }
         if updated.historyLength != previous.historyLength
             || updated.samplingInterval != previous.samplingInterval
         {
             model.configureHistory(updated)
         }
-        if updated.samplingInterval != previous.samplingInterval
-            || updated.referencedSMCKeys != previous.referencedSMCKeys
+        if modulesChanged
+            || updated.samplingInterval != previous.samplingInterval
+            || updated.referencedSMCKeys(includingFavorites: true)
+                != previous.referencedSMCKeys(includingFavorites: true)
             || updatedItems.referencedSMCKeys != previousItems.referencedSMCKeys
         {
             restartSampling()
@@ -300,12 +322,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let viewItem = mainMenu.addItem(withTitle: String(localized: "视图"), action: nil, keyEquivalent: "")
         let viewMenu = NSMenu(title: String(localized: "视图"))
         viewItem.submenu = viewMenu
+        // Shortcuts keep their numbers while a module hides its page: ⌘1 Overview … ⌘8 Help.
+        var number = 0
         for (index, page) in SidebarPage.allCases.enumerated() where page != .settings {
+            number += 1
             let pageItem = viewMenu.addItem(
                 withTitle: page.title, action: #selector(showPageFromMenu(_:)),
-                keyEquivalent: "\(index + 1)")
+                keyEquivalent: "\(number)")
             pageItem.target = self
             pageItem.tag = index
+            viewMenuItems[page] = pageItem
         }
 
         let windowItem = mainMenu.addItem(withTitle: String(localized: "窗口"), action: nil, keyEquivalent: "")
@@ -326,10 +352,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         showHelp.target = self
         NSApp.helpMenu = helpMenu
         NSApp.mainMenu = mainMenu
+        updateViewMenu()
+    }
+
+    /// Hidden items neither show nor answer their shortcut.
+    private func updateViewMenu() {
+        for (page, item) in viewMenuItems { item.isHidden = !model.isVisible(page) }
     }
 
     private func showMainWindow(_ page: SidebarPage?) {
-        if let page { model.selection = page }
+        if let page { model.selection = model.isVisible(page) ? page : .overview }
         if popover.isShown { popover.performClose(nil) }
         guard let mainWindow else { return }
         if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
@@ -372,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case .togglePanel:
             togglePanel()
         case .automatic, .fullSpeed, .toggleLastMode:
+            guard model.isEnabled(.fanControl) else { return }
             let requested: FanMode
             switch action {
             case .automatic:
@@ -475,10 +508,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 }
 
 private enum IntentSelectionFailure: LocalizedError {
-    case busy, needsHelper, missingName, ambiguousName, failed(String)
+    case fanControlDisabled, busy, needsHelper, missingName, ambiguousName, failed(String)
 
     var errorDescription: String? {
         switch self {
+        case .fanControlDisabled: String(localized: "风扇控制已在清晏设置中关闭。")
         case .busy: String(localized: "风扇控制正在处理其他请求，请稍后再试。")
         case .needsHelper: String(localized: "请先在清晏中安装并启用后台助手。")
         case .missingName: String(localized: "找不到指定名称的预设或曲线。")
@@ -492,6 +526,7 @@ extension AppDelegate: IntentBridge {
     var snapshot: HardwareSnapshot? { state.snapshot }
 
     func selectMode(_ selection: IntentFanMode, named name: String?) async throws {
+        guard model.isEnabled(.fanControl) else { throw IntentSelectionFailure.fanControlDisabled }
         guard !state.isBusy else { throw IntentSelectionFailure.busy }
         guard state.installRequest == nil else { throw IntentSelectionFailure.needsHelper }
         let mode: FanMode

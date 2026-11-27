@@ -16,31 +16,47 @@ struct MenuBarPanel: View {
             temperature(snapshot)
                 .padding(12)
                 .instrumentCard()
-            keySensors(snapshot)
-                .padding(12)
-                .instrumentCard()
-            fans(snapshot)
-                .padding(12)
-                .instrumentCard()
-            HStack(spacing: 8) {
-                MiniStat(
-                    title: String(localized: "系统功耗"),
-                    value: DisplayFormat.watts(snapshot?.power.systemWatts))
-                Divider().frame(height: 30)
-                MiniStat(
-                    title: String(localized: "CPU 占用"),
-                    value: DisplayFormat.percent(snapshot?.cpuUsage))
-                Divider().frame(height: 30)
-                MiniStat(
-                    title: String(localized: "电池"),
-                    value: DisplayFormat.percent(
-                        (snapshot?.power.battery?.chargePercent).map { $0 / 100 }))
+            if model.isEnabled(.sensors) {
+                keySensors(snapshot)
+                    .padding(12)
+                    .instrumentCard()
             }
-            .padding(12)
-            .instrumentCard()
-            QuickControl()
+            if model.isEnabled(.fanControl) {
+                fans(snapshot)
+                    .padding(12)
+                    .instrumentCard()
+            }
+            if model.isEnabled(.batteryPower) || model.isEnabled(.performance) {
+                HStack(spacing: 8) {
+                    if model.isEnabled(.batteryPower) {
+                        MiniStat(
+                            title: String(localized: "系统功耗"),
+                            value: DisplayFormat.watts(snapshot?.power.systemWatts))
+                        Divider().frame(height: 30)
+                    }
+                    if model.isEnabled(.performance) {
+                        MiniStat(
+                            title: String(localized: "CPU 占用"),
+                            value: DisplayFormat.percent(snapshot?.cpuUsage))
+                        if model.isEnabled(.batteryPower) {
+                            Divider().frame(height: 30)
+                        }
+                    }
+                    if model.isEnabled(.batteryPower) {
+                        MiniStat(
+                            title: String(localized: "电池"),
+                            value: DisplayFormat.percent(
+                                (snapshot?.power.battery?.chargePercent).map { $0 / 100 }))
+                    }
+                }
                 .padding(12)
                 .instrumentCard()
+            }
+            if model.isEnabled(.fanControl) {
+                QuickControl()
+                    .padding(12)
+                    .instrumentCard()
+            }
             footer
         }
         .padding(14)
@@ -177,7 +193,7 @@ struct MenuBarPanel: View {
                 Text("此机型没有风扇").foregroundStyle(.secondary)
             case .unsupported:
                 Text("不支持风扇监测").foregroundStyle(.secondary)
-            case nil:
+            case .notSampled, nil:
                 Text("等待读取").foregroundStyle(.secondary)
             }
         }

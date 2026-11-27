@@ -16,15 +16,21 @@ struct MainWindowView: View {
                     get: { model.selection },
                     set: { if let page = $0 { model.selection = page } })
             ) {
-                ForEach(SidebarPage.allCases) { page in
-                    Label {
-                        Text(page.title).font(.app(.body))
-                    } icon: {
-                        Image(systemName: page.symbol)
-                            .symbolRenderingMode(.monochrome)
-                            .foregroundStyle(.secondary)
+                ForEach(SidebarSection.allCases) { section in
+                    let pages = section.pages.filter { model.isVisible($0) }
+                    if !pages.isEmpty {
+                        if let title = section.title {
+                            Section {
+                                SidebarRows(pages: pages)
+                            } header: {
+                                Text(title)
+                            }
+                        } else {
+                            Section {
+                                SidebarRows(pages: pages)
+                            }
+                        }
                     }
-                    .tag(page)
                 }
             }
             .listStyle(.sidebar)
@@ -81,12 +87,37 @@ private struct PageHost: View {
     @ViewBuilder private var page: some View {
         switch selection {
         case .overview: DashboardView()
+        case .performance: PerformanceView()
         case .sensors: SensorsView()
-        case .power: PowerView()
-        case .system: SystemView()
+        case .batteryPower: BatteryPowerView()
         case .fanControl: FanControlView()
+        case .spaceLens:
+            ModulePlaceholderView(
+                page: .spaceLens,
+                summary: String(localized: "扫描所选磁盘或文件夹，用矩形树图展示占用并可逐层查看；删除一律移入废纸篓，系统保护目录只读显示。"))
+        case .dailyTools:
+            ModulePlaceholderView(
+                page: .dailyTools,
+                summary: String(localized: "保持唤醒（可定时）、临时隐藏桌面图标、显示或隐藏隐藏文件；每个工具都有到期时间或一键恢复，清晏退出时恢复原状。"))
         case .settings: SettingsView()
         case .help: HelpView()
+        }
+    }
+}
+
+private struct SidebarRows: View {
+    let pages: [SidebarPage]
+
+    var body: some View {
+        ForEach(pages) { page in
+            Label {
+                Text(page.title).font(.app(.body))
+            } icon: {
+                Image(systemName: page.symbol)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(.secondary)
+            }
+            .tag(page)
         }
     }
 }
@@ -111,6 +142,7 @@ private struct SidebarBrand: View {
 }
 
 private struct SidebarFooter: View {
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
     @Environment(\.appActions) private var actions
@@ -118,25 +150,27 @@ private struct SidebarFooter: View {
     var body: some View {
         let status = state.status
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(status.title(presets: draft.presets, curves: state.curves))
-                    .font(.app(.callout).weight(.medium))
-                    .foregroundStyle(
-                        status.isFanfoldControlling ? Color.accentColor : Color.secondary)
-                Text(status.detail(presets: draft.presets, curves: state.curves))
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .motion(Motion.status, value: status, moves: false)
-            .accessibilityElement(children: .combine)
-            if status.isFanfoldControlling {
-                Button("切回自动") {
-                    Task { await state.select(.automatic, presets: draft.presets) }
+            if model.isEnabled(.fanControl) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(status.title(presets: draft.presets, curves: state.curves))
+                        .font(.app(.callout).weight(.medium))
+                        .foregroundStyle(
+                            status.isFanfoldControlling ? Color.accentColor : Color.secondary)
+                    Text(status.detail(presets: draft.presets, curves: state.curves))
+                        .font(.app(.caption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-                .buttonStyle(QuietButtonStyle())
-                .disabled(state.isBusy)
-                .controlSize(.small)
+                .motion(Motion.status, value: status, moves: false)
+                .accessibilityElement(children: .combine)
+                if status.isFanfoldControlling {
+                    Button("切回自动") {
+                        Task { await state.select(.automatic, presets: draft.presets) }
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(state.isBusy)
+                    .controlSize(.small)
+                }
             }
             Button {
                 actions.quit()

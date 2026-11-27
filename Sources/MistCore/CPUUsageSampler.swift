@@ -12,6 +12,10 @@ struct CPUUsageSampler {
         return Self.busyFractions(previous: previous, current: current)
     }
 
+    mutating func reset() {
+        previous = nil
+    }
+
     /// Per-CPU `CPU_STATE_MAX` tick counters (user, system, idle, nice), flattened in CPU order.
     private static func ticks() -> [UInt32]? {
         var cpuCount: natural_t = 0

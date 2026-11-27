@@ -1,5 +1,17 @@
 import Foundation
 
+/// 一次采样要读的硬件组。热压力、机型、主温度（Apple 芯片为 PMU die；Intel 为 TC0P）和被引用的 SMC 原始键总会读取。
+package struct SamplingGroups: OptionSet, Sendable, Hashable {
+    package let rawValue: Int
+    package init(rawValue: Int) { self.rawValue = rawValue }
+    package static let fans = SamplingGroups(rawValue: 1 << 0)             // SMC F*
+    package static let auxiliarySensors = SamplingGroups(rawValue: 1 << 1) // 非 die 的 IOHID 温度
+    package static let smcPower = SamplingGroups(rawValue: 1 << 2)         // PSTR、PDTR
+    package static let battery = SamplingGroups(rawValue: 1 << 3)          // AppleSmartBattery：电池与适配器
+    package static let systemMetrics = SamplingGroups(rawValue: 1 << 4)    // CPU、内存、磁盘、网络、GPU
+    package static let all: SamplingGroups = [.fans, .auxiliarySensors, .smcPower, .battery, .systemMetrics]
+}
+
 package enum ThermalPressure: String, Sendable {
     case nominal, fair, serious, critical, unknown
 
@@ -107,6 +119,8 @@ package enum FanReadings: Sendable {
     case fanless
     /// Physical fan inventory; individual keys can still be unreadable.
     case available([FanReading])
+    /// Fan sampling was skipped by configuration; this is not a hardware failure.
+    case notSampled
 }
 
 package struct HardwareSnapshot: Sendable {

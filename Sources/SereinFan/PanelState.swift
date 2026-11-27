@@ -192,6 +192,15 @@ final class PanelState: ObservableObject {
         return [key]
     }
 
+    /// Hardware groups the active curve reads beyond what every sample reads: the IOHID sensors
+    /// when it follows one. The primary temperature is always read; raw keys are `curveSMCKeys`.
+    var curveSamplingGroups: SamplingGroups {
+        guard let id = mode.curveID, let curve = curves.first(where: { $0.id == id }),
+            curve.sensorID.hasPrefix("hid:")
+        else { return [] }
+        return [.auxiliarySensors]
+    }
+
     // MARK: Helper
 
     /// Reads whether the helper is installed and, if so, what it is doing.
@@ -381,6 +390,24 @@ final class PanelState: ObservableObject {
         case .unreachable, .checking, .installing:
             break
         }
+    }
+
+    /// Called when the Fan Control module is turned off. While Halcyon controls the fans it first
+    /// hands them back to System Auto as a user request; when that is not confirmed (the status is
+    /// neither `.automatic` nor `.fallback`) it returns the reason and the module should stay on.
+    /// Otherwise it does not contact the helper: it gives up the launch resume and remembers System
+    /// Auto, so turning the module on again never resumes an old manual mode.
+    func prepareForModuleOff(presets: [FixedRPMPreset]) async -> String? {
+        if status.isFanfoldControlling {
+            await select(.automatic, presets: presets)
+            switch status {
+            case .automatic, .fallback: break
+            default: return message ?? status.detail(presets: presets, curves: curves)
+            }
+        }
+        resumed = true
+        if mode != .automatic { remember(.automatic) }
+        return nil
     }
 
     // MARK: Curves
@@ -652,7 +679,7 @@ final class PanelState: ObservableObject {
         switch snapshot.fans {
         case .available(let fans): fanCount = fans.count
         case .fanless: fanCount = 0
-        case .unsupported, .unavailable: return
+        case .unsupported, .unavailable, .notSampled: return
         }
         let support = FanController.controlSupport(
             model: snapshot.model, fanCount: fanCount, isAppleSilicon: FanController.isNativeAppleSilicon)

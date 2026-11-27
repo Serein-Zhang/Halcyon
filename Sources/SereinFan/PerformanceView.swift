@@ -3,7 +3,7 @@ import MistCore
 import SwiftUI
 
 /// System values are sampled locally; an unavailable measurement is never displayed as zero.
-struct SystemView: View {
+struct PerformanceView: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
@@ -19,7 +19,7 @@ struct SystemView: View {
         let metrics = state.snapshot?.system
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
-                PageHeader(String(localized: "系统"), subtitle: state.snapshot?.model) {
+                PageHeader(String(localized: "性能"), subtitle: state.snapshot?.model) {
                     Picker("时间范围", selection: $chartRange) {
                         ForEach(ChartRange.allCases) { range in
                             Text(range.title).tag(range)

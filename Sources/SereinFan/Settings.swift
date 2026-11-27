@@ -18,6 +18,11 @@ enum SettingsKey {
     static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
     static let lastMode = "halcyon.control.lastMode"
     static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
+
+    /// Missing means on: every module starts enabled.
+    static func moduleEnabled(_ module: AppModule) -> String {
+        "halcyon.settings.module.\(module.rawValue).enabled"
+    }
 }
 
 enum SamplingInterval: Int, CaseIterable, Identifiable, Sendable {
@@ -67,6 +72,7 @@ struct AppSettings: Equatable, Sendable {
     var sensorThresholds: [String: Double] = [:]
     var fanAnomalyEnabled = false
     var highTemperatureThreshold = TemperatureAlertPolicy.defaultThresholdCelsius
+    var enabledModules: Set<AppModule> = Set(AppModule.allCases)
 
     init() {}
 
@@ -107,12 +113,29 @@ struct AppSettings: Equatable, Sendable {
         {
             highTemperatureThreshold = value
         }
+        enabledModules = Set(
+            AppModule.allCases.filter {
+                defaults.object(forKey: SettingsKey.moduleEnabled($0)) as? Bool ?? true
+            })
     }
 
-    /// Raw keys needed while the full sensor page is not visible.
-    var referencedSMCKeys: Set<String> {
-        let ids = favoriteSensorIDs + Array(sensorThresholds.keys)
+    /// Raw keys needed while the full sensor page is not visible: those with an alert, and the
+    /// favorites while the Sensors module shows them.
+    func referencedSMCKeys(includingFavorites: Bool) -> Set<String> {
+        let ids = (includingFavorites ? favoriteSensorIDs : []) + Array(sensorThresholds.keys)
         return Set(ids.filter { $0.hasPrefix("smc:") }.map { String($0.dropFirst(4)) })
+    }
+
+    /// Hardware the alerts watch whichever modules are on. The high-temperature alert uses the
+    /// primary temperature, which every sample reads; raw SMC sensors come from
+    /// `referencedSMCKeys`.
+    var alertSamplingGroups: SamplingGroups {
+        var groups: SamplingGroups = []
+        if fanAnomalyEnabled { groups.insert(.fans) }
+        if sensorThresholds.keys.contains(where: { $0.hasPrefix("hid:") }) {
+            groups.insert(.auxiliarySensors)
+        }
+        return groups
     }
 }
 
