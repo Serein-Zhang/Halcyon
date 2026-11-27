@@ -1,6 +1,5 @@
 /* Chinese source keys; English translations for the app bundle. */
 "%@\n建议重启 Mac，不要继续增加负载。" = "%@\nRestart your Mac and avoid increasing its workload.";
-"%@ · %lld 台风扇" = "%@ · Fans: %lld";
 "%@ · 更新于 %@" = "%@ · Updated at %@";
 "%@ · 没有风扇" = "%@ · No fans";
 "%@ · 风扇读数不可用" = "%@ · Fan readings unavailable";
@@ -103,7 +102,6 @@
 "全局快捷键" = "Global Shortcuts";
 "全选" = "Select All";
 "全速" = "Full Speed";
-"全部核心 · 自上次采样以来" = "All cores · Since the last sample";
 "关于" = "About";
 "关键传感器" = "Key Sensors";
 "关闭窗口" = "Close Window";
@@ -134,7 +132,6 @@
 "刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。" = "The scale spans the fan’s reported minimum and maximum speeds; the marker shows the controller’s current target speed.";
 "剩余时间" = "Time remaining";
 "剪切" = "Cut";
-"功耗与电池" = "Power & Battery";
 "动作" = "Action";
 "助手每秒检查一次。系统热压力为严重、危急或未知，或芯片温度连续 5 次达到 95 °C 时会交回；当所有目标均达到各自最高转速的 95% 以上时，这两项保护不会降低转速。" = "The helper checks once per second. It returns control if Thermal Pressure is serious, critical or unknown, or if chip temperature reaches 95 °C for five consecutive checks. Neither of these protections reduces speed when all targets are at least 95% of their respective maximum speeds.";
 "区间" = "Segment";
@@ -157,7 +154,6 @@
 "取消收藏" = "Remove from favorites";
 "取消收藏 %@" = "Remove %@ from favorites";
 "可先在自定义区域设置每台风扇的转速，再选为规则动作。" = "Set each fan’s speed in the custom section before choosing it as a rule action.";
-"各分组最高温度" = "Highest temperature in each group";
 "同步所有风扇" = "Sync All Fans";
 "名称来自传感器自身的描述或已公开的来源；芯片 die 传感器不是 CPU 核心温度。统计为本次启动以来的值，行内曲线为最近 5 分钟。" = "Names come from the sensors’ own descriptions or public sources; chip die sensors do not measure CPU core temperatures. Statistics cover the current session, and sparklines show the last 5 minutes.";
 "后台助手" = "Helper";
@@ -220,7 +216,6 @@
 "已持续 %@ / %@" = "Elapsed: %1$@ / %2$@";
 "已授权给 %@" = "Licensed to %@";
 "已接通电源，未充电" = "Plugged in, not charging";
-"已收藏 %lld 个" = "%lld favorites";
 "已收起" = "Collapsed";
 "已暂停" = "Paused";
 "已有同名曲线。" = "A curve with this name already exists.";
@@ -234,7 +229,6 @@
 "平均" = "Average";
 "平均负载（1 / 5 / 15 分钟）" = "Load average (1 / 5 / 15 min)";
 "应用" = "Apply";
-"应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键仅在传感器页读取；收藏、菜单栏或提醒引用的键会持续读取。" = "In-app history and statistics are kept in memory and cleared on quit; the widget’s shared container may retain a summary of recent readings. Raw SMC temperature keys are read only while the Sensors page is open, except keys used by favorites, the menu bar or alerts, which are read continuously.";
 "应用内历史曲线保存在本机内存中；退出后清除。配置小组件共享容器时会保留少量最近读数。" = "In-app history charts are kept in local memory and cleared on quit. A small number of recent readings are retained when a shared widget container is configured.";
 "开始使用" = "Get Started";
 "引导进度" = "Welcome Guide Progress";
@@ -242,7 +236,6 @@
 "当前" = "Current";
 "当前 %@" = "Current: %@";
 "当前 %@ → %@" = "Current %@ → %@";
-"当前 %@，会话最低 %@，最高 %@" = "Current %@, session low %@, high %@";
 "当前传感器表…" = "Current sensor table…";
 "当前使用电池" = "Currently on battery";
 "当前功耗" = "Current power";
@@ -429,7 +422,6 @@
 "核心编号与性能级别的对应关系不可读，因此不推断分组。" = "The mapping between core numbers and performance levels is unavailable, so no grouping is inferred.";
 "检查更新…" = "Check for Updates…";
 "检查更新时会访问 GitHub 发布地址。" = "Checking for updates accesses the GitHub releases page.";
-"概览" = "Overview";
 "欢迎使用清晏" = "Welcome to Halcyon";
 "正在充电" = "Charging";
 "正在切换" = "Switching";
@@ -492,7 +484,6 @@
 "用自定义值更新" = "Update with Custom Values";
 "电压" = "Voltage";
 "电池" = "Battery";
-"电池健康" = "Battery health";
 "电池功率" = "Battery power";
 "电池功率和电流为带符号读数：负值表示放电。" = "Battery power and current are signed: negative values indicate discharge.";
 "电池历史" = "Battery history";
@@ -520,7 +511,6 @@
 "管理员授权未完成" = "Administrator authorization did not complete";
 "粘贴" = "Paste";
 "粘贴完整的清晏 Pro 许可证。验证在本机完成，不会上传许可证。" = "Paste your complete Halcyon Pro license. Verification happens on this Mac; the license is not uploaded.";
-"系统" = "System";
 "系统功耗" = "System Power";
 "系统报告的性能级别" = "Performance levels reported by the system";
 "系统未保存快捷键设置，请重试。" = "The system did not save the shortcut settings. Please try again.";
@@ -614,7 +604,6 @@
 "退出清晏" = "Quit Halcyon";
 "退出清晏、Mac 睡眠或芯片温度过高时，后台助手会把风扇交回系统自动。" = "The helper returns fans to System Auto when you quit Halcyon, your Mac sleeps, or the chip gets too hot.";
 "退出清晏、应用连接中断或 Mac 睡眠时，后台助手会尝试交回；睡眠唤醒后，若原连接仍在，会尝试恢复。" = "The helper tries to return control when you quit Halcyon, the app disconnects or your Mac sleeps. After waking, it tries to restore control if the original connection remains active.";
-"适配器输入" = "Adapter input";
 "选择传感器" = "Select Sensor";
 "逐逻辑核心占用" = "Usage by logical core";
 "通用" = "General";
@@ -692,3 +681,34 @@
 "高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。" = "The high-temperature alert uses the primary temperature. Sensor alerts are configured individually, with at most one alert per sensor every 10 minutes. Fan alerts fire when speed is too low or unreadable for 30 seconds. Alerts do not change fan behavior; notification permission is requested only when an alert is enabled.";
 "默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。" = "All shortcuts are off by default and do not require Accessibility permission. Click Record and press a key combination; press Esc to cancel. Shortcuts are paused while recording. Command, Option, Control, and Shift are supported; Fn is not recorded. Shortcuts intercepted by macOS or another app may not be recordable; choose another combination.";
 "；" = "; ";
+
+"总览" = "Overview";
+"性能" = "Performance";
+"电池与电源" = "Battery & Power";
+"空间透镜" = "Space Lens";
+"日常工具" = "Everyday Tools";
+"监测" = "Monitoring";
+"工具" = "Tools";
+"开发中" = "In development";
+"计划" = "Planned";
+"完成前这里不会读取或改动任何内容。" = "Until it is finished, this page reads and changes nothing.";
+"扫描所选磁盘或文件夹，用矩形树图展示占用并可逐层查看；删除一律移入废纸篓，系统保护目录只读显示。" = "Scans a disk or folder and shows what uses the space as a treemap you can drill into. Deletions always go to the Trash, and protected system folders are shown read-only.";
+"保持唤醒（可定时）、临时隐藏桌面图标、显示或隐藏隐藏文件；每个工具都有到期时间或一键恢复，清晏退出时恢复原状。" = "Keep Awake with an optional timer, temporarily hide desktop icons, and show or hide hidden files. Every tool expires or can be undone in one click, and everything is restored when Halcyon quits.";
+"模块" = "Modules";
+"CPU、内存、GPU、磁盘与网络" = "CPU, memory, GPU, disk and network";
+"温度传感器列表、收藏与原始 SMC 键" = "Temperature sensor list, favorites and raw SMC keys";
+"整机功耗、适配器与电池" = "System power, adapter and battery";
+"风扇模式、预设、曲线与自动规则" = "Fan modes, presets, curves and automation rules";
+"关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。" = "Turned-off modules are hidden from the sidebar, Overview, the menu bar panel and the View menu, and data read only for them is no longer sampled. Data still used by menu bar items, alerts, fan curves or automation rules keeps being read. Turning off Fan Control first returns the fans to System Auto; after that, fan keyboard shortcuts and Shortcuts actions that set the fan mode no longer work.";
+"风扇控制已在清晏设置中关闭。" = "Fan Control is turned off in Halcyon settings.";
+"应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「传感器」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及传感器模块开启时收藏的键会持续读取。" = "In-app history and statistics are kept in memory and cleared on quit; the widget’s shared container may retain a summary of recent readings. All raw SMC temperature keys are read only while the Sensors page is open. Keys used by the menu bar, alerts, fan curves or automation rules, and by favorites while the Sensors module is on, are read continuously.";
+"打开「%@」" = "Opens %@";
+"约等于 %@ 个核心满载 · 共 %lld 核" = "About %@ cores fully busy · %lld cores";
+"整机 CPU 占用" = "Whole-machine CPU usage";
+"会话最低 %@ · 最高 %@" = "Session low %@ · high %@";
+"%@ · %lld 台风扇" = "%@ · Fans: %lld";
+"整机功耗 %@" = "System power %@";
+"适配器输入 %@" = "Adapter input %@";
+"没有开启的模块" = "No modules are turned on";
+"可在「设置 › 模块」中开启。" = "Turn them on in Settings › Modules.";
+"主数字为转速最高的风扇的实际转速。" = "The main number is the actual speed of the fastest fan.";

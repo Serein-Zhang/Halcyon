@@ -9,6 +9,7 @@ package final class HardwareMonitor {
     /// Cached `T***` key inventory; enumerated once, only when raw SMC sensors are requested.
     private var smcTemperatureKeys: [SMCKeyInfo]?
     private let systemMetrics = SystemMetricsSampler()
+    private var systemMetricsSampled = true
     #if arch(arm64)
         private let temperatureReader = HIDTemperatureOpen()
         /// Per-service `Product` and PMU-die flag, in the reader's fixed service order.
@@ -42,30 +43,39 @@ package final class HardwareMonitor {
 
     /// Read all raw SMC temperature keys when requested, or just the selected keys otherwise.
     package func snapshot(
-        includeSMCSensors: Bool = false, smcSensorKeys: Set<String> = []
+        groups: SamplingGroups = .all, includeSMCSensors: Bool = false, smcSensorKeys: Set<String> = []
     ) -> HardwareSnapshot {
         let pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
-        let fans = fanReadings()
-        let (primary, hidSensors) = hidTemperatures()
+        let fans = groups.contains(.fans) ? fanReadings() : .notSampled
+        let (primary, hidSensors) = hidTemperatures(includeAuxiliary: groups.contains(.auxiliarySensors))
         let smcSensors = includeSMCSensors || !smcSensorKeys.isEmpty
             ? smcTemperatureSensors(keys: includeSMCSensors ? nil : smcSensorKeys) : []
-        let system = systemMetrics.sample()
+        let sampleSystemMetrics = groups.contains(.systemMetrics)
+        let system: SystemMetrics?
+        if sampleSystemMetrics {
+            if !systemMetricsSampled { systemMetrics.resetBaselines() }
+            system = systemMetrics.sample()
+        } else {
+            system = nil
+        }
+        systemMetricsSampled = sampleSystemMetrics
         return HardwareSnapshot(
             model: model, pressure: pressure, temperature: primary, fans: fans,
             sensors: TemperatureSensorCatalog.sorted(hidSensors + smcSensors),
-            power: powerReadings(), cpuUsage: system.cpuUsage, system: system)
+            power: powerReadings(smc: groups.contains(.smcPower), battery: groups.contains(.battery)),
+            cpuUsage: system?.cpuUsage, system: system)
     }
 
     /// The primary reading plus every validated HID sensor, from one pass over the services.
     /// PMU die services are read every time, so the primary keeps HIDTemperatureRead's semantics.
-    private func hidTemperatures() -> (TemperatureReading?, [TemperatureSensor]) {
+    private func hidTemperatures(includeAuxiliary: Bool) -> (TemperatureReading?, [TemperatureSensor]) {
         #if arch(arm64)
             guard let temperatureReader, !hidServices.isEmpty else { return (nil, []) }
             let recheck = hidSampleCount % Self.dormantRecheckInterval == 0
             hidSampleCount &+= 1
             var levels = [Double](repeating: .nan, count: hidServices.count)
             for index in hidServices.indices
-            where recheck || hidServices[index].isPMUDie || !hidDormant[index] {
+            where hidServices[index].isPMUDie || (includeAuxiliary && (recheck || !hidDormant[index])) {
                 levels[index] = HIDTemperatureReadService(temperatureReader, index)
                 hidDormant[index] = !TemperatureSensorCatalog.isValidHIDCelsius(levels[index])
             }
@@ -119,24 +129,26 @@ package final class HardwareMonitor {
     /// SMC power keys. Semantics per exelban/stats fc3033afe6ea9e746048c7d903c325db78772136 (MIT),
     /// Modules/Sensors/values.swift: `PSTR` "System Total", `PDTR` "DC In" (both type power).
     /// https://github.com/exelban/stats/blob/fc3033afe6ea9e746048c7d903c325db78772136/Modules/Sensors/values.swift
-    private func powerReadings() -> PowerReadings {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        var battery: BatteryReadings?
+    private func powerReadings(smc: Bool, battery: Bool) -> PowerReadings {
+        var batteryReadings: BatteryReadings?
         var adapter: AdapterReadings?
-        if service != IO_OBJECT_NULL {
-            defer { IOObjectRelease(service) }
-            var properties: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-               let values = properties?.takeRetainedValue() as? [String: Any] {
-                battery = BatteryReadings.parse(values)
-                adapter = AdapterReadings.parse(values)
+        if battery {
+            let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+            if service != IO_OBJECT_NULL {
+                defer { IOObjectRelease(service) }
+                var properties: Unmanaged<CFMutableDictionary>?
+                if IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+                   let values = properties?.takeRetainedValue() as? [String: Any] {
+                    batteryReadings = BatteryReadings.parse(values)
+                    adapter = AdapterReadings.parse(values)
+                }
             }
         }
-        let smc = openConnection()
+        let smcConnection = smc ? openConnection() : nil
         return PowerReadings(
-            systemWatts: smc.flatMap { (try? $0.read("PSTR"))?.watts },
-            adapterInputWatts: smc.flatMap { (try? $0.read("PDTR"))?.watts },
-            battery: battery, adapter: adapter)
+            systemWatts: smcConnection.flatMap { (try? $0.read("PSTR"))?.watts },
+            adapterInputWatts: smcConnection.flatMap { (try? $0.read("PDTR"))?.watts },
+            battery: batteryReadings, adapter: adapter)
     }
 
     private func fanReadings() -> FanReadings {
@@ -186,7 +198,7 @@ package final class HardwareMonitor {
             return TemperatureReading(label: Self.dieLabel, celsius: celsius)
         #else
             // A proximity sensor is not a CPU junction or whole-system temperature.
-            guard let value = try? connection?.read("TC0P"), let celsius = value.temperature else {
+            guard let value = try? openConnection()?.read("TC0P"), let celsius = value.temperature else {
                 return nil
             }
             return TemperatureReading(label: String(localized: "CPU 邻近温度"), celsius: celsius)

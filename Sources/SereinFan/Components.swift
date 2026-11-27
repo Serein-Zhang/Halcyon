@@ -247,38 +247,6 @@ struct Readout: View {
     }
 }
 
-/// A compact metric and its optional recent history, using the same neutral visual language.
-struct StatCard: View {
-    let title: String
-    let symbol: String
-    let value: String
-    var unit: String? = nil
-    var help: String? = nil
-    var points: [SeriesPoint] = []
-    var domain: ClosedRange<Date>? = nil
-    var minimumSpan: Double = 0
-    var tint: Color = .secondary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CardHeader(title, symbol: symbol, tint: tint)
-            RollingReadout(
-                text: value, font: .instrumentDigits(size: 25, weight: .regular),
-                color: .labelColor, unit: value == DisplayFormat.unavailable ? nil : unit,
-                unitFont: .instrumentDigits(size: 11, weight: .regular))
-            if let domain {
-                Sparkline(points: points, domain: domain, tint: tint, minimumSpan: minimumSpan)
-                    .frame(height: 24)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 128, maxHeight: 128, alignment: .topLeading)
-        .padding(16)
-        .instrumentCard()
-        .help(help ?? "")
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct InfoPopoverButton<Content: View>: View {
     let label: String
     @ViewBuilder let content: () -> Content

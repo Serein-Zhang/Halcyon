@@ -97,6 +97,30 @@ final class AutomationRulesController: ObservableObject {
         return keys
     }
 
+    /// Hardware groups the rules need read beyond what every sample reads: CPU load and battery
+    /// state their conditions watch, and IOHID sensors their conditions watch, the curves their
+    /// actions follow, or the user's curve waiting to be restored read.
+    func samplingGroups(curves: [FanCurve]) -> SamplingGroups {
+        var groups: SamplingGroups = []
+        var curveIDs: Set<UUID> = []
+        for rule in configuration.activeRules {
+            switch rule.condition {
+            case .cpu:
+                groups.insert(.systemMetrics)
+            case .externalPower, .battery:
+                groups.insert(.battery)
+            case .temperature(let sensorID, _, _):
+                if sensorID.hasPrefix("hid:") { groups.insert(.auxiliarySensors) }
+            }
+            if let id = rule.action.curveID { curveIDs.insert(id) }
+        }
+        if let id = engine.baseline?.curveID { curveIDs.insert(id) }
+        if curves.contains(where: { curveIDs.contains($0.id) && $0.sensorID.hasPrefix("hid:") }) {
+            groups.insert(.auxiliarySensors)
+        }
+        return groups
+    }
+
     // MARK: Evaluation
 
     /// Runs the rules against one sample, already given to `state`. Selects at most once, and

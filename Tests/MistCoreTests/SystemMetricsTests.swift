@@ -47,6 +47,40 @@ import Testing
     #expect(noSecondCoreDelta.cores == nil)
 }
 
+@Test func cpuUsageSamplerResetDiscardsPreviousBaseline() {
+    var sampler = CPUUsageSampler()
+    _ = sampler.sample()
+    sampler.reset()
+    #expect(sampler.sample().total == nil)
+}
+
+@Test func samplingGroupsSkipUnrequestedDataAndResetResumedRates() {
+    let monitor = HardwareMonitor()
+    let initial = monitor.snapshot(groups: [.systemMetrics])
+    #expect(initial.system != nil)
+
+    let skipped = monitor.snapshot(groups: [])
+    switch skipped.fans {
+    case .notSampled: break
+    default: Issue.record("Fans should be marked as not sampled")
+    }
+    #expect(skipped.system == nil)
+    #expect(skipped.cpuUsage == nil)
+    #expect(skipped.power.systemWatts == nil)
+    #expect(skipped.power.adapterInputWatts == nil)
+    #expect(skipped.power.battery == nil)
+    #expect(skipped.power.adapter == nil)
+
+    let resumed = monitor.snapshot(groups: [.systemMetrics])
+    #expect(resumed.system != nil)
+    #expect(resumed.cpuUsage == nil)
+    #expect(resumed.system?.cpuCoreUsage == nil)
+    #expect(resumed.system?.diskReadBytesPerSecond == nil)
+    #expect(resumed.system?.diskWriteBytesPerSecond == nil)
+    #expect(resumed.system?.networkDownloadBytesPerSecond == nil)
+    #expect(resumed.system?.networkUploadBytesPerSecond == nil)
+}
+
 @Test func coreClassificationUsesNamesRatherThanPerfLevelOrder() {
     let named = [
         CPUPerformanceLevel(index: 0, name: "Performance", logicalCPUCount: 8),

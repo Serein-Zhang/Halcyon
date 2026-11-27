@@ -51,7 +51,7 @@ struct FanAnomalyPolicy {
 
         var active: [FanAnomaly] = []
         switch readings {
-        case .fanless:
+        case .fanless, .notSampled:
             break
         case .unavailable, .unsupported:
             active.append(.unavailable(nil))

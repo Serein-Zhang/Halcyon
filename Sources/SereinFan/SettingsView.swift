@@ -2,7 +2,9 @@ import MistCore
 import SwiftUI
 
 struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @EnvironmentObject private var alerts: TemperatureAlertController
     @EnvironmentObject private var sensorPreferences: SensorPreferences
@@ -16,6 +18,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.highTemperatureThreshold) private var threshold = TemperatureAlertPolicy
         .defaultThresholdCelsius
     @AppStorage(SettingsKey.fanAnomalyEnabled) private var fanAnomalyEnabled = false
+    /// Why Fan Control stayed on: the fans could not be confirmed back under System Auto.
+    @State private var moduleError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,6 +33,32 @@ struct SettingsView: View {
 
     private var form: some View {
         Form {
+            Section {
+                ForEach(AppModule.allCases) { module in
+                    Toggle(isOn: moduleBinding(module)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(module.title, systemImage: module.symbol)
+                            Text(module.settingsDetail)
+                                .font(.app(.caption))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(module == .fanControl && state.isBusy)
+                }
+                if let moduleError {
+                    Label(moduleError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.app(.caption))
+                        .foregroundStyle(Theme.alarm)
+                }
+            } header: {
+                Text("模块")
+            } footer: {
+                Text("关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。")
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             Section {
                 Picker("温度单位", selection: $unit) {
                     ForEach(TemperatureUnit.allCases) { unit in
@@ -59,7 +89,7 @@ struct SettingsView: View {
             } header: {
                 Text("采样与历史")
             } footer: {
-                Text("应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键仅在传感器页读取；收藏、菜单栏或提醒引用的键会持续读取。")
+                Text("应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「传感器」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及传感器模块开启时收藏的键会持续读取。")
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -168,6 +198,28 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// Turning Fan Control off first hands the fans back to System Auto; while that is not
+    /// confirmed the module stays on and the reason is shown.
+    private func moduleBinding(_ module: AppModule) -> Binding<Bool> {
+        Binding(
+            get: { model.isEnabled(module) },
+            set: { enabled in
+                if module == .fanControl && !enabled {
+                    Task {
+                        if let reason = await state.prepareForModuleOff(presets: draft.presets) {
+                            moduleError = reason
+                        } else {
+                            moduleError = nil
+                            model.setModuleEnabled(.fanControl, false)
+                        }
+                    }
+                } else {
+                    moduleError = nil
+                    model.setModuleEnabled(module, enabled)
+                }
+            })
     }
 }
 

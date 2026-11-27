@@ -1,0 +1,84 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Debug SereinFan",
+            "target": "SereinFan",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug SereinFan"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Release SereinFan",
+            "target": "SereinFan",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release SereinFan"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Debug SereinFanHelper",
+            "target": "SereinFanHelper",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug SereinFanHelper"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Release SereinFanHelper",
+            "target": "SereinFanHelper",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release SereinFanHelper"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Debug IconRenderer",
+            "target": "IconRenderer",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug IconRenderer"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Release IconRenderer",
+            "target": "IconRenderer",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release IconRenderer"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Debug LicenseTool",
+            "target": "LicenseTool",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug LicenseTool"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Halcyon}",
+            "name": "Release LicenseTool",
+            "target": "LicenseTool",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release LicenseTool"
+        }
+    ]
+}

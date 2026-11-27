@@ -890,3 +890,60 @@ func aRefusedControlDoesNotRequestHelperInstallation() async throws {
     #expect(state.message == refusal)
     #expect(state.mode == .automatic)
 }
+
+@Test @MainActor
+func disablingFanControlHandsBackAndForgetsTheManualMode() async throws {
+    let (defaults, suite) = try scratchDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let client = FakeHelperClient()
+    let state = makeState(client, FakeInstaller(.installed), defaults)
+    await state.checkHelper()
+    await state.select(.boost(.full), presets: [])
+    #expect(state.status.isFanfoldControlling)
+
+    let failure = await state.prepareForModuleOff(presets: [])
+    #expect(failure == nil)
+    #expect(state.status == .automatic)
+    #expect(state.mode == .automatic)
+    #expect(persistedMode(defaults) == .automatic)
+    let requests = await client.requests
+    #expect(requests == [.status, .fixed(fullTargets), .automatic])
+}
+
+@Test @MainActor
+func disablingFanControlFailsWhenHandBackIsUnconfirmed() async throws {
+    let (defaults, suite) = try scratchDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let client = FakeHelperClient()
+    let state = makeState(client, FakeInstaller(.installed), defaults)
+    await state.checkHelper()
+    await state.select(.boost(.full), presets: [])
+    #expect(state.status.isFanfoldControlling)
+    await client.setFailing(true)
+
+    let failure = await state.prepareForModuleOff(presets: [])
+    #expect(failure != nil)
+    #expect(state.status != .automatic)
+    #expect(state.mode == .boost(.full))
+    #expect(persistedMode(defaults) == .boost(.full))
+    let requests = await client.requests
+    #expect(requests == [.status, .fixed(fullTargets), .automatic])
+}
+
+@Test @MainActor
+func disablingFanControlAbandonsStartupRestoration() async throws {
+    let (defaults, suite) = try scratchDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(try JSONEncoder().encode(FanMode.boost(.full)), forKey: SettingsKey.lastMode)
+    let client = FakeHelperClient()
+    let state = makeState(client, FakeInstaller(.installed), defaults)
+    await state.checkHelper()
+
+    let failure = await state.prepareForModuleOff(presets: [])
+    #expect(failure == nil)
+    #expect(state.mode == .automatic)
+    #expect(persistedMode(defaults) == .automatic)
+    await state.resumeAtLaunch(presets: [])
+    let requests = await client.requests
+    #expect(requests == [.status])
+}

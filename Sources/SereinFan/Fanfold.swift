@@ -53,6 +53,7 @@ enum Fanfold {
         case .unsupported: print("Fans: unsupported")
         case .unavailable: print("Fans: count unavailable")
         case .fanless: print("Fans: none")
+        case .notSampled: print("Fans: not sampled")
         case .available(let fans):
             for fan in fans {
                 let rpm = fan.rpm.map {

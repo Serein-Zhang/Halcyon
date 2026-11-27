@@ -33,6 +33,10 @@ struct SensorsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.sectionSpacing) {
                 PageHeader(String(localized: "传感器"), subtitle: subtitle(sensors))
+                TemperatureOverview(
+                    snapshot: state.snapshot, statistics: history.temperatureStatistics,
+                    history: history, unit: unit)
+                HistoryCard(metric: .temperature)
                 if state.snapshot == nil {
                     FanStateCard(symbol: "hourglass", title: String(localized: "正在读取传感器"), detail: String(localized: "首次采样完成后显示。"))
                 } else if sensors.isEmpty {
@@ -155,6 +159,98 @@ struct SensorsView: View {
         } catch {
             exportError = error.localizedDescription
         }
+    }
+}
+
+private struct TemperatureOverview: View {
+    let snapshot: HardwareSnapshot?
+    let statistics: SensorStatistics?
+    let history: TelemetryHistory
+    let unit: TemperatureUnit
+
+    var body: some View {
+        let reading = snapshot?.temperature
+        let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+        let dieSensors = (snapshot?.sensors ?? []).filter {
+            $0.group == .soc && $0.celsius.isFinite
+        }
+        let dieAverage =
+            dieSensors.isEmpty
+            ? nil : dieSensors.reduce(0.0) { $0 + $1.celsius } / Double(dieSensors.count)
+        let hottestDie = dieSensors.max { $0.celsius < $1.celsius }
+        VStack(alignment: .leading, spacing: Theme.rowSpacing) {
+            CardHeader(
+                String(localized: "温度"), symbol: "thermometer.medium",
+                tint: TemperatureScale.valueColor(celsius))
+            RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
+                VStack(spacing: 4) {
+                    RollingReadout(
+                        text: DisplayFormat.temperatureValue(celsius, unit: unit),
+                        font: .instrumentDigits(size: 44, weight: .light),
+                        color: NSColor(TemperatureScale.valueColor(celsius)),
+                        unit: celsius == nil ? nil : unit.symbol,
+                        unitFont: .instrumentDigits(size: 18, weight: .regular))
+                    Text(
+                        verbatim: reading?.label
+                            ?? (snapshot == nil
+                                ? String(localized: "正在读取传感器") : String(localized: "温度读数不可用"))
+                    )
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("温度")
+                .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
+            }
+            .frame(maxWidth: 250)
+            .frame(maxWidth: .infinity)
+            .help("主温度与本次启动以来的最低、最高温度；刻度为 20–110 °C。")
+            HStack(alignment: .top, spacing: Theme.rowSpacing) {
+                Readout(
+                    label: String(localized: "会话最低"),
+                    value: DisplayFormat.temperatureValue(statistics?.minimum, unit: unit),
+                    unit: unit.symbol, size: 16
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Readout(
+                    label: String(localized: "会话最高"),
+                    value: DisplayFormat.temperatureValue(statistics?.maximum, unit: unit),
+                    unit: unit.symbol, size: 16
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(
+                    "die 平均 \(DisplayFormat.temperature(dieAverage, unit: unit)) · 最热 \(hottestDie?.name ?? "—")"
+                )
+                .help("当前可读取的芯片 die 温度的平均值及最热传感器。")
+                Text("最近 1 分钟 \(minuteTrend)")
+                    .accessibilityLabel("最近 1 分钟温度变化")
+                    .accessibilityValue(minuteTrend)
+            }
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .instrumentCard()
+    }
+
+    private var minuteTrend: String {
+        guard let latest = history.latest, latest.temperature != nil else { return "—" }
+        let cutoff = latest.date.addingTimeInterval(-60)
+        let samples = history.samples(since: cutoff)
+        let points = TelemetryHistory.series(
+            samples, maximumGap: max(history.intervalSeconds * 3, 6), value: \.temperature)
+        guard let first = points.first, let last = points.last, first.segment == last.segment,
+            last.date == latest.date,
+            last.date.timeIntervalSince(first.date) >= 60 - max(history.intervalSeconds * 2, 5)
+        else { return "—" }
+        let delta = (last.value - first.value) * (unit == .fahrenheit ? 1.8 : 1)
+        let direction = delta > 0.05 ? "↑" : delta < -0.05 ? "↓" : "↔"
+        return "\(direction) \(DisplayFormat.number(abs(delta), fractionDigits: 1)) \(unit.symbol)"
     }
 }
 
