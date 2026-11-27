@@ -139,7 +139,7 @@ struct UISnapshotRenderer {
                 .frame(width: 360)
                 HStack(spacing: 12) {
                     StatusPill(title: "Normal", color: Theme.normalTemperature)
-                    StatusPill(title: "Warm", color: Theme.heat)
+                    StatusPill(title: "Warm", color: Theme.warning)
                     IconTile("fanblades", tint: Theme.fanColor(0), size: 40)
                     MeterBar(fraction: 0.62, tint: Theme.cpu).frame(width: 160)
                 }

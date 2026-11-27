@@ -16,22 +16,45 @@ import Testing
     #expect(TemperatureScale.gaugeFraction(200) == 1)
 }
 
-@Test func temperatureValueColorsFollowDisplayBands() {
-    #expect(TemperatureScale.valueColor(79.9) == Theme.normalTemperature)
-    #expect(TemperatureScale.valueColor(80) == Theme.heat)
-    #expect(TemperatureScale.valueColor(94.9) == Theme.heat)
+@Test func temperatureValueColorsMeetTheStatusColorsAtTheThresholds() {
+    #expect(TemperatureScale.valueColor(20) == Theme.normalTemperature)
+    #expect(TemperatureScale.valueColor(TemperatureScale.hotFrom) != Theme.normalTemperature)
     #expect(TemperatureScale.valueColor(95) == Theme.alarm)
+    #expect(TemperatureScale.valueColor(110) == Theme.alarm)
     #expect(TemperatureScale.valueColor(nil) == .secondary)
     #expect(TemperatureScale.valueColor(.nan) == .secondary)
     #expect(TemperatureScale.valueColor(.infinity) == .secondary)
 }
 
-@Test func temperatureRingStopsLandOnTheDisplayThresholds() {
-    let stops = TemperatureScale.ringStops
-    #expect(stops[2].location == CGFloat(TemperatureScale.gaugeFraction(80)))
-    #expect(stops[2].color == TemperatureScale.valueColor(80))
-    #expect(stops[4].location == CGFloat(TemperatureScale.gaugeFraction(95)))
-    #expect(stops[4].color == TemperatureScale.valueColor(95))
+@Test func temperatureStopsLandOnTheDisplayThresholds() {
+    let stops = TemperatureScale.stops
+    let hot = stops.first { $0.location == CGFloat(TemperatureScale.gaugeFraction(80)) }
+    let critical = stops.first { $0.location == CGFloat(TemperatureScale.gaugeFraction(95)) }
+    #expect(hot?.color == Theme.warning)
+    #expect(critical?.color == Theme.alarm)
+    #expect(stops.map(\.location) == stops.map(\.location).sorted())
+}
+
+@Test func paletteColorStorageRoundTrips() {
+    for hue in PaletteColor.SystemHue.allCases {
+        #expect(PaletteColor(storage: PaletteColor.system(hue).storage) == .system(hue))
+    }
+    let custom = PaletteColor.custom(red: 1, green: 0.5, blue: 0)
+    #expect(custom.storage == "#FF8000")
+    #expect(PaletteColor(storage: custom.storage)?.storage == "#FF8000")
+    #expect(PaletteColor(storage: "#12345") == nil)
+    #expect(PaletteColor(storage: "chartreuse") == nil)
+}
+
+@Test func loadStatusColorsOnlyPastThresholds() {
+    guard Palette.loadColorsEnabled else { return }
+    #expect(LoadScale.status(0.5) == nil)
+    #expect(LoadScale.status(0.75) == Theme.warning)
+    #expect(LoadScale.status(0.9) == Theme.alarm)
+    #expect(LoadScale.status(nil) == nil)
+    #expect(LoadScale.status(remaining: 0.5) == nil)
+    #expect(LoadScale.status(remaining: 0.2) == Theme.warning)
+    #expect(LoadScale.status(remaining: 0.05) == Theme.alarm)
 }
 
 @Test func sparklineFillDoesNotBridgeMissingSegments() {

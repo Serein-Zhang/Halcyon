@@ -110,11 +110,15 @@ private struct ChargeCard: View {
 
     private var level: some View {
         let fraction = battery?.chargePercent.map { $0 / 100 }
+        // Low charge only matters while the battery is not being refilled.
+        let refilling = battery?.isCharging == true || battery?.fullyCharged == true
+        let low = refilling ? nil : fraction
         return VStack(alignment: .leading, spacing: 12) {
             Readout(
                 label: String(localized: "电量"), value: DisplayFormat.percentValue(fraction),
-                unit: "%", size: 48)
-            BatteryLevelGauge(fraction: fraction, charging: battery?.isCharging == true)
+                unit: "%", size: 48, color: LoadScale.color(remaining: low, base: .primary))
+            BatteryLevelGauge(fraction: fraction, charging: battery?.isCharging == true,
+                tint: LoadScale.color(remaining: low, base: Theme.battery))
                 .frame(height: 30)
             if sampled, battery == nil {
                 Text("读不到电池信息")
@@ -163,6 +167,7 @@ private struct ChargeCard: View {
 private struct BatteryLevelGauge: View {
     let fraction: Double?
     let charging: Bool
+    let tint: Color
 
     var body: some View {
         GeometryReader { geometry in
@@ -185,7 +190,7 @@ private struct BatteryLevelGauge: View {
                         RoundedRectangle(cornerRadius: radius - inset, style: .continuous)
                             .fill(
                                 LinearGradient(
-                                    colors: [Theme.battery.opacity(0.75), Theme.battery],
+                                    colors: [tint.opacity(0.75), tint],
                                     startPoint: .leading, endPoint: .trailing)
                             )
                             .frame(width: max((radius - inset) * 2, innerWidth * level))
@@ -308,8 +313,11 @@ private struct BatteryHealthCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 Readout(
                     label: String(localized: "健康度"), value: DisplayFormat.percentValue(health),
-                    unit: "%", size: 34, help: String(localized: "满充容量与设计容量之比"))
-                MeterBar(fraction: health, tint: Theme.battery, height: 6)
+                    unit: "%", size: 34,
+                    color: LoadScale.color(
+                        remaining: health, base: .primary, warning: 0.8, critical: 0.6), help: String(localized: "满充容量与设计容量之比"))
+                MeterBar(fraction: health, tint: LoadScale.color(
+                        remaining: health, base: Theme.battery, warning: 0.8, critical: 0.6), height: 6)
                     .pairedBand(alignment: .center)
                 DetailRow(
                     label: String(localized: "循环次数"),

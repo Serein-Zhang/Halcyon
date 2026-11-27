@@ -286,7 +286,7 @@ private struct TemperatureOverview: View {
                     TemperatureScale.gaugeFraction($0.minimum)...TemperatureScale.gaugeFraction(
                         $0.maximum)
                 },
-                ticks: .temperature(unit), height: 6)
+                ticks: .temperature(unit), height: 6, temperature: true)
         }
         .accessibilityHidden(true)
     }
@@ -371,29 +371,72 @@ private struct TemperatureOverview: View {
     }
 }
 
-/// What the reading colors mean: where the orange and red display bands start, in the chosen
-/// unit. Every orange or red reading on the page has this reason in words.
+/// What the reading colors mean: in gradient style, the scale with where it turns elevated and
+/// serious; in band style, where each band starts. Both in the chosen unit, so every elevated or
+/// serious reading on the page has its reason in words.
 private struct BandLegend: View {
     let unit: TemperatureUnit
 
     var body: some View {
-        let hot = DisplayFormat.temperature(
-            TemperatureScale.hotFrom, unit: unit, fractionDigits: 0)
-        let critical = DisplayFormat.temperature(
-            TemperatureScale.criticalFrom, unit: unit, fractionDigits: 0)
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            swatch(TemperatureScale.valueColor(TemperatureScale.hotFrom)) {
-                Text("\(hot) 起橙色")
+        Group {
+            switch Palette.temperatureGaugeStyle {
+            case .gradient: gradient
+            case .bands: bands
             }
-            swatch(TemperatureScale.valueColor(TemperatureScale.criticalFrom)) {
-                Text("\(critical) 起红色")
-            }
-            Text("显示分档，不是硬件上限")
-                .fixedSize(horizontal: false, vertical: true)
         }
         .font(.app(.caption))
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+
+    private func label(_ celsius: Double) -> String {
+        DisplayFormat.temperature(celsius, unit: unit, fractionDigits: 0)
+    }
+
+    /// The 20–110 °C scale with its thresholds marked where they fall on it.
+    private var gradient: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Capsule()
+                .fill(TemperatureScale.barGradient)
+                .frame(height: 6)
+                .accessibilityHidden(true)
+            GeometryReader { geometry in
+                ForEach(
+                    [
+                        TemperatureScale.warmFrom, TemperatureScale.hotFrom,
+                        TemperatureScale.criticalFrom,
+                    ],
+                    id: \.self
+                ) { celsius in
+                    Text(verbatim: label(celsius))
+                        .font(.app(.caption2).monospacedDigit())
+                        .fixedSize()
+                        .position(
+                            x: geometry.size.width * TemperatureScale.gaugeFraction(celsius),
+                            y: geometry.size.height / 2)
+                }
+            }
+            .frame(height: 14)
+            .accessibilityHidden(true)
+            Text(
+                "\(label(TemperatureScale.warmFrom)) 起渐变为偏高色，\(label(TemperatureScale.criticalFrom)) 起为严重色；显示分档，不是硬件上限"
+            )
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+
+    private var bands: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            swatch(TemperatureScale.valueColor(TemperatureScale.hotFrom)) {
+                Text("\(label(TemperatureScale.hotFrom)) 起偏高")
+            }
+            swatch(TemperatureScale.valueColor(TemperatureScale.criticalFrom)) {
+                Text("\(label(TemperatureScale.criticalFrom)) 起严重")
+            }
+            Text("显示分档，不是硬件上限")
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func swatch<Label: View>(_ color: Color, @ViewBuilder label: () -> Label)
@@ -407,7 +450,6 @@ private struct BandLegend: View {
                 .accessibilityHidden(true)
             label()
         }
-        // Only the closing note wraps when the card is narrow.
         .fixedSize()
     }
 }
@@ -771,7 +813,7 @@ private struct SensorRow: View {
                         MeterBar(
                             fraction: sensor.celsius.isFinite
                                 ? TemperatureScale.gaugeFraction(sensor.celsius) : nil,
-                            tint: color, height: 4)
+                            tint: color, height: 4, temperature: true)
                     }
                     .frame(width: 84, alignment: .trailing)
                     Image(systemName: "chevron.right")

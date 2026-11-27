@@ -91,7 +91,7 @@ struct AutomationRulesSection: View {
                 Image(systemName: "lock.fill")
             }
             .font(.app(.callout))
-            .foregroundStyle(Theme.heat)
+            .foregroundStyle(Theme.warning)
         }
         statusLines
         if rules.readFailed {

@@ -49,7 +49,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .overview: Theme.accent
         case .performance: Theme.cpu
-        case .sensors: Theme.heat
+        case .sensors: Theme.sensors
         case .batteryPower: Theme.battery
         case .fanControl: Theme.fanColor(0)
         case .spaceLens: Theme.disk

@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
-        let panel = NSHostingController(rootView: hosted(MenuBarPanel(), actions: actions))
+        let panel = NSHostingController(rootView: hosted(PaletteScope {MenuBarPanel() }, actions: actions))
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
 
@@ -511,7 +511,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 }
 
 private enum IntentSelectionFailure: LocalizedError {
-    case fanControlDisabled, busy, needsHelper, missingName, ambiguousName, failed(String)
+    case fanControlDisabled, busy, needsHelper, missingName, ambiguousName
+    case failed(String)
 
     var errorDescription: String? {
         switch self {

@@ -18,6 +18,13 @@ package enum SettingsKey {
     package static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
     package static let lastMode = "halcyon.control.lastMode"
     package static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
+    package static let temperatureGaugeStyle = "halcyon.appearance.temperatureGauge"
+    package static let loadStatusColors = "halcyon.appearance.loadStatusColors"
+
+    /// A user color for a palette role; missing means the role's default.
+    package static func paletteColor(_ role: String) -> String {
+        "halcyon.appearance.color.\(role)"
+    }
 
     /// Missing means on: every module starts enabled.
     package static func moduleEnabled(_ module: AppModule) -> String {

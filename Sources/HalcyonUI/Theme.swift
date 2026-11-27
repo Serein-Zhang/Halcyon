@@ -54,32 +54,27 @@ package enum Theme {
     /// Selected thumb of a segmented choice.
     static let thumbFill = Color(
         nsColor: dynamic(light: .white, dark: NSColor.white.withAlphaComponent(0.16)))
+    /// Status colors: normal readings, values worth attention, and alarms. User-adjustable.
+    package static var normalTemperature: Color { Palette.color(.statusNormal) }
+    package static var warning: Color { Palette.color(.statusWarning) }
+    package static var alarm: Color { Palette.color(.statusCritical) }
 
-    package static let heat = Color(
-        nsColor: dynamic(
-            light: NSColor(srgbRed: 0.761, green: 0.384, blue: 0.106, alpha: 1),
-            dark: NSColor(srgbRed: 0.941, green: 0.627, blue: 0.294, alpha: 1)))
-    /// Normal readings. A deeper green in light mode keeps small text legible on white cards.
-    package static let normalTemperature = Color(
-        nsColor: dynamic(
-            light: NSColor(srgbRed: 0.157, green: 0.576, blue: 0.267, alpha: 1),
-            dark: .systemGreen))
-    package static let power = Color(
-        nsColor: dynamic(
-            light: NSColor(srgbRed: 0.678, green: 0.471, blue: 0, alpha: 1),
-            dark: .systemYellow))
-    package static let cpu = Color(nsColor: .systemPurple)
-    package static let memory = Color(nsColor: .systemPink)
-    package static let gpu = Color(nsColor: .systemTeal)
-    package static let disk = Color(nsColor: .systemIndigo)
-    package static let networkDownload = Color(nsColor: .systemBlue)
-    package static let networkUpload = Color(nsColor: .systemOrange)
-    package static let battery = Color(nsColor: .systemGreen)
+    /// Module colors, user-adjustable in Settings ▸ Colors.
+    package static var power: Color { Palette.color(.power) }
+    package static var cpu: Color { Palette.color(.cpu) }
+    package static var memory: Color { Palette.color(.memory) }
+    package static var gpu: Color { Palette.color(.gpu) }
+    package static var disk: Color { Palette.color(.disk) }
+    package static var networkDownload: Color { Palette.color(.networkDownload) }
+    package static var networkUpload: Color { Palette.color(.networkUpload) }
+    package static var battery: Color { Palette.color(.battery) }
+    package static var sensors: Color { Palette.color(.sensors) }
+
+    /// Fans alternate between the two fan colors.
 
     package static func fanColor(_ id: Int) -> Color {
-        Color(nsColor: id == 1 ? .systemCyan : .systemBlue)
+        Palette.color(id % 2 == 1 ? .fan2 : .fan1)
     }
-    package static let alarm = Color(nsColor: .systemRed)
     package static let faint = Color(nsColor: .tertiaryLabelColor)
     package static let rule = Color(nsColor: .separatorColor)
     package static let panel = Color.primary.opacity(0.035)
@@ -154,17 +149,48 @@ package enum TemperatureScale {
     package static let criticalFrom = 95.0
     package static let gaugeRange: ClosedRange<Double> = 20...110
 
-    /// The small blends end exactly at the display-band thresholds on the 20–110 °C arc.
-    static let ringStops: [Gradient.Stop] = [
-        .init(color: Theme.normalTemperature, location: 0),
-        .init(color: Theme.normalTemperature, location: CGFloat(gaugeFraction(hotFrom - 2))),
-        .init(color: Theme.heat, location: CGFloat(gaugeFraction(hotFrom))),
-        .init(color: Theme.heat, location: CGFloat(gaugeFraction(criticalFrom - 2))),
-        .init(color: Theme.alarm, location: CGFloat(gaugeFraction(criticalFrom))),
-        .init(color: Theme.alarm, location: 1),
-    ]
-    static let ringGradient = AngularGradient(
-        stops: ringStops, center: .center, startAngle: .degrees(0), endAngle: .degrees(270))
+    /// Color stops along the 20–110 °C scale (0 = 20 °C, 1 = 110 °C) in the chosen gauge style.
+    /// Gradient: green up to 50 °C, yellow at 80 °C, red from 95 °C. Bands: flat colors whose
+    /// short blends end exactly at 80 °C and 95 °C.
+    package
+        static var stops: [Gradient.Stop]
+    {
+        let normal = Theme.normalTemperature
+        let warning = Theme.warning
+        let alarm = Theme.alarm
+        switch Palette.temperatureGaugeStyle {
+        case .gradient:
+            return [
+                .init(color: normal, location: 0),
+                .init(color: normal, location: CGFloat(gaugeFraction(warmFrom))),
+                .init(color: warning, location: CGFloat(gaugeFraction(hotFrom))),
+                .init(color: alarm, location: CGFloat(gaugeFraction(criticalFrom))),
+                .init(color: alarm, location: 1),
+            ]
+        case .bands:
+            return [
+                .init(color: normal, location: 0),
+                .init(color: normal, location: CGFloat(gaugeFraction(hotFrom - 2))),
+        .init(color: warning, location: CGFloat(gaugeFraction(hotFrom))),
+        .init(color: warning, location: CGFloat(gaugeFraction(criticalFrom - 2))),
+        .init(color:alarm, location: CGFloat(gaugeFraction(criticalFrom))),
+        .init(color: alarm, location: 1),
+            ]
+        }
+    }
+
+    /// The scale around a 270° ring that starts at its rotated origin.
+    package
+        static var ringGradient: AngularGradient
+    {
+        AngularGradient(
+            stops: stops, center: .center, startAngle: .degrees(0), endAngle: .degrees(270))
+    }
+
+    /// The scale left to right across a full-width bar.
+    package static var barGradient: LinearGradient {
+        LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
+    }
 
     static func level(_ celsius: Double) -> TemperatureLevel {
         switch celsius {
@@ -180,12 +206,73 @@ package enum TemperatureScale {
         return min(max((celsius - gaugeRange.lowerBound) / span, 0), 1)
     }
 
+    /// The reading's color: the scale's color at that temperature, so the text matches the tip of
+    /// its ring or bar. Unknown is secondary, never a status color.
+
     package static func valueColor(_ celsius: Double?) -> Color {
-        guard let celsius, celsius.isFinite else { return .secondary }
-        switch celsius {
-        case ..<hotFrom: return Theme.normalTemperature
-        case ..<criticalFrom: return Theme.heat
-        default: return Theme.alarm
+        guard let nsColor = valueNSColor(celsius) else { return .secondary }
+        return Color(nsColor: nsColor)
+    }
+
+    package static func valueNSColor(_ celsius: Double?) -> NSColor? {
+        guard let celsius, celsius.isFinite else { return nil }
+        let normal = Palette.nsColor(.statusNormal)
+        let warning = Palette.nsColor(.statusWarning)
+        let alarm = Palette.nsColor(.statusCritical)
+        switch Palette.temperatureGaugeStyle {
+        case .gradient:
+            switch celsius {
+            case ..<warmFrom: return normal
+            case ..<hotFrom:
+                return Palette.blend(
+                    normal, warning, fraction: (celsius - warmFrom) / (hotFrom - warmFrom))
+            case ..<criticalFrom:
+                return Palette.blend(
+                    warning, alarm, fraction: (celsius - hotFrom) / (criticalFrom - hotFrom))
+            default: return alarm
+            }
+        case .bands:
+            switch celsius {
+            case ..<hotFrom: return normal
+            case ..<criticalFrom: return warning
+            default: return alarm
+            }
         }
+    }
+}
+
+/// Colors for load-like values: the status colors past the thresholds, otherwise the caller's own
+/// color. Off in Settings, or for an unknown value, there is no status color.
+package enum LoadScale {
+    /// Higher is worse (CPU, GPU, disk used). Thresholds are fractions 0–1.
+    package static func status(
+        _ fraction: Double?, warning: Double = 0.75, critical: Double = 0.9
+    ) -> Color? {
+        guard Palette.loadColorsEnabled, let fraction, fraction.isFinite else { return nil }
+        if fraction >= critical { return Theme.alarm }
+        if fraction >= warning { return Theme.warning }
+        return nil
+    }
+
+    /// Lower is worse (battery charge, battery health). Thresholds are fractions 0–1.
+    package static func status(
+        remaining fraction: Double?, warning: Double = 0.2, critical: Double = 0.1
+    ) -> Color? {
+        guard Palette.loadColorsEnabled, let fraction, fraction.isFinite else { return nil }
+        if fraction <= critical { return Theme.alarm }
+        if fraction <= warning { return Theme.warning }
+        return nil
+    }
+
+    package static func color(
+        _ fraction: Double?, base: Color, warning: Double = 0.75, critical: Double = 0.9
+    ) -> Color {
+        status(fraction, warning: warning, critical: critical) ?? base
+    }
+
+    package static func color(
+        remaining fraction: Double?, base: Color, warning: Double = 0.2, critical: Double = 0.1
+    ) -> Color {
+        status(remaining: fraction, warning: warning, critical: critical) ?? base
     }
 }

@@ -4,7 +4,7 @@ import MistCore
 import SwiftUI
 
 /// The page's module color: card marks, fan tiles and level meters.
-private let pageTint = SidebarPage.fanControl.tint
+private var pageTint: Color { SidebarPage.fanControl.tint }
 
 /// Reads top-down: the fans now, who holds them, the modes to choose from, then rules and history.
 struct FanControlView: View {

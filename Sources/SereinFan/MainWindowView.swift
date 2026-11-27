@@ -10,6 +10,8 @@ struct MainWindowView: View {
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @AppStorage("halcyon.onboarding.completed.v1") private var onboardingCompleted = false
+    @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
+        .samplingInterval
 
     var body: some View {
         NavigationSplitView {
@@ -50,6 +52,7 @@ struct MainWindowView: View {
         .frame(minWidth: 760, minHeight: 520)
         .tint(Theme.accent)
         .environment(\.surfaceIsActive, model.mainWindowVisible)
+        .environment(\.readingInterval, samplingInterval.seconds)
         .sheet(item: $state.installRequest) { _ in
             HelperInstallSheet()
                 .environmentObject(state)
@@ -112,6 +115,8 @@ private struct PageHost: View {
 
 private struct SidebarRows: View {
     let pages: [SidebarPage]
+    /// Redraws the tiles when a module color changes in Settings, which stays on screen.
+    @ObservedObject private var palette = PaletteStore.shared
 
     var body: some View {
         ForEach(pages) { page in
