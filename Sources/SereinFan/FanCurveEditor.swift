@@ -6,7 +6,7 @@ import MistCore
 import SwiftUI
 
 /// The curve's color, as everywhere on the fan page.
-private let curveTint = SidebarPage.fanControl.tint
+private var curveTint: Color { SidebarPage.fanControl.tint }
 
 /// Edits one curve: drag a point, double-click empty space to add one or a point to remove it,
 /// and pick the sensor. Nothing reaches the fans until 「应用」; 「保存」 only saves.

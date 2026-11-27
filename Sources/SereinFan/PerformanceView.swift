@@ -113,7 +113,8 @@ private struct CPUSummary: View {
             VStack(alignment: .leading, spacing: 6) {
                 Readout(
                     label: String(localized: "整体占用"), value: DisplayFormat.percentValue(usage),
-                    unit: "%", size: 48)
+                    unit: "%", size: 48,
+                    color: LoadScale.color(usage, base: .primary))
                 if let usage, usage.isFinite, usage >= 0, cores > 0 {
                     Text(
                         "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
@@ -178,7 +179,7 @@ private struct CoreMeter: View {
             .font(.app(.caption))
             MeterBar(
                 fraction: fraction.isFinite && (0...1).contains(fraction) ? fraction : nil,
-                tint: Theme.cpu, height: 5)
+                tint: LoadScale.color(fraction, base: Theme.cpu), height: 5)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("CPU \(index)"))
@@ -257,10 +258,20 @@ private struct MemoryCard: View {
     let metrics: SystemMetrics?
     let charts: SystemCharts
 
+    /// Memory pressure past normal, when load coloring is on; nil otherwise.
+    private var pressureColor: Color? {
+        guard Palette.loadColorsEnabled else { return nil }
+        switch metrics?.memoryPressure {
+        case .warning: return Theme.warning
+        case .critical: return Theme.alarm
+        case .normal, nil: return nil
+        }
+    }
+
     var body: some View {
         let composition = MemoryComposition(
             used: metrics?.memoryUsedBytes, cached: metrics?.memoryCachedBytes,
-            total: metrics?.memoryTotalBytes)
+            total: metrics?.memoryTotalBytes, usedColor: pressureColor ?? Theme.memory)
         VStack(alignment: .leading, spacing: 16) {
             CardHeader(String(localized: "内存"), symbol: "memorychip", tint: Theme.memory) {
                 MemoryPressurePill(pressure: metrics?.memoryPressure)
@@ -311,6 +322,7 @@ private struct MemoryCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(verbatim: SystemValue.memory(metrics?.memoryUsedBytes))
                     .font(.system(size: 34 + Theme.fontIncrease, weight: .light).monospacedDigit())
+                    .foregroundStyle(pressureColor ?? .primary)
                 Text(verbatim: "/ \(SystemValue.memory(metrics?.memoryTotalBytes))")
                     .font(.app(.callout))
                     .foregroundStyle(.secondary)
@@ -354,8 +366,10 @@ private struct MemoryComposition {
 
     let usedFraction: Double?
     let cachedFraction: Double?
+    let usedColor: Color
 
-    init(used: UInt64?, cached: UInt64?, total: UInt64?) {
+    init(used: UInt64?, cached: UInt64?, total: UInt64?, usedColor: Color) {
+        self.usedColor = usedColor
         guard let used, let total, total > 0, used <= total else {
             usedFraction = nil
             cachedFraction = nil
@@ -376,7 +390,7 @@ private struct MemoryComposition {
                         Rectangle()
                             .fill(
                                 LinearGradient(
-                                    colors: [Theme.memory.opacity(0.7), Theme.memory],
+                                    colors: [usedColor.opacity(0.7), usedColor],
                                     startPoint: .leading, endPoint: .trailing)
                             )
                             .frame(width: width * usedFraction)
@@ -397,7 +411,7 @@ private struct MemoryComposition {
 
     var legend: some View {
         HStack(spacing: 14) {
-            legendItem(String(localized: "已用"), usedFraction, color: Theme.memory)
+            legendItem(String(localized: "已用"), usedFraction, color: usedColor)
             legendItem(
                 String(localized: "缓存"), cachedFraction,
                 color: Theme.memory.opacity(Self.cachedOpacity))
@@ -428,7 +442,7 @@ private struct MemoryPressurePill: View {
         let (title, color): (String, Color) =
             switch pressure {
             case .normal: (String(localized: "正常"), Theme.normalTemperature)
-            case .warning: (String(localized: "警告"), Theme.heat)
+            case .warning: (String(localized: "警告"), Theme.warning)
             case .critical: (String(localized: "严重"), Theme.alarm)
             case nil: (DisplayFormat.unavailable, Theme.faint)
             }
@@ -453,10 +467,11 @@ private struct GPUCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 Readout(
                     label: String(localized: "GPU 占用"), value: DisplayFormat.percentValue(fraction),
-                    unit: "%", size: 34)
+                    unit: "%", size: 34,
+                    color: LoadScale.color(fraction, base: .primary))
                 MeterBar(
                     fraction: fraction.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil },
-                    tint: Theme.gpu, height: 8)
+                    tint: LoadScale.color(fraction, base: Theme.gpu), height: 8)
             }
             MetricChart(
                 title: String(localized: "GPU 占用历史"),
@@ -483,7 +498,10 @@ private struct DiskCard: View {
                 FactRow(
                     label: String(localized: "启动卷可用 / 总量"),
                     value: "\(SystemValue.disk(available)) / \(SystemValue.disk(total))")
-                MeterBar(fraction: SystemValue.usedFraction(available: available, total: total), tint: Theme.disk, height: 8)
+                let used = SystemValue.usedFraction(available: available, total: total)
+                MeterBar(
+                    fraction: used,
+                    tint: LoadScale.color(used, base: Theme.disk, warning: 0.85, critical: 0.95), height: 8)
             }
             HStack(alignment: .top, spacing: 28) {
                 Readout(label: String(localized: "读取"), value: SystemValue.rate(metrics?.diskReadBytesPerSecond))
@@ -515,8 +533,13 @@ private struct NetworkCard: View {
                 label: String(localized: "主物理接口"),
                 value: metrics?.networkInterfaceName ?? DisplayFormat.unavailable)
             HStack(alignment: .top, spacing: 28) {
-                Readout(label: String(localized: "下载"), value: SystemValue.rate(metrics?.networkDownloadBytesPerSecond))
-                Readout(label: String(localized: "上传"), value: SystemValue.rate(metrics?.networkUploadBytesPerSecond))
+                networkReadout(
+                    String(localized: "下载"),
+                    SystemValue.rate(metrics?.networkDownloadBytesPerSecond),
+                    color: Theme.networkDownload)
+                networkReadout(
+                    String(localized: "上传"), SystemValue.rate(metrics?.networkUploadBytesPerSecond),
+                    color: Theme.networkUpload)
             }
             MetricChart(
                 title: String(localized: "网络速率历史"),
@@ -530,6 +553,18 @@ private struct NetworkCard: View {
                 .performanceFootnote()
         }
         .performanceCard()
+    }
+
+    /// A rate led by its series color, so the user's download/upload pairing reads at a glance.
+    private func networkReadout(_ label: String, _ value: String, color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+                .accessibilityHidden(true)
+            Readout(label: label, value: value)
+        }
     }
 }
 

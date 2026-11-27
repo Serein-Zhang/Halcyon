@@ -32,6 +32,7 @@ struct SettingsView: View {
                     symbol: SidebarPage.settings.symbol, tint: SidebarPage.settings.tint)
                 general
                 modules
+                AppearanceSection()
                 MenuBarItemsSection()
                 HotkeysSection()
                 notifications
@@ -160,7 +161,7 @@ struct SettingsView: View {
                 sensorAlerts
             }
             if let message = alerts.message {
-                SettingsMessage(message, tint: Theme.heat)
+                SettingsMessage(message, tint: Theme.warning)
             }
         }
     }

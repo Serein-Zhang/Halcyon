@@ -10,6 +10,8 @@ struct MenuBarPanel: View {
     @EnvironmentObject private var preferences: SensorPreferences
     @Environment(\.appActions) private var actions
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
+        .samplingInterval
 
     var body: some View {
         let snapshot = state.snapshot
@@ -43,6 +45,7 @@ struct MenuBarPanel: View {
         .frame(width: 414)
         .tint(Theme.accent)
         .environment(\.surfaceIsActive, model.popoverVisible)
+        .environment(\.readingInterval, samplingInterval.seconds)
     }
 
     private func header(_ snapshot: HardwareSnapshot?) -> some View {
@@ -126,7 +129,8 @@ struct MenuBarPanel: View {
                 .accessibilityLabel("最近 30 分钟温度变化")
                 .accessibilityValue(spoken)
             }
-            ScaleBar(fraction: celsius.map(TemperatureScale.gaugeFraction), color: color)
+            ScaleBar(fraction: celsius.map(TemperatureScale.gaugeFraction), color: color,
+                temperature: true)
         }
     }
 
@@ -139,18 +143,25 @@ struct MenuBarPanel: View {
                     value: DisplayFormat.wattsValue(snapshot?.power.systemWatts), unit: "W")
             }
             if model.isEnabled(.performance) {
+                let usage = snapshot?.cpuUsage
                 StatTile(
                     page: .performance, symbol: SidebarPage.performance.symbol,
                     tint: SidebarPage.performance.tint, title: String(localized: "CPU 占用"),
-                    value: DisplayFormat.percentValue(snapshot?.cpuUsage), unit: "%")
+                    value: DisplayFormat.percentValue(usage), unit: "%",
+                    readoutColor: LoadScale.status(usage))
             }
             if model.isEnabled(.batteryPower) {
+                let battery = snapshot?.power.battery
+                let fraction = battery?.chargePercent.flatMap {
+                    $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
+                }
+                let refilling = battery?.isCharging == true || battery?.fullyCharged == true
                 StatTile(
                     page: .batteryPower, symbol: SidebarPage.batteryPower.symbol,
                     tint: SidebarPage.batteryPower.tint, title: String(localized: "电池"),
-                    value: DisplayFormat.percentValue(
-                        (snapshot?.power.battery?.chargePercent).map { $0 / 100 }),
-                    unit: "%")
+                    value: DisplayFormat.percentValue(fraction),
+                    unit: "%",
+                    readoutColor: refilling ? nil : LoadScale.status(remaining: fraction))
             }
         }
     }
@@ -276,6 +287,8 @@ private struct StatTile: View {
     let unit: String
     @Environment(\.appActions) private var actions
 
+    var readoutColor: Color? = nil
+
     var body: some View {
         let known = value != DisplayFormat.unavailable
         Button {
@@ -292,7 +305,7 @@ private struct StatTile: View {
                 }
                 RollingReadout(
                     text: value, font: .instrumentDigits(size: 17, weight: .regular),
-                    color: known ? .labelColor : .secondaryLabelColor, unit: known ? unit : nil,
+                    color: known ? NSColor(readoutColor ?? Color(nsColor: .labelColor)) : .secondaryLabelColor, unit: known ? unit : nil,
                     unitFont: .instrumentDigits(size: 11, weight: .regular))
             }
             .padding(.horizontal, 11)

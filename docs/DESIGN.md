@@ -7,7 +7,8 @@
 - **中性色**：系统窗口背景上叠一层很淡的天青色顶光（`PageBackdrop`），卡片是从上方受光的面板：浅色有柔和投影，深色有顶边高光（`instrumentCard()`）。
 - **强调色**：天青 `Theme.accent`（文字、选中、链接、焦点）与 `Theme.accentFill`（白字按钮底）。整个应用用 `.tint(Theme.accent)`，不再用系统强调色。强调色只表示「可操作」或「清晏正在控制」，不表示数值高低。
 - **模块色**：每个页面有一个色（`SidebarPage.tint`）：总览天青、性能紫、传感器橙、电池绿、风扇蓝、空间靛、工具粉、设置与帮助墨灰。它出现在侧栏图标块、页头图标块、卡片徽标和该模块的曲线上；同一屏不新增别的装饰色。
-- **数值色**只表达状态：温度走 `TemperatureScale.valueColor`，热压力走 `PressureLabel`。正常值用主文字色或模块色，不用红色制造紧张；任何红色都要有旁边的文字原因。
+- **用户配色**：模块色与状态色由用户在「设置 ▸ 颜色」中选择（`PaletteRole`，`Sources/HalcyonUI/Palette.swift`）。`Theme.cpu`、`Theme.warning` 等都是从调色板读取的计算属性，不要缓存到 `static let` 或全局 `let`；只有 `PaletteStore` 写入。主窗口页面在切换时重建，侧栏观察 `PaletteStore.shared`，菜单栏面板包在 `PaletteScope` 中；设置页可见时需要实时更新的视图自行 `@ObservedObject` 调色板。
+- **数值色**只表达状态：温度走 `TemperatureScale.valueColor`（渐变模式下与仪表末端同色），温度条与圆环走 `TemperatureScale.stops`（默认绿→黄→红渐变，可切回分段）；负载类数值走 `LoadScale`（越过阈值才改用偏高／严重色，可在设置中关闭）；热压力走 `PressureLabel`。正常值用主文字色或模块色，不用红色制造紧张；任何红色都要有旁边的文字原因；未知值不着状态色。
 - **字**：页标题 26 pt 粗体；卡片标题 `.app(.headline)` 半粗；主读数用 `RollingReadout` / `Readout`（等宽数字，30 pt 以上用细体）；说明用 `.app(.caption)` 次要色。中文不加字距，不全大写。
 
 ## 组件（`Sources/HalcyonUI`）
@@ -39,7 +40,7 @@
 ## 交互状态
 
 - 每个可点元素都有：静止可辨、悬停（填充或描边变化，150 ms）、按下（下沉 0.97–0.99，弹回）、禁用（降低不透明度且不响应悬停）、键盘焦点（系统焦点环，不去掉）。
-- 状态变化（控制模式、热压力）用 `.motion(Motion.status, value:, moves: false)` 交叉淡入；展开用 `Motion.disclosure`；页面切换 `Motion.page`。读数逐样本变化在 Core Animation 中完成（`ValueLayers.swift`），不要用 SwiftUI 动画驱动读数。
+- 状态变化（控制模式、热压力）用 `.motion(Motion.status, value:, moves: false)` 交叉淡入；展开用 `Motion.disclosure`；页面切换 `Motion.page`。读数逐样本变化在 Core Animation 中完成（`ValueLayers.swift`、`LiveSeries.swift`），不要用 SwiftUI 动画或逐帧定时器驱动读数：条、圆环和标记在约 0.9 个采样间隔（`readingInterval`）内线性滑到新值；图表与趋势线比最新样本晚一个采样间隔显示，每个样本触发一次线性滚动，使时间轴连续移动。
 - 「减少动态效果」打开时不位移、不缩放，颜色与淡入仍可。窗口隐藏时 `surfaceIsActive` 为假，不跑任何动画。
 - 输入以最新意图为准：选择不等动画结束；进行中的请求用 `disabled` 或进度表示，而不是吞掉点击。
 

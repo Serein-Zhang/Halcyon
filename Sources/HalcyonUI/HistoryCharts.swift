@@ -10,7 +10,9 @@ package struct MetricChart: View {
         let color: Color
         let points: [SeriesPoint]
         var dash: [CGFloat] = []
-        package init(id: String, label: String, color: Color, points: [SeriesPoint], dash: [CGFloat] = []) {
+        package init(
+            id: String, label: String, color: Color, points: [SeriesPoint], dash: [CGFloat] = []
+        ) {
             self.id = id
             self.label = label
             self.color = color
@@ -32,6 +34,10 @@ package struct MetricChart: View {
     var axisFormat: ((Double) -> String)?
     var height: CGFloat = 120
 
+    @Environment(\.animatesReadings) private var animatesReadings
+    @Environment(\.readingInterval) private var readingInterval
+    @ObservedObject private var paletteStore = PaletteStore.shared
+    @StateObject private var seriesController = LiveSeriesController()
     @State private var hoverDate: Date?
 
     package init(
@@ -54,14 +60,12 @@ package struct MetricChart: View {
     package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            if lines.allSatisfy({ $0.points.isEmpty }) {
+            if !hasHistory {
                 Text("暂无数据")
                     .font(.app(.callout))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: height)
             } else {
-                // New samples redraw the series in place; animating them would replay the whole
-                // line on every tick, and page or hover animations must not leak in either.
                 chart.frame(height: height)
                     .transaction { $0.animation = nil }
             }
@@ -100,21 +104,16 @@ package struct MetricChart: View {
     }
 
     private var chart: some View {
-        let yDomain = yDomain
+        let axisDomain = displayDomain
+        let chartYDomain = yDomain
+        let series = liveSeriesLines
+        let scrolling = shouldScroll
         return Chart {
             ForEach(lines) { line in
-                ForEach(line.points) { point in
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value(title, point.value),
-                        series: .value("段", "\(line.id)#\(point.segment)")
-                    )
-                    .foregroundStyle(line.color)
-                    .lineStyle(
-                        StrokeStyle(
-                            lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: line.dash)
-                    )
-                    .interpolationMethod(.monotone)
+                if let point = line.points.first(where: { $0.value.isFinite }) {
+                    PointMark(x: .value("时间", point.date), y: .value(title, point.value))
+                        .foregroundStyle(.clear)
+                        .symbolSize(1)
                 }
             }
             if let hoverDate {
@@ -122,7 +121,9 @@ package struct MetricChart: View {
                     .foregroundStyle(Color.secondary.opacity(0.6))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 ForEach(lines) { line in
-                    if let point = Self.nearest(in: line.points, to: hoverDate) {
+                    if let point = Self.nearest(
+                        in: Self.finitePoints(line.points), to: hoverDate)
+                    {
                         PointMark(x: .value("时间", point.date), y: .value(title, point.value))
                             .foregroundStyle(line.color)
                             .symbolSize(36)
@@ -130,11 +131,11 @@ package struct MetricChart: View {
                 }
             }
         }
-        .chartXScale(domain: domain)
-        .chartYScale(domain: yDomain)
+        .chartXScale(domain: axisDomain)
+        .chartYScale(domain: chartYDomain)
         .chartLegend(.hidden)
         .chartXAxis {
-            AxisMarks(values: Self.timeTicks(in: domain)) { _ in
+            AxisMarks(values: Self.timeTicks(in: axisDomain)) { _ in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.faint)
                 AxisValueLabel(format: .dateTime.hour().minute(), anchor: .top)
                     .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
@@ -159,24 +160,46 @@ package struct MetricChart: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            guard let frame = Self.plotFrame(proxy, in: geometry) else { return }
-                            hoverDate = proxy.value(atX: location.x - frame.minX, as: Date.self)
-                        case .ended:
-                            hoverDate = nil
-                        }
+                ZStack(alignment: .topLeading) {
+                    if let frame = Self.plotFrame(proxy, in: geometry) {
+                        LiveSeriesCanvas(
+                            lines: series, sourceDomain: domain,
+                            readingInterval: scrolling ? readingInterval : 0,
+                            animates: scrolling, paletteRevision: paletteStore.revision,
+                            controller: seriesController
+                        )
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                guard let frame = Self.plotFrame(proxy, in: geometry) else {
+                                    return
+                                }
+                                let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
+                                let targetOffset =
+                                    scrolling && span > 0
+                                    ? frame.width * CGFloat(readingInterval / span) : 0
+                                let offset = seriesController.horizontalOffset - targetOffset
+                                hoverDate = proxy.value(
+                                    atX: location.x - frame.minX - offset, as: Date.self)
+                            case .ended:
+                                hoverDate = nil
+                            }
+                        }
+                }
             }
         }
     }
 
     private var yDomain: ClosedRange<Double> {
-        let values = lines.flatMap { $0.points.map(\.value) }
+        let values = lines.flatMap { $0.points.lazy.map(\.value) }.filter(\.isFinite)
         guard let low = values.min(), let high = values.max() else { return 0...1 }
         let padding = max((high - low) * 0.15, minimumSpan / 2)
         var lower = low - padding
@@ -185,8 +208,72 @@ package struct MetricChart: View {
         return lower...max(upper, lower + minimumSpan)
     }
 
+    private var hasHistory: Bool {
+        lines.contains { $0.points.contains(where: { $0.value.isFinite }) }
+    }
+
+    private var shouldScroll: Bool {
+        animatesReadings && hasHistory && readingInterval.isFinite && readingInterval > 0
+            && domain.upperBound > domain.lowerBound
+    }
+
+    private var displayDomain: ClosedRange<Date> {
+        guard shouldScroll else { return domain }
+        let lower = Date(timeInterval: -readingInterval, since: domain.lowerBound)
+        let upper = Date(timeInterval: -readingInterval, since: domain.upperBound)
+        return lower...upper
+    }
+
+    private var liveSeriesLines: [LiveSeriesLine] {
+        let yRange = yDomain
+        let xSpan = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        let ySpan = yRange.upperBound - yRange.lowerBound
+        return lines.map { line in
+            LiveSeriesLine(
+                id: line.id,
+                points: Self.livePoints(
+                    line.points, xLower: domain.lowerBound, xSpan: xSpan,
+                    yLower: yRange.lowerBound, ySpan: ySpan),
+                color: line.color, lineWidth: 1.5, dash: line.dash, fillsArea: false)
+        }
+    }
+
+    private static func livePoints(
+        _ points: [SeriesPoint], xLower: Date, xSpan: TimeInterval,
+        yLower: Double, ySpan: Double
+    ) -> [LiveSeriesPoint] {
+        var result: [LiveSeriesPoint] = []
+        var segment = 0
+        var previousSourceSegment: Int?
+        var afterInvalid = false
+        for point in points {
+            guard point.value.isFinite else {
+                afterInvalid = true
+                continue
+            }
+            if let previousSourceSegment,
+                previousSourceSegment != point.segment || afterInvalid
+            {
+                segment += 1
+            }
+            let x =
+                xSpan > 0
+                ? CGFloat(point.date.timeIntervalSince(xLower) / xSpan) : 1
+            let y = ySpan > 0 ? CGFloat((point.value - yLower) / ySpan) : 0.5
+            result.append(LiveSeriesPoint(x: x, y: y, segment: segment))
+            previousSourceSegment = point.segment
+            afterInvalid = false
+        }
+        return result
+    }
+
+    private static func finitePoints(_ points: [SeriesPoint]) -> [SeriesPoint] {
+        points.filter { $0.value.isFinite }
+    }
+
     private func readout(for line: Line) -> String {
-        let point = hoverDate.flatMap { Self.nearest(in: line.points, to: $0) } ?? line.points.last
+        let points = Self.finitePoints(line.points)
+        let point = hoverDate.flatMap { Self.nearest(in: points, to: $0) } ?? points.last
         return point.map { format($0.value) } ?? DisplayFormat.unavailable
     }
 

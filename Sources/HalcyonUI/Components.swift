@@ -175,6 +175,8 @@ package struct StatusPill: View {
 package struct RingGauge<Content: View>: View {
     let fraction: Double?
     @ViewBuilder var content: () -> Content
+    @Environment(\.animatesReadings) private var animatesReadings
+    @Environment(\.readingInterval) private var readingInterval
 
     package init(fraction: Double?, @ViewBuilder content: @escaping () -> Content) {
         self.fraction = fraction
@@ -183,19 +185,9 @@ package struct RingGauge<Content: View>: View {
 
     package var body: some View {
         ZStack {
-            Circle()
-                .trim(from: 0, to: 0.75)
-                .stroke(Theme.track, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                .rotationEffect(.degrees(135))
-            if let fraction, fraction.isFinite {
-                Circle()
-                    .trim(from: 0, to: min(max(fraction, 0), 1) * 0.75)
-                    .stroke(
-                        TemperatureScale.ringGradient,
-                        style: StrokeStyle(lineWidth: 12, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(135))
-            }
+            RingGaugeLayer(
+                fraction: fraction, animated: animatesReadings, readingInterval: readingInterval
+            )
             content()
         }
         .padding(8)
@@ -209,6 +201,8 @@ package struct FanProgressBar: View {
     let target: Double?
     var controlling = false
     var tint: Color = Theme.fanColor(0)
+    @Environment(\.animatesReadings) private var animatesReadings
+    @Environment(\.readingInterval) private var readingInterval
 
     package init(
         fraction: Double?, target: Double?, controlling: Bool = false,
@@ -221,23 +215,11 @@ package struct FanProgressBar: View {
     }
 
     package var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.track).frame(height: 7)
-                if let fraction, fraction.isFinite {
-                    Capsule().fill(tint)
-                        .frame(width: width * CGFloat(min(max(fraction, 0), 1)), height: 7)
-                }
-                if let target, target.isFinite {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(controlling ? Theme.accent : Color.secondary)
-                        .frame(width: 2, height: 14)
-                        .offset(x: max(0, min(width - 2, width * CGFloat(target) - 1)))
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
+        ReadingProgressBar(
+            fraction: fraction, target: target, tint: NSColor(tint), barHeight: 7,
+            style: .fan(controlling: controlling), animated: animatesReadings,
+            readingInterval: readingInterval
+        )
         .frame(height: 14)
         .accessibilityHidden(true)
     }
@@ -327,29 +309,23 @@ package struct MeterBar: View {
     let fraction: Double?
     let tint: Color
     var height: CGFloat
+    var temperature = false
+    @Environment(\.animatesReadings) private var animatesReadings
+    @Environment(\.readingInterval) private var readingInterval
 
-    package init(fraction: Double?, tint: Color, height: CGFloat = 6) {
+    package init(fraction: Double?, tint: Color, height: CGFloat = 6, temperature: Bool = false) {
         self.fraction = fraction
         self.tint = tint
         self.height = height
+        self.temperature = temperature
     }
 
     package var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.track)
-                if let fraction, fraction.isFinite {
-                    let clamped = CGFloat(min(max(fraction, 0), 1))
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.7), tint], startPoint: .leading,
-                                endPoint: .trailing)
-                        )
-                        .frame(width: max(clamped > 0 ? height : 0, geometry.size.width * clamped))
-                }
-            }
-        }
+        ReadingProgressBar(
+            fraction: fraction, target: nil, tint: NSColor(tint), barHeight: height,
+            style: .meter(temperature: temperature), animated: animatesReadings,
+            readingInterval: readingInterval
+        )
         .frame(height: height)
         .accessibilityHidden(true)
     }
@@ -769,6 +745,7 @@ package struct ScaleBar: View {
     var target: Double? = nil
     var ticks: Ticks = .none
     var height: CGFloat = 4
+    var temperature = false
 
     package nonisolated static func fanRange(_ fan: FanReading) -> ClosedRange<Double>? {
         guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, minimum.isFinite,
@@ -787,7 +764,7 @@ package struct ScaleBar: View {
     package init(
         fraction: Double?, color: Color, range: ClosedRange<Double>? = nil,
         secondary: Double? = nil, target: Double? = nil, ticks: Ticks = .none,
-        height: CGFloat = 4
+        height: CGFloat = 4, temperature: Bool = false
     ) {
         self.fraction = fraction
         self.color = color
@@ -796,13 +773,19 @@ package struct ScaleBar: View {
         self.target = target
         self.ticks = ticks
         self.height = height
+        self.temperature =
+            temperature
+            || {
+                if case .temperature = ticks { return true }
+                return false
+            }()
     }
 
     package var body: some View {
         VStack(spacing: 0) {
             GaugeBar(
                 fraction: fraction, range: range, secondary: secondary, target: target,
-                tint: NSColor(color), barHeight: height
+                tint: NSColor(color), barHeight: height, temperature: temperature
             )
             .frame(height: 12)
             switch ticks {
@@ -890,8 +873,7 @@ struct SparklineShape: Shape {
     }
 }
 
-/// A tiny trend line. It starts at the oldest point inside `domain`, so a short history still
-/// fills the width, and it never magnifies changes smaller than `minimumSpan` into a full swing.
+/// A tiny trend line. Its per-sample scroll is composited by Core Animation.
 package struct Sparkline: View {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
@@ -899,10 +881,14 @@ package struct Sparkline: View {
     var minimumSpan: Double = 0
     var lineWidth: CGFloat = 1.5
 
+    @Environment(\.animatesReadings) private var animatesReadings
+    @Environment(\.readingInterval) private var readingInterval
+    @ObservedObject private var paletteStore = PaletteStore.shared
+
     static func normalize(
         _ points: [SeriesPoint], domain: ClosedRange<Date>, minimumSpan: Double = 0
     ) -> [SparklinePoint] {
-        let visible = points.filter { domain.contains($0.date) }
+        let visible = points.filter { domain.contains($0.date) && $0.value.isFinite }
         guard let first = visible.first, var low = visible.map(\.value).min(),
             var high = visible.map(\.value).max()
         else { return [] }
@@ -913,11 +899,27 @@ package struct Sparkline: View {
         }
         let start = first.date
         let span = domain.upperBound.timeIntervalSince(start)
-        return visible.map { point in
+        var result: [SparklinePoint] = []
+        var segment = 0
+        var previousSourceSegment: Int?
+        var afterInvalid = false
+        for point in points where domain.contains(point.date) {
+            guard point.value.isFinite else {
+                afterInvalid = true
+                continue
+            }
+            if let previousSourceSegment,
+                previousSourceSegment != point.segment || afterInvalid
+            {
+                segment += 1
+            }
             let x = span > 0 ? point.date.timeIntervalSince(start) / span : 1
             let y = high > low ? (point.value - low) / (high - low) : 0.5
-            return SparklinePoint(x: min(max(x, 0), 1), y: y, segment: point.segment)
+            result.append( SparklinePoint(x: min(max(x, 0), 1), y: y, segment: segment))
+            previousSourceSegment = point.segment
+            afterInvalid = false
         }
+        return result
     }
 
     package init(
@@ -931,7 +933,77 @@ package struct Sparkline: View {
         self.lineWidth = lineWidth
     }
 
+    private var scrollWindowLower: Date {
+        Date(timeInterval: -readingInterval, since: domain.lowerBound)
+    }
+
+    private var liveSourceDomain: ClosedRange<Date> {
+        let first = points.first {
+            scrollWindowLower <= $0.date && $0.date <= domain.upperBound && $0.value.isFinite
+        }?.date ?? domain.lowerBound
+        return first...domain.upperBound
+    }
+
+    private var shouldScroll: Bool {
+        animatesReadings
+            && readingInterval.isFinite && readingInterval > 0
+            && domain.upperBound > domain.lowerBound
+            && points.contains {
+                scrollWindowLower <= $0.date && $0.date <= domain.upperBound && $0.value.isFinite
+            }
+            && liveSourceDomain.upperBound > liveSourceDomain.lowerBound
+    }
+
+    private var liveLine: LiveSeriesLine {
+        let lower = scrollWindowLower
+        let visible = points.filter {
+            lower <= $0.date && $0.date <= domain.upperBound && $0.value.isFinite
+        }
+        var low = visible.map(\.value).min() ?? 0
+        var high = visible.map(\.value).max() ?? 1
+        if high - low < minimumSpan {
+            let middle = (high + low) / 2
+            low = middle - minimumSpan / 2
+            high = middle + minimumSpan / 2
+        }
+        let sourceDomain = liveSourceDomain
+        let xSpan = sourceDomain.upperBound.timeIntervalSince(sourceDomain.lowerBound)
+        let ySpan = high - low
+        var normalized: [LiveSeriesPoint] = []
+        var segment = 0
+        var previousSourceSegment: Int?
+        var afterInvalid = false
+        for point in points where lower <= point.date && point.date <= domain.upperBound {
+            guard point.value.isFinite else {
+                afterInvalid = true
+                continue
+            }
+            if let previousSourceSegment,
+                previousSourceSegment != point.segment || afterInvalid
+            {
+                segment += 1
+            }
+            let x = CGFloat(point.date.timeIntervalSince(liveSourceDomain.lowerBound) / xSpan)
+            let valueY = ySpan > 0 ? (point.value - low) / ySpan : 0.5
+            normalized.append(
+                LiveSeriesPoint(
+                    x: x, y: CGFloat(0.08 + valueY * 0.84), segment: segment))
+            previousSourceSegment = point.segment
+            afterInvalid = false
+        }
+        return LiveSeriesLine(
+            id: "sparkline", points: normalized, color: tint, lineWidth: lineWidth,
+            dash: [], fillsArea: true)
+    }
+
     package var body: some View {
+        Group {
+            if shouldScroll {
+                LiveSeriesCanvas(
+                    lines: [liveLine], sourceDomain: liveSourceDomain,
+                    readingInterval: readingInterval, animates: true,
+                    paletteRevision: paletteStore.revision, controller: nil)
+            } else {
         let normalized = Self.normalize(points, domain: domain, minimumSpan: minimumSpan)
         ZStack {
             SparklineShape(points: normalized, filled: true)
@@ -943,6 +1015,8 @@ package struct Sparkline: View {
                 .stroke(
                     tint,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+        }
+            }
         }
         .accessibilityHidden(true)
     }

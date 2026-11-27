@@ -52,7 +52,8 @@ struct DashboardView: View {
                                     MetricBody(
                                         value: value, unit: "%", caption: caption,
                                         points: TelemetryHistory.series(samples, maximumGap: gap, value: \.cpuUsage),
-                                        domain: domain, tint: SidebarPage.performance.tint, minimumSpan: 0.1)
+                                        domain: domain, tint: SidebarPage.performance.tint, minimumSpan: 0.1,
+                                        readoutColor: LoadScale.status(usage))
                                 }
                             }
                             if model.isEnabled(.sensors) {
@@ -106,9 +107,16 @@ struct DashboardView: View {
                                 let power = snapshot?.power
                                 let battery = power?.battery
                                 let percent = battery?.chargePercent
-                                let value = percent.map { DisplayFormat.percentValue($0 / 100) }
+                                let fraction = percent.flatMap {
+                                    $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
+                                }
+                                // Low charge only matters while the battery is not being refilled.
+                                let refilling =
+                                    battery?.isCharging == true || battery?.fullyCharged == true
+                                let value =
+                                    fraction.map { DisplayFormat.percentValue($0) }
                                     ?? DisplayFormat.wattsValue(power?.systemWatts)
-                                let valueUnit = percent == nil ? "W" : "%"
+                                let valueUnit = fraction == nil ? "W" : "%"
                                 let caption = battery != nil
                                     ? String(localized: "整机功耗 \(DisplayFormat.watts(power?.systemWatts))")
                                     : String(localized: "适配器输入 \(DisplayFormat.watts(power?.adapterInputWatts))")
@@ -121,7 +129,9 @@ struct DashboardView: View {
                                         points: TelemetryHistory.series(samples, maximumGap: gap) {
                                             battery != nil ? $0.batteryPercent : $0.systemWatts
                                         },
-                                        domain: domain, tint: SidebarPage.batteryPower.tint, minimumSpan: 5)
+                                        domain: domain, tint: SidebarPage.batteryPower.tint, minimumSpan: 5,
+                                        readoutColor: refilling
+                                            ? nil : LoadScale.status(remaining: fraction))
                                 }
                             }
                         }
@@ -361,6 +371,7 @@ private struct MetricBody: View {
     let domain: ClosedRange<Date>
     let tint: Color
     let minimumSpan: Double
+    var readoutColor: Color? = nil
 
     static func spoken(value: String, unit: String, caption: String) -> String {
         [value, value == DisplayFormat.unavailable ? nil : unit, caption]
@@ -373,7 +384,7 @@ private struct MetricBody: View {
         VStack(alignment: .leading, spacing: 0) {
             RollingReadout(
                 text: value, font: .instrumentDigits(size: 30, weight: .light),
-                color: known ? .labelColor : .secondaryLabelColor, unit: known ? unit : nil,
+                color: known ? NSColor(readoutColor ?? Color(nsColor: .labelColor)) : .secondaryLabelColor, unit: known ? unit : nil,
                 unitFont: .instrumentDigits(size: 13, weight: .regular))
             ViewThatFits(in: .horizontal) {
                 captionText(caption)
