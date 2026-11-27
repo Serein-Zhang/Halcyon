@@ -87,3 +87,4 @@ for s in Scripts/*.sh; do sh -n "$s"; done    # script syntax (CI)
 - Hardware is faked, never live: `FanController(io:)` with an in-memory rig (`FanControllerTests.swift`), `FakeHelperClient`/`FakeInstaller` actors + `TestClock` (`PanelStateTests.swift`), `MemoryLicenseStorage`, `DiagnosticSMCSpy`, per-test `UserDefaults(suiteName:)`. Never call `FanController.live()` or `SMCConnection` from tests.
 - `SereinFanTests` uses `@testable import SereinFan`; `HalcyonUITests` exercises AppKit/SwiftUI on `@MainActor`.
 - No coverage threshold. Add tests for decoding, state transitions, transactions and error handling. Passing unit tests do not prove GUI behavior or hardware control — those need real-surface / on-machine evidence.
+- UI work: before changing views in `Sources/HalcyonUI` or `Sources/SereinFan`, read `docs/DESIGN.md` and `.omp/plans/UI_HANDOFF.md` (open items, binding visual rules, and the screenshot review every UI change must go through).
