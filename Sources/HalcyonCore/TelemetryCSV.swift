@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 /// CSV fields use RFC 4180 escaping; numeric values use Swift's locale-independent representation.
-enum TelemetryCSV {
+package enum TelemetryCSV {
     static func history(_ samples: [TelemetrySample], fanIDs: [Int] = []) -> String {
         let fans = Set(fanIDs + samples.flatMap { $0.fanRPM.keys }).sorted()
         let header = ["时间", "主温度 (°C)"] + fans.map { "风扇 \($0 + 1) (RPM)" } // localization-ignore: stable CSV column identifiers

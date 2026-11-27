@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 /// The ordered, independently configurable readings shown alongside the app's menu-bar mark.
-struct StatusItemsConfiguration: Codable, Equatable {
+package struct StatusItemsConfiguration: Codable, Equatable {
     static let defaultsKey = "halcyon.settings.statusItems"
 
     enum Layout: String, CaseIterable, Codable, Identifiable {
@@ -171,7 +171,7 @@ struct StatusItemsConfiguration: Codable, Equatable {
 
 /// Render-independent output: `text` is suitable for copying and `accessibilityText` expands
 /// each reading's name and units. The app delegate adds the app's own accessibility prefix.
-struct StatusItemsPresentation {
+package struct StatusItemsPresentation {
     struct Part {
         let symbol: String
         let value: String
@@ -190,7 +190,7 @@ struct StatusItemsPresentation {
     }
 }
 
-enum StatusItemsText {
+package enum StatusItemsText {
     static func make(
         _ snapshot: HardwareSnapshot?, configuration: StatusItemsConfiguration,
         unit: TemperatureUnit, locale: Locale = .current

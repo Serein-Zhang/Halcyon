@@ -4,7 +4,7 @@ import LicenseCore
 import os
 
 /// Whether this copy may control fans. Monitoring is free.
-enum ProState: Equatable, Sendable {
+package enum ProState: Equatable, Sendable {
     case licensed(owner: String)
     /// Days left in the trial, a started day counting as a whole one. Shows the full length until
     /// the trial starts, which is the first attempt to control the fans.
@@ -28,7 +28,7 @@ enum LicenseActivationError: LocalizedError, Equatable {
 
 /// Pro gate for fan control (non-automatic modes, presets, curves, automatic rules).
 @MainActor
-final class ProAccess: ObservableObject {
+package final class ProAccess: ObservableObject {
     @Published private(set) var state: ProState
 
     var canControlFans: Bool {

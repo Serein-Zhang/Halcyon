@@ -1,4 +1,5 @@
 import Charts
+import HalcyonCore
 import SwiftUI
 
 /// A compact time-series chart with a live/hovered readout. Missing samples break the line.

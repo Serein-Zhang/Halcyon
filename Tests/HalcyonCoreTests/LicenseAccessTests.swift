@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import LicenseCore
 import Testing
-@testable import SereinFan
+@testable import HalcyonCore
 
 private struct StorageFailure: Error {}
 

@@ -1,6 +1,7 @@
 import AppKit
 import Brand
 import Combine
+import HalcyonCore
 import MistCore
 import SwiftUI
 

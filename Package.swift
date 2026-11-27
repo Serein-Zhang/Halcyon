@@ -29,10 +29,13 @@ let package = Package(
         .target(name: "Brand"),
         // Offline Pro licence format, shared by the app (verify) and LicenseTool (sign).
         .target(name: "LicenseCore"),
+        // App logic without SwiftUI or AppKit: control state, curves, rules, settings, history and
+        // formatting. HalcyonUI and the app use it; it imports neither.
+        .target(name: "HalcyonCore", dependencies: ["MistCore", "LicenseCore"]),
         .executableTarget(
             name: "SereinFan",
             dependencies: [
-                "MistCore", "Brand", "LicenseCore",
+                "HalcyonCore", "MistCore", "Brand",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             // Sparkle.framework is embedded in Halcyon.app/Contents/Frameworks.
@@ -44,6 +47,7 @@ let package = Package(
         .executableTarget(name: "IconRenderer", dependencies: ["Brand"]),
         .executableTarget(name: "LicenseTool", dependencies: ["LicenseCore"]),
         .testTarget(name: "MistCoreTests", dependencies: ["MistCore"]),
-        .testTarget(name: "SereinFanTests", dependencies: ["SereinFan", "MistCore", "LicenseCore"]),
+        .testTarget(name: "HalcyonCoreTests", dependencies: ["HalcyonCore", "MistCore", "LicenseCore"]),
+        .testTarget(name: "SereinFanTests", dependencies: ["SereinFan", "HalcyonCore", "MistCore", "LicenseCore"]),
     ]
 )

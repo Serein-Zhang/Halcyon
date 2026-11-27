@@ -2,11 +2,11 @@ import Foundation
 import MistCore
 
 /// User-selected display unit. Readings are stored, compared and alerted on in °C.
-enum TemperatureUnit: String, CaseIterable, Identifiable, Sendable {
+package enum TemperatureUnit: String, CaseIterable, Identifiable, Sendable {
     case celsius
     case fahrenheit
 
-    var id: Self { self }
+    package var id: Self { self }
 
     var symbol: String {
         switch self {
@@ -38,7 +38,7 @@ enum TemperatureUnit: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Display strings. Unknown or unreadable values render as “—”, never as zero.
-enum DisplayFormat {
+package enum DisplayFormat {
     static let unavailable = "—"
 
     static func number(_ value: Double, fractionDigits: Int, locale: Locale = .current) -> String {

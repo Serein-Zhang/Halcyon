@@ -52,7 +52,7 @@ extension RingBuffer: Equatable where Element: Equatable {
 extension RingBuffer: Sendable where Element: Sendable {}
 
 /// One sampler tick. Unreadable values are nil or absent, never zero.
-struct TelemetrySample: Equatable, Sendable {
+package struct TelemetrySample: Equatable, Sendable {
     let date: Date
     /// Primary temperature in °C.
     let temperature: Double?
@@ -138,7 +138,7 @@ struct SensorPoint: Equatable, Sendable {
 }
 
 /// Running extremes since launch.
-struct SensorStatistics: Equatable, Sendable {
+package struct SensorStatistics: Equatable, Sendable {
     private(set) var minimum: Double
     private(set) var maximum: Double
     private(set) var latest: Double
@@ -163,16 +163,16 @@ struct SensorStatistics: Equatable, Sendable {
 }
 
 /// A plotted value. Points in different segments are separated by a gap and never joined.
-struct SeriesPoint: Equatable, Sendable, Identifiable {
+package struct SeriesPoint: Equatable, Sendable, Identifiable {
     let date: Date
     let value: Double
     let segment: Int
 
-    var id: Date { date }
+    package var id: Date { date }
 }
 
 /// In-memory telemetry for charts, sparklines and session extremes. Nothing is persisted.
-struct TelemetryHistory: Sendable {
+package struct TelemetryHistory: Sendable {
     /// Window displayed by the compact per-sensor sparklines.
     static let sparklineDuration: TimeInterval = 5 * 60
 

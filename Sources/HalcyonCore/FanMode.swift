@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 /// What the user asked the fans to do. Persisted, so the next launch can resume it.
-enum FanMode: Codable, Hashable, Sendable {
+package enum FanMode: Codable, Hashable, Sendable {
     case automatic
     case boost(BoostLevel)
     case preset(UUID)

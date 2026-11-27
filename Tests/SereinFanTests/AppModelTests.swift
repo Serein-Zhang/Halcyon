@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+@testable import HalcyonCore
 @testable import SereinFan
 
 @Test @MainActor

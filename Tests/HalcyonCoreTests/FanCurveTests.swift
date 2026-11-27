@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 /// Two fans with the Mac17,9 range 2317…7826 RPM.
 private let fans = [

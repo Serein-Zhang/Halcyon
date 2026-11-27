@@ -1,4 +1,5 @@
 import AppKit
+import HalcyonCore
 import MistCore
 import SwiftUI
 import UniformTypeIdentifiers

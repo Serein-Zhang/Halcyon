@@ -15,7 +15,7 @@ protocol HelperInstalling: Sendable {
 
 extension FanHelperClient: HelperControlling {}
 
-struct LiveHelperInstaller: HelperInstalling {
+package struct LiveHelperInstaller: HelperInstalling {
     func status() async -> HelperInstallStatus { HelperInstallation.status() }
     func install() async throws { try await HelperInstallation.install() }
     func uninstall() async throws { try await HelperInstallation.uninstall() }
@@ -24,12 +24,12 @@ private struct HelperUnavailableError: LocalizedError {
     var errorDescription: String? { String(localized: "后台助手不可用。") }
 }
 
-enum HelperAvailability: Equatable {
+package enum HelperAvailability: Equatable {
     case checking, notInstalled, outdated, unreachable, ready, installing
 }
 
 /// A mode waiting for the helper to be installed; presenting it opens the install sheet.
-struct InstallRequest: Identifiable, Equatable {
+package struct InstallRequest: Identifiable, Equatable {
     let id = UUID()
     let mode: FanMode
 }
@@ -40,7 +40,7 @@ enum SelectionOrigin: Equatable {
     case automation
 }
 
-enum ControlStatus: Equatable {
+package enum ControlStatus: Equatable {
     case automatic
     case applying(FanMode)
     case controlling(FanMode, targets: [Int: Int])
@@ -88,7 +88,7 @@ struct FanCurveInput: Equatable {
 /// The selected fan mode and what the resident helper reports. Only `select`, the install flow and
 /// an active curve change the fans; the helper itself enforces every safety rule.
 @MainActor
-final class PanelState: ObservableObject {
+package final class PanelState: ObservableObject {
     static let unreachableMessage = String(
         localized: "无法连接后台助手。请在「系统设置 › 通用 › 登录项与扩展」中允许「清晏」在后台运行。")
     static let curveSensorUnreadableMessage = String(localized: "曲线使用的传感器读不到，暂时无法切换。")
@@ -712,7 +712,7 @@ final class PanelState: ObservableObject {
 
 /// Translates known helper wire messages at the presentation boundary. Unknown details are kept
 /// verbatim; the daemon and the app must continue to exchange the original protocol strings.
-enum HelperReason {
+package enum HelperReason {
     private static let patterns: [NSRegularExpression] = [
         #"^风扇索引 (-?[0-9]+) 无效，此 Mac 报告了 ([0-9]+) 台风扇。$"#, // localization-ignore: helper wire pattern
         #"^风扇 ([0-9]+) 读不到模式键（(.+)），无法控制。$"#, // localization-ignore: helper wire pattern

@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 
 /// Target arithmetic for fixed-RPM requests. The helper re-checks every target against the fan's limits.
-enum FanTargetMath {
+package enum FanTargetMath {
     static let step = 100
 
     /// Rounds to the nearest `step` RPM, then clamps into the supported range.
@@ -44,7 +44,7 @@ enum FanTargetMath {
     }
 }
 
-enum BoostLevel: Int, CaseIterable, Codable, Sendable {
+package enum BoostLevel: Int, CaseIterable, Codable, Sendable {
     case balanced = 50
     case strong = 75
     case full = 100

@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 private let statusLocale = Locale(identifier: "en_US")
 

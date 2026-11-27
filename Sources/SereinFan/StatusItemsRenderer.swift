@@ -1,4 +1,5 @@
 import AppKit
+import HalcyonCore
 
 /// Produces a real multi-line template image rather than relying on NSStatusBarButton's single-line
 /// title. All drawing is monochrome so AppKit adapts it to the menu bar's appearance and highlight.

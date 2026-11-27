@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 @Test func modulesDefaultToEnabledAndPersistIndividually() throws {
     let suite = "halcyon.tests.modules.\(UUID().uuidString)"

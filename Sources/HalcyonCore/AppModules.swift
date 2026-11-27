@@ -4,7 +4,7 @@ import MistCore
 /// A part of Halcyon that can be turned off in Settings › Modules. A module that is off is hidden
 /// from the sidebar, Overview, the menu-bar panel and the View menu, and data read only for it is
 /// no longer sampled.
-enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
+package enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
     case performance, sensors, batteryPower, fanControl, spaceLens, dailyTools
 
     var id: Self { self }
@@ -33,7 +33,7 @@ enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 /// What one sample reads besides the values that are always read (see `SamplingGroups`).
-enum SamplingPlan {
+package enum SamplingPlan {
     /// The groups of every module that is on, plus what menu-bar items and alerts still show or
     /// watch. `fanControl` holds the groups that curves and automation rules read; it counts only
     /// while Fan Control is on, because neither runs while it is off.

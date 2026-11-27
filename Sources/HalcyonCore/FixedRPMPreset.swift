@@ -1,14 +1,14 @@
 import Foundation
 import MistCore
 
-struct FixedRPMPreset: Codable, Identifiable, Equatable {
+package struct FixedRPMPreset: Codable, Identifiable, Equatable {
     static let storageKey = "halcyon.fixedRPMPresets.v1"
-    let id: UUID
+    package let id: UUID
     let name: String
     let targets: [Int: Int]
 }
 
-enum FixedRPMPresetEditing {
+package enum FixedRPMPresetEditing {
     static func normalizedName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }

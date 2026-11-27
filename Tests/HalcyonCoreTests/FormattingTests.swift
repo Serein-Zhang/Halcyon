@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 private let posix = Locale(identifier: "en_US_POSIX")
 private let english = Locale(identifier: "en_US")

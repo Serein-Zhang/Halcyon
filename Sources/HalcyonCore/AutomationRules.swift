@@ -5,7 +5,7 @@ import MistCore
 
 /// When a rule applies. Temperatures are in °C, CPU load in percent of the whole machine and
 /// durations in seconds. `AutomationRuleTracker` decides when each kind starts and ends.
-enum AutomationCondition: Codable, Hashable, Sendable {
+package enum AutomationCondition: Codable, Hashable, Sendable {
     /// The battery reports external power.
     case externalPower
     /// The battery reports running on its own charge.
@@ -32,7 +32,7 @@ enum AutomationCondition: Codable, Hashable, Sendable {
 }
 
 /// One condition and the fan mode it asks for while it holds.
-struct AutomationRule: Codable, Identifiable, Hashable, Sendable {
+package struct AutomationRule: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     var isEnabled: Bool
     var condition: AutomationCondition
@@ -55,7 +55,7 @@ struct AutomationRuleSet: Codable, Equatable, Sendable {
 }
 
 /// Limits that keep a rule meaningful, and edits that respect them.
-enum AutomationRuleEditing {
+package enum AutomationRuleEditing {
     static let cpuRange: ClosedRange<Double> = 0...100
     /// Sensors include batteries and storage, not just the hot CPU die.
     static let temperatureRange: ClosedRange<Double> = -20...125
@@ -206,7 +206,7 @@ enum AutomationConditionState: Equatable, Sendable {
 /// for 30 seconds, so a value hovering at the threshold does not switch the fans back and forth.
 /// An unreadable value is no evidence either way: it starts or ends nothing and restarts any
 /// count in progress.
-struct AutomationRuleTracker: Equatable, Sendable {
+package struct AutomationRuleTracker: Equatable, Sendable {
     static let cpuReleaseMargin = 10.0
     static let temperatureReleaseMargin = 5.0
     static let releaseDuration: TimeInterval = 30

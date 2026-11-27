@@ -21,7 +21,7 @@ enum AutomationStatus: Equatable, Sendable {
 
 /// A temperature sensor seen since launch. Raw SMC sensors are only sampled on request, so a
 /// condition can pick one seen earlier, e.g. on the sensors page.
-struct AutomationSensor: Equatable, Sendable {
+package struct AutomationSensor: Equatable, Sendable {
     let id: String
     let name: String
     let source: String
@@ -39,7 +39,7 @@ struct AutomationSensor: Equatable, Sendable {
 /// last manual choice: a relaunch resumes the user's mode rather than a rule's, and a rule that
 /// still holds takes over again from fresh readings.
 @MainActor
-final class AutomationRulesController: ObservableObject {
+package final class AutomationRulesController: ObservableObject {
     /// The master switch and the rules in priority order, as saved.
     @Published private(set) var configuration: AutomationRuleSet = .empty
     @Published private(set) var readFailed = false

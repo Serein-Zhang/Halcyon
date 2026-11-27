@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 @Test func ringBufferKeepsTheNewestElementsOldestFirst() {
     var buffer = RingBuffer<Int>(capacity: 3)

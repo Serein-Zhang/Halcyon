@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 private struct Unreachable: LocalizedError {
     var errorDescription: String? { "无法连接后台助手：后台助手 3 秒内没有响应。" }

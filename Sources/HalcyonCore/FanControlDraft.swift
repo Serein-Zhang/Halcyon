@@ -4,7 +4,7 @@ import MistCore
 /// Custom fixed-RPM drafts and saved presets. Editing never changes fan speed; only selecting a
 /// mode does. Shared by every view so drafts survive navigation.
 @MainActor
-final class FanControlDraft: ObservableObject {
+package final class FanControlDraft: ObservableObject {
     @Published private(set) var draftRPM: [Int: String] = [:]
     @Published private(set) var presets: [FixedRPMPreset] = []
     @Published private(set) var presetReadFailed = false

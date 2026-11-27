@@ -2,14 +2,14 @@ import Foundation
 import MistCore
 
 /// At `celsius`, the fans run `percent` of the way from their minimum to their maximum speed.
-struct FanCurvePoint: Codable, Hashable, Sendable {
+package struct FanCurvePoint: Codable, Hashable, Sendable {
     var celsius: Double
     var percent: Double
 }
 
 /// Fan speed as a function of one temperature sensor. Fanfold evaluates it after every sample and
 /// sends the resulting fixed targets to the helper, so a curve only runs while Fanfold is open.
-struct FanCurve: Codable, Identifiable, Hashable, Sendable {
+package struct FanCurve: Codable, Identifiable, Hashable, Sendable {
     static let storageKey = "halcyon.fanCurves.v1"
     /// The snapshot's primary temperature: the hottest chip die.
     static let primarySensorID = "primary"
@@ -86,7 +86,7 @@ struct FanCurve: Codable, Identifiable, Hashable, Sendable {
 
 /// Edits that keep a curve valid: 2–8 points at whole degrees inside 20…110 °C, strictly rising
 /// in temperature, with whole percentages that never decrease.
-enum FanCurveEditing {
+package enum FanCurveEditing {
     static let temperatureRange: ClosedRange<Double> = 20...110
     static let pointCount: ClosedRange<Int> = 2...8
 

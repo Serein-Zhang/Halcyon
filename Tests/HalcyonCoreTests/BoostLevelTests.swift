@@ -2,7 +2,7 @@ import Foundation
 import MistCore
 import Testing
 
-@testable import SereinFan
+@testable import HalcyonCore
 
 private func fan(
     _ id: Int, rpm: Double? = 3000, minimum: Double? = 2317, maximum: Double? = 7826

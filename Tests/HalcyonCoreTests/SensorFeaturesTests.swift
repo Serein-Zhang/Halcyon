@@ -1,7 +1,7 @@
 import Foundation
 import MistCore
 import Testing
-@testable import SereinFan
+@testable import HalcyonCore
 
 @Test func csvEscapesFieldsAndKeepsMissingValuesEmpty() {
     #expect(TelemetryCSV.encode([["a,b", "say \"hi\"", "line\nend", ""]]) == "\"a,b\",\"say \"\"hi\"\"\",\"line\nend\",\r\n")

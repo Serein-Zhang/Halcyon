@@ -4,7 +4,7 @@ import ServiceManagement
 import UserNotifications
 
 /// UserDefaults keys shared by `@AppStorage` views and the app delegate.
-enum SettingsKey {
+package enum SettingsKey {
     static let temperatureUnit = "halcyon.settings.temperatureUnit"
     static let menuBarDisplay = "halcyon.settings.menuBarDisplay"
     static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
@@ -25,7 +25,7 @@ enum SettingsKey {
     }
 }
 
-enum SamplingInterval: Int, CaseIterable, Identifiable, Sendable {
+package enum SamplingInterval: Int, CaseIterable, Identifiable, Sendable {
     case oneSecond = 1
     case twoSeconds = 2
     case fiveSeconds = 5
@@ -35,7 +35,7 @@ enum SamplingInterval: Int, CaseIterable, Identifiable, Sendable {
     var title: String { String(localized: "\(rawValue) 秒") }
 }
 
-enum HistoryLength: Int, CaseIterable, Identifiable, Sendable {
+package enum HistoryLength: Int, CaseIterable, Identifiable, Sendable {
     case fifteenMinutes = 15
     case thirtyMinutes = 30
     case sixtyMinutes = 60
@@ -44,7 +44,7 @@ enum HistoryLength: Int, CaseIterable, Identifiable, Sendable {
     var title: String { String(localized: "\(rawValue) 分钟") }
 }
 
-enum ChartRange: Int, CaseIterable, Identifiable, Sendable {
+package enum ChartRange: Int, CaseIterable, Identifiable, Sendable {
     case fiveMinutes = 5
     case fifteenMinutes = 15
     case thirtyMinutes = 30
@@ -59,7 +59,7 @@ enum ChartRange: Int, CaseIterable, Identifiable, Sendable {
 }
 
 /// A value snapshot of the persisted settings, with the same defaults the views use.
-struct AppSettings: Equatable, Sendable {
+package struct AppSettings: Equatable, Sendable {
     static let standard = AppSettings()
 
     var temperatureUnit = TemperatureUnit.celsius
@@ -141,7 +141,7 @@ struct AppSettings: Equatable, Sendable {
 
 /// Shared observable settings for sensor favorites and per-sensor alert thresholds.
 @MainActor
-final class SensorPreferences: ObservableObject {
+package final class SensorPreferences: ObservableObject {
     @Published private(set) var favoriteSensorIDs: [String]
     @Published private(set) var sensorThresholds: [String: Double]
     private let defaults: UserDefaults
@@ -174,7 +174,7 @@ final class SensorPreferences: ObservableObject {
     }
 }
 
-enum TemperatureAlertPolicy {
+package enum TemperatureAlertPolicy {
     static let defaultThresholdCelsius = 95.0
     static let thresholdRange: ClosedRange<Double> = 60...110
     static let cooldown: TimeInterval = 10 * 60
@@ -191,7 +191,7 @@ enum TemperatureAlertPolicy {
 
 /// Reflects and changes the real `SMAppService.mainApp` registration, only on explicit request.
 @MainActor
-final class LaunchAtLoginController: ObservableObject {
+package final class LaunchAtLoginController: ObservableObject {
     @Published private(set) var status: SMAppService.Status
     @Published private(set) var errorMessage: String?
 
@@ -235,7 +235,7 @@ final class LaunchAtLoginController: ObservableObject {
 
 /// Opt-in notification when the primary temperature reaches the user's threshold.
 @MainActor
-final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+package final class TemperatureAlertController: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published private(set) var message: String?
     @Published private(set) var isRequestingAuthorization = false
 

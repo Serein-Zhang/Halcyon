@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import MistCore
-@testable import SereinFan
+@testable import HalcyonCore
 
 @Test
 func presetRenameAndTargetUpdatePreserveIdentityAndOrder() throws {

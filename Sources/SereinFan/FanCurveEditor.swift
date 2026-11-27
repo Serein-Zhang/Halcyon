@@ -1,4 +1,5 @@
 import Charts
+import HalcyonCore
 import MistCore
 import SwiftUI
 
