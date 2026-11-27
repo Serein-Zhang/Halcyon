@@ -20,6 +20,24 @@ CI 运行 Swift 测试、release 打包、plist 和签名校验，不启动 GUI�
 
 ## 分支与集成
 
-`main` 保存已通过自动化检查的集成版本。日常工作从最新 `main` 创建 `feat/…`、`fix/…` 或 `docs/…` 分支，通过 pull request 描述和审查变更；等待 CI 测试与打包检查通过后合并。提交信息用简短前缀说明目的，例如 `fix: preserve unavailable sensor readings`。合并后删除已完成分支，发布前更新变更记录。CI 也会在直接推送 `main` 后运行；仓库设置是否强制检查取决于 GitHub 账户提供的保护能力。
+`main` 保存已通过自动化检查的集成版本，也是总览、应用外壳和共享文件的所在分支。各模块在自己的长期分支上推进，其余零散工作从最新 `main` 创建 `feat/…`、`fix/…` 或 `docs/…` 短期分支。所有分支都通过 pull request 合并，等待 CI 测试与打包检查通过。提交信息用简短前缀说明目的，例如 `fix: preserve unavailable sensor readings`。短期分支合并后删除，发布前更新变更记录。CI 也会在直接推送 `main` 后运行；仓库设置是否强制检查取决于 GitHub 账户提供的保护能力。
+
+### 模块分支
+
+|分支|负责范围|
+|---|---|
+|`main`|总览（`DashboardView`）、侧栏与模块开关（`AppModel`、`AppModules`、`MainWindowView`）、`AppDelegate`、设置、菜单栏面板与状态项、小组件桥、快捷指令、热键、许可证、更新、`Package.swift`、`Localizable.strings`|
+|`module/performance`|`PerformanceView`；MistCore 的 `SystemMetricsSampler`、`CPUUsageSampler`、`SystemMetrics`|
+|`module/sensors`|`SensorsView`、`SensorDetailView`、`SensorAlerts`；MistCore 的 `TemperatureSensorCatalog`、`SMCDiagnostics`；CSMC 的 `HIDTemperature.c`|
+|`module/battery-power`|`BatteryPowerView`；MistCore 的 `BatteryReadings`|
+|`module/fan-control`|`FanControlView`、`FanControlDraft`、`FanMode`、`BoostLevel`、`FixedRPMPreset`、`FanCurve*`、`AutomationRules*`、`PanelState`、`HelperInstallSheet`；MistCore 的风扇控制与助手部分；`SereinFanHelper/`|
+|`module/space-lens`|空间透镜（新文件，替换「开发中」页）|
+|`module/daily-tools`|日常工具（新文件，替换「开发中」页）|
+|`ui/library`|共享界面组件：`Components`、`Theme`、`Motion`、`ValueLayers`、`HistoryCharts`、`HistoryCard`、`AccessibleDraftTextField`、`BrandGlyph`、`Sources/Brand/`|
+
+- 模块分支只改自己范围内的文件和对应测试。需要改共享文件（上表 `main` 一行，以及 `HardwareMonitor`、`HardwareSnapshot` 等采样入口）时，先单独向 `main` 提 pull request，合并后再把 `main` 合进模块分支。
+- 模块分支至少每周合并一次 `main`，冲突在模块分支上解决。有可用进展就合回 `main`，不必等整个模块完成；未完成的入口保持「开发中」页，或在「设置 › 模块」中默认关闭。
+- 新文案追加到 `Localizable.strings` 末尾，合并前运行 `sh Scripts/check-localization.sh`。
+- `module/fan-control` 涉及助手协议、SMC 写入或实机控制的改动，仍须遵守 `.omp/RULES.md` 的单独授权要求，并单独审查。
 
 发布准备和本地包的限制见 [发布流程](docs/RELEASING.md)。安全问题按 [SECURITY.md](SECURITY.md) 私下报告。
