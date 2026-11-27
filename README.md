@@ -66,7 +66,9 @@ AppleSMC 与 IOHID 温度事件均不是 Apple 对外稳定接口。ABI 和机�
 
 ```text
 Sources/
-  SereinFan/          AppKit 菜单栏应用与界面状态
+  SereinFan/          应用外壳：菜单栏、主窗口与各模块页面
+  HalcyonCore/        不依赖界面框架的应用逻辑与设置
+  HalcyonUI/          共享 SwiftUI / AppKit 组件与样式
   MistCore/           硬件快照、诊断、助手协议与控制策略
   SereinFanHelper/    常驻后台助手与 XPC 服务
   Brand/              折扇标志几何
