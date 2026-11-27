@@ -59,7 +59,7 @@ struct HelpView: View {
 
 private extension View {
     func faqAnswer() -> some View {
-        self.font(.callout)
+        self.font(.app(.callout))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 8)
@@ -72,17 +72,17 @@ struct PrivacyDetailsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("隐私说明").font(.title2.weight(.semibold))
+            Text("隐私说明").font(.app(.title2).weight(.semibold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("折扇不收集或上传硬件读数、许可证或个人资料，不包含分析或广告跟踪。")
                     Text("本地保存")
-                        .font(.headline)
+                        .font(.app(.headline))
                     Text("温度单位、采样与历史长度、图表范围、菜单栏显示、快捷键、传感器收藏和提醒、引导状态、窗口位置，以及风扇模式、预设、曲线和自动规则保存在本机偏好设置中。更新检查选择也保存在偏好设置中；登录启动状态由 macOS 管理。")
                     Text("折扇的离线许可证文本（可能包含持有人姓名和邮箱）及试用记录保存在本机钥匙串。诊断和错误可能写入本机系统日志。")
                     Text("采样历史通常只在内存中，退出后清除；配置小组件共享容器后，应用会在本机保存最近的温度、风扇、功耗、模式摘要和短期温度历史。仅在你主动导出时，CSV 才写入你选择的位置。")
                     Text("联网")
-                        .font(.headline)
+                        .font(.app(.headline))
                     Text("折扇仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

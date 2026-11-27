@@ -20,13 +20,13 @@ struct ProSection: View {
                 }
             }
             if let errorMessage {
-                Text(errorMessage).font(.caption).foregroundStyle(Theme.alarm)
+                Text(errorMessage).font(.app(.caption)).foregroundStyle(Theme.alarm)
             }
         } header: {
             Text("折扇 Pro")
         } footer: {
             Text("监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.app(.caption)).foregroundStyle(.secondary)
         }
         .onAppear { access.refresh() }
         .sheet(isPresented: $showingLicense) { ProLicenseSheet() }
@@ -61,7 +61,7 @@ struct UpdateSection: View {
             Text("更新")
         } footer: {
             Text("检查更新时会访问 GitHub 发布地址。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.app(.caption)).foregroundStyle(.secondary)
         }
     }
 }
@@ -127,16 +127,16 @@ private struct ProLicenseSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("输入许可证").font(.title2.weight(.semibold))
+            Text("输入许可证").font(.app(.title2).weight(.semibold))
             Text("粘贴完整的折扇 Pro 许可证。验证在本机完成，不会上传许可证。")
                 .foregroundStyle(.secondary)
             TextEditor(text: $licenseText)
-                .font(.system(.body, design: .monospaced))
+                .font(.app(.body).monospaced())
                 .frame(minHeight: 120)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.rule))
                 .accessibilityLabel("许可证文本")
             if let errorMessage {
-                Text(errorMessage).font(.caption).foregroundStyle(Theme.alarm)
+                Text(errorMessage).font(.app(.caption)).foregroundStyle(Theme.alarm)
             }
             HStack {
                 Spacer()

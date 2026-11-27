@@ -38,7 +38,7 @@ struct HotkeysSection: View {
                                 capture: { save($0, for: action) },
                                 invalid: { message = String(localized: "请按至少包含 Command、Option 或 Control 的组合键。") }
                             )
-                            .frame(width: 135, height: 24)
+                            .frame(width: 155, height: 28)
                             if configuration[action] != nil {
                                 Button("删除") { save(nil, for: action) }
                                     .accessibilityLabel(Text("删除\(action.title)快捷键"))
@@ -52,7 +52,7 @@ struct HotkeysSection: View {
             }
             if let globalError = runtime.report?.error {
                 Label(globalError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
             if runtime.manager != nil,
@@ -64,14 +64,14 @@ struct HotkeysSection: View {
             }
             if let message {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
         } header: {
             Text("全局快捷键")
         } footer: {
             Text("默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -105,36 +105,36 @@ struct HotkeysSection: View {
             switch state {
             case .registered:
                 Text("已向 macOS 注册")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             case .paused:
                 Text("录制期间暂停")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             case .reservedBySystem:
                 Text("此组合已被系统快捷键占用，请更换。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             case .registrationFailed(let status):
                 Text("注册失败（系统状态码 \(String(status))）；组合可能已被其他应用占用。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             case .missingReference:
                 Text("系统未返回快捷键注册句柄；该快捷键不可用。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             case .systemCheckFailed(let status):
                 Text("无法检查系统快捷键（状态码 \(String(status))）；未注册此组合。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
         } else if runtime.manager == nil {
             Text("快捷键服务尚未运行；此组合未注册。")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(Theme.alarm)
         } else {
             Text("等待更新注册状态…")
-                .font(.caption)
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
         }
     }

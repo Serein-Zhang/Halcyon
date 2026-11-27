@@ -114,14 +114,14 @@ private struct PushedCursor: ViewModifier {
     }
 }
 
-/// Small controls use the 11 pt face of their native counterparts; larger ones keep the caller's font.
+/// Small controls use enlarged native text styles; larger ones keep the caller’s font.
 private struct ControlSizeFont: ViewModifier {
     @Environment(\.controlSize) private var controlSize
 
     func body(content: Content) -> some View {
         switch controlSize {
-        case .mini: content.font(.caption)
-        case .small: content.font(.subheadline)
+        case .mini: content.font(.app(.caption))
+        case .small: content.font(.app(.subheadline))
         default: content
         }
     }

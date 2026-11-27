@@ -52,7 +52,7 @@ struct FanCurveEditor: View {
                 in: RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
             if let problem {
                 Text(problem)
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(Theme.alarm)
             }
             HStack(spacing: 10) {
@@ -94,7 +94,7 @@ struct FanCurveEditor: View {
             text = String(localized: "\(FanCurve.sensorName(curve.sensorID, in: state.snapshot)) 读不到，曲线暂时无法使用。")
         }
         return Text(text)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
             .foregroundStyle(.secondary)
     }
 
@@ -210,7 +210,7 @@ private struct FanCurveChart: View {
                         Text("\(Int(degrees.rounded()))\(unit.symbol)")
                     }
                 }
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                 .foregroundStyle(Theme.faint)
             }
         }
@@ -222,7 +222,7 @@ private struct FanCurveChart: View {
                         Text("\(Int(percent))%")
                     }
                 }
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                 .foregroundStyle(Theme.faint)
             }
             // RPM only when every fan shares one range, so the labels hold for all of them.
@@ -232,7 +232,7 @@ private struct FanCurveChart: View {
                         Text(DisplayFormat.rpm(FanTargetMath.target(fraction: percent / 100, in: rpmRange)))
                     }
                 }
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                 .foregroundStyle(Theme.faint)
             }
         }
@@ -420,7 +420,7 @@ private struct PointControls: View {
             Button("删除点") { removeSelected() }
                 .disabled(selection == nil || points.count <= FanCurveEditing.pointCount.lowerBound)
         }
-        .font(.callout)
+        .font(.app(.callout))
         .buttonStyle(SoftButtonStyle())
         .controlSize(.small)
     }

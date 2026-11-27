@@ -37,7 +37,7 @@ struct MenuBarItemsSection: View {
                 }
                 if configuration.items.isEmpty {
                     Text("当前只显示折扇图标。添加项目后可在菜单栏查看实时读数。")
-                        .font(.caption)
+                        .font(.app(.caption))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(Array(configuration.items.enumerated()), id: \.element.id) { index, item in
@@ -71,7 +71,7 @@ struct MenuBarItemsSection: View {
                             ? String(localized: "仅图标") : presentation.accessibilityText)
                 }
                 Text("顺序与菜单栏一致；无风扇和读数不可用分别显示。原始 SMC 温度键会在后台持续读取。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -145,7 +145,7 @@ private struct StatusItemsRow: View {
                 Image(systemName: item.kind.symbol)
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                Text(item.kind.title).font(.subheadline.weight(.medium))
+                Text(item.kind.title).font(.app(.subheadline).weight(.medium))
                 Spacer()
                 Button { move(item.id, -1) } label: { Image(systemName: "arrow.up") }
                     .disabled(!canMoveUp)
@@ -185,7 +185,7 @@ private struct StatusItemsRow: View {
                         .disabled(!validRawKey || item.sensorID == "smc:" + rawKey)
                 }
                 Text("也可输入以 T 开头的四字符 SMC 温度键；名称按原始键显示。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
             }
             if item.kind == .fan {

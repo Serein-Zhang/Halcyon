@@ -30,7 +30,7 @@ struct MetricChart: View {
             header
             if lines.allSatisfy({ $0.points.isEmpty }) {
                 Text("暂无数据")
-                    .font(.callout)
+                    .font(.app(.callout))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: height)
             } else {
@@ -46,10 +46,10 @@ struct MetricChart: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title).font(.subheadline.weight(.semibold))
+            Text(title).font(.app(.subheadline).weight(.semibold))
             if let hoverDate {
                 Text(hoverDate.formatted(date: .omitted, time: .standard))
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -62,11 +62,11 @@ struct MetricChart: View {
                             .frame(width: 6, height: 6)
                             .accessibilityHidden(true)
                         Text(line.label)
-                            .font(.caption)
+                            .font(.app(.caption))
                             .foregroundStyle(.secondary)
                     }
                     Text(readout(for: line))
-                        .font(.callout.weight(.medium))
+                        .font(.app(.callout).weight(.medium))
                         .monospacedDigit()
                 }
             }
@@ -111,7 +111,7 @@ struct MetricChart: View {
             AxisMarks(values: Self.timeTicks(in: domain)) { _ in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.faint)
                 AxisValueLabel(format: .dateTime.hour().minute(), anchor: .top)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                     .foregroundStyle(Theme.faint)
             }
         }
@@ -122,11 +122,11 @@ struct MetricChart: View {
                     AxisValueLabel {
                         Text(verbatim: axisFormat(number))
                     }
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                     .foregroundStyle(Theme.faint)
                 } else {
                     AxisValueLabel()
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
                         .foregroundStyle(Theme.faint)
                 }
             }

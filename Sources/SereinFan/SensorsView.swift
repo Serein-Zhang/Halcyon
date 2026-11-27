@@ -94,7 +94,7 @@ struct SensorsView: View {
                         .padding(.vertical, 8)
                 }
                 Text("名称来自传感器自身的描述或已公开的来源；芯片 die 传感器不是 CPU 核心温度。统计为本次启动以来的值，行内曲线为最近 5 分钟。")
-                    .font(.caption)
+                    .font(.app(.caption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -209,7 +209,7 @@ private struct GroupSummary: View {
                     .foregroundStyle(TemperatureScale.valueColor(hottest))
             }
         }
-        .font(.caption)
+        .font(.app(.caption))
         .foregroundStyle(.secondary)
         .monospacedDigit()
     }
@@ -242,7 +242,7 @@ private struct RawSensorsGroup: View {
                             ProgressView().controlSize(.small)
                         }
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.app(.caption).weight(.semibold))
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(showsRows ? 90 : 0))
                     }
@@ -262,12 +262,12 @@ private struct RawSensorsGroup: View {
             if showsRows {
                 if !loaded {
                     Text("正在读取 SMC 原始温度键…")
-                        .font(.callout)
+                        .font(.app(.callout))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 8)
                 } else if sensors.isEmpty {
                     Text(isSearching ? String(localized: "没有匹配的原始键。") : String(localized: "未读到通过校验的 SMC 原始温度键。"))
-                        .font(.callout)
+                        .font(.app(.callout))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 8)
                 } else {
@@ -313,9 +313,9 @@ private struct SensorRow: View {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: sensor.name)
-                            .font(raw ? .body.monospaced() : .body)
+                            .font(raw ? Font.app(.body).monospaced() : Font.app(.body))
                         Text(verbatim: raw ? "SMC · \(sensor.source)" : sensor.source)
-                            .font(raw ? .caption : .caption.monospaced())
+                            .font(raw ? Font.app(.caption) : Font.app(.caption).monospaced())
                             .foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
@@ -329,16 +329,16 @@ private struct SensorRow: View {
                         Text("最低 \(DisplayFormat.temperatureValue(statistics?.minimum, unit: unit))")
                         Text("最高 \(DisplayFormat.temperatureValue(statistics?.maximum, unit: unit))")
                     }
-                    .font(.caption2)
+                    .font(.app(.caption2))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .frame(width: 76, alignment: .trailing)
+                    .frame(width: 88, alignment: .trailing)
                     RollingReadout(
                         text: reading,
-                        font: .monospacedDigitSystemFont(ofSize: 14, weight: .regular),
+                        font: .monospacedDigitSystemFont(ofSize: 14 + Theme.fontIncrease, weight: .regular),
                         color: NSColor(TemperatureScale.valueColor(sensor.celsius))
                     )
-                    .frame(width: 78, alignment: .trailing)
+                    .frame(width: 90, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
             }

@@ -30,7 +30,7 @@ extension EnvironmentValues {
 
 extension NSFont {
     static func instrumentDigits(size: CGFloat, weight: NSFont.Weight) -> NSFont {
-        .monospacedDigitSystemFont(ofSize: size, weight: weight)
+        .monospacedDigitSystemFont(ofSize: size + Theme.fontIncrease, weight: weight)
     }
 }
 
