@@ -303,7 +303,6 @@ private struct QuickControl: View {
         VStack(alignment: .leading, spacing: 8) {
             SegmentedControl<FanMode?>(
                 String(localized: "风扇模式"), options: options, selection: selection)
-                .labelsHidden()
                 .disabled(unsupported || state.helper == .installing || state.isBusy)
             Text(
                 "当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(state.status.detail(presets: draft.presets, curves: state.curves))"

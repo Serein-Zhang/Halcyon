@@ -1,7 +1,0 @@
-"电源" = "Power";
-"正在读取电池信息…" = "Reading battery information…";
-"未检测到电池" = "No Battery Detected";
-"此 Mac 可能没有内置电池，或当前无法读取。整机功耗仍会显示。" = "This Mac may not have a built-in battery, or its battery information is unavailable. System power is still shown.";
-"功耗" = "Power Consumption";
-"功耗趋势" = "Power History";
-"最大容量" = "Maximum Capacity";

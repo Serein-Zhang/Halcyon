@@ -59,7 +59,6 @@ struct SettingsView: View {
                         options: SettingsCategory.allCases.map { .init($0.title, value: $0) },
                         selection: $category
                     )
-                    .labelsHidden()
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                         switch category {
                         case .general:

@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.animates = false
         popover.delegate = self
         let panel = NSHostingController(
-            rootView: hosted(PaletteScope { MenuBarPanel() }, actions: actions))
+            rootView: hosted(MenuBarPanel(), actions: actions))
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
 

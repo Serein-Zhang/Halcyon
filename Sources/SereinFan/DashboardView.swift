@@ -81,7 +81,6 @@ struct DashboardView: View {
                                     .init(String(localized: "温度"), value: OverviewTrend.temperature),
                                     .init(String(localized: "负载"), value: OverviewTrend.load),
                                 ], selection: $trend)
-                                .labelsHidden()
                                 .frame(width: 148)
                         }
                     } content: {
@@ -142,8 +141,7 @@ struct DashboardView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 0) {
-                // 阶段3: unit
-                TemperatureGauge(celsius: temperature)
+                TemperatureGauge(celsius: temperature, unit: unit)
                     .frame(width: 160, height: 160)
                 Text(String(localized: "主温度"))
                     .font(DesignTokens.TypeSize.metadataFont)
