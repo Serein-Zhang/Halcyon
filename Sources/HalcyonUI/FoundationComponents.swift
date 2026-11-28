@@ -136,7 +136,6 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
             Button(action: action) { surface }
                 .buttonStyle(PressScaleButtonStyle())
                 .focusable()
-                .keyboardShortcut(.space, modifiers: [])
         } else {
             surface
         }
@@ -151,6 +150,7 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DesignTokens.Spacing.x4_5)
+        .clipShape(shape)
         .background {
             shape.fill(isHovering && hoverable ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface)
                 .shadow(
@@ -172,7 +172,6 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
                 shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1 / max(displayScale, 1))
             }
         }
-        .clipShape(shape)
         .contentShape(shape)
         .onHover { hovering in
             guard hoverable else { return }
@@ -253,7 +252,8 @@ package struct DesignReadout: View {
             }
         }
         .animation(
-            DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+            reduceMotion
+                ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false),
             value: numericValue)
         .accessibilityElement(children: .combine)
     }
@@ -261,7 +261,7 @@ package struct DesignReadout: View {
     @ViewBuilder
     private var readingText: some View {
         let displayed = value ?? String(localized: "—")
-        if #available(macOS 14.0, *), let numericValue {
+        if #available(macOS 14.0, *), let numericValue, !reduceMotion {
             Text(verbatim: displayed)
                 .contentTransition(.numericText(value: numericValue))
         } else {
@@ -356,8 +356,8 @@ package struct TemperatureGauge: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .animation(
-            surfaceIsActive
-                ? DesignTokens.Motion.animation(for: .emphasized, reduceMotion: reduceMotion) : nil,
+            surfaceIsActive && !reduceMotion
+                ? DesignTokens.Motion.animation(for: .emphasized, reduceMotion: false) : nil,
             value: value)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "温度"))
@@ -396,8 +396,8 @@ package struct LoadIntensityBar: View {
         }
         .frame(height: height)
         .animation(
-            surfaceIsActive
-                ? DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion) : nil,
+            surfaceIsActive && !reduceMotion
+                ? DesignTokens.Motion.animation(for: .standard, reduceMotion: false) : nil,
             value: fraction)
         .accessibilityHidden(true)
     }
