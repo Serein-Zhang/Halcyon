@@ -339,15 +339,21 @@ package struct AmbientGlow: View {
 
     package var body: some View {
         GeometryReader { geometry in
-            RadialGradient(
-                colors: [
-                    (displayedColor ?? color).opacity(colorScheme == .dark ? 0.16 : 0.10),
-                    (displayedColor ?? color).opacity(0),
-                ],
-                center: .top,
-                startRadius: 0,
-                endRadius: max(geometry.size.width * 0.72, 1))
-                .frame(width: geometry.size.width, height: height, alignment: .top)
+            // The radial field reaches zero before every edge of its own bounds. A top-centered,
+            // width-sized gradient was still opaque at the bottom and exposed a rectangular seam.
+            let diameter = max(height, 1)
+            Circle()
+                .fill(RadialGradient(
+                    stops: [
+                        .init(color: (displayedColor ?? color).opacity(1), location: 0),
+                        .init(color: (displayedColor ?? color).opacity(0.55), location: 0.3),
+                        .init(color: (displayedColor ?? color).opacity(0.12), location: 0.65),
+                        .init(color: (displayedColor ?? color).opacity(0), location: 1),
+                    ], center: .center, startRadius: 0, endRadius: diameter / 2))
+                .frame(width: diameter, height: diameter)
+                .scaleEffect(x: geometry.size.width / diameter, y: 1)
+                .position(x: geometry.size.width / 2, y: height / 2)
+                .opacity(colorScheme == .dark ? 0.16 : 0.10)
         }
         .frame(height: height)
         .allowsHitTesting(false)
