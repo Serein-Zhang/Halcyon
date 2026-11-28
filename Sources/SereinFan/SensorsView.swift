@@ -16,7 +16,6 @@ struct SensorsView: View {
     @State private var exportError: String?
 
     private static let labeledGroups = TemperatureSensorGroup.allCases.filter { $0 != .smcRaw }
-    /// Narrower detail columns drop the row sparklines, so sensor names keep their room.
     private static let compactWidth: CGFloat = 700
 
     var body: some View {
@@ -39,30 +38,24 @@ struct SensorsView: View {
                 history: history, domain: domain, unit: unit,
                 compact: proxy.size.width < Self.compactWidth)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Theme.sectionSpacing) {
-                    PageHeader(
-                        String(localized: "传感器"), subtitle: subtitle(sensors),
-                        symbol: SidebarPage.sensors.symbol, tint: SidebarPage.sensors.tint
-                    ) {
-                        PressureLabel(pressure: state.snapshot?.pressure)
-                    }
-                    TemperatureOverview(
-                        snapshot: state.snapshot, statistics: history.temperatureStatistics,
-                        history: history, unit: unit)
-                    HistoryCard(metric: .temperature)
-                    if state.snapshot == nil {
-                        FanStateCard(
-                            symbol: "hourglass", title: String(localized: "正在读取传感器"),
-                            detail: String(localized: "首次采样完成后显示。"))
-                    } else if sensors.isEmpty {
-                        FanStateCard(
-                            symbol: "thermometer.medium.slash",
-                            title: String(localized: "没有可用的温度传感器"),
-                            detail: String(localized: "未读到通过校验的温度读数；不会以 0 代替。")
-                        )
-                    }
+                PageScaffold(title: String(localized: "散热"), subtitle: subtitle(sensors)) {
+                    LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                        TemperatureOverview(
+                            snapshot: state.snapshot, statistics: history.temperatureStatistics,
+                            history: history, unit: unit)
+                        ThermalHistoryCard()
+                        if state.snapshot == nil {
+                            EmptyStateView(
+                                symbol: "hourglass", title: String(localized: "正在读取传感器"),
+                                message: String(localized: "首次采样完成后显示。"))
+                        } else if sensors.isEmpty {
+                            EmptyStateView(
+                                symbol: "thermometer.medium.slash",
+                                title: String(localized: "没有可用的温度传感器"),
+                                message: String(localized: "未读到通过校验的温度读数；不会以 0 代替。"))
+                        }
                     if showsSensorCards {
-                        LazyVStack(alignment: .leading, spacing: Theme.gridSpacing) {
+                        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                             if !favorites.isEmpty || !missingFavorites.isEmpty {
                                 FavoritesCard(
                                     favorites: favorites,
@@ -102,12 +95,13 @@ struct SensorsView: View {
                         )
                         .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    }
                 }
-                .padding(Theme.pagePadding)
             }
         }
+        .background(DesignTokens.Colors.canvas)
         .searchable(text: $query, placement: .toolbar, prompt: "搜索名称或原始键")
         .toolbar {
             Menu("导出 CSV…") {
@@ -185,25 +179,28 @@ extension TemperatureSensorGroup {
     }
 }
 
-/// A figure on a faint inset ground: the few readings that summarize a card.
-struct SensorStatTile<Content: View>: View {
-    @ViewBuilder let content: Content
+/// A unit-aware temperature readout; invalid values remain absent rather than becoming zero.
+struct SensorTemperatureReadout: View {
+    let celsius: Double?
+    let unit: TemperatureUnit
+    var label: String? = nil
+    var size: CGFloat = DesignTokens.TypeSize.cardReadout
+    var color: Color? = nil
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        content
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.panel)
-            )
+        let value = celsius.flatMap { $0.isFinite ? $0 : nil }
+        DesignReadout(
+            label: label,
+            value: value.map { DisplayFormat.temperatureValue($0, unit: unit) },
+            numericValue: value.map(unit.value(fromCelsius:)), unit: unit.symbol, size: size,
+            color: color ?? value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                ?? DesignTokens.Colors.textTertiary)
     }
 }
 
-// MARK: - Overview
+// MARK: - Thermal summary
 
-/// The page's hero: the primary temperature on its ring, the session's range on the same
-/// 20–110 °C scale, and the figures that put the reading in context.
 private struct TemperatureOverview: View {
     let snapshot: HardwareSnapshot?
     let statistics: SensorStatistics?
@@ -211,161 +208,135 @@ private struct TemperatureOverview: View {
     let unit: TemperatureUnit
 
     var body: some View {
-        let reading = snapshot?.temperature
-        let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-        let gaugeStyle = Palette.temperatureGaugeStyle
-        VStack(alignment: .leading, spacing: 6) {
-            CardHeader(
-                String(localized: "温度"), symbol: "thermometer.medium",
-                tint: SidebarPage.sensors.tint)
-            HStack(alignment: .center, spacing: 28) {
-                RingGauge(
-                    fraction: celsius.map(TemperatureScale.gaugeFraction), style: gaugeStyle
-                ) {
-                    VStack(spacing: 2) {
-                        RollingReadout(
-                            text: DisplayFormat.temperatureValue(celsius, unit: unit),
-                            font: .instrumentDigits(size: 42, weight: .light),
-                            color: TemperatureScale.readoutNSColor(celsius, style: gaugeStyle),
-                            unit: celsius == nil ? nil : unit.symbol,
-                            unitFont: .instrumentDigits(size: 16, weight: .regular))
-                        Text(
-                            verbatim: reading?.label
-                                ?? (snapshot == nil
-                                    ? String(localized: "正在读取传感器")
-                                    : String(localized: "温度读数不可用"))
-                        )
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+        let hottest = snapshot?.sensors.lazy.filter { $0.celsius.isFinite }
+            .max { $0.celsius < $1.celsius }
+        let primary = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0 : nil }
+        let useSensor = hottest.map { $0.celsius >= (primary?.celsius ?? -.infinity) } ?? false
+        let celsius = useSensor ? hottest?.celsius : primary?.celsius
+        let label = useSensor ? hottest?.name : primary?.label
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "最高温度"), symbol: "thermometer.medium")
+        } content: {
+            HStack(alignment: .center, spacing: DesignTokens.Spacing.x6) {
+                VStack(spacing: 0) {
+                    TemperatureGauge(celsius: celsius, unit: unit)
+                        .frame(width: 146, height: 146)
+                    Text(label ?? String(localized: "温度读数不可用"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 130)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("温度")
-                    .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
+                        .frame(maxWidth: 170)
                 }
-                .frame(width: 196, height: 196)
-                .help("主温度与本次启动以来的最低、最高温度；刻度为 20–110 °C。")
-                VStack(alignment: .leading, spacing: 16) {
-                    sessionRange(celsius: celsius)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: 16) { tiles }
-                            .fixedSize(horizontal: false, vertical: true)
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .top, spacing: 16) {
-                                sessionLowTile
-                                sessionHighTile
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                            HStack(alignment: .top, spacing: 16) {
-                                dieTile
-                                trendTile
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
+                        Text("系统热压力")
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Spacer(minLength: 0)
+                        StatusCapsule(
+                            title: snapshot?.pressure.title ?? String(localized: "等待读取"),
+                            color: pressureColor)
                     }
+                    HairlineDivider()
+                    fanReadings
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            BandLegend(unit: unit)
-                .padding(.top, 2)
+            HairlineDivider()
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 4), spacing: 12) {
+                SensorTemperatureReadout(
+                    celsius: statistics?.minimum, unit: unit,
+                    label: String(localized: "主温度会话最低"), size: 18,
+                    color: DesignTokens.Colors.textPrimary)
+                SensorTemperatureReadout(
+                    celsius: statistics?.maximum, unit: unit,
+                    label: String(localized: "主温度会话最高"), size: 18,
+                    color: DesignTokens.Colors.textPrimary)
+                dieReadout
+                trendReadout
+            }
         }
-        .padding(Theme.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .instrumentCard()
     }
 
-    /// The session's lowest-to-highest band and the current marker, on the ring's scale.
-    private func sessionRange(celsius: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("会话范围")
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-            ScaleBar(
-                fraction: celsius.map(TemperatureScale.gaugeFraction),
-                color: TemperatureScale.valueColor(celsius),
-                range: statistics.map {
-                    TemperatureScale.gaugeFraction($0.minimum)...TemperatureScale.gaugeFraction(
-                        $0.maximum)
-                },
-                ticks: .temperature(unit), height: 6, temperature: true)
+    private var pressureColor: Color {
+        switch snapshot?.pressure {
+        case .fair: DesignTokens.Colors.statusAttention
+        case .serious: DesignTokens.Colors.statusElevated
+        case .critical: DesignTokens.Colors.statusCritical
+        default: DesignTokens.Colors.textSecondary
         }
-        .accessibilityHidden(true)
     }
 
-    @ViewBuilder private var tiles: some View {
-        sessionLowTile
-        sessionHighTile
-        dieTile
-        trendTile
-    }
-
-    private var sessionLowTile: some View {
-        let value = DisplayFormat.temperatureValue(statistics?.minimum, unit: unit)
-        return Readout(
-            label: String(localized: "会话最低"),
-            value: value, unit: unit.symbol, size: 17,
-            color: value == DisplayFormat.unavailable ? .secondary : .primary)
-            .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private var sessionHighTile: some View {
-        let value = DisplayFormat.temperatureValue(statistics?.maximum, unit: unit)
-        return Readout(
-            label: String(localized: "会话最高"),
-            value: value, unit: unit.symbol, size: 17,
-            color: value == DisplayFormat.unavailable ? .secondary : .primary)
-            .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private var dieTile: some View {
-        let dieSensors = (snapshot?.sensors ?? []).filter {
-            $0.group == .soc && $0.celsius.isFinite
+    @ViewBuilder private var fanReadings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("风扇实际转速")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            if let snapshot, !snapshot.fanList.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), alignment: .leading)], spacing: 8) {
+                    ForEach(snapshot.fanList) { fan in
+                        let rpm = fan.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+                        DesignReadout(
+                            label: String(localized: "风扇 \(fan.id + 1)"),
+                            value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm,
+                            unit: "RPM", size: 24, color: DesignTokens.Colors.fan(fan.id))
+                    }
+                }
+            } else {
+                Text(fanAvailability)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
         }
-        let dieAverage =
-            dieSensors.isEmpty
-            ? nil : dieSensors.reduce(0.0) { $0 + $1.celsius } / Double(dieSensors.count)
-        let hottestDie = dieSensors.max { $0.celsius < $1.celsius }
-        return VStack(alignment: .leading, spacing: 3) {
-            Readout(
-                label: String(localized: "die 平均"),
-                value: DisplayFormat.temperatureValue(dieAverage, unit: unit),
-                unit: unit.symbol, size: 17,
-                color: dieAverage == nil ? .secondary : .primary)
-            Text("最热 \(hottestDie?.name ?? DisplayFormat.unavailable)")
-                .font(.app(.caption2))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)
-        .help("当前可读取的芯片 die 温度的平均值及最热传感器。")
+        .accessibilityLabel("风扇实际转速")
     }
 
-    private var trendTile: some View {
-        let value = minuteDelta.map { delta in
-            let direction = delta > 0.05 ? "↑" : delta < -0.05 ? "↓" : "↔"
-            return "\(direction) \(DisplayFormat.number(abs(delta), fractionDigits: 1))"
+    private var fanAvailability: String {
+        switch snapshot?.fans {
+        case .fanless: String(localized: "无风扇机型")
+        case .notSampled: String(localized: "未采样")
+        case .unsupported: String(localized: "不支持读取")
+        default: DisplayFormat.unavailable
         }
-        return Readout(
-            label: String(localized: "最近 1 分钟"),
-            value: value ?? DisplayFormat.unavailable, unit: unit.symbol, size: 17,
-            color: value == nil ? .secondary : .primary)
-        .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("最近 1 分钟温度变化")
-        .accessibilityValue(value.map { "\($0) \(unit.symbol)" } ?? DisplayFormat.unavailable)
     }
 
-    /// Change of the primary temperature over the last minute in display units, when one
-    /// unbroken stretch of samples covers that minute.
+    private var dieReadout: some View {
+        var count = 0
+        var sum = 0.0
+        var hottest: TemperatureSensor?
+        for sensor in snapshot?.sensors ?? [] where sensor.group == .soc && sensor.celsius.isFinite {
+            count += 1
+            sum += sensor.celsius
+            if sensor.celsius > (hottest?.celsius ?? -.infinity) { hottest = sensor }
+        }
+        let average = count == 0 ? nil : sum / Double(count)
+        return SensorTemperatureReadout(
+            celsius: average, unit: unit, label: String(localized: "die 平均"), size: 18,
+            color: DesignTokens.Colors.textPrimary)
+            .help(String(localized: "最热 \(hottest?.name ?? DisplayFormat.unavailable)"))
+    }
+
+    private var trendReadout: some View {
+        let delta = minuteDelta
+        let value = delta.map {
+            let direction = $0 > 0.05 ? "↑" : $0 < -0.05 ? "↓" : "↔"
+            return "\(direction) \(DisplayFormat.number(abs($0), fractionDigits: 1))"
+        }
+        return DesignReadout(
+            label: String(localized: "最近 1 分钟"), value: value, numericValue: delta,
+            unit: unit.symbol, size: 18)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("最近 1 分钟温度变化")
+            .accessibilityValue(value.map { "\($0) \(unit.symbol)" } ?? DisplayFormat.unavailable)
+    }
+
     private var minuteDelta: Double? {
         guard let latest = history.latest, latest.temperature != nil else { return nil }
-        let cutoff = latest.date.addingTimeInterval(-60)
-        let samples = history.samples(since: cutoff)
+        let samples = history.samples(since: latest.date.addingTimeInterval(-60))
         let points = TelemetryHistory.series(
-            samples, maximumGap: max(history.intervalSeconds * 3, 6), value: \.temperature)
+            samples, maximumGap: max(history.intervalSeconds * 2, 1), value: \.temperature)
         guard let first = points.first, let last = points.last, first.segment == last.segment,
             last.date == latest.date,
             last.date.timeIntervalSince(first.date) >= 60 - max(history.intervalSeconds * 2, 5)
@@ -374,97 +345,50 @@ private struct TemperatureOverview: View {
     }
 }
 
-/// What the reading colors mean: in gradient style, the scale with where it turns elevated and
-/// serious; in band style, where each band starts. Both in the chosen unit, so every elevated or
-/// serious reading on the page has its reason in words.
-private struct BandLegend: View {
-    let unit: TemperatureUnit
+private struct ThermalHistoryCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
+    @AppStorage(SettingsKey.chartRange) private var range = ChartRange.fifteenMinutes
 
     var body: some View {
-        Group {
-            switch Palette.temperatureGaugeStyle {
-            case .current: current
-            case .gradient: gradient
-            case .bands: bands
+        let history = model.history
+        let end = history.latest?.date ?? Date()
+        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
+        let points = TelemetryHistory.downsample(
+            TelemetryHistory.series(
+                history.samples(since: start), maximumGap: max(history.intervalSeconds * 2, 1),
+                value: { $0.temperature.map(unit.value(fromCelsius:)) }),
+            maximumCount: 240)
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "历史"), symbol: "chart.xyaxis.line") {
+                SegmentedControl(
+                    String(localized: "时间范围"),
+                    options: ChartRange.allCases.map { .init($0.title, value: $0) }, selection: $range)
+                    .controlSize(.small)
+                    .frame(maxWidth: 240)
+            }
+        } content: {
+            LiveChart(
+                title: String(localized: "温度"),
+                series: [.init(
+                    id: "temperature", name: String(localized: "主温度"),
+                    color: history.latest?.temperature.flatMap {
+                        TemperatureRamp.color(at: $0, scheme: colorScheme)
+                    } ?? DesignTokens.Colors.textTertiary, points: points)],
+                domain: start...end,
+                format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
+                axisFormat: { DisplayFormat.number($0, fractionDigits: 0) },
+                scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
+                threshold: unit.value(fromCelsius: 75), height: 120,
+                startLabel: String(localized: "−\(min(range.rawValue, historyLength.rawValue)) 分钟"))
+            if range.rawValue > historyLength.rawValue {
+                Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
-        .font(.app(.caption))
-        .foregroundStyle(.secondary)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func label(_ celsius: Double) -> String {
-        DisplayFormat.temperature(celsius, unit: unit, fractionDigits: 0)
-    }
-
-    /// The 20–110 °C scale with its thresholds marked where they fall on it.
-    private var gradient: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Capsule()
-                .fill(TemperatureScale.barGradient)
-                .frame(height: 6)
-                .accessibilityHidden(true)
-            GeometryReader { geometry in
-                ForEach(
-                    [
-                        TemperatureScale.warmFrom, TemperatureScale.hotFrom,
-                        TemperatureScale.criticalFrom,
-                    ],
-                    id: \.self
-                ) { celsius in
-                    Text(verbatim: label(celsius))
-                        .font(.app(.caption2).monospacedDigit())
-                        .fixedSize()
-                        .position(
-                            x: geometry.size.width * TemperatureScale.gaugeFraction(celsius),
-                            y: geometry.size.height / 2)
-                }
-            }
-            .frame(height: 14)
-            .accessibilityHidden(true)
-            Text(
-                "\(label(TemperatureScale.warmFrom)) 起渐变为偏高色，\(label(TemperatureScale.criticalFrom)) 起为严重色；显示分档，不是硬件上限"
-            )
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: 360, alignment: .leading)
-    }
-
-    private var current: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Capsule()
-                .fill(TemperatureScale.barGradient)
-                .frame(height: 6)
-                .accessibilityHidden(true)
-            bands
-        }
-        .frame(maxWidth: 360, alignment: .leading)
-    }
-    private var bands: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            swatch(TemperatureScale.valueColor(TemperatureScale.hotFrom)) {
-                Text("\(label(TemperatureScale.hotFrom)) 起偏高")
-            }
-            swatch(TemperatureScale.valueColor(TemperatureScale.criticalFrom)) {
-                Text("\(label(TemperatureScale.criticalFrom)) 起严重")
-            }
-            Text("显示分档，不是硬件上限")
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func swatch<Label: View>(_ color: Color, @ViewBuilder label: () -> Label)
-        -> some View
-    {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 7, height: 7)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-                .accessibilityHidden(true)
-            label()
-        }
-        .fixedSize()
     }
 }
 
@@ -475,13 +399,13 @@ private struct SensorWindow {
     let history: TelemetryHistory
     let domain: ClosedRange<Date>
     let unit: TemperatureUnit
-    /// The detail column is narrow: rows leave out their sparkline.
+    /// Narrow rows retain a smaller sparkline and put extremes below the sensor name.
     let compact: Bool
 
     func points(_ sensor: TemperatureSensor) -> [SeriesPoint] {
         let series = history.sensorSeries(for: sensor.id, minutes: 5)
         return TelemetryHistory.series(
-            series, since: domain.lowerBound, maximumGap: max(history.intervalSeconds * 3, 6))
+            series, since: domain.lowerBound, maximumGap: max(history.intervalSeconds * 2, 1))
     }
 }
 
@@ -497,13 +421,11 @@ private struct SensorCard<Header: View, Rows: View>: View {
     @ViewBuilder let rows: Rows
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        DesignCard(hoverable: false) {
             header
+        } content: {
             LazyVStack(alignment: .leading, spacing: 0) { rows }
         }
-        .padding(Theme.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .instrumentCard()
     }
 }
 
@@ -515,9 +437,7 @@ private struct FavoritesCard: View {
 
     var body: some View {
         SensorCard {
-            CardHeader(
-                String(localized: "收藏"), symbol: "star.fill", tint: SidebarPage.sensors.tint
-            ) {
+            CardHeaderRow(String(localized: "收藏"), symbol: "star.fill") {
                 Text("\(favorites.count + missing.count) 个")
                     .monospacedDigit()
             }
@@ -539,7 +459,7 @@ private struct SensorGroup: View {
 
     var body: some View {
         SensorCard {
-            CardHeader(group.title, symbol: group.iconSymbol, tint: SidebarPage.sensors.tint) {
+            CardHeaderRow(group.title, symbol: group.iconSymbol) {
                 GroupSummary(
                     count: sensors.count,
                     hottest: sensors.lazy.map(\.celsius).filter(\.isFinite).max(),
@@ -568,7 +488,7 @@ private struct SensorRows: View {
 /// `Divider` keeps it on whole pixels, so every separator draws at the same weight.
 private struct RowSeparator: View {
     var body: some View {
-        Divider()
+        HairlineDivider()
             .padding(.leading, SensorRow.textInset)
             .accessibilityHidden(true)
     }
@@ -579,21 +499,24 @@ private struct GroupSummary: View {
     let hottest: Double?
     let unit: TemperatureUnit
 
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         HStack(spacing: 6) {
             Text("\(count) 个")
             if let hottest {
                 Circle()
-                    .fill(Theme.faint)
+                    .fill(DesignTokens.Colors.textTertiary)
                     .frame(width: 3, height: 3)
                     .accessibilityHidden(true)
                 Text("最高 \(DisplayFormat.temperature(hottest, unit: unit))")
                     .fontWeight(.medium)
-                    .foregroundStyle(TemperatureScale.valueColor(hottest))
+                    .foregroundStyle(
+                        TemperatureRamp.color(at: hottest, scheme: colorScheme)
+                            ?? DesignTokens.Colors.textTertiary)
             }
         }
-        .font(.app(.caption))
-        .foregroundStyle(.secondary)
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
         .monospacedDigit()
     }
 }
@@ -609,23 +532,25 @@ private struct RawSensorsGroup: View {
     let open: (TemperatureSensor) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let showsRows = expanded || (isSearching && !sensors.isEmpty)
-        let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.card, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(reduceMotion ? nil : Motion.disclosure) { expanded.toggle() }
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    expanded.toggle()
+                }
             } label: {
                 HStack(spacing: 10) {
-                    SymbolBadge(TemperatureSensorGroup.smcRaw.iconSymbol, tint: Theme.ink, size: 24)
+                    Image(systemName: TemperatureSensorGroup.smcRaw.iconSymbol)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(TemperatureSensorGroup.smcRaw.title)
-                            .font(.app(.subheadline).weight(.semibold))
+                            .font(DesignTokens.TypeSize.cardTitleFont)
                         Text("按原始键名显示，不推断含义；收藏或用于菜单栏、提醒时会持续读取。")
-                            .font(.app(.caption))
-                            .foregroundStyle(.secondary)
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -638,15 +563,13 @@ private struct RawSensorsGroup: View {
                         ProgressView().controlSize(.small)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.app(.caption).weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .rotationEffect(.degrees(showsRows ? 90 : 0))
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(
-                RowButtonStyle(
-                    highlightInsets: EdgeInsets(top: -6, leading: -8, bottom: -6, trailing: -8)))
+            .buttonStyle(PressScaleButtonStyle())
             .accessibilityLabel(TemperatureSensorGroup.smcRaw.title)
             .accessibilityValue(showsRows ? String(localized: "已展开") : String(localized: "已收起"))
             .accessibilityHint("展开或收起原始 SMC 温度键")
@@ -655,8 +578,8 @@ private struct RawSensorsGroup: View {
                 Group {
                     if !loaded {
                         Text("正在读取 SMC 原始温度键…")
-                            .font(.app(.callout))
-                            .foregroundStyle(.secondary)
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .padding(.vertical, 8)
                     } else if sensors.isEmpty {
                         Text(
@@ -664,8 +587,8 @@ private struct RawSensorsGroup: View {
                                 ? String(localized: "没有匹配的原始键。")
                                 : String(localized: "未读到通过校验的 SMC 原始温度键。")
                         )
-                        .font(.app(.callout))
-                        .foregroundStyle(.secondary)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .padding(.vertical, 8)
                     } else {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -677,11 +600,9 @@ private struct RawSensorsGroup: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, Theme.cardPadding)
-        .padding(.vertical, 14)
+        .padding(DesignTokens.Spacing.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(Theme.panel))
-        .overlay(shape.strokeBorder(Theme.rule.opacity(0.7), lineWidth: 1 / displayScale))
+        .background(shape.fill(DesignTokens.Colors.surface))
     }
 }
 
@@ -705,8 +626,8 @@ private struct RowHighlight: View {
     let pressed: Bool
 
     var body: some View {
-        RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-            .fill(Color.primary.opacity(pressed ? 0.10 : hovered ? 0.06 : 0))
+        RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+            .fill(hovered || pressed ? DesignTokens.Colors.surfaceRaised : .clear)
             .padding(.horizontal, -8)
     }
 }
@@ -720,6 +641,7 @@ private struct FavoriteButton: View {
     let toggle: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: toggle) {
@@ -730,9 +652,11 @@ private struct FavoriteButton: View {
                 .frame(width: SensorRow.starWidth, height: SensorRow.starWidth)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(QuietButtonStyle())
+        .buttonStyle(PressScaleButtonStyle())
         .onHover { inside in
-            withAnimation(Motion.hover) { isHovered = inside }
+            withAnimation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion)) {
+                isHovered = inside
+            }
         }
         .help(isFavorite ? String(localized: "取消收藏") : String(localized: "收藏"))
         .accessibilityLabel(
@@ -741,8 +665,8 @@ private struct FavoriteButton: View {
     }
 
     private var color: Color {
-        if isFavorite || isHovered { return SidebarPage.sensors.tint }
-        return rowHovered ? Color.secondary : Theme.faint
+        if isFavorite || isHovered { return DesignTokens.Colors.accent }
+        return rowHovered ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary
     }
 }
 
@@ -768,6 +692,7 @@ private struct SensorRow: View {
     let open: () -> Void
     @EnvironmentObject private var sensorPreferences: SensorPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var isPressed = false
 
@@ -776,7 +701,8 @@ private struct SensorRow: View {
         let reading = DisplayFormat.temperature(sensor.celsius, unit: window.unit)
         let unit = window.unit
         let raw = sensor.group == .smcRaw
-        let color = TemperatureScale.valueColor(sensor.celsius)
+        let color = TemperatureRamp.color(at: sensor.celsius, scheme: colorScheme)
+            ?? DesignTokens.Colors.textTertiary
         let low = DisplayFormat.temperatureValue(statistics?.minimum, unit: unit)
         let high = DisplayFormat.temperatureValue(statistics?.maximum, unit: unit)
         HStack(spacing: Self.spacing) {
@@ -784,55 +710,44 @@ private struct SensorRow: View {
                 isFavorite: sensorPreferences.isFavorite(sensor.id), rowHovered: isHovered,
                 sensorName: sensor.name
             ) {
-                withAnimation(reduceMotion ? nil : Motion.disclosure) {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
                     sensorPreferences.toggleFavorite(sensor.id)
                 }
             }
 
             Button(action: open) {
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: window.compact ? 12 : 20) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: sensor.name)
-                            .font(raw ? Font.app(.body).monospaced() : Font.app(.body))
+                            .font(raw ? DesignTokens.TypeSize.bodyFont.monospaced() : DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: raw ? "SMC · \(sensor.source)" : sensor.source)
-                            .font(raw ? Font.app(.caption) : Font.app(.caption).monospaced())
-                            .foregroundStyle(.secondary)
+                            .font(DesignTokens.TypeSize.metadataFont.monospaced())
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 12) {
+                            Text("最低 \(low)")
+                            Text("最高 \(high)")
+                        }
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .monospacedDigit()
                     }
-                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
-                    Spacer(minLength: 8)
-                    if !window.compact {
-                        Sparkline(
-                            points: window.points(sensor), domain: window.domain, tint: color,
-                            minimumSpan: 3, lineWidth: 1.25
-                        )
-                        .frame(width: 88, height: 22)
-                    }
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("最低 \(low)")
-                        Text("最高 \(high)")
-                    }
-                    .font(.app(.caption2))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .frame(width: 92, alignment: .trailing)
-                    VStack(alignment: .trailing, spacing: 5) {
-                        RollingReadout(
-                            text: DisplayFormat.temperatureValue(sensor.celsius, unit: unit),
-                            font: .instrumentDigits(size: 15, weight: .medium),
-                            color: NSColor(color),
-                            unit: sensor.celsius.isFinite ? unit.symbol : nil,
-                            unitFont: .instrumentDigits(size: 10, weight: .regular))
-                        MeterBar(
-                            fraction: sensor.celsius.isFinite
-                                ? TemperatureScale.gaugeFraction(sensor.celsius) : nil,
-                            tint: color, height: 4, temperature: true)
-                    }
-                    .frame(width: 84, alignment: .trailing)
+                    Sparkline(
+                        points: window.points(sensor), domain: window.domain, tint: color,
+                        minimumSpan: 3, lineWidth: 1.75)
+                        .frame(width: window.compact ? 56 : 100, height: 32)
+                        .accessibilityHidden(true)
+                    SensorTemperatureReadout(celsius: sensor.celsius, unit: unit, size: 24)
+                        .fixedSize()
+                        .frame(width: unit == .fahrenheit ? 112 : 96, alignment: .trailing)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isHovered ? Color.secondary : Theme.faint)
+                        .foregroundStyle(
+                            isHovered ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
@@ -844,12 +759,14 @@ private struct SensorRow: View {
             )
             .accessibilityHint("打开传感器详情")
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 12)
         .background(RowHighlight(hovered: isHovered, pressed: isPressed))
-        .scaleEffect(isPressed && !reduceMotion ? 0.99 : 1)
-        .animation(isPressed ? Motion.pressIn : Motion.pressOut, value: isPressed)
+        .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
+        .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: isPressed)
         .onHover { inside in
-            withAnimation(Motion.hover) { isHovered = inside }
+            withAnimation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion)) {
+                isHovered = inside
+            }
         }
     }
 }
@@ -864,14 +781,14 @@ private struct MissingFavoriteRow: View {
     var body: some View {
         HStack(spacing: SensorRow.spacing) {
             FavoriteButton(isFavorite: true, rowHovered: isHovered, sensorName: item.name) {
-                withAnimation(reduceMotion ? nil : Motion.disclosure) {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
                     sensorPreferences.toggleFavorite(item.id)
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: item.name)
-                    .font(.app(.body))
-                    .foregroundStyle(.secondary)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Group {
                     if item.name == item.id {
                         Text("不可用")
@@ -879,14 +796,14 @@ private struct MissingFavoriteRow: View {
                         Text(verbatim: "\(item.id) · ") + Text("不可用")
                     }
                 }
-                .font(.app(.caption).monospaced())
-                .foregroundStyle(.tertiary)
+                .font(DesignTokens.TypeSize.metadataFont.monospaced())
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Text(verbatim: DisplayFormat.unavailable)
-                .font(.app(.body))
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeSize.cardReadoutFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(width: 84, alignment: .trailing)
             // Keeps the value column aligned with rows that open a detail.
             Image(systemName: "chevron.right")
@@ -894,10 +811,12 @@ private struct MissingFavoriteRow: View {
                 .hidden()
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 12)
         .background(RowHighlight(hovered: isHovered, pressed: false))
         .onHover { inside in
-            withAnimation(Motion.hover) { isHovered = inside }
+            withAnimation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion)) {
+                isHovered = inside
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -910,11 +829,11 @@ private struct NoMatches: View {
         VStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .accessibilityHidden(true)
             Text("没有名称或原始键包含「\(query)」的传感器。")
-                .font(.app(.callout))
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

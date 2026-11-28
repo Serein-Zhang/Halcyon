@@ -835,51 +835,9 @@ package struct ScaleBar: View {
 
 // MARK: - Sparkline
 
-struct SparklinePoint: Sendable {
-    let x: Double
-    let y: Double
-    let segment: Int
-}
+import Charts
 
-struct SparklineShape: Shape {
-    let points: [SparklinePoint]
-    var filled = false
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        var start = 0
-        while start < points.count {
-            let segment = points[start].segment
-            var end = start
-            while end < points.count, points[end].segment == segment { end += 1 }
-            guard end - start > 1 else {
-                start = end
-                continue
-            }
-            let first = points[start]
-            path.move(
-                to: CGPoint(
-                    x: rect.minX + first.x * rect.width,
-                    y: rect.maxY - (0.08 + first.y * 0.84) * rect.height))
-            for point in points[(start + 1)..<end] {
-                path.addLine(
-                    to: CGPoint(
-                        x: rect.minX + point.x * rect.width,
-                        y: rect.maxY - (0.08 + point.y * 0.84) * rect.height))
-            }
-            if filled {
-                let last = points[end - 1]
-                path.addLine(to: CGPoint(x: rect.minX + last.x * rect.width, y: rect.maxY))
-                path.addLine(to: CGPoint(x: rect.minX + first.x * rect.width, y: rect.maxY))
-                path.closeSubpath()
-            }
-            start = end
-        }
-        return path
-    }
-}
-
-/// A tiny trend line. Its per-sample scroll is composited by Core Animation.
+/// A gap-aware monotone mini chart. Hidden surfaces retain their last rendered sample.
 package struct Sparkline: View {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
@@ -887,46 +845,10 @@ package struct Sparkline: View {
     var minimumSpan: Double = 0
     var lineWidth: CGFloat = 1.5
 
-    @Environment(\.animatesReadings) private var animatesReadings
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
     @Environment(\.readingInterval) private var readingInterval
-    @ObservedObject private var paletteStore = PaletteStore.shared
-
-    static func normalize(
-        _ points: [SeriesPoint], domain: ClosedRange<Date>, minimumSpan: Double = 0
-    ) -> [SparklinePoint] {
-        let visible = points.filter { domain.contains($0.date) && $0.value.isFinite }
-        guard let first = visible.first, var low = visible.map(\.value).min(),
-            var high = visible.map(\.value).max()
-        else { return [] }
-        if high - low < minimumSpan {
-            let middle = (high + low) / 2
-            low = middle - minimumSpan / 2
-            high = middle + minimumSpan / 2
-        }
-        let start = first.date
-        let span = domain.upperBound.timeIntervalSince(start)
-        var result: [SparklinePoint] = []
-        var segment = 0
-        var previousSourceSegment: Int?
-        var afterInvalid = false
-        for point in points where domain.contains(point.date) {
-            guard point.value.isFinite else {
-                afterInvalid = true
-                continue
-            }
-            if let previousSourceSegment,
-                previousSourceSegment != point.segment || afterInvalid
-            {
-                segment += 1
-            }
-            let x = span > 0 ? point.date.timeIntervalSince(start) / span : 1
-            let y = high > low ? (point.value - low) / (high - low) : 0.5
-            result.append( SparklinePoint(x: min(max(x, 0), 1), y: y, segment: segment))
-            previousSourceSegment = point.segment
-            afterInvalid = false
-        }
-        return result
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var snapshot: SparklineSnapshot?
 
     package init(
         points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
@@ -939,91 +861,89 @@ package struct Sparkline: View {
         self.lineWidth = lineWidth
     }
 
-    private var scrollWindowLower: Date {
-        Date(timeInterval: -readingInterval, since: domain.lowerBound)
-    }
-
-    private var liveSourceDomain: ClosedRange<Date> {
-        let first = points.first {
-            scrollWindowLower <= $0.date && $0.date <= domain.upperBound && $0.value.isFinite
-        }?.date ?? domain.lowerBound
-        return first...domain.upperBound
-    }
-
-    private var shouldScroll: Bool {
-        animatesReadings
-            && readingInterval.isFinite && readingInterval > 0
-            && domain.upperBound > domain.lowerBound
-            && points.contains {
-                scrollWindowLower <= $0.date && $0.date <= domain.upperBound && $0.value.isFinite
-            }
-            && liveSourceDomain.upperBound > liveSourceDomain.lowerBound
-    }
-
-    private var liveLine: LiveSeriesLine {
-        let lower = scrollWindowLower
-        let visible = points.filter {
-            lower <= $0.date && $0.date <= domain.upperBound && $0.value.isFinite
-        }
-        var low = visible.map(\.value).min() ?? 0
-        var high = visible.map(\.value).max() ?? 1
-        if high - low < minimumSpan {
-            let middle = (high + low) / 2
-            low = middle - minimumSpan / 2
-            high = middle + minimumSpan / 2
-        }
-        let sourceDomain = liveSourceDomain
-        let xSpan = sourceDomain.upperBound.timeIntervalSince(sourceDomain.lowerBound)
-        let ySpan = high - low
-        var normalized: [LiveSeriesPoint] = []
-        var segment = 0
-        var previousSourceSegment: Int?
-        var afterInvalid = false
-        for point in points where lower <= point.date && point.date <= domain.upperBound {
-            guard point.value.isFinite else {
-                afterInvalid = true
-                continue
-            }
-            if let previousSourceSegment,
-                previousSourceSegment != point.segment || afterInvalid
-            {
-                segment += 1
-            }
-            let x = CGFloat(point.date.timeIntervalSince(liveSourceDomain.lowerBound) / xSpan)
-            let valueY = ySpan > 0 ? (point.value - low) / ySpan : 0.5
-            normalized.append(
-                LiveSeriesPoint(
-                    x: x, y: CGFloat(0.08 + valueY * 0.84), segment: segment))
-            previousSourceSegment = point.segment
-            afterInvalid = false
-        }
-        return LiveSeriesLine(
-            id: "sparkline", points: normalized, color: tint, lineWidth: lineWidth,
-            dash: [], fillsArea: true)
-    }
-
     package var body: some View {
-        Group {
-            if shouldScroll {
-                LiveSeriesCanvas(
-                    lines: [liveLine], sourceDomain: liveSourceDomain,
-                    readingInterval: readingInterval, animates: true,
-                    paletteRevision: paletteStore.revision, controller: nil)
-            } else {
-        let normalized = Self.normalize(points, domain: domain, minimumSpan: minimumSpan)
-        ZStack {
-            SparklineShape(points: normalized, filled: true)
-                .fill(
-                    LinearGradient(
-                        colors: [tint.opacity(0.18), tint.opacity(0)],
+        let displayed = snapshot ?? makeSnapshot()
+        let input = SparklineInput(points: points, domain: domain, minimumSpan: minimumSpan, interval: readingInterval)
+        Chart {
+            ForEach(displayed.points) { point in
+                AreaMark(
+                    x: .value("time", point.date),
+                    yStart: .value("baseline", displayed.range.lowerBound),
+                    yEnd: .value("value", point.value),
+                    series: .value("segment", point.segmentKey))
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(LinearGradient(
+                        colors: [tint.opacity(0.22), tint.opacity(0)],
                         startPoint: .top, endPoint: .bottom))
-            SparklineShape(points: normalized)
-                .stroke(
-                    tint,
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-        }
+                LineMark(
+                    x: .value("time", point.date), y: .value("value", point.value),
+                    series: .value("segment", point.segmentKey))
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(tint)
+                    .lineStyle(StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             }
+        }
+        .chartXScale(domain: displayed.domain, range: .plotDimension(padding: 5))
+        .chartYScale(domain: displayed.range, range: .plotDimension(padding: 5))
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .chartLegend(.hidden)
+        .transaction { $0.animation = nil }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let point = displayed.points.last,
+                    let x = proxy.position(forX: point.date), let y = proxy.position(forY: point.value)
+                {
+                    let frame = geometry[proxy.plotAreaFrame]
+                    ZStack {
+                        Circle().fill(tint.opacity(0.30)).frame(width: 8, height: 8)
+                        Circle().fill(tint).frame(width: 3, height: 3)
+                    }
+                    .position(x: frame.minX + x, y: frame.minY + y)
+                    .animation(surfaceIsActive && !reduceMotion ? DesignTokens.Motion.standard : nil,
+                               value: point.date)
+                }
+            }
+            .allowsHitTesting(false)
         }
         .accessibilityHidden(true)
+        .onAppear { if snapshot == nil { snapshot = displayed } }
+        .onChange(of: input) { _ in refresh() }
+        .onChange(of: surfaceIsActive) { active in if active { refresh() } }
     }
+
+    private func makeSnapshot() -> SparklineSnapshot {
+        let line = RenderedChartSeries.prepare(
+            [.init(id: "sparkline", name: "", color: tint, points: points)],
+            domain: domain, interval: readingInterval)[0]
+        var low = Double.infinity
+        var high = -Double.infinity
+        for point in line.points {
+            low = min(low, point.value)
+            high = max(high, point.value)
+        }
+        if !low.isFinite { low = 0; high = 1 } // Empty domain only; never emitted as a data value.
+        let span = max(minimumSpan.isFinite ? minimumSpan : 0, high - low, 1e-9)
+        let middle = low / 2 + high / 2
+        return SparklineSnapshot(
+            points: line.points, domain: domain, range: (middle - span / 2)...(middle + span / 2))
+    }
+
+    private func refresh() {
+        guard surfaceIsActive else { return }
+        snapshot = makeSnapshot()
+    }
+}
+
+private struct SparklineInput: Equatable {
+    let points: [SeriesPoint]
+    let domain: ClosedRange<Date>
+    let minimumSpan: Double
+    let interval: TimeInterval
+}
+
+private struct SparklineSnapshot {
+    let points: [RenderedChartPoint]
+    let domain: ClosedRange<Date>
+    let range: ClosedRange<Double>
 }

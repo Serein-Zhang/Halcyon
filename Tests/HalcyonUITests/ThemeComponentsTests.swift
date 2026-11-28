@@ -3,6 +3,7 @@ import MistCore
 import SwiftUI
 import Testing
 
+@testable import HalcyonCore
 @testable import HalcyonUI
 
 @Test func temperatureBandsAreOrdered() {
@@ -106,22 +107,21 @@ import Testing
     #expect(LoadScale.status(remaining: 0.05) == Theme.alarm)
 }
 
-@Test func sparklineFillDoesNotBridgeMissingSegments() {
+@Test func sparklinePreparationDoesNotBridgeMissingSegments() {
+    let start = Date(timeIntervalSince1970: 1_000)
     let points = [
-        SparklinePoint(x: 0, y: 0.5, segment: 0),
-        SparklinePoint(x: 0.25, y: 0.5, segment: 0),
-        SparklinePoint(x: 0.75, y: 0.5, segment: 1),
-        SparklinePoint(x: 1, y: 0.5, segment: 1),
+        SeriesPoint(date: start, value: 50, segment: 0),
+        SeriesPoint(date: start.addingTimeInterval(2), value: 50, segment: 0),
+        SeriesPoint(date: start.addingTimeInterval(6), value: 50, segment: 1),
+        SeriesPoint(date: start.addingTimeInterval(8), value: 50, segment: 1),
     ]
-    let filled = SparklineShape(points: points, filled: true)
-        .path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
-    #expect(filled.contains(CGPoint(x: 12.5, y: 75)))
-    #expect(!filled.contains(CGPoint(x: 50, y: 75)))
-    #expect(filled.contains(CGPoint(x: 87.5, y: 75)))
-    #expect(
-        SparklineShape(points: [points[0]], filled: true).path(
-            in: CGRect(x: 0, y: 0, width: 100, height: 100)
-        ).isEmpty)
+    let lines = RenderedChartSeries.prepare(
+        [.init(id: "sparkline", name: "", color: .blue, points: points)],
+        domain: start...start.addingTimeInterval(8), interval: 2)
+    #expect(lines[0].points.count == 4)
+    #expect(lines[0].points[0].segmentKey == lines[0].points[1].segmentKey)
+    #expect(lines[0].points[1].segmentKey != lines[0].points[2].segmentKey)
+    #expect(lines[0].points[2].segmentKey == lines[0].points[3].segmentKey)
 }
 
 @Test func fanScalePreservesUnknownAndClampsValidReadings() {

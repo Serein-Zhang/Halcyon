@@ -3,441 +3,324 @@ import HalcyonUI
 import MistCore
 import SwiftUI
 
-/// Compact menu-bar popover. The visible labels and fan-mode control are used by automation.
+/// A compact instrument strip. Automation labels and control routing stay stable across layouts.
 struct MenuBarPanel: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var preferences: SensorPreferences
     @Environment(\.appActions) private var actions
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
         .samplingInterval
 
     var body: some View {
         let snapshot = state.snapshot
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
             header(snapshot)
-                .padding(.horizontal, 2)
-                .padding(.bottom, 2)
-            temperature(snapshot)
-                .padding(14)
-                .instrumentCard()
-            if model.isEnabled(.batteryPower) || model.isEnabled(.performance) {
-                stats(snapshot)
-            }
-            if model.isEnabled(.sensors) {
-                keySensors(snapshot)
-                    .padding(14)
-                    .instrumentCard()
+            readoutStrip(snapshot)
+            temperatureTrend
+            if model.isEnabled(.sensors), !preferences.favoriteSensorIDs.isEmpty {
+                favoriteSensors(snapshot)
             }
             if model.isEnabled(.fanControl) {
-                VStack(alignment: .leading, spacing: 14) {
-                    fans(snapshot)
-                    Divider()
-                    QuickControl()
-                }
-                .padding(14)
-                .instrumentCard()
+                HairlineDivider()
+                QuickControl()
             }
-            footer(snapshot)
+            HairlineDivider()
+            footer
         }
-        .padding(14)
-        .frame(width: 414)
-        .tint(Theme.accent)
+        .padding(18)
+        .frame(width: 340)
+        .background {
+            DesignTokens.Colors.surface
+                .overlay(alignment: .top) {
+                    AmbientGlow(
+                        color: statusColor, state: model.statusAssessment?.title ?? "",
+                        height: 260)
+                }
+        }
+        .clipped()
+        .tint(DesignTokens.Colors.accent)
         .environment(\.surfaceIsActive, model.popoverVisible)
         .environment(\.readingInterval, samplingInterval.seconds)
     }
 
-    private func header(_ snapshot: HardwareSnapshot?) -> some View {
-        HStack(spacing: 10) {
-            BrandPaperTile(size: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("清晏")
-                    .font(.system(size: 15 + Theme.fontIncrease, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(verbatim: snapshot?.model ?? String(localized: "等待读取机型"))
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Button {
-                actions.showMainWindow(nil)
-            } label: {
-                Label("打开主窗口", systemImage: "macwindow")
-            }
-            .buttonStyle(SoftButtonStyle())
-            .controlSize(.small)
+    private var statusColor: Color {
+        switch model.statusAssessment?.level {
+        case .clear: DesignTokens.Colors.accent
+        case .attention: DesignTokens.Colors.statusAttention
+        case .elevated: DesignTokens.Colors.statusElevated
+        case .critical: DesignTokens.Colors.statusCritical
+        case nil: DesignTokens.Colors.textTertiary
         }
     }
 
-    /// The reading beside its last half hour, macOS's thermal pressure, and where the reading sits
-    /// on the display scale.
-    private func temperature(_ snapshot: HardwareSnapshot?) -> some View {
-        let reading = snapshot?.temperature
-        let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-        let color = TemperatureScale.valueColor(celsius)
-        let spoken = DisplayFormat.temperature(celsius, unit: unit)
+    private func header(_ snapshot: HardwareSnapshot?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: model.statusAssessment?.title ?? DisplayFormat.unavailable)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(statusColor)
+                        .accessibilityLabel("清晏")
+                        .accessibilityValue(
+                            model.statusAssessment?.title ?? String(localized: "等待读取"))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: model.statusAssessment?.reason ?? String(localized: "等待读取"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(snapshot == nil ? DesignTokens.Colors.textTertiary : statusColor)
+                    .frame(width: 6, height: 6)
+                    .padding(.top, 7)
+                    .accessibilityLabel("采样状态")
+                    .accessibilityValue(
+                        snapshot.map {
+                            String(localized: "更新于 \($0.sampledAt.formatted(date: .omitted, time: .standard))")
+                        } ?? String(localized: "等待读取"))
+            }
+            HStack(spacing: 4) {
+                Text("系统热压力")
+                Text(verbatim: snapshot?.pressure.title ?? DisplayFormat.unavailable)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("系统热压力")
+            .accessibilityValue(snapshot?.pressure.title ?? String(localized: "不可用"))
+            .help(snapshot?.model ?? String(localized: "等待读取机型"))
+        }
+    }
+
+    private func readoutStrip(_ snapshot: HardwareSnapshot?) -> some View {
+        let reading = Self.highestTemperature(in: snapshot)
+        let celsius = reading?.celsius
+        let cpu = snapshot?.cpuUsage.flatMap { $0.isFinite && (0...1).contains($0) ? $0 : nil }
+        let rpm = snapshot?.fanList.compactMap {
+            $0.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }.max()
+        return HStack(alignment: .center, spacing: 0) {
+            PanelReading(
+                label: String(localized: "温度"), title: String(localized: "最高温度"),
+                value: celsius.map { DisplayFormat.temperatureValue($0, unit: unit, fractionDigits: 0) },
+                numericValue: celsius.map { unit.value(fromCelsius: $0) }, unit: unit.symbol,
+                color: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                    ?? DesignTokens.Colors.textTertiary,
+                page: .sensors
+            )
+            .help(reading?.label ?? String(localized: "不可用"))
+            HairlineDivider(.vertical).frame(height: 36)
+            PanelReading(
+                label: String(localized: "CPU 占用"), title: "CPU",
+                value: cpu.map { DisplayFormat.percentValue($0) },
+                numericValue: cpu.map { $0 * 100 }, unit: "%",
+                color: DesignTokens.Colors.cpu, page: .performance)
+            HairlineDivider(.vertical).frame(height: 36)
+            PanelReading(
+                label: String(localized: "风扇实际转速"), title: String(localized: "实际转速"),
+                value: rpm.map { DisplayFormat.rpmValue($0) },
+                numericValue: rpm, unit: "RPM", color: DesignTokens.Colors.fan1,
+                page: .fanControl, spokenValue: fanDescription(snapshot)
+            )
+            .help(fanDescription(snapshot))
+        }
+    }
+
+    private var temperatureTrend: some View {
         let history = model.history
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-30 * 60)
         let points = TelemetryHistory.downsample(
             TelemetryHistory.series(
-                history.samples(since: start), maximumGap: max(history.intervalSeconds * 3, 6),
+                history.samples(since: start), maximumGap: max(history.intervalSeconds * 2, 4),
                 value: \.temperature),
-            maximumCount: 240)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("温度")
-                    .font(.app(.subheadline).weight(.semibold))
-                Text(
-                    verbatim: reading?.label
-                        ?? (snapshot == nil ? String(localized: "等待读取") : String(localized: "不可用"))
-                )
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                Spacer(minLength: 8)
-                PressureLabel(pressure: snapshot?.pressure)
+            maximumCount: 160)
+        let celsius = state.snapshot?.temperature?.celsius
+        return VStack(spacing: 4) {
+            Sparkline(
+                points: points, domain: start...end,
+                tint: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                    ?? DesignTokens.Colors.textTertiary,
+                minimumSpan: 3, lineWidth: 1.75
+            )
+            .frame(height: 48)
+            .environment(\.surfaceIsActive, false)
+            HStack {
+                Text("主温度 · 近 30 分钟")
+                Spacer()
+                Text("现在")
             }
-            HStack(alignment: .bottom, spacing: 16) {
-                RollingReadout(
-                    text: DisplayFormat.temperatureValue(celsius, unit: unit),
-                    font: .instrumentDigits(size: 34, weight: .light),
-                    color: celsius == nil ? .secondaryLabelColor : NSColor(color),
-                    unit: celsius == nil ? nil : unit.symbol,
-                    unitFont: .instrumentDigits(size: 15, weight: .light)
-                )
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("温度")
-                .accessibilityValue(
-                    spoken == DisplayFormat.unavailable ? String(localized: "不可用") : spoken)
-                VStack(alignment: .trailing, spacing: 3) {
-                    Sparkline(points: points, domain: start...end, tint: color, minimumSpan: 3)
-                        .frame(height: 34)
-                    Text("近 30 分钟")
-                        .font(.app(.caption2))
-                        .foregroundStyle(.tertiary)
-                }
-                .help(
-                    history.historyMinutes < 30
-                        ? String(localized: "当前历史长度为 \(history.historyMinutes) 分钟；图中仅显示已保留的数据。")
-                        : String(localized: "主温度的最近 30 分钟变化。")
-                )
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("最近 30 分钟温度变化")
-                .accessibilityValue(spoken)
-            }
-            ScaleBar(
-                fraction: celsius.map(TemperatureScale.gaugeFraction), color: color,
-                temperature: true)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
+        .help(
+            history.historyMinutes < 30
+                ? String(localized: "当前历史长度为 \(history.historyMinutes) 分钟；图中仅显示已保留的数据。")
+                : String(localized: "主温度的最近 30 分钟变化。"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("最近 30 分钟温度变化")
+        .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
     }
 
-    private func stats(_ snapshot: HardwareSnapshot?) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 4) {
-                statReadings(snapshot, rowLayout: false)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                statReadings(snapshot, rowLayout: true)
-            }
-        }
-        .padding(8)
-        .instrumentCard()
-    }
-
-    @ViewBuilder
-    private func statReadings(_ snapshot: HardwareSnapshot?, rowLayout: Bool) -> some View {
-        if model.isEnabled(.batteryPower) {
-            StatReading(
-                page: .batteryPower, symbol: "bolt.fill",
-                title: String(localized: "系统功耗"),
-                value: DisplayFormat.wattsValue(snapshot?.power.systemWatts), unit: "W",
-                rowLayout: rowLayout)
-        }
-        if model.isEnabled(.performance) {
-            let usage = snapshot?.cpuUsage
-            StatReading(
-                page: .performance, symbol: SidebarPage.performance.symbol,
-                title: String(localized: "CPU 占用"),
-                value: DisplayFormat.percentValue(usage), unit: "%",
-                rowLayout: rowLayout, readoutColor: LoadScale.status(usage))
-        }
-        if model.isEnabled(.batteryPower) {
-            let battery = snapshot?.power.battery
-            let fraction = battery?.chargePercent.flatMap {
-                $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
-            }
-            let refilling = battery?.isCharging == true || battery?.fullyCharged == true
-            StatReading(
-                page: .batteryPower, symbol: SidebarPage.batteryPower.symbol,
-                title: String(localized: "电池"),
-                value: DisplayFormat.percentValue(fraction), unit: "%",
-                rowLayout: rowLayout,
-                readoutColor: refilling ? nil : LoadScale.status(remaining: fraction))
-        }
-    }
-
-    private func keySensors(_ snapshot: HardwareSnapshot?) -> some View {
-        let items = Array(
-            KeySensorSelection.items(
-                sensors: snapshot?.sensors ?? [], favoriteIDs: preferences.favoriteSensorIDs,
-                catalog: model.history.sensorCatalog
-            ).prefix(4))
-        return VStack(alignment: .leading, spacing: 8) {
-            CardHeader(
-                String(localized: "关键传感器"), symbol: SidebarPage.sensors.symbol,
-                tint: SidebarPage.sensors.tint)
-            if items.isEmpty {
-                Group {
-                    if snapshot == nil {
-                        Text("等待读取")
-                    } else {
-                        Text("没有可用的温度传感器")
+    private func favoriteSensors(_ snapshot: HardwareSnapshot?) -> some View {
+        let items = KeySensorSelection.items(
+            sensors: snapshot?.sensors ?? [], favoriteIDs: preferences.favoriteSensorIDs,
+            catalog: model.history.sensorCatalog)
+        return VStack(spacing: 0) {
+            ForEach(items) { item in
+                HairlineDivider()
+                let celsius = item.sensor.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+                Button {
+                    actions.showMainWindow(.sensors)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: item.name)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Text(verbatim: DisplayFormat.temperature(celsius, unit: unit))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                                    ?? DesignTokens.Colors.textTertiary)
+                            .fixedSize()
                     }
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
                 }
-                .font(.app(.callout))
-                .foregroundStyle(.secondary)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(items) { item in
-                        let celsius = item.sensor.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-                        Button {
-                            actions.showMainWindow(.sensors)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(verbatim: item.name)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                                Text(verbatim: DisplayFormat.temperature(celsius, unit: unit))
-                                    .monospacedDigit()
-                                    .foregroundStyle(TemperatureScale.valueColor(celsius))
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 9 + Theme.fontIncrease, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .font(.app(.subheadline))
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(
-                            RowButtonStyle(
-                                highlightInsets: EdgeInsets(
-                                    top: 0, leading: -8, bottom: 0, trailing: -8))
-                        )
-                        .accessibilityLabel("传感器 \(item.name)")
-                        .accessibilityValue(
-                            DisplayFormat.temperature(item.sensor?.celsius, unit: unit)
-                        )
-                        .accessibilityHint("打开传感器页面")
-                    }
-                }
+                .buttonStyle(SidebarRowButtonStyle())
+                .accessibilityLabel("传感器 \(item.name)")
+                .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
+                .accessibilityHint("打开传感器页面")
             }
         }
     }
 
-    private func fans(_ snapshot: HardwareSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CardHeader(
-                String(localized: "风扇实际转速"), symbol: SidebarPage.fanControl.symbol,
-                tint: SidebarPage.fanControl.tint
-            ) {
-                Button("更多…") { actions.showMainWindow(.fanControl) }
-                    .buttonStyle(QuietButtonStyle(isLink: true))
-                    .controlSize(.small)
-                    .help("打开「\(SidebarPage.fanControl.title)」")
-            }
-            Group {
-                switch snapshot?.fans {
-                case .available(let fans) where !fans.isEmpty:
-                    VStack(spacing: 12) {
-                        ForEach(fans) { fan in
-                            CompactFanRow(fan: fan)
-                        }
-                    }
-                case .available, .unavailable:
-                    Text("风扇读数不可用").foregroundStyle(.secondary)
-                case .fanless:
-                    Text("此机型没有风扇").foregroundStyle(.secondary)
-                case .unsupported:
-                    Text("不支持风扇监测").foregroundStyle(.secondary)
-                case .notSampled, nil:
-                    Text("等待读取").foregroundStyle(.secondary)
-                }
-            }
-            .font(.app(.callout))
+    private func fanDescription(_ snapshot: HardwareSnapshot?) -> String {
+        switch snapshot?.fans {
+        case .available(let fans) where !fans.isEmpty:
+            fans.map { fan in
+                String(localized: "风扇 \(fan.id + 1)") + " "
+                    + DisplayFormat.rpm(fan.rpm)
+            }.joined(separator: "\n")
+        case .fanless: String(localized: "此机型没有风扇")
+        case .unsupported: String(localized: "不支持风扇监测")
+        case .available, .unavailable: String(localized: "风扇读数不可用")
+        case .notSampled, nil: String(localized: "等待读取")
         }
     }
 
-    private func footer(_ snapshot: HardwareSnapshot?) -> some View {
-        HStack(spacing: 8) {
-            if let snapshot {
-                Text("更新于 \(snapshot.sampledAt.formatted(date: .omitted, time: .standard))")
-                    .font(.app(.caption))
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+    static func highestTemperature(in snapshot: HardwareSnapshot?) -> TemperatureReading? {
+        var highest = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0 : nil }
+        for sensor in snapshot?.sensors ?? [] where sensor.celsius.isFinite {
+            if sensor.celsius > (highest?.celsius ?? -.infinity) {
+                highest = TemperatureReading(label: sensor.name, celsius: sensor.celsius)
             }
-            Spacer(minLength: 8)
+        }
+        return highest
+    }
+
+    private var footer: some View {
+        HStack {
+            Button {
+                actions.showMainWindow(nil)
+            } label: {
+                Label("打开清晏", systemImage: "macwindow")
+            }
+            .accessibilityLabel("打开主窗口")
+            Spacer()
             Button {
                 actions.quit()
             } label: {
                 Label("退出清晏", systemImage: "power")
             }
-            .buttonStyle(QuietButtonStyle())
-            .foregroundStyle(.secondary)
         }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .buttonStyle(SidebarRowButtonStyle())
         .controlSize(.small)
-        .padding(.horizontal, 4)
     }
 }
 
-/// One reading from a module without a separate card; it opens that module's page.
-private struct StatReading: View {
-    let page: SidebarPage
-    let symbol: String
+/// A single button column, not a nested card. The full reading is retained for VoiceOver.
+private struct PanelReading: View {
+    let label: String
     let title: String
-    let value: String
+    let value: String?
+    let numericValue: Double?
     let unit: String
-    let rowLayout: Bool
+    let color: Color
+    let page: SidebarPage
+    var spokenValue: String? = nil
     @Environment(\.appActions) private var actions
-
-    var readoutColor: Color? = nil
+    @State private var hovering = false
 
     var body: some View {
-        let known = value != DisplayFormat.unavailable
         Button {
             actions.showMainWindow(page)
         } label: {
-            Group {
-                if rowLayout {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
-                            caption.fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 8)
-                            reading
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            caption
-                            reading.frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        caption.fixedSize(horizontal: true, vertical: false)
-                        reading.frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            DesignReadout(
+                label: title, value: value, numericValue: numericValue, unit: unit,
+                size: 22, color: color)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .background {
+                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                        .fill(hovering ? DesignTokens.Colors.surfaceRaised : .clear)
                 }
-            }
-            .padding(4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(DesignTokens.Motion.quick, value: hovering)
         }
-        .buttonStyle(RowButtonStyle())
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityValue(Text(verbatim: known ? "\(value) \(unit)" : String(localized: "不可用")))
+        .buttonStyle(PressScaleButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(
+            Text(verbatim: spokenValue ?? value.map { "\($0) \(unit)" }
+                ?? String(localized: "不可用")))
         .accessibilityHint("打开「\(page.title)」")
     }
-
-    private var caption: some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-            Text(verbatim: title)
-                .lineLimit(1)
-        }
-        .font(.app(.caption))
-        .foregroundStyle(.secondary)
-    }
-
-    private var reading: some View {
-        let known = value != DisplayFormat.unavailable
-        return RollingReadout(
-            text: value, font: .instrumentDigits(size: 17, weight: .regular),
-            color: known
-                ? NSColor(readoutColor ?? Color(nsColor: .labelColor)) : .secondaryLabelColor,
-            unit: known ? unit : nil,
-            unitFont: .instrumentDigits(size: 11, weight: .regular)
-        )
-        .fixedSize()
-    }
 }
 
-private struct CompactFanRow: View {
-    let fan: FanReading
-    @EnvironmentObject private var state: PanelState
-
-    var body: some View {
-        let range = ScaleBar.fanRange(fan)
-        let target = fan.targetRPM.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        let value = DisplayFormat.rpmValue(fan.rpm)
-        let known = value != DisplayFormat.unavailable
-        VStack(spacing: 7) {
-            HStack(alignment: .center, spacing: 8) {
-                FanGlyph(rpm: fan.rpm, tint: Theme.fanColor(fan.id))
-                Text("风扇 \(fan.id + 1)")
-                    .font(.app(.subheadline))
-                Spacer(minLength: 8)
-                RollingReadout(
-                    text: value, font: .instrumentDigits(size: 15, weight: .medium),
-                    color: known ? .labelColor : .secondaryLabelColor,
-                    unit: known ? "RPM" : nil,
-                    unitFont: .instrumentDigits(size: 10, weight: .regular))
-            }
-            FanProgressBar(
-                fraction: ScaleBar.fraction(fan.rpm, in: range),
-                target: ScaleBar.fraction(target, in: range),
-                controlling: state.status.isFanfoldControlling, tint: Theme.fanColor(fan.id))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("风扇 \(fan.id + 1)")
-        .accessibilityValue(known ? DisplayFormat.rpm(fan.rpm) : String(localized: "不可用"))
-    }
-}
-
-/// System automatic and the boost levels; presets and custom targets live in the main window,
-/// which also presents the install sheet when a mode needs the helper.
+/// Presets/custom modes leave every segment unselected. Selection and install confirmation still
+/// go through PanelState and the main window; this view does not issue hardware commands.
 private struct QuickControl: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
     @Environment(\.appActions) private var actions
 
     var body: some View {
-        let status = state.status
         let unsupported: Bool = {
             if case .unsupported = state.controlSupport { return true }
             return false
         }()
-        VStack(alignment: .leading, spacing: 10) {
-            SegmentedChoice(String(localized: "风扇模式"), options: options, selection: selection)
+        VStack(alignment: .leading, spacing: 8) {
+            SegmentedControl<FanMode?>(
+                String(localized: "风扇模式"), options: options, selection: selection)
+                .labelsHidden()
                 .disabled(unsupported || state.helper == .installing || state.isBusy)
-            HStack(alignment: .top, spacing: 7) {
-                Circle()
-                    .fill(ControlStatusTone(status).color)
-                    .frame(width: 6, height: 6)
-                    .padding(.top, 5)
-                    .accessibilityHidden(true)
-                Text(
-                    "当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(status.detail(presets: draft.presets, curves: state.curves))"
-                )
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .motion(Motion.status, value: status, moves: false)
+            Text(
+                "当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(state.status.detail(presets: draft.presets, curves: state.curves))"
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var options: [SegmentedChoice<FanMode>.Option] {
-        [SegmentedChoice<FanMode>.Option(.automatic, title: String(localized: "自动"))]
+    private var options: [SegmentedControl<FanMode?>.Option] {
+        [SegmentedControl<FanMode?>.Option(String(localized: "自动"), value: .automatic)]
             + BoostLevel.allCases.map {
-                SegmentedChoice<FanMode>.Option(.boost($0), title: $0.title)
+                SegmentedControl<FanMode?>.Option($0.title, value: .boost($0))
             }
     }
 
-    /// A preset or custom mode selects none of the four segments.
     private var selection: Binding<FanMode?> {
         Binding(
             get: {

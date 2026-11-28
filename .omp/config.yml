@@ -26,5 +26,6 @@ task:
     automation: priority
     desktop-reader: priority
     halcyon-visual: priority
+    halcyon-ui: priority
 
 autoResume: false

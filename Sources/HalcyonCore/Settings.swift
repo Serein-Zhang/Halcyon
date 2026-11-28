@@ -6,6 +6,7 @@ import UserNotifications
 /// UserDefaults keys shared by `@AppStorage` views and the app delegate.
 package enum SettingsKey {
     package static let temperatureUnit = "halcyon.settings.temperatureUnit"
+    package static let appearanceMode = "halcyon.appearance.mode"
     static let menuBarDisplay = "halcyon.settings.menuBarDisplay"
     package static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
     package static let historyLength = "halcyon.settings.historyMinutes"
@@ -32,6 +33,21 @@ package enum SettingsKey {
     /// Missing means on: every module starts enabled.
     package static func moduleEnabled(_ module: AppModule) -> String {
         "halcyon.settings.module.\(module.rawValue).enabled"
+    }
+}
+
+package enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    package var id: Self { self }
+    package var title: String {
+        switch self {
+        case .system: String(localized: "跟随系统")
+        case .light: String(localized: "浅色")
+        case .dark: String(localized: "深色")
+        }
     }
 }
 

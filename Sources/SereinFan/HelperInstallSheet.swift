@@ -9,21 +9,21 @@ struct HelperInstallSheet: View {
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @State private var openAtLogin = true
 
-    private let tint = SidebarPage.fanControl.tint
-
     var body: some View {
         let installing = state.helper == .installing
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 14) {
-                    IconTile("lock.shield.fill", tint: tint, size: 44)
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .accessibilityHidden(true)
                     Text("安装后台助手")
-                        .font(.app(.title2).weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
+                        .font(DesignTokens.TypeSize.pageTitleFont)
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     point(
-                        "清晏会以管理员身份安装一个后台助手，由它切换风扇模式。安装时输入一次密码，之后开机和切换都不再需要。",
+                        "只有切换风扇模式需要系统级权限。清晏会安装一个后台助手，首次安装时由 macOS 请求一次管理员授权；日常监测无需授权，之后切换风扇模式也无需重复输入密码。",
                         symbol: "person.badge.key")
                     point(
                         "退出清晏、Mac 睡眠或芯片温度过高时，后台助手会把风扇交回系统自动。",
@@ -32,7 +32,7 @@ struct HelperInstallSheet: View {
                 }
                 HStack(spacing: 12) {
                     Text("登录时自动打开清晏")
-                        .font(.app(.body))
+                        .font(DesignTokens.TypeSize.bodyFont)
                         .accessibilityHidden(true)
                     Spacer(minLength: 8)
                     Toggle("登录时自动打开清晏", isOn: $openAtLogin)
@@ -40,53 +40,55 @@ struct HelperInstallSheet: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(DesignTokens.Spacing.compactCardPadding)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.045))
-                )
+                    DesignTokens.Colors.surface,
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
                 .disabled(installing)
             }
             .padding(24)
-            Divider()
+            HairlineDivider()
             HStack(spacing: 10) {
                 if installing {
                     ProgressView().controlSize(.small)
                     Text("正在安装…")
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 Spacer()
                 Button("取消") { state.installRequest = nil }
-                    .buttonStyle(SoftButtonStyle())
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                     .disabled(installing)
                 Button("安装…") {
                     if openAtLogin, !launchAtLogin.isEnabled { launchAtLogin.setEnabled(true) }
                     Task { await state.confirmInstall(presets: draft.presets) }
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(SupportPrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(installing || state.isBusy)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
         }
-        .frame(width: 460)
+        .frame(width: 520)
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .background(DesignTokens.Colors.canvas)
+        .tint(DesignTokens.Colors.accent)
         .interactiveDismissDisabled(installing)
     }
 
     private func point(_ text: LocalizedStringKey, symbol: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 13 + Theme.fontIncrease, weight: .medium))
-                .foregroundStyle(tint)
+                .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .frame(width: 22)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.app(.callout))
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

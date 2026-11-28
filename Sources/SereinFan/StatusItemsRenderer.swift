@@ -9,24 +9,25 @@ enum StatusItemsRenderer {
         _ presentation: StatusItemsPresentation, brandImage: NSImage? = nil
     ) -> NSImage {
         let compact = presentation.lines.count > 1
-        let font = NSFont.monospacedDigitSystemFont(ofSize: compact ? 9 : 12, weight: .regular)
+        let font = NSFont.monospacedDigitSystemFont(
+            ofSize: compact ? 9 : 12, weight: .medium)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
         let lineHeight = ceil(NSAttributedString(string: "0", attributes: attributes).size().height)
         let iconSize: CGFloat = compact ? 8 : 11
         let symbols: [String: NSImage] = {
             guard presentation.showIcons else { return [:] }
             var images: [String: NSImage] = [:]
-            let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: iconSize, weight: .regular)
+            let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: iconSize, weight: .medium)
             for part in presentation.lines.joined() where images[part.symbol] == nil {
                 images[part.symbol] = NSImage(systemSymbolName: part.symbol, accessibilityDescription: nil)?
                     .withSymbolConfiguration(symbolConfiguration)
             }
             return images
         }()
-        let horizontalGap: CGFloat = 8
-        let iconGap: CGFloat = 2
+        let horizontalGap: CGFloat = compact ? 6 : 10
+        let iconGap: CGFloat = 3
         let logoWidth = brandImage?.size.width ?? 0
-        let logoGap: CGFloat = brandImage != nil && !presentation.lines.isEmpty ? 5 : 0
+        let logoGap: CGFloat = brandImage != nil && !presentation.lines.isEmpty ? 6 : 0
         let lineWidths = presentation.lines.map { line in
             line.enumerated().reduce(CGFloat.zero) { width, element in
                 let (index, part) = element

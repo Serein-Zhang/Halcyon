@@ -9,8 +9,6 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case sensors
     case batteryPower
     case fanControl
-    case spaceLens
-    case dailyTools
     case settings
     case help
 
@@ -18,13 +16,11 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .overview: String(localized: "总览")
+        case .overview: String(localized: "概览")
         case .performance: String(localized: "性能")
-        case .sensors: String(localized: "传感器")
-        case .batteryPower: String(localized: "电池与电源")
-        case .fanControl: String(localized: "风扇控制")
-        case .spaceLens: String(localized: "空间透镜")
-        case .dailyTools: String(localized: "日常工具")
+        case .sensors: String(localized: "散热")
+        case .batteryPower: String(localized: "电源")
+        case .fanControl: String(localized: "折扇")
         case .settings: String(localized: "设置")
         case .help: String(localized: "帮助")
         }
@@ -37,24 +33,20 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: "thermometer.medium"
         case .batteryPower: "bolt.batteryblock"
         case .fanControl: "fanblades"
-        case .spaceLens: "internaldrive"
-        case .dailyTools: "wrench.and.screwdriver"
         case .settings: "gearshape"
         case .help: "questionmark.circle"
         }
     }
 
-    /// The page's color in the sidebar tile, the page header and cards that open it.
+    /// Semantic page color retained while the remaining page call sites migrate to design tokens.
     var tint: Color {
         switch self {
-        case .overview: Theme.accent
-        case .performance: Theme.cpu
-        case .sensors: Theme.sensors
-        case .batteryPower: Theme.battery
-        case .fanControl: Theme.fanColor(0)
-        case .spaceLens: Theme.disk
-        case .dailyTools: Color(nsColor: .systemPink)
-        case .settings, .help: Theme.ink
+        case .overview: DesignTokens.Colors.accent
+        case .performance: DesignTokens.Colors.cpu
+        case .sensors: DesignTokens.Colors.textSecondary
+        case .batteryPower: DesignTokens.Colors.power
+        case .fanControl: DesignTokens.Colors.fan1
+        case .settings, .help: DesignTokens.Colors.textPrimary
         }
     }
 
@@ -65,40 +57,57 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: .sensors
         case .batteryPower: .batteryPower
         case .fanControl: .fanControl
-        case .spaceLens: .spaceLens
-        case .dailyTools: .dailyTools
         case .overview, .settings, .help: nil
         }
     }
 }
 
 extension AppModule {
-    var page: SidebarPage {
+    /// Planned modules retain their settings metadata, but have no navigable page.
+    var page: SidebarPage? {
         switch self {
         case .performance: .performance
         case .sensors: .sensors
         case .batteryPower: .batteryPower
         case .fanControl: .fanControl
-        case .spaceLens: .spaceLens
-        case .dailyTools: .dailyTools
+        case .spaceLens, .dailyTools: nil
         }
     }
 
-    var title: String { page.title }
-    var symbol: String { page.symbol }
+    var title: String {
+        switch self {
+        case .performance: SidebarPage.performance.title
+        case .sensors: SidebarPage.sensors.title
+        case .batteryPower: SidebarPage.batteryPower.title
+        case .fanControl: SidebarPage.fanControl.title
+        case .spaceLens: String(localized: "空间透镜")
+        case .dailyTools: String(localized: "日常工具")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .performance: SidebarPage.performance.symbol
+        case .sensors: SidebarPage.sensors.symbol
+        case .batteryPower: SidebarPage.batteryPower.symbol
+        case .fanControl: SidebarPage.fanControl.symbol
+        case .spaceLens: "internaldrive"
+        case .dailyTools: "wrench.and.screwdriver"
+        }
+    }
 }
 
-/// Sidebar groups in display order. The overview and the app's own pages have no heading.
+/// Main navigation only. Settings and help remain fixed in the sidebar footer.
 enum SidebarSection: CaseIterable, Identifiable {
-    case home, monitoring, tools, app
+    case home, monitoring, control
 
     var id: Self { self }
 
     var title: String? {
         switch self {
         case .monitoring: String(localized: "监测")
-        case .tools: String(localized: "工具")
-        case .home, .app: nil
+        case .control: String(localized: "控制")
+        case .home: nil
         }
     }
 
@@ -106,8 +115,7 @@ enum SidebarSection: CaseIterable, Identifiable {
         switch self {
         case .home: [.overview]
         case .monitoring: [.performance, .sensors, .batteryPower]
-        case .tools: [.fanControl, .spaceLens, .dailyTools]
-        case .app: [.settings, .help]
+        case .control: [.fanControl]
         }
     }
 }

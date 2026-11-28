@@ -1,0 +1,1 @@
+"只有切换风扇模式需要系统级权限。清晏会安装一个后台助手，首次安装时由 macOS 请求一次管理员授权；日常监测无需授权，之后切换风扇模式也无需重复输入密码。" = "Only changing fan modes requires system-level privileges. Halcyon installs a background helper, with macOS requesting administrator approval once during installation. Monitoring needs no approval, and subsequent fan-mode changes do not require you to enter your password again.";

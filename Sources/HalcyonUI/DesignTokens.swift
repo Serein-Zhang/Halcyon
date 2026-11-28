@@ -12,7 +12,8 @@ package enum DesignTokens {
         package static let edgeHighlightNSColor = adaptive(alphaDark: 0.06, alphaLight: 0)
         package static let textPrimaryNSColor = adaptive(dark: 0xECEFF3, light: 0x0F1115)
         package static let textSecondaryNSColor = adaptive(dark: 0x9BA3AF, light: 0x5B6270)
-        package static let textTertiaryNSColor = adaptive(dark: 0x6B7280, light: 0x8A909C)
+        // Metadata must retain ≥3:1 against canvas, surface and raised surface in both schemes.
+        package static let textTertiaryNSColor = adaptive(dark: 0x858D9B, light: 0x777F8D)
         package static let accentNSColor = adaptive(dark: 0x2FB8E0, light: 0x0A7EA4)
 
         package static let canvas = Color(nsColor: canvasNSColor)
@@ -34,7 +35,7 @@ package enum DesignTokens {
         package static let networkUpload = category(dark: 0xF28DC4, light: 0xC2508F)
         package static let power = category(dark: 0xD9B26A, light: 0xA57F2E)
         package static let fan1 = category(dark: 0x5EEAD4, light: 0x0F9488)
-        package static let fan2 = category(dark: 0xA7F3E9, light: 0x14B8A6)
+        package static let fan2 = category(dark: 0xA7F3E9, light: 0x178B9B)
 
         package static let statusNormal = category(dark: 0x32D583, light: 0x12A150)
         package static let statusAttention = category(dark: 0xF5A524, light: 0xC77700)
@@ -154,17 +155,30 @@ package enum OKLabColor {
         var b: Double
     }
 
-    package static func interpolate(from start: NSColor, to end: NSColor, fraction: Double) -> NSColor? {
+    package static func interpolate(
+        from start: NSColor, to end: NSColor, fraction: Double,
+        preservingChroma: Bool = false
+    ) -> NSColor? {
         guard fraction.isFinite,
             let first = components(of: start), let second = components(of: end)
         else { return nil }
         let amount = min(max(fraction, 0), 1)
         let firstLab = toLab(first)
         let secondLab = toLab(second)
-        let lab = Lab(
+        var lab = Lab(
             lightness: mix(firstLab.lightness, secondLab.lightness, amount),
             a: mix(firstLab.a, secondLab.a, amount),
             b: mix(firstLab.b, secondLab.b, amount))
+        if preservingChroma {
+            // Lab's straight chord loses saturation between green and amber. Keep the
+            // interpolated endpoint chroma while retaining its perceptual lightness and hue.
+            let chroma = hypot(lab.a, lab.b)
+            if chroma > 1e-9 {
+                let target = mix(hypot(firstLab.a, firstLab.b), hypot(secondLab.a, secondLab.b), amount)
+                lab.a *= target / chroma
+                lab.b *= target / chroma
+            }
+        }
         let rgb = fromLab(lab)
         return NSColor(
             srgbRed: CGFloat(encoded(rgb.0)), green: CGFloat(encoded(rgb.1)),
@@ -251,7 +265,8 @@ package enum TemperatureRamp {
             let lowerColor = color(scheme == .dark ? lower.darkHex : lower.lightHex)
             let upperColor = color(scheme == .dark ? upper.darkHex : upper.lightHex)
             let fraction = (celsius - lower.celsius) / (upper.celsius - lower.celsius)
-            return OKLabColor.interpolate(from: lowerColor, to: upperColor, fraction: fraction)
+            return OKLabColor.interpolate(
+                from: lowerColor, to: upperColor, fraction: fraction, preservingChroma: true)
         }
         return nil
     }
@@ -267,7 +282,7 @@ package enum TemperatureRamp {
         scheme: ColorScheme
     ) -> [Gradient.Stop] {
         guard fraction(celsius, in: range) != nil,
-            let current = nsColor(at: celsius, scheme: scheme)
+            let current = nsColor(at: min(max(celsius, range.lowerBound), range.upperBound), scheme: scheme)
         else { return [] }
         let startTemperature = range.lowerBound
         let endTemperature = min(max(celsius, range.lowerBound), range.upperBound)
@@ -276,13 +291,16 @@ package enum TemperatureRamp {
             let flat = Color(nsColor: current)
             return [.init(color: flat, location: 0), .init(color: flat, location: 1)]
         }
-        var result = [Gradient.Stop(color: Color(nsColor: initial), location: 0)]
-        for anchor in anchors where anchor.celsius > startTemperature && anchor.celsius < endTemperature {
-            guard let anchorColor = nsColor(at: anchor.celsius, scheme: scheme) else { continue }
-            result.append(
-                .init(
-                    color: Color(nsColor: anchorColor),
-                    location: CGFloat((anchor.celsius - startTemperature) / span)))
+        // SwiftUI gradients interpolate their stops in RGB. Dense perceptual stops preserve the
+        // OKLab trajectory between physical anchors instead of reverting to RGB across 15–20 °C.
+        let subdivisions = max(1, min(180, Int(ceil(span))))
+        var result: [Gradient.Stop] = []
+        result.reserveCapacity(subdivisions + 1)
+        result.append(.init(color: Color(nsColor: initial), location: 0))
+        for index in 1..<subdivisions {
+            let amount = Double(index) / Double(subdivisions)
+            guard let sample = nsColor(at: startTemperature + span * amount, scheme: scheme) else { continue }
+            result.append(.init(color: Color(nsColor: sample), location: CGFloat(amount)))
         }
         result.append(.init(color: Color(nsColor: current), location: 1))
         return result
@@ -313,6 +331,7 @@ package struct AmbientGlow: View {
     @Environment(\.surfaceIsActive) private var surfaceIsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var displayedColor: Color?
     package init(color: Color, state: String, height: CGFloat = 240) {
         self.color = color
         self.state = state
@@ -323,8 +342,8 @@ package struct AmbientGlow: View {
         GeometryReader { geometry in
             RadialGradient(
                 colors: [
-                    color.opacity(colorScheme == .dark ? 0.16 : 0.10),
-                    color.opacity(0),
+                    (displayedColor ?? color).opacity(colorScheme == .dark ? 0.16 : 0.10),
+                    (displayedColor ?? color).opacity(0),
                 ],
                 center: .top,
                 startRadius: 0,
@@ -337,6 +356,9 @@ package struct AmbientGlow: View {
         .animation(
             surfaceIsActive
                 ? DesignTokens.Motion.animation(for: .ambient, reduceMotion: reduceMotion) : nil,
-            value: state)
+            value: displayedColor)
+        .onAppear { if displayedColor == nil { displayedColor = color } }
+        .onChange(of: color) { next in if surfaceIsActive { displayedColor = next } }
+        .onChange(of: surfaceIsActive) { active in if active { displayedColor = color } }
     }
 }

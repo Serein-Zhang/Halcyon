@@ -7,6 +7,7 @@ import SwiftUI
 struct MenuBarItemsSection: View {
     @EnvironmentObject private var state: PanelState
     @AppStorage(StatusItemsConfiguration.defaultsKey) private var storedConfiguration = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
 
     private var configuration: StatusItemsConfiguration {
@@ -19,22 +20,20 @@ struct MenuBarItemsSection: View {
         let presentation = StatusItemsText.make(state.snapshot, configuration: configuration, unit: unit)
         SettingsCard(
             String(localized: "菜单栏"), symbol: "menubar.rectangle",
-            disclosureID: SettingsDisclosureID.menuBar,
             note: String(localized: "顺序与菜单栏一致；无风扇和读数不可用分别显示。原始 SMC 温度键会在后台持续读取。")
         ) {
             MenuBarPreview(presentation: presentation)
                 .padding(.top, 6)
                 .padding(.bottom, 6)
             SettingsRow(String(localized: "排列方式")) {
-                SegmentedChoice(
-                    String(localized: "排列方式"),
-                    options: StatusItemsConfiguration.Layout.allCases.map { .init($0, title: $0.title) },
-                    selection: Binding(
-                        get: { configuration.layout },
-                        set: { layout in
-                            if let layout { change { $0.layout = layout } }
-                        }),
-                    fills: false)
+                Picker("排列方式", selection: Binding(
+                    get: { configuration.layout },
+                    set: { layout in change { $0.layout = layout } })
+                ) {
+                    ForEach(StatusItemsConfiguration.Layout.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 160)
             }
             SettingsDivider()
             SettingsRow(String(localized: "指标图标")) {
@@ -53,7 +52,7 @@ struct MenuBarItemsSection: View {
             SettingsDivider()
             HStack(spacing: 12) {
                 Text("菜单栏项目")
-                    .font(.app(.body))
+                    .font(DesignTokens.TypeSize.bodyFont)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Menu {
@@ -63,20 +62,10 @@ struct MenuBarItemsSection: View {
                         }
                     }
                 } label: {
-                    Label {
-                        HStack(spacing: 5) {
-                            Text("添加项目")
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8 + Theme.fontIncrease, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                    } icon: {
-                        Image(systemName: "plus")
-                    }
+                    Label("添加项目", systemImage: "plus")
                 }
                 .menuStyle(.button)
-                .buttonStyle(SoftButtonStyle())
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize()
             }
@@ -85,31 +74,28 @@ struct MenuBarItemsSection: View {
             if configuration.items.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "rectangle.dashed")
-                        .font(.system(size: 13 + Theme.fontIncrease))
+                        .font(.system(size: 13))
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                     Text("当前只显示清晏图标。添加项目后可在菜单栏查看实时读数。")
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Theme.rule, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                )
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 0) {
                     ForEach(Array(configuration.items.enumerated()), id: \.element.id) { index, item in
                         StatusItemsRow(
                             item: item, snapshot: state.snapshot,
                             canMoveUp: index > 0, canMoveDown: index + 1 < configuration.items.count,
                             update: update, move: move, remove: remove)
+                        if index + 1 < configuration.items.count { SettingsDivider() }
                     }
                 }
-                .motion(Motion.thumb, value: configuration.items.map(\.id))
+                .animation(reduceMotion ? nil : DesignTokens.Motion.standard, value: configuration.items.map(\.id))
             }
         }
         .onAppear { _ = StatusItemsConfiguration.load() }
@@ -156,14 +142,13 @@ private struct MenuBarPreview: View {
     let presentation: StatusItemsPresentation
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 6) {
             Text("预览")
-                .font(.app(.caption).weight(.medium))
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             Spacer(minLength: 12)
             Image(systemName: "fanblades")
-                .font(.system(size: 13 + Theme.fontIncrease))
+                .font(.system(size: 13))
                 .accessibilityHidden(true)
             if !presentation.lines.isEmpty {
                 Image(nsImage: StatusItemsRenderer.image(presentation))
@@ -172,8 +157,7 @@ private struct MenuBarPreview: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(shape.fill(Color.primary.opacity(0.05)))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+        .background(DesignTokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("菜单栏预览")
         .accessibilityValue(
@@ -207,11 +191,13 @@ private struct StatusItemsRow: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                SymbolBadge(item.kind.symbol, tint: Theme.ink, size: Self.badgeSize)
-                Text(item.kind.title).font(.app(.callout).weight(.medium))
+                Image(systemName: item.kind.symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(width: Self.badgeSize)
+                Text(item.kind.title).font(DesignTokens.TypeSize.bodyFont)
                 Spacer(minLength: 8)
                 HStack(spacing: 4) {
                     Button { move(item.id, -1) } label: { arrow("chevron.up") }
@@ -223,7 +209,7 @@ private struct StatusItemsRow: View {
                         .help("下移")
                         .accessibilityLabel(Text("下移 \(item.kind.title)"))
                 }
-                .buttonStyle(QuietButtonStyle())
+                .buttonStyle(PressScaleButtonStyle())
                 RemoveButton(label: Text("删除 \(item.kind.title)")) { remove(item.id) }
             }
             if item.kind == .sensor {
@@ -247,18 +233,18 @@ private struct StatusItemsRow: View {
                     HStack(spacing: 8) {
                         TextField("SMC 原始温度键，如 TC0P", text: $rawKey)
                             .textFieldStyle(.roundedBorder)
-                            .font(.app(.body).monospaced())
+                            .font(DesignTokens.TypeSize.bodyFont.monospaced())
                             .accessibilityLabel("SMC 原始温度键")
                             .onSubmit { applyRawKey() }
                             .frame(maxWidth: 300)
                         Button("应用") { applyRawKey() }
-                            .buttonStyle(SoftButtonStyle())
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
                             .disabled(!validRawKey || item.sensorID == "smc:" + rawKey)
                     }
                     Text("也可输入以 T 开头的四字符 SMC 温度键；名称按原始键显示。")
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.leading, Self.detailInset)
@@ -287,15 +273,13 @@ private struct StatusItemsRow: View {
         .padding(.leading, 10)
         .padding(.trailing, 8)
         .padding(.vertical, 9)
-        .background(shape.fill(Theme.panel))
-        .overlay(shape.strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5))
         .onAppear { syncRawKey() }
         .onChange(of: item.sensorID) { _ in syncRawKey() }
     }
 
     private func arrow(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 11 + Theme.fontIncrease, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .frame(width: 22, height: 22)
     }
 

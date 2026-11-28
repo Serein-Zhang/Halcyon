@@ -17,38 +17,39 @@ struct PerformanceView: View {
         let start = end.addingTimeInterval(-chartRange.seconds(limitedBy: historyLength))
         let charts = SystemCharts(
             samples: history.samples(since: start), domain: start...end,
-            gap: max(history.intervalSeconds * 3, 6))
+            gap: history.intervalSeconds * 2)
         let metrics = state.snapshot?.system
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
-                PageHeader(
-                    String(localized: "性能"), subtitle: state.snapshot?.model,
-                    symbol: SidebarPage.performance.symbol, tint: SidebarPage.performance.tint
-                ) {
-                    SegmentedChoice(
+            PageScaffold(
+                title: String(localized: "性能"), subtitle: state.snapshot?.model,
+                actions: {
+                    SegmentedControl(
                         String(localized: "时间范围"),
                         options: ChartRange.allCases.map {
-                            SegmentedChoice<ChartRange>.Option($0, title: $0.title)
+                            SegmentedControl<ChartRange>.Option($0.title, value: $0)
                         },
-                        selection: Binding($chartRange), fills: false
-                    )
+                        selection: $chartRange)
                     .fixedSize()
                 }
-                if chartRange.rawValue > historyLength.rawValue {
-                    Label("图表受设置中的历史长度限制。", systemImage: "info.circle")
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
-                }
-                CPUCard(metrics: metrics, charts: charts)
-                PairedCardsLayout {
-                    MemoryCard(metrics: metrics, charts: charts)
-                    GPUCard(metrics: metrics, charts: charts)
-                    DiskCard(metrics: metrics, charts: charts)
-                    NetworkCard(metrics: metrics, charts: charts)
+            ) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                    if chartRange.rawValue > historyLength.rawValue {
+                        Label("图表受设置中的历史长度限制。", systemImage: "info.circle")
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    CPUCard(metrics: metrics, charts: charts)
+                    PairedCardsLayout(minimumColumnWidth: 260) {
+                        MemoryCard(metrics: metrics, charts: charts)
+                        GPUCard(metrics: metrics, charts: charts)
+                        DiskCard(metrics: metrics, charts: charts)
+                        NetworkCard(metrics: metrics, charts: charts)
+                    }
                 }
             }
-            .padding(Theme.pagePadding)
         }
+        .background(DesignTokens.Colors.canvas)
+        .environment(\.readingInterval, history.intervalSeconds)
     }
 }
 
@@ -57,81 +58,90 @@ private struct SystemCharts {
     let domain: ClosedRange<Date>
     let gap: TimeInterval
 
-    func points(_ value: KeyPath<TelemetrySample, Double?>) -> [SeriesPoint] {
-        TelemetryHistory.downsample(
-            TelemetryHistory.series(samples, maximumGap: gap, value: { $0[keyPath: value] }),
-            maximumCount: 240)
+    var startLabel: String {
+        String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分")
+    }
+
+    /// Keep original timestamps: decimating before LiveChart would turn valid samples into gaps.
+    func points(_ value: KeyPath<TelemetrySample, Double?>, multiplier: Double = 1) -> [SeriesPoint] {
+        TelemetryHistory.series(samples, maximumGap: gap) { sample in
+            sample[keyPath: value].flatMap { value in
+                guard value.isFinite, value >= 0 else { return nil }
+                return value * multiplier
+            }
+        }
     }
 }
 
 // MARK: - CPU
 
-/// The page's lead card: whole-machine usage beside its history, then every logical core.
 private struct CPUCard: View {
     let metrics: SystemMetrics?
     let charts: SystemCharts
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            CardHeader("CPU", symbol: "cpu", tint: Theme.cpu)
+        DesignCard {
+            CardHeaderRow("CPU", symbol: "cpu", tint: DesignTokens.Colors.cpu)
+        } content: {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 28) {
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.sectionGap) {
                     CPUSummary(metrics: metrics)
-                        .frame(width: 236, alignment: .leading)
-                    chart
-                        .frame(minWidth: 320, idealWidth: 320, maxWidth: .infinity)
+                        .frame(width: 208, alignment: .leading)
+                    chart.frame(minWidth: 280, maxWidth: .infinity)
                 }
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                     CPUSummary(metrics: metrics)
                     chart
                 }
             }
-            Divider()
+            HairlineDivider()
             CoreGrid(cores: metrics?.cpuCoreUsage ?? [])
             PerformanceLevels(levels: metrics?.cpuPerformanceLevels)
         }
-        .performanceCard()
     }
 
     private var chart: some View {
-        MetricChart(
+        LiveChart(
             title: String(localized: "CPU 占用历史"),
-            lines: [.init(id: "cpu", label: "CPU", color: Theme.cpu, points: charts.points(\.cpuUsage))],
-            domain: charts.domain, format: { DisplayFormat.percent($0) },
-            minimumSpan: 0.1, floor: 0, axisFormat: { DisplayFormat.percent($0) }, height: 140)
+            series: [
+                .init(
+                    id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
+                    points: charts.points(\.cpuUsage, multiplier: 100))
+            ],
+            domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
+            scale: .percentage, height: 120, startLabel: charts.startLabel)
     }
 }
 
-/// Whole-machine usage, how many cores' worth of work that is, and the load average.
 private struct CPUSummary: View {
     let metrics: SystemMetrics?
 
     var body: some View {
-        let usage = metrics?.cpuUsage
+        let usage = SystemValue.fraction(metrics?.cpuUsage)
         let cores = metrics?.cpuCoreUsage?.count ?? 0
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Readout(
-                    label: String(localized: "整体占用"), value: DisplayFormat.percentValue(usage),
-                    unit: "%", size: 48,
-                    color: LoadScale.color(usage, base: .primary))
-                if let usage, usage.isFinite, usage >= 0, cores > 0 {
-                    Text(
-                        "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
-                    )
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            DesignReadout(
+                label: String(localized: "整体占用"),
+                value: usage.map { DisplayFormat.percentValue($0) },
+                numericValue: usage.map { $0 * 100 }, unit: "%",
+                size: DesignTokens.TypeSize.primaryReadout, color: DesignTokens.Colors.cpu)
+            if let usage, cores > 0 {
+                Text(
+                    "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
+                )
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 Text("平均负载（1 / 5 / 15 分钟）")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                RollingReadout(
-                    text: [metrics?.loadAverage1, metrics?.loadAverage5, metrics?.loadAverage15]
-                        .map { SystemValue.load($0) }.joined(separator: " / "),
-                    font: .instrumentDigits(size: 17, weight: .regular))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                Text(verbatim: [metrics?.loadAverage1, metrics?.loadAverage5, metrics?.loadAverage15]
+                    .map { SystemValue.load($0) }.joined(separator: " / "))
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .monospacedDigit()
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
             .accessibilityElement(children: .combine)
         }
@@ -142,16 +152,18 @@ private struct CoreGrid: View {
     let cores: [Double]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(String(localized: "逐逻辑核心占用")) {
-                if cores.isEmpty {
-                    Text(verbatim: DisplayFormat.unavailable)
-                }
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            HStack {
+                Text("逐逻辑核心占用")
+                Spacer()
+                if cores.isEmpty { Text(verbatim: DisplayFormat.unavailable) }
             }
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
             if !cores.isEmpty {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 132), spacing: 22, alignment: .leading)],
-                    alignment: .leading, spacing: 14
+                    columns: [GridItem(.adaptive(minimum: 104), spacing: 16, alignment: .leading)],
+                    alignment: .leading, spacing: 12
                 ) {
                     ForEach(cores.indices, id: \.self) { index in
                         CoreMeter(index: index, fraction: cores[index])
@@ -167,19 +179,20 @@ private struct CoreMeter: View {
     let fraction: Double
 
     var body: some View {
-        let percent = DisplayFormat.percent(fraction)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+        let valid = SystemValue.fraction(fraction)
+        let percent = DisplayFormat.percent(valid)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
                 Text("CPU \(index)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Spacer(minLength: 4)
                 Text(verbatim: percent)
                     .monospacedDigit()
+                    .foregroundStyle(valid == nil
+                        ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
             }
-            .font(.app(.caption))
-            MeterBar(
-                fraction: fraction.isFinite && (0...1).contains(fraction) ? fraction : nil,
-                tint: LoadScale.color(fraction, base: Theme.cpu), height: 5)
+            .font(DesignTokens.TypeSize.metadataFont)
+            LoadIntensityBar(fraction: valid, tint: DesignTokens.Colors.cpu, height: 4)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("CPU \(index)"))
@@ -187,68 +200,51 @@ private struct CoreMeter: View {
     }
 }
 
-/// The tiers the system names (for example Performance and Efficiency), as chips. Core numbers
-/// are not mapped to tiers because the system does not report that mapping.
+/// The OS does not expose a reliable core-index-to-tier mapping; never invent P/E usage.
 private struct PerformanceLevels: View {
     let levels: [CPUPerformanceLevel]?
 
     var body: some View {
         if let levels, !levels.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionHeader(String(localized: "系统报告的性能级别"))
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                Text("系统报告的性能级别")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { chips(levels) }
-                    VStack(alignment: .leading, spacing: 6) { chips(levels) }
+                    HStack(spacing: DesignTokens.Spacing.x4) { levelLabels(levels) }
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) { levelLabels(levels) }
                 }
                 Text("核心编号与性能级别的对应关系不可读，因此不推断分组。")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .performanceFootnote()
             }
         } else {
-            SectionHeader(String(localized: "系统报告的性能级别")) {
-                Text(verbatim: DisplayFormat.unavailable)
-            }
+            FactRow(
+                label: String(localized: "系统报告的性能级别"),
+                value: DisplayFormat.unavailable)
         }
     }
 
-    private func chips(_ levels: [CPUPerformanceLevel]) -> some View {
+    private func levelLabels(_ levels: [CPUPerformanceLevel]) -> some View {
         ForEach(levels, id: \.index) { level in
-            LevelChip(level: level)
-        }
-    }
-}
-
-private struct LevelChip: View {
-    let level: CPUPerformanceLevel
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Group {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
                 if let name = level.name, !name.isEmpty {
                     Text(verbatim: name)
                 } else {
                     Text("级别 \(level.index)")
                 }
-            }
-            .font(.app(.callout).weight(.medium))
-            Group {
                 if let count = level.logicalCPUCount {
                     Text("\(count) 个逻辑核心")
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 } else {
                     Text(verbatim: DisplayFormat.unavailable)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
             }
-            .font(.app(.caption))
-            .foregroundStyle(.secondary)
+            .font(DesignTokens.TypeSize.bodyFont)
+            .monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
         }
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(shape.fill(Theme.cpu.opacity(0.08)))
-        .overlay(shape.strokeBorder(Theme.cpu.opacity(0.18), lineWidth: 0.5))
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -258,179 +254,117 @@ private struct MemoryCard: View {
     let metrics: SystemMetrics?
     let charts: SystemCharts
 
-    /// Memory pressure past normal, when load coloring is on; nil otherwise.
     private var pressureColor: Color? {
-        guard Palette.loadColorsEnabled else { return nil }
         switch metrics?.memoryPressure {
-        case .warning: return Theme.warning
-        case .critical: return Theme.alarm
-        case .normal, nil: return nil
+        case .warning: DesignTokens.Colors.statusAttention
+        case .critical: DesignTokens.Colors.statusCritical
+        case .normal, nil: nil
         }
     }
 
     var body: some View {
         let composition = MemoryComposition(
             used: metrics?.memoryUsedBytes, cached: metrics?.memoryCachedBytes,
-            total: metrics?.memoryTotalBytes, usedColor: pressureColor ?? Theme.memory)
-        VStack(alignment: .leading, spacing: 16) {
-            CardHeader(String(localized: "内存"), symbol: "memorychip", tint: Theme.memory) {
+            total: metrics?.memoryTotalBytes)
+        DesignCard {
+            CardHeaderRow(String(localized: "内存"), symbol: "memorychip", tint: DesignTokens.Colors.memory) {
                 MemoryPressurePill(pressure: metrics?.memoryPressure)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .bottom, spacing: 12) {
-                        usage
-                        Spacer(minLength: 8)
-                        composition.legend
-                            .padding(.bottom, 7)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        usage
-                        composition.legend
-                    }
-                }
-                composition.bar
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                ByteReadout(
+                    label: String(localized: "已用"), bytes: metrics?.memoryUsedBytes,
+                    style: .memory, color: DesignTokens.Colors.memory)
+                    .accessibilityLabel("已用内存与总内存")
+                FactRow(label: String(localized: "总量"), value: SystemValue.memory(metrics?.memoryTotalBytes))
+                composition.bar(statusColor: pressureColor)
+                composition.legend
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 20) { memoryStats }
-                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
-                    GridRow {
-                        stat(String(localized: "有线"), SystemValue.memory(metrics?.memoryWiredBytes))
-                        stat(String(localized: "压缩"), SystemValue.memory(metrics?.memoryCompressedBytes))
-                    }
-                    GridRow {
-                        stat(String(localized: "缓存"), SystemValue.memory(metrics?.memoryCachedBytes))
-                        stat(String(localized: "交换已用 / 总量"), swap)
-                    }
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
+                GridRow {
+                    stat(String(localized: "有线"), SystemValue.memory(metrics?.memoryWiredBytes))
+                    stat(String(localized: "压缩"), SystemValue.memory(metrics?.memoryCompressedBytes))
+                }
+                GridRow {
+                    stat(String(localized: "缓存"), SystemValue.memory(metrics?.memoryCachedBytes))
+                    stat(
+                        String(localized: "交换已用 / 总量"),
+                        "\(SystemValue.memory(metrics?.swapUsedBytes)) / \(SystemValue.memory(metrics?.swapTotalBytes))")
                 }
             }
-            MetricChart(
+            LiveChart(
                 title: String(localized: "内存占用历史"),
-                lines: [.init(id: "memory", label: String(localized: "已用"), color: Theme.memory, points: charts.points(\.memoryUsedFraction))],
-                domain: charts.domain, format: { DisplayFormat.percent($0) },
-                minimumSpan: 0.1, floor: 0, axisFormat: { DisplayFormat.percent($0) }, height: 105)
+                series: [
+                    .init(
+                        id: "memory", name: String(localized: "已用"), color: DesignTokens.Colors.memory,
+                        points: charts.points(\.memoryUsedFraction, multiplier: 100))
+                ],
+                domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
+                scale: .percentage, height: 120, startLabel: charts.startLabel)
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        .performanceCard()
-    }
-
-    /// Used over total; the used figure matches the other cards' main readings.
-    private var usage: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("已用 / 总量")
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(verbatim: SystemValue.memory(metrics?.memoryUsedBytes))
-                    .font(.system(size: 34 + Theme.fontIncrease, weight: .light).monospacedDigit())
-                    .foregroundStyle(pressureColor ?? .primary)
-                Text(verbatim: "/ \(SystemValue.memory(metrics?.memoryTotalBytes))")
-                    .font(.app(.callout))
-                    .foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("已用内存与总内存")
-    }
-
-    private var swap: String {
-        "\(SystemValue.memory(metrics?.swapUsedBytes)) / \(SystemValue.memory(metrics?.swapTotalBytes))"
-    }
-
-    @ViewBuilder private var memoryStats: some View {
-        stat(String(localized: "有线"), SystemValue.memory(metrics?.memoryWiredBytes))
-        stat(String(localized: "压缩"), SystemValue.memory(metrics?.memoryCompressedBytes))
-        stat(String(localized: "缓存"), SystemValue.memory(metrics?.memoryCachedBytes))
-        stat(String(localized: "交换已用 / 总量"), swap)
     }
 
     private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             Text(label)
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
             Text(verbatim: value)
-                .font(.app(.callout))
+                .font(DesignTokens.TypeSize.bodyFont)
                 .monospacedDigit()
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
-        .lineLimit(1)
-        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Used and cached memory as shares of the total. Wired and compressed pages are part of used;
-/// cached files are not. Nothing is drawn unless both used and total are known.
+/// Cached files are separate from used memory; wired and compressed pages are already in used.
+@MainActor
 private struct MemoryComposition {
-    static let cachedOpacity = 0.3
-
     let usedFraction: Double?
     let cachedFraction: Double?
-    let usedColor: Color
 
-    init(used: UInt64?, cached: UInt64?, total: UInt64?, usedColor: Color) {
-        self.usedColor = usedColor
+    init(used: UInt64?, cached: UInt64?, total: UInt64?) {
         guard let used, let total, total > 0, used <= total else {
             usedFraction = nil
             cachedFraction = nil
             return
         }
-        let usedFraction = Double(used) / Double(total)
-        self.usedFraction = usedFraction
-        cachedFraction = cached.map { min(Double($0) / Double(total), 1 - usedFraction) }
+        let fraction = Double(used) / Double(total)
+        usedFraction = fraction
+        cachedFraction = cached.map { min(Double($0) / Double(total), 1 - fraction) }
     }
 
-    var bar: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.08))
-                HStack(spacing: 2) {
-                    if let usedFraction {
-                        Rectangle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [usedColor.opacity(0.7), usedColor],
-                                    startPoint: .leading, endPoint: .trailing)
-                            )
-                            .frame(width: width * usedFraction)
-                    }
-                    if let cachedFraction, cachedFraction > 0 {
-                        Rectangle()
-                            .fill(Theme.memory.opacity(Self.cachedOpacity))
-                            .frame(width: width * cachedFraction)
-                    }
-                }
-                .clipShape(Capsule())
-            }
-            .clipShape(Capsule())
+    func bar(statusColor: Color?) -> some View {
+        ZStack {
+            LoadIntensityBar(
+                fraction: usedFraction.map { $0 + (cachedFraction ?? 0) },
+                tint: DesignTokens.Colors.memory.opacity(0.3), height: 6)
+            LoadIntensityBar(
+                fraction: usedFraction, tint: DesignTokens.Colors.memory,
+                statusColor: statusColor, height: 6)
         }
-        .frame(height: 8)
-        .accessibilityHidden(true)
     }
 
     var legend: some View {
-        HStack(spacing: 14) {
-            legendItem(String(localized: "已用"), usedFraction, color: usedColor)
-            legendItem(
-                String(localized: "缓存"), cachedFraction,
-                color: Theme.memory.opacity(Self.cachedOpacity))
+        HStack(spacing: DesignTokens.Spacing.x4) {
+            legendItem(String(localized: "已用"), fraction: usedFraction, opacity: 1)
+            legendItem(String(localized: "缓存"), fraction: cachedFraction, opacity: 0.3)
         }
-        .font(.app(.caption))
+        .font(DesignTokens.TypeSize.metadataFont)
     }
 
-    private func legendItem(_ title: String, _ fraction: Double?, color: Color) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(color)
-                .frame(width: 8, height: 8)
+    private func legendItem(_ title: String, fraction: Double?, opacity: Double) -> some View {
+        HStack(spacing: DesignTokens.Spacing.x1) {
+            Circle().fill(DesignTokens.Colors.memory.opacity(opacity)).frame(width: 6, height: 6)
                 .accessibilityHidden(true)
-            Text(title)
-                .foregroundStyle(.secondary)
+            Text(title).foregroundStyle(DesignTokens.Colors.textSecondary)
             Text(verbatim: DisplayFormat.percent(fraction))
                 .monospacedDigit()
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
-        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 }
@@ -441,13 +375,12 @@ private struct MemoryPressurePill: View {
     var body: some View {
         let (title, color): (String, Color) =
             switch pressure {
-            case .normal: (String(localized: "正常"), Theme.normalTemperature)
-            case .warning: (String(localized: "警告"), Theme.warning)
-            case .critical: (String(localized: "严重"), Theme.alarm)
-            case nil: (DisplayFormat.unavailable, Theme.faint)
+            case .normal: (String(localized: "正常"), DesignTokens.Colors.textSecondary)
+            case .warning: (String(localized: "警告"), DesignTokens.Colors.statusAttention)
+            case .critical: (String(localized: "严重"), DesignTokens.Colors.statusCritical)
+            case nil: (DisplayFormat.unavailable, DesignTokens.Colors.textTertiary)
             }
-        StatusPill(title: String(localized: "内存压力 \(title)"), color: color)
-            .motion(Motion.status, value: pressure, moves: false)
+        StatusCapsule(title: String(localized: "内存压力 \(title)"), color: color)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("内存压力")
             .accessibilityValue(title)
@@ -461,27 +394,30 @@ private struct GPUCard: View {
     let charts: SystemCharts
 
     var body: some View {
-        let fraction = metrics?.gpuUsagePercent.map { $0 / 100 }
-        VStack(alignment: .leading, spacing: 16) {
-            CardHeader("GPU", symbol: "rectangle.3.group", tint: Theme.gpu)
-            VStack(alignment: .leading, spacing: 10) {
-                Readout(
-                    label: String(localized: "GPU 占用"), value: DisplayFormat.percentValue(fraction),
-                    unit: "%", size: 34,
-                    color: LoadScale.color(fraction, base: .primary))
-                MeterBar(
-                    fraction: fraction.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil },
-                    tint: LoadScale.color(fraction, base: Theme.gpu), height: 8)
-            }
-            MetricChart(
+        let fraction = SystemValue.fraction(metrics?.gpuUsagePercent.map { $0 / 100 })
+        DesignCard {
+            CardHeaderRow("GPU", symbol: "rectangle.3.group", tint: DesignTokens.Colors.gpu)
+        } content: {
+            DesignReadout(
+                label: String(localized: "GPU 占用"),
+                value: fraction.map { DisplayFormat.percentValue($0) },
+                numericValue: fraction.map { $0 * 100 }, unit: "%",
+                color: DesignTokens.Colors.gpu)
+            LoadIntensityBar(fraction: fraction, tint: DesignTokens.Colors.gpu)
+            LiveChart(
                 title: String(localized: "GPU 占用历史"),
-                lines: [.init(id: "gpu", label: "GPU", color: Theme.gpu, points: charts.points(\.gpuPercent))],
+                series: [
+                    .init(
+                        id: "gpu", name: "GPU", color: DesignTokens.Colors.gpu,
+                        points: charts.points(\.gpuPercent))
+                ],
                 domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
-                minimumSpan: 10, floor: 0, axisFormat: { DisplayFormat.percent($0 / 100) }, height: 105)
+                scale: .percentage, height: 120, startLabel: charts.startLabel)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+        } footer: {
             Text("显示首个可读取 GPU 的设备占用；部分机型可能不可读。")
                 .performanceFootnote()
         }
-        .performanceCard()
     }
 }
 
@@ -490,35 +426,42 @@ private struct DiskCard: View {
     let charts: SystemCharts
 
     var body: some View {
-        let available = metrics?.diskAvailableBytes
-        let total = metrics?.diskTotalBytes
-        VStack(alignment: .leading, spacing: 16) {
-            CardHeader(String(localized: "磁盘"), symbol: "internaldrive", tint: Theme.disk)
-            VStack(alignment: .leading, spacing: 8) {
-                FactRow(
-                    label: String(localized: "启动卷可用 / 总量"),
-                    value: "\(SystemValue.disk(available)) / \(SystemValue.disk(total))")
-                let used = SystemValue.usedFraction(available: available, total: total)
-                MeterBar(
-                    fraction: used,
-                    tint: LoadScale.color(used, base: Theme.disk, warning: 0.85, critical: 0.95), height: 8)
+        let used = SystemValue.usedFraction(
+            available: metrics?.diskAvailableBytes, total: metrics?.diskTotalBytes)
+        let status: Color? = if let used, used >= 0.95 {
+            DesignTokens.Colors.statusCritical
+        } else if let used, used >= 0.85 {
+            DesignTokens.Colors.statusAttention
+        } else { nil }
+        DesignCard {
+            CardHeaderRow(String(localized: "磁盘"), symbol: "internaldrive", tint: DesignTokens.Colors.disk)
+        } content: {
+            ByteReadout(
+                label: String(localized: "启动卷可用容量"), bytes: metrics?.diskAvailableBytes,
+                style: .file, color: DesignTokens.Colors.disk)
+            FactRow(label: String(localized: "总量"), value: SystemValue.disk(metrics?.diskTotalBytes))
+            LoadIntensityBar(fraction: used, tint: DesignTokens.Colors.disk, statusColor: status)
+            HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
+                RateReadout(label: String(localized: "读取"), rate: metrics?.diskReadBytesPerSecond, color: DesignTokens.Colors.disk)
+                Spacer(minLength: 0)
+                RateReadout(label: String(localized: "写入"), rate: metrics?.diskWriteBytesPerSecond, color: DesignTokens.Colors.disk)
             }
-            HStack(alignment: .top, spacing: 28) {
-                Readout(label: String(localized: "读取"), value: SystemValue.rate(metrics?.diskReadBytesPerSecond))
-                Readout(label: String(localized: "写入"), value: SystemValue.rate(metrics?.diskWriteBytesPerSecond))
-            }
-            MetricChart(
-                title: String(localized: "磁盘读写历史"),
-                lines: [
-                    .init(id: "read", label: String(localized: "读取"), color: Theme.disk, points: charts.points(\.diskReadBytesPerSecond)),
-                    .init(id: "write", label: String(localized: "写入"), color: Theme.disk, points: charts.points(\.diskWriteBytesPerSecond), dash: [4, 3]),
+            LiveChart(
+                title: "",
+                series: [
+                    .init(id: "read", name: String(localized: "读取"), color: DesignTokens.Colors.disk, points: charts.points(\.diskReadBytesPerSecond)),
+                    .init(id: "write", name: String(localized: "写入"), color: DesignTokens.Colors.disk.opacity(0.6), points: charts.points(\.diskWriteBytesPerSecond)),
                 ],
                 domain: charts.domain, format: { SystemValue.rate($0) },
-                minimumSpan: 1024, floor: 0, axisFormat: { SystemValue.axisRate($0) }, height: 105)
+                axisFormat: { SystemValue.axisRate($0) },
+                scale: .automatic(minimumSpan: 1024, floor: 0), height: 120,
+                startLabel: charts.startLabel)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .accessibilityLabel("磁盘读写历史")
+        } footer: {
             Text("容量为启动卷；可用容量取系统报告的「重要用途」值。速率为可读取的磁盘设备合计。")
                 .performanceFootnote()
         }
-        .performanceCard()
     }
 }
 
@@ -527,68 +470,96 @@ private struct NetworkCard: View {
     let charts: SystemCharts
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            CardHeader(String(localized: "网络"), symbol: "network", tint: Theme.networkDownload)
+        DesignCard {
+            CardHeaderRow(String(localized: "网络"), symbol: "network", tint: DesignTokens.Colors.networkDownload)
+        } content: {
             FactRow(
                 label: String(localized: "主物理接口"),
                 value: metrics?.networkInterfaceName ?? DisplayFormat.unavailable)
-            HStack(alignment: .top, spacing: 28) {
-                networkReadout(
-                    String(localized: "下载"),
-                    SystemValue.rate(metrics?.networkDownloadBytesPerSecond),
-                    color: Theme.networkDownload)
-                networkReadout(
-                    String(localized: "上传"), SystemValue.rate(metrics?.networkUploadBytesPerSecond),
-                    color: Theme.networkUpload)
+            HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
+                RateReadout(
+                    label: String(localized: "下载"), rate: metrics?.networkDownloadBytesPerSecond,
+                    color: DesignTokens.Colors.networkDownload)
+                Spacer(minLength: 0)
+                RateReadout(
+                    label: String(localized: "上传"), rate: metrics?.networkUploadBytesPerSecond,
+                    color: DesignTokens.Colors.networkUpload)
             }
-            MetricChart(
-                title: String(localized: "网络速率历史"),
-                lines: [
-                    .init(id: "download", label: String(localized: "下载"), color: Theme.networkDownload, points: charts.points(\.networkDownloadBytesPerSecond)),
-                    .init(id: "upload", label: String(localized: "上传"), color: Theme.networkUpload, points: charts.points(\.networkUploadBytesPerSecond), dash: [4, 3]),
+            LiveChart(
+                title: "",
+                series: [
+                    .init(id: "download", name: String(localized: "下载"), color: DesignTokens.Colors.networkDownload, points: charts.points(\.networkDownloadBytesPerSecond)),
+                    .init(id: "upload", name: String(localized: "上传"), color: DesignTokens.Colors.networkUpload, points: charts.points(\.networkUploadBytesPerSecond)),
                 ],
                 domain: charts.domain, format: { SystemValue.rate($0) },
-                minimumSpan: 1024, floor: 0, axisFormat: { SystemValue.axisRate($0) }, height: 105)
+                axisFormat: { SystemValue.axisRate($0) },
+                scale: .automatic(minimumSpan: 1024, floor: 0), height: 120,
+                startLabel: charts.startLabel)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .accessibilityLabel("网络速率历史")
+        } footer: {
             Text("速率为可读取的物理网卡合计，不包括回环和虚拟接口。")
                 .performanceFootnote()
-        }
-        .performanceCard()
-    }
-
-    /// A rate led by its series color, so the user's download/upload pairing reads at a glance.
-    private func networkReadout(_ label: String, _ value: String, color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Circle()
-                .fill(color)
-                .frame(width: 7, height: 7)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-                .accessibilityHidden(true)
-            Readout(label: label, value: value)
         }
     }
 }
 
-/// A labeled fact on one line: the label leads, the value trails in tabular digits.
+/// Keep count and units on separate typographic levels without guessing a byte unit.
+private struct ByteReadout: View {
+    let label: String
+    let bytes: UInt64?
+    let style: ByteCountFormatter.CountStyle
+    let color: Color
+
+    var body: some View {
+        let reading = SystemValue.byteParts(bytes, style: style)
+        DesignReadout(
+            label: label, value: reading?.value, numericValue: bytes.map(Double.init),
+            unit: reading?.unit, color: color)
+    }
+}
+
+private struct RateReadout: View {
+    let label: String
+    let rate: Double?
+    let color: Color
+
+    var body: some View {
+        let bytes = rate.flatMap { value -> UInt64? in
+            guard value.isFinite, value >= 0, value < Double(Int64.max) else { return nil }
+            return UInt64(value)
+        }
+        let reading = SystemValue.byteParts(bytes, style: .file)
+        DesignReadout(
+            label: label, value: reading?.value, numericValue: rate,
+            unit: reading.map { $0.unit + "/s" }, color: color)
+    }
+}
+
 private struct FactRow: View {
     let label: String
     let value: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
+            Text(label).foregroundStyle(DesignTokens.Colors.textSecondary)
             Spacer(minLength: 8)
             Text(verbatim: value)
                 .monospacedDigit()
-                .lineLimit(1)
+                .foregroundStyle(value == DisplayFormat.unavailable
+                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.app(.callout))
+        .font(DesignTokens.TypeSize.bodyFont)
         .accessibilityElement(children: .combine)
     }
 }
 
 private enum SystemValue {
+    static func fraction(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite && (0...1).contains($0) ? $0 : nil }
+    }
+
     static func memory(_ value: UInt64?) -> String {
         guard let value, value <= UInt64(Int64.max) else { return DisplayFormat.unavailable }
         return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .memory)
@@ -599,13 +570,23 @@ private enum SystemValue {
         return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
     }
 
-    /// The share of the volume not available, for the capacity bar; nil unless both are known.
+    static func byteParts(_ value: UInt64?, style: ByteCountFormatter.CountStyle) -> (value: String, unit: String)? {
+        guard let value, value <= UInt64(Int64.max) else { return nil }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = style
+        formatter.allowsNonnumericFormatting = false
+        formatter.includesUnit = false
+        let count = formatter.string(fromByteCount: Int64(value))
+        formatter.includesCount = false
+        formatter.includesUnit = true
+        return (count, formatter.string(fromByteCount: Int64(value)))
+    }
+
     static func usedFraction(available: UInt64?, total: UInt64?) -> Double? {
         guard let available, let total, total > 0, available <= total else { return nil }
         return Double(total - available) / Double(total)
     }
 
-    /// Bytes per second in the largest whole unit; an idle zero reads as a number, not a word.
     static func rate(_ value: Double?) -> String {
         guard let value, value.isFinite, value >= 0, value < Double(Int64.max) else {
             return DisplayFormat.unavailable
@@ -616,7 +597,6 @@ private enum SystemValue {
         return formatter.string(fromByteCount: Int64(value)) + "/s"
     }
 
-    /// Axis labels: the zero line needs no unit.
     static func axisRate(_ value: Double) -> String {
         value == 0 ? "0" : rate(value)
     }
@@ -628,23 +608,10 @@ private enum SystemValue {
 }
 
 extension Text {
-    /// Fine print at the foot of a card. It takes any height the card has to spare above it, so
-    /// the notes of paired cards sit on the same line.
     fileprivate func performanceFootnote() -> some View {
-        font(.app(.caption))
-            .foregroundStyle(.secondary)
+        font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxHeight: .infinity, alignment: .bottomLeading)
-    }
-}
-
-extension View {
-    /// The card surface of this page. Cards fill the height their row offers, so paired cards
-    /// line up; on their own they keep their natural height.
-    fileprivate func performanceCard() -> some View {
-        padding(Theme.cardPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .instrumentCard()
     }
 }
 
@@ -655,7 +622,7 @@ extension View {
 /// line up top and bottom.
 struct PairedCardsLayout: Layout {
     var minimumColumnWidth: CGFloat = 330
-    var spacing: CGFloat = Theme.gridSpacing
+    var spacing: CGFloat = DesignTokens.Spacing.cardGap
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? minimumColumnWidth
