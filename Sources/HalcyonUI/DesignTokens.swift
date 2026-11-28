@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The new design-system foundation. Legacy `Theme` and `Palette` remain available until the
-/// page migration and cleanup phase.
+/// The shared design-system foundation for all app surfaces and controls.
 package enum DesignTokens {
     package enum Colors {
         package static let canvasNSColor = adaptive(dark: 0x0E1014, light: 0xF4F5F7)
