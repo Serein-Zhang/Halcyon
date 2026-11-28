@@ -62,7 +62,7 @@ struct SensorsView: View {
                         )
                     }
                     if showsSensorCards {
-                        VStack(alignment: .leading, spacing: Theme.gridSpacing) {
+                        LazyVStack(alignment: .leading, spacing: Theme.gridSpacing) {
                             if !favorites.isEmpty || !missingFavorites.isEmpty {
                                 FavoritesCard(
                                     favorites: favorites,
@@ -485,7 +485,7 @@ private struct SensorCard<Header: View, Rows: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            VStack(alignment: .leading, spacing: 0) { rows }
+            LazyVStack(alignment: .leading, spacing: 0) { rows }
         }
         .padding(Theme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)

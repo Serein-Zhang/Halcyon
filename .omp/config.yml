@@ -1,3 +1,30 @@
-# 模型角色、提供方顺序、后备链和启动模式都跟随全局 ~/.omp/agent/config.yml，这里不再覆盖。
-# 普通 `omp` 启动不恢复上一次会话。
+# Project-local delegation routes: visual workers use Terra max. Luna max is not available
+# in this project’s current model permissions, so nonvisual workers use its highest allowed xhigh.
+# OMP Fast maps to OpenAI `priority`; whether it activates depends on model/account support.
+modelRoles:
+  task: openai-codex/gpt-6-luna:xhigh
+  background: openai-codex/gpt-6-luna:xhigh
+  vision: openai-codex/gpt-6.1-terra:max
+
+task:
+  agentModelOverrides:
+    task: "@task"
+    scout: "@background"
+    sonic: "@background"
+    background: "@background"
+    reviewer: "@background"
+    security-reviewer: "@background"
+    automation: "@vision"
+    desktop-reader: "@vision"
+  agentServiceTierOverrides:
+    task: priority
+    scout: priority
+    sonic: priority
+    background: priority
+    reviewer: priority
+    security-reviewer: priority
+    automation: priority
+    desktop-reader: priority
+    halcyon-visual: priority
+
 autoResume: false

@@ -17,6 +17,7 @@ sh Scripts/build-app.sh [debug|release]   # 默认 release
 - 签名前生成 App Intents 元数据（`Scripts/build-intents-metadata.sh`，写入 `Contents/Resources/Metadata.appintents`），并嵌入小组件扩展（`Scripts/build-widget.sh`，`Contents/PlugIns/FanfoldWidget.appex`，沙盒、Hardened Runtime，按 `HALCYON_ARCHS` 构建）。小组件经 app group 读取 App 写入的读数；构建脚本把小组件需要的宿主授权并入宿主的签名授权，不在 bundle 里留下授权文件。app group 的选择：
   - 有 Team ID 时为 `<TEAMID>.com.serein.halcyon`，可通过 `HALCYON_TEAM_ID` 指定团队。
   - 本地签名（自签名或 ad-hoc）没有 Team ID，默认使用仅供开发的 `group.com.serein.halcyon.localdev`（`HALCYON_LOCAL_WIDGET_GROUP=1`，可设为 `0` 关闭）。它不能用于分发。
+- App Intents 的独立编译使用与 SwiftPM 一致的检出目录包身份（例如 `Halcyon-ui` → `halcyon_ui`），不能把 `-package-name` 写死为产品名；否则跨模块的 `package` 类型不可见。
 
 验证：
 
