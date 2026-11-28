@@ -1,0 +1,577 @@
+import AppKit
+import HalcyonCore
+import SwiftUI
+
+/// Consistent page title, explanatory line, trailing actions and a centered 1120-point content
+/// column. It deliberately does not own scrolling so pages can choose their own scroll behavior.
+package struct PageScaffold<Actions: View, Content: View>: View {
+    let title: String
+    let subtitle: String?
+    let actions: Actions
+    let content: Content
+
+    package init(
+        title: String, subtitle: String? = nil,
+        @ViewBuilder actions: () -> Actions,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.actions = actions()
+        self.content = content()
+    }
+
+    package var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+            HStack(alignment: .center, spacing: DesignTokens.Spacing.x4) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    Text(title)
+                        .font(DesignTokens.TypeSize.pageTitleFont)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: DesignTokens.Spacing.x3)
+                actions
+            }
+            content
+        }
+        .frame(maxWidth: 1120, alignment: .leading)
+        .padding(DesignTokens.Spacing.x6)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+extension PageScaffold where Actions == EmptyView {
+    package init(
+        title: String, subtitle: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(title: title, subtitle: subtitle, actions: { EmptyView() }, content: content)
+    }
+}
+
+/// A compact card-header row that keeps the symbol, title and optional trailing control aligned.
+package struct CardHeaderRow<Trailing: View>: View {
+    let title: String
+    let symbol: String?
+    let tint: Color
+    let trailing: Trailing
+
+    package init(
+        _ title: String, symbol: String? = nil, tint: Color = DesignTokens.Colors.textSecondary,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.symbol = symbol
+        self.tint = tint
+        self.trailing = trailing()
+    }
+
+    package var body: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .font(DesignTokens.TypeSize.cardTitleFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: DesignTokens.Spacing.x2)
+            trailing
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension CardHeaderRow where Trailing == EmptyView {
+    package init(_ title: String, symbol: String? = nil, tint: Color = DesignTokens.Colors.textSecondary) {
+        self.init(title, symbol: symbol, tint: tint) { EmptyView() }
+    }
+}
+
+/// New card surface. Dark cards use a top edge highlight and hairline; light cards use a soft
+/// shadow without an outline. Supplying an action turns the entire card into a keyboard button.
+package struct DesignCard<Header: View, Content: View, Footer: View>: View {
+    let header: Header
+    let content: Content
+    let footer: Footer
+    let action: (() -> Void)?
+    let selected: Bool
+    let hoverable: Bool
+    let tint: Color
+
+    @State private var isHovering = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+
+    package init(
+        selected: Bool = false, hoverable: Bool = true,
+        tint: Color = DesignTokens.Colors.accent, action: (() -> Void)? = nil,
+        @ViewBuilder header: () -> Header,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.selected = selected
+        self.hoverable = hoverable
+        self.tint = tint
+        self.action = action
+        self.header = header()
+        self.content = content()
+        self.footer = footer()
+    }
+
+    @ViewBuilder
+    package var body: some View {
+        if let action {
+            Button(action: action) { surface }
+                .buttonStyle(PressScaleButtonStyle())
+                .focusable()
+                .keyboardShortcut(.space, modifiers: [])
+        } else {
+            surface
+        }
+    }
+
+    private var surface: some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            header
+            content
+            footer
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(DesignTokens.Spacing.x4_5)
+        .background {
+            shape.fill(isHovering && hoverable ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface)
+                .shadow(
+                    color: colorScheme == .light ? DesignTokens.Colors.lightShadow : .clear,
+                    radius: 10, x: 0, y: 2)
+        }
+        .overlay(alignment: .top) {
+            if colorScheme == .dark {
+                Rectangle()
+                    .fill(DesignTokens.Colors.edgeHighlight)
+                    .frame(height: 1 / max(displayScale, 1))
+                    .padding(.horizontal, DesignTokens.Corner.card)
+            }
+        }
+        .overlay {
+            if selected {
+                shape.strokeBorder(tint, lineWidth: 1.5)
+            } else if colorScheme == .dark {
+                shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1 / max(displayScale, 1))
+            }
+        }
+        .clipShape(shape)
+        .contentShape(shape)
+        .onHover { hovering in
+            guard hoverable else { return }
+            isHovering = hovering
+        }
+        .animation(DesignTokens.Motion.quick, value: isHovering)
+    }
+}
+extension DesignCard where Footer == EmptyView {
+    package init(
+        selected: Bool = false, hoverable: Bool = true,
+        tint: Color = DesignTokens.Colors.accent, action: (() -> Void)? = nil,
+        @ViewBuilder header: () -> Header,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            selected: selected, hoverable: hoverable, tint: tint, action: action,
+            header: header, content: content, footer: { EmptyView() })
+    }
+}
+
+
+extension DesignCard where Header == EmptyView, Footer == EmptyView {
+    package init(
+        selected: Bool = false, hoverable: Bool = true,
+        tint: Color = DesignTokens.Colors.accent, action: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            selected: selected, hoverable: hoverable, tint: tint, action: action,
+            header: { EmptyView() }, content: content, footer: { EmptyView() })
+    }
+}
+
+/// Text-valued readout to accommodate units chosen by each page; nil means unknown and suppresses
+/// both a numeric zero fallback and its unit.
+package struct DesignReadout: View {
+    let label: String?
+    let value: String?
+    let numericValue: Double?
+    let unit: String?
+    let size: CGFloat
+    let color: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    package init(
+        label: String? = nil, value: String?, numericValue: Double? = nil,
+        unit: String? = nil, size: CGFloat = DesignTokens.TypeSize.cardReadout,
+        color: Color = DesignTokens.Colors.textPrimary
+    ) {
+        self.label = label
+        self.value = value
+        self.numericValue = numericValue
+        self.unit = unit
+        self.size = size
+        self.color = color
+    }
+
+    package var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            if let label {
+                Text(label)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+                readingText
+                    .font(.system(size: size, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(size >= 40 ? -0.5 : 0)
+                    .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : color)
+                if value != nil, let unit {
+                    Text(unit)
+                        .font(.system(size: max(11, size * 0.52), weight: .regular))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+            }
+        }
+        .animation(
+            DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+            value: numericValue)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var readingText: some View {
+        let displayed = value ?? String(localized: "—")
+        if #available(macOS 14.0, *), let numericValue {
+            Text(verbatim: displayed)
+                .contentTransition(.numericText(value: numericValue))
+        } else {
+            Text(verbatim: displayed)
+        }
+    }
+}
+
+/// A compact key metric card with a 32-point gap-aware trend line.
+package struct KeyReadoutTile: View {
+    let title: String
+    let value: String?
+    let numericValue: Double?
+    let unit: String?
+    let points: [SeriesPoint]
+    let domain: ClosedRange<Date>
+    let tint: Color
+
+    package init(
+        title: String, value: String?, numericValue: Double? = nil, unit: String? = nil,
+        points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color
+    ) {
+        self.title = title
+        self.value = value
+        self.numericValue = numericValue
+        self.unit = unit
+        self.points = points
+        self.domain = domain
+        self.tint = tint
+    }
+
+    package var body: some View {
+        DesignCard {
+            CardHeaderRow(title)
+        } content: {
+            HStack(alignment: .bottom, spacing: DesignTokens.Spacing.x3) {
+                DesignReadout(value: value, numericValue: numericValue, unit: unit, size: 24)
+                Spacer(minLength: 0)
+                Sparkline(points: points, domain: domain, tint: tint)
+                    .frame(maxWidth: 84)
+                    .frame(height: 32)
+            }
+        }
+    }
+}
+
+/// Absolute-temperature arc. Unknown readings leave the track empty and show an em dash.
+package struct TemperatureGauge: View {
+    let celsius: Double?
+    let range: ClosedRange<Double>
+    let lineWidth: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    package init(
+        celsius: Double?, range: ClosedRange<Double> = TemperatureRamp.gaugeRange,
+        lineWidth: CGFloat = 8
+    ) {
+        self.celsius = celsius
+        self.range = range
+        self.lineWidth = lineWidth
+    }
+
+    package var body: some View {
+        let value = celsius.flatMap { $0.isFinite ? $0 : nil }
+        let fraction = value.flatMap { TemperatureRamp.fraction($0, in: range) } ?? 0
+        let stops = value.map { TemperatureRamp.stops(through: $0, in: range, scheme: colorScheme) } ?? []
+        let fallback = Gradient(stops: [
+            .init(color: DesignTokens.Colors.textTertiary, location: 0),
+            .init(color: DesignTokens.Colors.textTertiary, location: 1),
+        ])
+        return ZStack {
+            Circle()
+                .trim(from: 0, to: 0.75)
+                .stroke(DesignTokens.Colors.hairline, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            Circle()
+                .trim(from: 0, to: fraction * 0.75)
+                .stroke(
+                    AngularGradient(
+                        gradient: Gradient(stops: stops.isEmpty ? fallback.stops : stops),
+                        center: .center, startAngle: .degrees(135), endAngle: .degrees(405)),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            DesignReadout(
+                value: value.map { String(format: "%.0f", $0) }, numericValue: value,
+                unit: "°C", size: 44,
+                color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) } ?? DesignTokens.Colors.textTertiary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .animation(
+            surfaceIsActive
+                ? DesignTokens.Motion.animation(for: .emphasized, reduceMotion: reduceMotion) : nil,
+            value: value)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(String(localized: "温度"))
+    }
+}
+
+/// A load bar whose opacity carries intensity while hue stays in its data category.
+package struct LoadIntensityBar: View {
+    let fraction: Double?
+    let tint: Color
+    let statusColor: Color?
+    let height: CGFloat
+
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    package init(
+        fraction: Double?, tint: Color, statusColor: Color? = nil,
+        height: CGFloat = 6
+    ) {
+        self.fraction = fraction
+        self.tint = tint
+        self.statusColor = statusColor
+        self.height = height
+    }
+
+    package var body: some View {
+        GeometryReader { geometry in
+            let valid = fraction.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(DesignTokens.Colors.hairline)
+                Capsule()
+                    .fill(LoadIntensityGradient.make(tint: tint, statusColor: statusColor))
+                    .frame(width: geometry.size.width * valid)
+            }
+        }
+        .frame(height: height)
+        .animation(
+            surfaceIsActive
+                ? DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion) : nil,
+            value: fraction)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A compact label that pairs a status word with its semantic color.
+package struct StatusCapsule: View {
+    let title: String
+    let color: Color
+
+    package init(title: String, color: Color) {
+        self.title = title
+        self.color = color
+    }
+
+    package var body: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(title)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x3)
+        .padding(.vertical, DesignTokens.Spacing.x1)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
+    }
+}
+
+/// Native segmented picker with a stable radiogroup label and the design-system accent.
+package struct SegmentedControl<Value: Hashable>: View {
+    package struct Option: Identifiable {
+        package let id: Value
+        package let title: String
+
+        package init(_ title: String, value: Value) {
+            self.id = value
+            self.title = title
+        }
+    }
+
+    let title: String
+    let options: [Option]
+    @Binding var selection: Value
+
+    package init(_ title: String, options: [Option], selection: Binding<Value>) {
+        self.title = title
+        self.options = options
+        self._selection = selection
+    }
+
+    package var body: some View {
+        Picker(title, selection: $selection) {
+            ForEach(options) { option in
+                Text(option.title).tag(option.id)
+            }
+        }
+        .pickerStyle(.segmented)
+        .tint(DesignTokens.Colors.accent)
+        .accessibilityLabel(title)
+    }
+}
+
+/// Quiet explanatory content for an empty data set; callers provide localized copy.
+package struct EmptyStateView: View {
+    let symbol: String
+    let title: String
+    let message: String
+
+    package init(symbol: String, title: String, message: String) {
+        self.symbol = symbol
+        self.title = title
+        self.message = message
+    }
+
+    package var body: some View {
+        VStack(spacing: DesignTokens.Spacing.x3) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(DesignTokens.TypeSize.cardTitleFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text(message)
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+package struct HairlineDivider: View {
+    package enum Axis: Equatable { case horizontal, vertical }
+
+    let axis: Axis
+    @Environment(\.displayScale) private var displayScale
+
+    package init(_ axis: Axis = .horizontal) { self.axis = axis }
+
+    package var body: some View {
+        Rectangle()
+            .fill(DesignTokens.Colors.hairline)
+            .frame(
+                width: axis == .vertical ? 1 / max(displayScale, 1) : nil,
+                height: axis == .horizontal ? 1 / max(displayScale, 1) : nil)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Focus-visible sidebar row behavior. Selected rows use a restrained 12% accent ground.
+package struct SidebarRowButtonStyle: ButtonStyle {
+    let selected: Bool
+
+    package init(selected: Bool = false) { self.selected = selected }
+
+    package func makeBody(configuration: Configuration) -> some View {
+        SidebarRowButtonAppearance(
+            label: configuration.label, selected: selected, pressed: configuration.isPressed)
+    }
+}
+
+private struct SidebarRowButtonAppearance<Label: View>: View {
+    let label: Label
+    let selected: Bool
+    let pressed: Bool
+
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        label
+            .foregroundStyle(selected ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+            .padding(.horizontal, DesignTokens.Spacing.x3)
+            .padding(.vertical, DesignTokens.Spacing.x2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .fill(
+                        selected ? DesignTokens.Colors.accent.opacity(0.12)
+                            : (hovering || pressed ? DesignTokens.Colors.surfaceRaised : .clear))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .strokeBorder(DesignTokens.Colors.accent.opacity(selected ? 0.25 : 0), lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
+            .onHover { hovering = $0 }
+            .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: hovering)
+            .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: pressed)
+    }
+}
+
+/// Press feedback shared by icon and text buttons. Reduce Motion retains only a faint opacity cue.
+package struct PressScaleButtonStyle: ButtonStyle {
+    package init() {}
+
+    package func makeBody(configuration: Configuration) -> some View {
+        PressScaleAppearance(label: configuration.label, pressed: configuration.isPressed)
+    }
+}
+
+private struct PressScaleAppearance<Label: View>: View {
+    let label: Label
+    let pressed: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        label
+            .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
+            .opacity(pressed && reduceMotion ? 0.78 : 1)
+            .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: pressed)
+    }
+}

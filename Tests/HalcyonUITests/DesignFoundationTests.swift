@@ -1,0 +1,89 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import HalcyonUI
+
+@Test func temperatureRampPinsAbsoluteTemperatureAnchors() throws {
+    let cases: [(ColorScheme, Double, [Int])] = [
+        (.dark, 45, [56, 189, 248]),
+        (.dark, 60, [45, 212, 191]),
+        (.dark, 75, [251, 191, 36]),
+        (.dark, 88, [251, 146, 60]),
+        (.dark, 98, [244, 63, 94]),
+        (.light, 45, [50, 170, 223]),
+        (.light, 60, [41, 191, 172]),
+        (.light, 75, [226, 172, 32]),
+        (.light, 88, [226, 131, 54]),
+        (.light, 98, [220, 57, 85]),
+    ]
+    for (scheme, temperature, expected) in cases {
+        let color = try #require(TemperatureRamp.nsColor(at: temperature, scheme: scheme))
+        let rgb = try #require(color.usingColorSpace(.sRGB))
+        #expect([
+            Int((rgb.redComponent * 255).rounded()),
+            Int((rgb.greenComponent * 255).rounded()),
+            Int((rgb.blueComponent * 255).rounded()),
+        ] == expected)
+    }
+
+    let cool = try #require(TemperatureRamp.nsColor(at: 44, scheme: .dark))
+    #expect(cool == TemperatureRamp.nsColor(at: 45, scheme: .dark))
+    let hot = try #require(TemperatureRamp.nsColor(at: 110, scheme: .dark))
+    #expect(hot == TemperatureRamp.nsColor(at: 98, scheme: .dark))
+}
+
+@Test func temperatureRampStopsEndAtTheCurrentAbsoluteReading() throws {
+    let stops = TemperatureRamp.stops(through: 50, in: 20...110, scheme: .dark)
+    #expect(stops.count == 3)
+    #expect(stops.first?.location == 0)
+    #expect(stops.last?.location == 1)
+    let finalColor = try #require(TemperatureRamp.nsColor(at: 50, scheme: .dark))
+    #expect(stops.last?.color == Color(nsColor: finalColor))
+    #expect(TemperatureRamp.color(at: 50, scheme: .dark) != TemperatureRamp.color(at: 98, scheme: .dark))
+}
+
+@Test func yAxisPercentageRangeIsFixedAndTickCountIsBounded() {
+    let now = Date(timeIntervalSince1970: 1_000)
+    let percentage = YAxisDomainCalculator.update(
+        values: [-20, 40, 125], now: now,
+        previous: YAxisDomainState(range: 10...70), scale: .percentage)
+    #expect(percentage.range == 0...100)
+    #expect(YAxisDomainCalculator.ticks(for: percentage.range).count <= 4)
+    #expect(YAxisDomainCalculator.ticks(for: 5...17, maximumCount: 3).count <= 3)
+}
+
+@Test func yAxisExpandsImmediatelyAndWaitsBeforeLargeShrink() {
+    let start = Date(timeIntervalSince1970: 2_000)
+    let scale = LiveChartScale.automatic(minimumSpan: 1, floor: 0)
+    let initial = YAxisDomainState(range: 0...100)
+
+    let expanded = YAxisDomainCalculator.update(
+        values: [0, 150], now: start, previous: initial, scale: scale)
+    #expect(expanded.range.upperBound > initial.range.upperBound)
+    #expect(expanded.shrinkStartedAt == nil)
+
+    let pending = YAxisDomainCalculator.update(
+        values: [20, 40], now: start, previous: initial, scale: scale)
+    #expect(pending.range == initial.range)
+    #expect(pending.shrinkRange != nil)
+
+    let beforeDelay = YAxisDomainCalculator.update(
+        values: [20, 40], now: start.addingTimeInterval(29), previous: pending, scale: scale)
+    #expect(beforeDelay.range == initial.range)
+
+    let afterDelay = YAxisDomainCalculator.update(
+        values: [20, 40], now: start.addingTimeInterval(30), previous: beforeDelay, scale: scale)
+    #expect(afterDelay.range != initial.range)
+    #expect(afterDelay.shrinkStartedAt == nil)
+}
+
+@Test func yAxisDoesNotShrinkForChangesOfTwentyPercentOrLess() {
+    let now = Date(timeIntervalSince1970: 3_000)
+    let scale = LiveChartScale.automatic(minimumSpan: 1, floor: 0)
+    let initial = YAxisDomainState(range: 0...100)
+    let afterThirtySeconds = YAxisDomainCalculator.update(
+        values: [0, 90], now: now.addingTimeInterval(30), previous: initial, scale: scale)
+    #expect(afterThirtySeconds.range == initial.range)
+    #expect(afterThirtySeconds.shrinkStartedAt == nil)
+}
