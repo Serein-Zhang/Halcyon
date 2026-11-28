@@ -118,22 +118,36 @@ package enum YAxisDomainCalculator {
     package static func ticks(
         for range: ClosedRange<Double>, maximumCount: Int = maximumTickCount
     ) -> [Double] {
+        guard range.lowerBound.isFinite, range.upperBound.isFinite, maximumCount > 0 else { return [] }
+        if maximumCount == 1 { return [range.lowerBound] }
+        // A collapsed domain still needs a visible axis. At the representable limits only one
+        // neighbouring value is finite; the chart expands its domain to include these ticks.
+        guard range.lowerBound < range.upperBound else {
+            let value = range.lowerBound
+            return value.nextUp.isFinite ? [value, value.nextUp] : [value.nextDown, value]
+        }
         let span = range.upperBound - range.lowerBound
-        guard range.lowerBound.isFinite, range.upperBound.isFinite,
-            span.isFinite, span > 0, maximumCount > 0
-        else { return [] }
-        let power = pow(10, floor(log10(span / Double(max(maximumCount - 1, 1)))))
-        // Include quarter-decade steps: rounding 0...80 up to a 50-unit step left only two ticks.
-        for factor in [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10] {
+        // Subtraction can overflow even when both bounds are finite. In that case (or when
+        // decimal steps underflow), the two finite endpoints remain a valid axis.
+        let power = pow(10, floor(log10(span / Double(maximumCount - 1))))
+        var twoTicks: [Double]?
+        // Intermediate nice steps cover shifted ranges where a decade step yields five ticks
+        // but the next step yields only two. Prefer 3–4; never discard a usable pair.
+        for factor in [0.1, 0.2, 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10] {
             let step = factor * power
             guard step.isFinite, step > 0 else { continue }
             let first = ceil(range.lowerBound / step)
             let last = floor(range.upperBound / step)
             let count = last - first + 1
-            guard count >= Double(min(3, maximumCount)), count <= Double(maximumCount) else { continue }
-            return (0..<Int(count)).map { (first + Double($0)) * step }
+            guard count >= 2, count <= Double(maximumCount) else { continue }
+            let ticks = (0..<Int(count)).map { (first + Double($0)) * step }
+            guard ticks.allSatisfy({ $0.isFinite && range.contains($0) }),
+                zip(ticks, ticks.dropFirst()).allSatisfy({ $0 < $1 })
+            else { continue }
+            if ticks.count >= min(3, maximumCount) { return ticks }
+            twoTicks = ticks
         }
-        return []
+        return twoTicks ?? [range.lowerBound, range.upperBound]
     }
 
     private static func niceRange(
@@ -448,6 +462,8 @@ package struct LiveChart: View {
 
     private func chart(_ displayed: ChartSnapshot) -> some View {
         let ticks = YAxisDomainCalculator.ticks(for: displayed.axis.range)
+        let yLower = min(displayed.axis.range.lowerBound, ticks.first ?? displayed.axis.range.lowerBound)
+        let yUpper = max(displayed.axis.range.upperBound, ticks.last ?? displayed.axis.range.upperBound)
         return Chart {
             ForEach(displayed.lines) { line in
                 let color = seriesColor(for: line)
@@ -483,7 +499,7 @@ package struct LiveChart: View {
             }
         }
         .chartXScale(domain: displayed.domain, range: .plotDimension(padding: 6))
-        .chartYScale(domain: displayed.axis.range, range: .plotDimension(padding: 6))
+        .chartYScale(domain: yLower...yUpper, range: .plotDimension(padding: 6))
         .chartLegend(.hidden)
         .chartXAxis(.hidden)
         .chartYAxis {
