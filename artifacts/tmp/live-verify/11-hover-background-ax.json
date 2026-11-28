@@ -1,0 +1,21 @@
+{
+"version": "2.6",
+"ok": true,
+"command": "snapshot",
+"data": {
+"added_lines": 0,
+"app": "清晏 · Halcyon",
+"complete": true,
+"outline_diff": [],
+"ref_count": 45,
+"ref_prefix": "@s3pqohe6n8zgsz:",
+"removed_lines": 0,
+"since": "s17lbqwl2jh923",
+"snapshot_id": "s3pqohe6n8zgsz",
+"unchanged_lines": 55,
+"window": {
+"id": "w-22021",
+"title": "清晏 · Halcyon"
+}
+}
+}
