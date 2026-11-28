@@ -79,6 +79,12 @@ package enum DesignTokens {
         package static let x4: CGFloat = 16
         package static let x4_5: CGFloat = 18
         package static let x6: CGFloat = 24
+        package static let grid: CGFloat = 4
+        package static let pagePadding: CGFloat = 24
+        package static let sectionGap: CGFloat = 24
+        package static let cardGap: CGFloat = 16
+        package static let cardPadding: CGFloat = 18
+        package static let compactCardPadding: CGFloat = 14
     }
 
     package enum Corner {
@@ -122,11 +128,11 @@ package enum DesignTokens {
         package static func animation(for token: Token, reduceMotion: Bool) -> Animation {
             if reduceMotion { return .easeInOut(duration: 0.18) }
             switch token {
-            case .quick: quick
-            case .standard: standard
-            case .emphasized: emphasized
-            case .ambient: ambient
-            case .page: page
+            case .quick: return quick
+            case .standard: return standard
+            case .emphasized: return emphasized
+            case .ambient: return ambient
+            case .page: return page
             }
         }
 
