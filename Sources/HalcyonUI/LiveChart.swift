@@ -31,6 +31,23 @@ package enum YAxisDomainCalculator {
     package static let minimumShrinkFraction = 0.20
     package static let maximumTickCount = 4
 
+    /// Only nearby warning thresholds belong in the local data domain. Do not flatten a cool,
+    /// stable series merely to display a distant upper warning limit.
+    package static func visibleThreshold(
+        _ threshold: Double?, low: Double, high: Double, scale: LiveChartScale
+    ) -> Double? {
+        guard let threshold, threshold.isFinite, low.isFinite, high.isFinite, low <= high else { return nil }
+        let minimumSpan: Double
+        switch scale {
+        case .percentage:
+            guard (0...100).contains(threshold) else { return nil }
+            minimumSpan = 0
+        case .automatic(let requested, _):
+            minimumSpan = requested.isFinite ? max(requested, 0) : 0
+        }
+        return threshold - high <= max((high - low) * 0.5, minimumSpan) ? threshold : nil
+    }
+
     package static func update(
         values: [Double], now: Date, previous: YAxisDomainState? = nil,
         scale: LiveChartScale, threshold: Double? = nil
@@ -49,7 +66,7 @@ package enum YAxisDomainCalculator {
             low = min(low, value)
             high = max(high, value)
         }
-        if let threshold, threshold.isFinite {
+        if let threshold = visibleThreshold(threshold, low: low, high: high, scale: scale) {
             low = min(low, threshold)
             high = max(high, threshold)
         }
@@ -174,9 +191,8 @@ struct RenderedChartSeries: Identifiable {
     let points: [RenderedChartPoint]
 
     static func prepare(
-        _ series: [LiveChartSeries], domain: ClosedRange<Date>, interval: TimeInterval
+        _ series: [LiveChartSeries], domain: ClosedRange<Date>
     ) -> [Self] {
-        let gapLimit = interval.isFinite && interval > 0 ? interval * 2 : 4
         return series.map { source in
             var points: [RenderedChartPoint] = []
             points.reserveCapacity(source.points.count)
@@ -188,10 +204,11 @@ struct RenderedChartSeries: Identifiable {
             for point in source.points where domain.contains(point.date) {
                 guard point.value.isFinite else { afterInvalid = true; continue }
                 // Ordered telemetry is the contract; duplicate/backdated points cannot form a curve.
+                // SeriesPoint.segment is the gap authority, established before downsampling.
+                // Bucket averages have wider date spacing without representing missing samples.
                 if let previousDate, point.date <= previousDate { continue }
                 if afterInvalid
                     || (previousSourceSegment.map { $0 != point.segment } ?? false)
-                    || (previousDate.map { point.date.timeIntervalSince($0) > gapLimit } ?? false)
                 {
                     segment += 1
                     key = "\(source.id)-\(segment)"
@@ -244,6 +261,7 @@ private struct ChartSnapshot {
     let domain: ClosedRange<Date>
     let scale: LiveChartScale
     let axis: YAxisDomainState
+    let threshold: Double?
     let endpointKey: [Double]
 }
 
@@ -361,6 +379,21 @@ package struct LiveChart: View {
             .font(DesignTokens.TypeSize.metadataFont)
             .fixedSize(horizontal: true, vertical: false)
         }
+        if let threshold = displayed.threshold {
+            HStack(spacing: 4) {
+                Path { path in
+                    path.move(to: .zero)
+                    path.addLine(to: CGPoint(x: 14, y: 0))
+                }
+                .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                .frame(width: 14, height: 2).accessibilityHidden(true)
+                Text(String(localized: "阈值")).foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(format(threshold)).monospacedDigit().foregroundStyle(DesignTokens.Colors.textPrimary)
+            }
+            .font(DesignTokens.TypeSize.metadataFont)
+            .fixedSize(horizontal: true, vertical: false)
+        }
     }
 
     private func chart(_ displayed: ChartSnapshot) -> some View {
@@ -387,7 +420,7 @@ package struct LiveChart: View {
                             dash: line.dashed ? [4, 3] : []))
                 }
             }
-            if let threshold {
+            if let threshold = displayed.threshold {
                 RuleMark(y: .value(String(localized: "阈值"), threshold))
                     .foregroundStyle(DesignTokens.Colors.statusAttention.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
@@ -502,7 +535,7 @@ package struct LiveChart: View {
     }
 
     private func makeSnapshot(previous: YAxisDomainState?) -> ChartSnapshot {
-        let lines = RenderedChartSeries.prepare(series, domain: domain, interval: readingInterval)
+        let lines = RenderedChartSeries.prepare(series, domain: domain)
         var low = Double.infinity
         var high = -Double.infinity
         var endpoints: [Double] = []
@@ -520,6 +553,7 @@ package struct LiveChart: View {
             axis: YAxisDomainCalculator.update(
                 values: [low, high], now: domain.upperBound, previous: previous,
                 scale: scale, threshold: threshold),
+            threshold: YAxisDomainCalculator.visibleThreshold(threshold, low: low, high: high, scale: scale),
             endpointKey: endpoints)
     }
 
