@@ -843,3 +843,10 @@
 "芯片 die 平均" = "Chip die average";
 "主温度历史" = "Primary temperature history";
 "注意阈值 %@" = "Attention threshold %@";
+"温度趋势" = "Temperature trend";
+"负载趋势" = "Load trend";
+"状态：%@" = "Status: %@";
+"主温度 %@ · 近 %@" = "Primary temperature %@ · Last %@";
+"主温度在已采样时段内的变化，最长显示 30 分钟。" = "Primary temperature over the sampled period, up to 30 minutes.";
+"主温度变化" = "Primary temperature trend";
+"打开散热页面" = "Open Thermals";

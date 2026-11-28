@@ -46,16 +46,20 @@ struct UISnapshotRenderer {
             name: "Snapshot curve")
         try #require(state.saveCurve(curve))
         automation.load()
-        try #require(automation.save(AutomationRule(
-            id: try #require(UUID(uuidString: "4159968F-A139-4C8F-AE39-097146431908")),
-            isEnabled: true,
-            condition: .cpu(percent: 80, seconds: 30), action: .boost(.full))))
-        try #require(automation.save(AutomationRule(
-            id: try #require(UUID(uuidString: "614E5734-875E-4736-A7D9-511A15E21625")),
-            isEnabled: true,
-            condition: .temperature(
-                sensorID: FanCurve.primarySensorID, celsius: 85, seconds: 30),
-            action: .automatic)))
+        try #require(
+            automation.save(
+                AutomationRule(
+                    id: try #require(UUID(uuidString: "4159968F-A139-4C8F-AE39-097146431908")),
+                    isEnabled: true,
+                    condition: .cpu(percent: 80, seconds: 30), action: .boost(.full))))
+        try #require(
+            automation.save(
+                AutomationRule(
+                    id: try #require(UUID(uuidString: "614E5734-875E-4736-A7D9-511A15E21625")),
+                    isEnabled: true,
+                    condition: .temperature(
+                        sensorID: FanCurve.primarySensorID, celsius: 85, seconds: 30),
+                    action: .automatic)))
         func hosted<Content: View>(_ content: Content) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
                 .environmentObject(state)
@@ -88,7 +92,8 @@ struct UISnapshotRenderer {
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 1180, height: 2400),
                     appearance: appearance,
-                    to: directory.appendingPathComponent("window-\(page.rawValue)-\(name)-full.png"))
+                    to: directory.appendingPathComponent("window-\(page.rawValue)-\(name)-full.png")
+                )
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 900, height: 600),
                     appearance: appearance,
@@ -175,9 +180,7 @@ struct UISnapshotRenderer {
                             CardHeaderRow("Readouts", symbol: "gauge.with.dots.needle.33percent")
                         } content: {
                             HStack(spacing: 32) {
-                                DesignReadout(
-                                    value: "62.4", numericValue: 62.4, unit: "W",
-                                    color: DesignTokens.Colors.power)
+                                DesignReadout(value: "62.4", numericValue: 62.4, unit: "W")
                                 DesignReadout(value: nil, unit: "RPM")
                             }
                         }
@@ -211,9 +214,12 @@ struct UISnapshotRenderer {
                             }
                             HStack(spacing: 12) {
                                 StatusCapsule(title: "清晏", color: DesignTokens.Colors.accent)
-                                StatusCapsule(title: "微澜", color: DesignTokens.Colors.statusAttention)
-                                StatusCapsule(title: "风起", color: DesignTokens.Colors.statusElevated)
-                                StatusCapsule(title: "Critical", color: DesignTokens.Colors.statusCritical)
+                                StatusCapsule(
+                                    title: "微澜", color: DesignTokens.Colors.statusAttention)
+                                StatusCapsule(
+                                    title: "风起", color: DesignTokens.Colors.statusElevated)
+                                StatusCapsule(
+                                    title: "Critical", color: DesignTokens.Colors.statusCritical)
                             }
                         }
                     }
@@ -222,11 +228,13 @@ struct UISnapshotRenderer {
                     } content: {
                         VStack(alignment: .leading, spacing: 16) {
                             SegmentedControl(
-                                "Mode", options: [
+                                "Mode",
+                                options: [
                                     .init("Automatic", value: 0), .init("Custom", value: 1),
                                     .init("Full speed", value: 2),
-                                ], selection: $choice)
-                                .frame(width: 420)
+                                ], selection: $choice
+                            )
+                            .frame(width: 420)
                             HStack(spacing: 16) {
                                 Button("Apply") {}.buttonStyle(.borderedProminent)
                                 Button("Edit") {}.buttonStyle(.bordered)
@@ -247,10 +255,11 @@ struct UISnapshotRenderer {
                         CardHeaderRow("History", symbol: "chart.xyaxis.line")
                     } content: {
                         LiveChart(
-                            title: "Load", series: [
+                            title: "Load",
+                            series: [
                                 LiveChartSeries(
                                     id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
-                                    points: points),
+                                    points: points)
                             ],
                             domain: domain, format: { String(format: "%.0f %%", $0) },
                             scale: .percentage, threshold: 80, height: 160, startLabel: "−2 min")

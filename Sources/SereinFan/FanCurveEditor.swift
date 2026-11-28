@@ -233,6 +233,7 @@ private struct FanCurveChart: View {
     @State private var drag: PointDrag?
     /// The point a press would grab; nil while the pointer is away from every point.
     @State private var hovered: Int?
+    @State private var plotWidth: CGFloat = 0
 
     private static let hitRadius: CGFloat = 10
     private static let percentTicks: [Double] = [0, 25, 50, 75, 100]
@@ -256,14 +257,7 @@ private struct FanCurveChart: View {
         let domain =
             unit.value(fromCelsius: range.lowerBound)...unit.value(fromCelsius: range.upperBound)
         let rpmRange = sharedRange
-        let step = unit == .celsius ? 20.0 : 40.0
-        let interiorTicks = stride(
-            from: ceil(domain.lowerBound / step) * step,
-            through: domain.upperBound, by: step
-        ).filter {
-            $0 - domain.lowerBound >= step / 2 && domain.upperBound - $0 >= step / 2
-        }
-        let temperatureTicks = [domain.lowerBound] + interiorTicks + [domain.upperBound]
+        let temperatureTicks = temperatureTicks(in: domain)
         let curvePoints = line(in: domain)
         Chart {
             curveArea(curvePoints)
@@ -363,12 +357,44 @@ private struct FanCurveChart: View {
                             .accessibilityHidden(true)
                     }
                 }
+                .onAppear { plotWidth = frame?.width ?? 0 }
+                .onChange(of: frame?.width) { plotWidth = $0 ?? 0 }
             }
         }
         // Points follow the pointer; animating them would make them lag behind it.
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("风扇曲线")
+    }
+
+    /// End labels are anchored inward; admit an interior tick only when its measured label
+    /// clears both the previous label and the reserved upper-end label in plot coordinates.
+    private func temperatureTicks(in domain: ClosedRange<Double>) -> [Double] {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let gap: CGFloat = 8
+        let lower = domain.lowerBound
+        let upper = domain.upperBound
+        let lowerWidth = ("\(Int(lower.rounded()))\(unit.symbol)" as NSString)
+            .size(withAttributes: [.font: font]).width
+        let upperWidth = ("\(Int(upper.rounded()))\(unit.symbol)" as NSString)
+            .size(withAttributes: [.font: font]).width
+        let step = unit == .celsius ? 20.0 : 40.0
+        var ticks = [lower]
+        var previousRight = lowerWidth
+        let upperLeft = plotWidth - upperWidth
+        for degrees in stride(from: ceil(lower / step) * step, to: upper, by: step)
+        where degrees > lower {
+            let width = ("\(Int(degrees.rounded()))\(unit.symbol)" as NSString)
+                .size(withAttributes: [.font: font]).width
+            let center = CGFloat((degrees - lower) / (upper - lower)) * plotWidth
+            let left = center - width / 2
+            let right = center + width / 2
+            guard left >= previousRight + gap, right + gap <= upperLeft else { continue }
+            ticks.append(degrees)
+            previousRight = right
+        }
+        ticks.append(upper)
+        return ticks
     }
 
     /// The range every fan shares; nil when ranges differ or any is unknown.

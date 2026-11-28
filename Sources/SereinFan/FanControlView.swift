@@ -224,7 +224,7 @@ private struct FanOverview: View {
                     DesignReadout(
                         label: String(localized: "实际转速"),
                         value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm,
-                        unit: "RPM", size: DesignTokens.TypeSize.primaryReadout, color: tint)
+                        unit: "RPM", size: DesignTokens.TypeSize.primaryReadout)
                     Spacer(minLength: 0)
                     if rpm == 0 {
                         Text("已停转")
@@ -239,7 +239,7 @@ private struct FanOverview: View {
                     Spacer(minLength: 0)
                     DesignReadout(
                         value: target.map { DisplayFormat.rpmValue($0) }, numericValue: target,
-                        unit: "RPM", size: 18, color: targetTint)
+                        unit: "RPM", size: 18)
                 }
                 .help("风扇控制器当前追随的目标转速（SMC F\(fan.id)Tg）")
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
@@ -626,7 +626,9 @@ private struct ModeList: View {
                             return "\(level.title) · \(level.rawValue)% · \(targets)"
                         }.joined(separator: "\n"))
                     .disabled(locked)
-                currentDetail
+                if state.mode != .automatic || state.status == .applying(state.mode) {
+                    currentDetail
+                }
                 HairlineDivider()
                 CustomSection(fans: fans, locked: locked, naming: $naming, editing: $editing)
             }

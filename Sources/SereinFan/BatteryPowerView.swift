@@ -92,6 +92,7 @@ private struct BatteryChargeHero: View {
     var body: some View {
         let status = ChargeStatus(battery)
         let color = status.color(for: battery)
+        let readoutColor = status == .charging ? DesignTokens.Colors.textPrimary : color
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "电池"), symbol: "battery.100percent") {
                 StatusCapsule(title: status.title, color: color)
@@ -103,13 +104,13 @@ private struct BatteryChargeHero: View {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x6) {
-                        charge(color: color)
+                        charge(color: readoutColor)
                             .frame(width: 200, alignment: .leading)
                         remainingTime
                             .frame(width: 200, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 16) {
-                        charge(color: color)
+                        charge(color: readoutColor)
                         remainingTime
                     }
                 }
@@ -206,22 +207,19 @@ private struct BatteryPowerSection: View {
                     DesignReadout(
                         label: String(localized: "整机功耗"),
                         value: PowerValue.number(power?.systemWatts),
-                        numericValue: power?.systemWatts, unit: "W",
-                        color: DesignTokens.Colors.power)
+                        numericValue: power?.systemWatts, unit: "W")
                         .help(String(localized: "SMC PSTR · 整机功耗"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     DesignReadout(
                         label: String(localized: "实际输入"),
                         value: PowerValue.number(power?.adapterInputWatts),
-                        numericValue: power?.adapterInputWatts, unit: "W",
-                        color: DesignTokens.Colors.power)
+                        numericValue: power?.adapterInputWatts, unit: "W")
                         .help(String(localized: "SMC PDTR · 外接电源输入功率"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     DesignReadout(
                         label: String(localized: "电池功率"),
                         value: PowerValue.number(power?.battery?.watts, signed: true),
-                        numericValue: power?.battery?.watts, unit: "W",
-                        color: DesignTokens.Colors.power)
+                        numericValue: power?.battery?.watts, unit: "W")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 LiveChart(

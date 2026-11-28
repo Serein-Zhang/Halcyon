@@ -74,7 +74,13 @@ struct DashboardView: View {
                             .help(power.caption)
                     }
                     DesignCard {
-                        CardHeaderRow(String(localized: "近 1 分钟"), symbol: "chart.xyaxis.line") {
+                        CardHeaderRow(
+                            trend == .temperature ? String(localized: "温度趋势") : String(localized: "负载趋势"),
+                            symbol: "chart.xyaxis.line"
+                        ) {
+                            Text(String(localized: "近 1 分钟"))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
                             SegmentedControl(
                                 String(localized: "趋势指标"),
                                 options: [
@@ -94,7 +100,7 @@ struct DashboardView: View {
                                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
                                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
                                 threshold: unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
-                                height: 200, startLabel: String(localized: "−1 分"))
+                                height: 200, startLabel: String(localized: "−1 分"), showsTitle: false)
                         } else {
                             LiveChart(
                                 title: String(localized: "占用率"),
@@ -104,7 +110,8 @@ struct DashboardView: View {
                                           color: DesignTokens.Colors.memory, points: memoryPoints),
                                 ], domain: domain,
                                 format: { "\(DisplayFormat.number($0, fractionDigits: 0)) %" },
-                                scale: .percentage, height: 200, startLabel: String(localized: "−1 分"))
+                                scale: .percentage, height: 200, startLabel: String(localized: "−1 分"),
+                                showsTitle: false)
                         }
                     }
                     moduleCards(snapshot, power: power)
@@ -140,19 +147,19 @@ struct DashboardView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 0) {
+            VStack(spacing: 4) {
                 TemperatureGauge(celsius: temperature, unit: unit)
-                    .frame(width: 140, height: 140)
-                Text(String(localized: "主温度"))
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Text(snapshot?.temperature?.label ?? String(localized: "主温度"))
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .frame(width: 180)
+                    .frame(width: 120, height: 120)
+                Text(
+                    String(localized: "主温度") + " · "
+                        + (snapshot?.temperature?.label ?? DisplayFormat.unavailable)
+                )
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 180)
         }
         .padding(.horizontal, 8)
         .background(alignment: .topLeading) {

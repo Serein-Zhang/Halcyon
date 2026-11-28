@@ -163,6 +163,8 @@ private struct SidebarBrand: View {
     }
 
     var body: some View {
+        let statusLabel = String(
+            localized: "状态：\(model.statusAssessment?.title ?? String(localized: "等待采样"))")
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
                 Text("清晏")
@@ -174,11 +176,16 @@ private struct SidebarBrand: View {
                         .fill(statusColor)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    Text(model.statusAssessment?.title ?? String(localized: "等待采样"))
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(statusColor)
+                    if model.statusAssessment?.level != .clear {
+                        Text(model.statusAssessment?.title ?? String(localized: "等待采样"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(statusColor)
+                    }
                 }
-                .help(model.statusAssessment?.reason ?? String(localized: "等待首次有效采样"))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(statusLabel)
+                .help(statusLabel + "\n"
+                    + (model.statusAssessment?.reason ?? String(localized: "等待首次有效采样")))
             }
             Text(verbatim: "HALCYON")
                 .font(.system(size: 10, weight: .medium))
@@ -191,9 +198,8 @@ private struct SidebarBrand: View {
         .animation(
             DesignTokens.Motion.animation(for: .ambient, reduceMotion: reduceMotion),
             value: model.statusAssessment?.level)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("清晏 · Halcyon"))
-        .accessibilityValue(model.statusAssessment?.title ?? String(localized: "等待采样"))
     }
 }
 

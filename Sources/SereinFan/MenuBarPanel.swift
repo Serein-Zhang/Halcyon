@@ -65,7 +65,8 @@ struct MenuBarPanel: View {
                         .foregroundStyle(statusColor)
                         .accessibilityLabel("清晏")
                         .accessibilityValue(
-                            model.statusAssessment?.title ?? String(localized: "等待读取"))
+                            model.statusAssessment?.title ?? String(localized: "等待读取")
+                        )
                         .accessibilityAddTraits(.isHeader)
                     Text(verbatim: model.statusAssessment?.reason ?? String(localized: "等待读取"))
                         .font(.system(size: 11))
@@ -80,7 +81,10 @@ struct MenuBarPanel: View {
                     .accessibilityLabel("采样状态")
                     .accessibilityValue(
                         snapshot.map {
-                            String(localized: "更新于 \($0.sampledAt.formatted(date: .omitted, time: .standard))")
+                            String(
+                                localized:
+                                    "更新于 \($0.sampledAt.formatted(date: .omitted, time: .standard))"
+                            )
                         } ?? String(localized: "等待读取"))
             }
             HStack(spacing: 4) {
@@ -106,7 +110,9 @@ struct MenuBarPanel: View {
         return HStack(alignment: .center, spacing: 0) {
             PanelReading(
                 label: String(localized: "温度"), title: String(localized: "最高温度"),
-                value: celsius.map { DisplayFormat.temperatureValue($0, unit: unit, fractionDigits: 0) },
+                value: celsius.map {
+                    DisplayFormat.temperatureValue($0, unit: unit, fractionDigits: 0)
+                },
                 numericValue: celsius.map { unit.value(fromCelsius: $0) }, unit: unit.symbol,
                 color: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                     ?? DesignTokens.Colors.textTertiary,
@@ -118,12 +124,12 @@ struct MenuBarPanel: View {
                 label: String(localized: "CPU 占用"), title: "CPU",
                 value: cpu.map { DisplayFormat.percentValue($0) },
                 numericValue: cpu.map { $0 * 100 }, unit: "%",
-                color: DesignTokens.Colors.cpu, page: .performance)
+                color: DesignTokens.Colors.textPrimary, page: .performance)
             HairlineDivider(.vertical).frame(height: 36)
             PanelReading(
                 label: String(localized: "风扇实际转速"), title: String(localized: "实际转速"),
                 value: rpm.map { DisplayFormat.rpmValue($0) },
-                numericValue: rpm, unit: "RPM", color: DesignTokens.Colors.fan1,
+                numericValue: rpm, unit: "RPM", color: DesignTokens.Colors.textPrimary,
                 page: .fanControl, spokenValue: fanDescription(snapshot)
             )
             .help(fanDescription(snapshot))
@@ -136,40 +142,52 @@ struct MenuBarPanel: View {
         let start = end.addingTimeInterval(-30 * 60)
         let points = Self.temperaturePoints(in: history, unit: unit)
         let celsius = history.latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
+        let span = end.timeIntervalSince(max(start, points.first?.date ?? end))
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = [.hour, .minute]
+        let duration = formatter.string(from: max(span, 60)) ?? DisplayFormat.unavailable
+        let caption =
+            points.isEmpty
+            ? String(localized: "暂无数据")
+            : String(
+                localized: "主温度 \(DisplayFormat.temperature(celsius, unit: unit)) · 近 \(duration)")
         return VStack(spacing: 4) {
             Sparkline(
                 points: points, domain: start...end,
                 tint: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                     ?? DesignTokens.Colors.textTertiary,
-                minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75
+                minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75, fitsDataSpan: true
             )
             .frame(height: 48)
             .environment(\.surfaceIsActive, false)
             HStack {
-                Text(String(localized: "主温度 \(DisplayFormat.temperature(celsius, unit: unit)) · 近 30 分钟"))
+                Text(verbatim: caption)
                 Spacer()
                 Text("现在")
             }
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
-        .help(
-            history.historyMinutes < 30
-                ? String(localized: "当前历史长度为 \(history.historyMinutes) 分钟；图中仅显示已保留的数据。")
-                : String(localized: "主温度的最近 30 分钟变化。"))
+        .help(String(localized: "主温度在已采样时段内的变化，最长显示 30 分钟。"))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("最近 30 分钟温度变化")
-        .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
+        .accessibilityLabel("主温度变化")
+        .accessibilityValue(caption)
     }
 
-    /// Downsample only after gap detection, and keep the current sample as the exact endpoint.
-    static func temperaturePoints(in history: TelemetryHistory, unit: TemperatureUnit) -> [SeriesPoint] {
+    /// Downsample only after gap detection, keeping both ends of the actual sampled span exact.
+    static func temperaturePoints(in history: TelemetryHistory, unit: TemperatureUnit)
+        -> [SeriesPoint]
+    {
         guard let end = history.latest?.date else { return [] }
         let source = TelemetryHistory.series(
             history.samples(since: end.addingTimeInterval(-30 * 60)),
             maximumGap: max(history.intervalSeconds * 2, 4)
         ) { $0.temperature.map(unit.value(fromCelsius:)) }
         var points = TelemetryHistory.downsample(source, maximumCount: 160)
+        if let first = source.first, !points.isEmpty {
+            points[0] = first
+        }
         if let latest = source.last, !points.isEmpty {
             points[points.count - 1] = latest
         }
@@ -195,8 +213,11 @@ struct MenuBarPanel: View {
                         Text(verbatim: DisplayFormat.temperature(celsius, unit: unit))
                             .monospacedDigit()
                             .foregroundStyle(
-                                celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
-                                    ?? DesignTokens.Colors.textTertiary)
+                                celsius.flatMap {
+                                    TemperatureRamp.color(at: $0, scheme: colorScheme)
+                                }
+                                    ?? DesignTokens.Colors.textTertiary
+                            )
                             .fixedSize()
                     }
                     .font(.system(size: 11, weight: .medium))
@@ -206,7 +227,7 @@ struct MenuBarPanel: View {
                 .buttonStyle(SidebarRowButtonStyle())
                 .accessibilityLabel("传感器 \(item.name)")
                 .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
-                .accessibilityHint("打开传感器页面")
+                .accessibilityHint("打开散热页面")
             }
         }
     }
@@ -276,24 +297,27 @@ private struct PanelReading: View {
         } label: {
             DesignReadout(
                 label: title, value: value, numericValue: numericValue, unit: unit,
-                size: 22, color: color)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .background {
-                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                        .fill(hovering ? DesignTokens.Colors.surfaceRaised : .clear)
-                }
-                .contentShape(Rectangle())
-                .onHover { hovering = $0 }
-                .animation(DesignTokens.Motion.quick, value: hovering)
+                size: 22, color: color
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .background {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .fill(hovering ? DesignTokens.Colors.surfaceRaised : .clear)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .animation(DesignTokens.Motion.quick, value: hovering)
         }
         .buttonStyle(PressScaleButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityValue(
-            Text(verbatim: spokenValue ?? value.map { "\($0) \(unit)" }
-                ?? String(localized: "不可用")))
+            Text(
+                verbatim: spokenValue ?? value.map { "\($0) \(unit)" }
+                    ?? String(localized: "不可用"))
+        )
         .accessibilityHint("打开「\(page.title)」")
     }
 }
@@ -312,8 +336,9 @@ private struct QuickControl: View {
         }()
         VStack(alignment: .leading, spacing: 8) {
             SegmentedControl<FanMode?>(
-                String(localized: "风扇模式"), options: options, selection: selection)
-                .disabled(unsupported || state.helper == .installing || state.isBusy)
+                String(localized: "风扇模式"), options: options, selection: selection
+            )
+            .disabled(unsupported || state.helper == .installing || state.isBusy)
             Text(
                 "当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(state.status.detail(presets: draft.presets, curves: state.curves))"
             )
