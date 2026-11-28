@@ -13,7 +13,7 @@ package enum DesignTokens {
         package static let textSecondaryNSColor = adaptive(dark: 0x9BA3AF, light: 0x5B6270)
         // Metadata must retain ≥3:1 against canvas, surface and raised surface in both schemes.
         package static let textTertiaryNSColor = adaptive(dark: 0x858D9B, light: 0x777F8D)
-        package static let accentNSColor = adaptive(dark: 0x2FB8E0, light: 0x0A7EA4)
+        package static let accentNSColor = adaptive(dark: 0x2FB8E0, light: 0x076F91)
 
         package static let canvas = Color(nsColor: canvasNSColor)
         package static let surface = Color(nsColor: surfaceNSColor)
@@ -26,20 +26,20 @@ package enum DesignTokens {
         package static let accent = Color(nsColor: accentNSColor)
         package static let lightShadow = Color(nsColor: NSColor.black.withAlphaComponent(0.05))
 
-        package static let cpu = category(dark: 0x2FB8E0, light: 0x0A7EA4)
-        package static let memory = category(dark: 0xA78BFA, light: 0x7C5CE0)
+        package static let cpu = category(dark: 0x2FB8E0, light: 0x076F91)
+        package static let memory = category(dark: 0xA78BFA, light: 0x7050CF)
         package static let gpu = category(dark: 0x7B93FF, light: 0x4F63E0)
-        package static let disk = category(dark: 0x94A3B8, light: 0x64748B)
-        package static let networkDownload = category(dark: 0x5AB8FF, light: 0x1F7FD6)
-        package static let networkUpload = category(dark: 0xF28DC4, light: 0xC2508F)
-        package static let power = category(dark: 0xD9B26A, light: 0xA57F2E)
-        package static let fan1 = category(dark: 0x5EEAD4, light: 0x0F9488)
-        package static let fan2 = category(dark: 0xA7F3E9, light: 0x178B9B)
+        package static let disk = category(dark: 0x94A3B8, light: 0x556579)
+        package static let networkDownload = category(dark: 0x5AB8FF, light: 0x1D70BE)
+        package static let networkUpload = category(dark: 0xF28DC4, light: 0xB13E7C)
+        package static let power = category(dark: 0xD9B26A, light: 0x85651F)
+        package static let fan1 = category(dark: 0x5EEAD4, light: 0x0F766E)
+        package static let fan2 = category(dark: 0xA7F3E9, light: 0x136F7E)
 
-        package static let statusNormal = category(dark: 0x32D583, light: 0x12A150)
-        package static let statusAttention = category(dark: 0xF5A524, light: 0xC77700)
-        package static let statusElevated = category(dark: 0xFF7A1A, light: 0xD9570B)
-        package static let statusCritical = category(dark: 0xFF4D5E, light: 0xD92D3F)
+        package static let statusNormal = category(dark: 0x32D583, light: 0x15803D)
+        package static let statusAttention = category(dark: 0xF5A524, light: 0xA35F00)
+        package static let statusElevated = category(dark: 0xFF7A1A, light: 0xB84608)
+        package static let statusCritical = category(dark: 0xFF4D5E, light: 0xC31D34)
 
         package static func fan(_ id: Int) -> Color { id.isMultiple(of: 2) ? fan1 : fan2 }
 
@@ -231,11 +231,11 @@ package enum OKLabColor {
 package enum TemperatureRamp {
     package static let gaugeRange: ClosedRange<Double> = 20...110
     package static let anchors: [(celsius: Double, darkHex: UInt32, lightHex: UInt32)] = [
-        (45, 0x38BDF8, 0x32AADF),
-        (60, 0x2DD4BF, 0x29BFAC),
-        (75, 0xFBBF24, 0xE2AC20),
-        (88, 0xFB923C, 0xE28336),
-        (98, 0xF43F5E, 0xDC3955),
+        (45, 0x38BDF8, 0x0369A1),
+        (60, 0x2DD4BF, 0x0F766E),
+        (75, 0xFBBF24, 0xB45309),
+        (88, 0xFB923C, 0xC2410C),
+        (98, 0xF64261, 0xBE123C),
     ]
 
     package static func fraction(_ celsius: Double, in range: ClosedRange<Double> = gaugeRange) -> Double? {
