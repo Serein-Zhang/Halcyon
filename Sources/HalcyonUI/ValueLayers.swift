@@ -154,7 +154,7 @@ private struct RollingTextRepresentable: NSViewRepresentable {
     func sizeThatFits(
         _ proposal: ProposedViewSize, nsView: RollingTextView, context: Context
     ) -> CGSize? {
-        RollingTextView.Layout(content).size
+        nsView.measuredLayout(for: content).size
     }
 }
 
@@ -185,14 +185,17 @@ private final class RollingTextView: NSView {
             let baseline = ceil(descent)
             func frame(x: CGFloat, width: CGFloat, font: NSFont) -> CGRect {
                 let height = ceil(font.ascender - font.descender)
-                return CGRect(x: x, y: baseline + font.ascender - height, width: width, height: height)
+                return CGRect(
+                    x: x, y: baseline + font.ascender - height, width: width, height: height)
             }
             var x: CGFloat = 0
             var frames: [CGRect] = []
             characters = Array(content.text)
             for character in characters {
-                let width = (String(character) as NSString).size(withAttributes: [.font: content.font])
-                    .width
+                let width = (String(character) as NSString).size(withAttributes: [
+                    .font: content.font
+                ])
+                .width
                 frames.append(frame(x: x, width: ceil(width), font: content.font))
                 x += width
             }
@@ -210,6 +213,8 @@ private final class RollingTextView: NSView {
     }
 
     private var content: Content?
+    private var contentLayout: Layout?
+    private var measurement: (content: Content, layout: Layout)?
     private var glyphs: [CATextLayer] = []
     private let unitLayer = CATextLayer()
     /// Characters rolled out by the last change; invisible, removed on the next change.
@@ -229,13 +234,36 @@ private final class RollingTextView: NSView {
         fatalError("Use init(frame:)")
     }
 
-    override var intrinsicContentSize: NSSize { content.map { Layout($0).size } ?? .zero }
+    override var intrinsicContentSize: NSSize {
+        contentLayout?.size ?? .zero
+    }
+
+    /// SwiftUI probes a representable repeatedly during layout. Color-only changes do not
+    /// change glyph metrics, so measure each text/font combination once per view.
+    func measuredLayout(for content: Content) -> Layout {
+        if let measurement,
+            measurement.content.text == content.text,
+            measurement.content.font == content.font,
+            measurement.content.unit == content.unit,
+            measurement.content.unitFont == content.unitFont
+        {
+            return measurement.layout
+        }
+        let layout = Layout(content)
+        measurement = (content, layout)
+        return layout
+    }
 
     func update(_ new: Content, animated: Bool) {
         guard new != content else { return }
         let old = content
+        let previousSize = contentLayout?.size
+        let layout = measuredLayout(for: new)
         content = new
-        invalidateIntrinsicContentSize()
+        contentLayout = layout
+        if previousSize != layout.size {
+            invalidateIntrinsicContentSize()
+        }
         let sameStyle =
             old.map {
                 $0.font == new.font && $0.color == new.color && $0.unit == new.unit
@@ -246,10 +274,10 @@ private final class RollingTextView: NSView {
 
     override func layout() {
         super.layout()
-        guard let content else { return }
+        guard let contentLayout else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        place(Layout(content))
+        place(contentLayout)
         CATransaction.commit()
     }
 
@@ -269,8 +297,7 @@ private final class RollingTextView: NSView {
     }
 
     private func rebuild(from old: Content?, animated: Bool) {
-        guard let content, let host = layer else { return }
-        let layout = Layout(content)
+        guard let content, let layout = contentLayout, let host = layer else { return }
         let previous = old.map { Array($0.text) } ?? []
         let rolls = animated && previous.count == layout.characters.count
         CATransaction.begin()
@@ -314,7 +341,9 @@ private final class RollingTextView: NSView {
 
     private func place(_ layout: Layout) {
         let dy = max(0, (bounds.height - layout.size.height) / 2)
-        for (glyph, frame) in zip(glyphs, layout.frames) { glyph.frame = frame.offsetBy(dx: 0, dy: dy) }
+        for (glyph, frame) in zip(glyphs, layout.frames) {
+            glyph.frame = frame.offsetBy(dx: 0, dy: dy)
+        }
         if let unitFrame = layout.unitFrame { unitLayer.frame = unitFrame.offsetBy(dx: 0, dy: dy) }
     }
 
@@ -501,7 +530,7 @@ final class GaugeBarView: NSView {
             LayerMotion.setFrame(
                 rangeLayer,
                 to: CGRect(
-                x: width * start, y: y, width: width * (end - start), height: barHeight),
+                    x: width * start, y: y, width: width * (end - start), height: barHeight),
                 animated: animated, duration: duration
             )
             rangeLayer.cornerRadius = barHeight / 2
@@ -530,15 +559,19 @@ final class GaugeBarView: NSView {
                 animated: false, duration: 0
             )
         }
-        placeMarker(mainMarker, fraction: fraction, width: 2, height: 12,
+        placeMarker(
+            mainMarker, fraction: fraction, width: 2, height: 12,
             animated: animated, duration: duration)
-        placeMarker(secondaryMarker, fraction: secondary, width: 1, height: 8,
+        placeMarker(
+            secondaryMarker, fraction: secondary, width: 1, height: 8,
             animated: animated, duration: duration)
-        placeMarker(targetMarker, fraction: target, width: 2, height: 8,
+        placeMarker(
+            targetMarker, fraction: target, width: 2, height: 8,
             animated: animated, duration: duration)
     }
 
-    private func placeMarker(_ layer: CALayer, fraction: Double?, width: CGFloat, height: CGFloat,
+    private func placeMarker(
+        _ layer: CALayer, fraction: Double?, width: CGFloat, height: CGFloat,
         animated: Bool, duration: CFTimeInterval
     ) {
         guard let fraction, fraction.isFinite else {
@@ -550,8 +583,8 @@ final class GaugeBarView: NSView {
         LayerMotion.setFrame(
             layer,
             to: CGRect(
-            x: min(max(bounds.width * position - width / 2, 0), max(bounds.width - width, 0)),
-            y: (bounds.height - height) / 2, width: width, height: height),
+                x: min(max(bounds.width * position - width / 2, 0), max(bounds.width - width, 0)),
+                y: (bounds.height - height) / 2, width: width, height: height),
             animated: animated, duration: duration
         )
     }
@@ -570,7 +603,8 @@ final class GaugeBarView: NSView {
         CATransaction.setDisableActions(true)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             track.backgroundColor = Theme.trackColor.cgColor
-            rangeLayer.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.35).cgColor
+            rangeLayer.backgroundColor =
+                NSColor.secondaryLabelColor.withAlphaComponent(0.35).cgColor
             if temperature {
                 let stops = TemperatureScale.stops
                 fillLayer.colors = stops.map {
