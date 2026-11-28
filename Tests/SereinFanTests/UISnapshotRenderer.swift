@@ -42,7 +42,7 @@ struct UISnapshotRenderer {
             state.snapshot = sample
         }
         func hosted<Content: View>(_ content: Content) -> some View {
-            content.font(.app(.body))
+            content.font(DesignTokens.TypeSize.bodyFont)
                 .environmentObject(state)
                 .environmentObject(model)
                 .environmentObject(draft)
@@ -63,179 +63,175 @@ struct UISnapshotRenderer {
             for page in SidebarPage.allCases
             where requestedPages?.contains(page.rawValue) ?? true {
                 model.selection = page
+                if page == .fanControl {
+                    let curve = FanCurve.template(name: "Snapshot curve")
+                    draft.curveDraft = curve
+                    _ = state.saveCurve(curve)
+                    automation.load()
+                    if automation.configuration.rules.isEmpty {
+                        _ = automation.save(AutomationRule(
+                            id: UUID(), isEnabled: true,
+                            condition: .cpu(percent: 80, seconds: 30), action: .boost(.full)))
+                        _ = automation.save(AutomationRule(
+                            id: UUID(), isEnabled: true,
+                            condition: .temperature(
+                                sensorID: FanCurve.primarySensorID, celsius: 85, seconds: 30),
+                            action: .automatic))
+                    }
+                }
                 try render(
-                    hosted(MainWindowView()), size: NSSize(width: 1100, height: 720),
+                    hosted(MainWindowView()), size: NSSize(width: 1180, height: 760),
                     appearance: appearance,
                     to: directory.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
                 try render(
-                    hosted(MainWindowView()), size: NSSize(width: 1100, height: 2400),
+                    hosted(MainWindowView()), size: NSSize(width: 1180, height: 2400),
                     appearance: appearance,
-                    to: directory.appendingPathComponent("window-\(page.rawValue)-\(name)-full.png")
-                )
+                    to: directory.appendingPathComponent("window-\(page.rawValue)-\(name)-full.png"))
                 try render(
-                    hosted(MainWindowView()), size: NSSize(width: 780, height: 720),
+                    hosted(MainWindowView()), size: NSSize(width: 900, height: 600),
                     appearance: appearance,
                     to: directory.appendingPathComponent(
                         "window-\(page.rawValue)-\(name)-narrow.png"))
+                draft.curveDraft = nil
             }
-            try render(
-                hosted(TemperatureGaugeBoundaryGallery())
-                    .environment(\.surfaceIsActive, false),
-                size: NSSize(width: 1080, height: 860), appearance: appearance,
-                to: directory.appendingPathComponent(
-                    "temperature-gauge-boundaries-\(name).png"))
             if requestedPages?.contains("panel") ?? true {
                 try render(
                     hosted(MenuBarPanel()), size: nil, appearance: appearance,
                     to: directory.appendingPathComponent("panel-\(name).png"))
             }
-            if requestedPages == nil {
+            if requestedPages?.contains("components") ?? true {
                 try render(
-                    InteractionGallery(), size: nil, appearance: appearance,
+                    ScrollView { ComponentGallery() }
+                        .background(DesignTokens.Colors.canvas)
+                        .environment(\.surfaceIsActive, false),
+                    size: NSSize(width: 1080, height: 1240), appearance: appearance,
                     to: directory.appendingPathComponent("components-\(name).png"))
             }
             if requestedPages?.contains(SidebarPage.settings.rawValue) ?? true {
-                let disclosureIDs = [
-                    SettingsDisclosureID.general, SettingsDisclosureID.modules,
-                    SettingsDisclosureID.appearance, SettingsDisclosureID.menuBar,
-                    SettingsDisclosureID.hotkeys, SettingsDisclosureID.notifications,
-                    SettingsDisclosureID.sampling, SettingsDisclosureID.helper,
-                    SettingsDisclosureID.pro, SettingsDisclosureID.updates,
-                    SettingsDisclosureID.about,
-                ]
-                let disclosureKeys = disclosureIDs.map {
-                    SettingsKey.settingsDisclosureExpanded($0)
+                for category in SettingsCategory.allCases {
+                    try render(
+                        hosted(SettingsView(category: category)),
+                        size: NSSize(width: 900, height: 2400),
+                        appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "settings-\(category.rawValue)-\(name).png"))
+                    try render(
+                        hosted(SettingsView(category: category)),
+                        size: NSSize(width: 660, height: 2400),
+                        appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "settings-\(category.rawValue)-\(name)-narrow.png"))
                 }
-                for key in disclosureKeys {
-                    defaults.set(true, forKey: key)
-                }
-                defer {
-                    for key in disclosureKeys {
-                        defaults.removeObject(forKey: key)
-                    }
-                }
-                model.selection = .settings
-                try render(
-                    hosted(MainWindowView()), size: NSSize(width: 1100, height: 2400),
-                    appearance: appearance,
-                    to: directory.appendingPathComponent("settings-expanded-\(name).png"))
-                try render(
-                    hosted(MainWindowView()), size: NSSize(width: 780, height: 2400),
-                    appearance: appearance,
-                    to: directory.appendingPathComponent("settings-expanded-\(name)-narrow.png"))
             }
         }
     }
 
-    /// Every button style in every pointer state, side by side: hover and press cannot be captured
-    /// from a real pointer offscreen, so the appearances are driven directly.
-    private struct InteractionGallery: View {
-        private let states: [(String, InteractionState)] = [
-            ("rest", InteractionState()),
-            ("hover", InteractionState(isHovered: true)),
-            ("pressed", InteractionState(isHovered: true, isPressed: true)),
-            ("disabled", InteractionState(isHovered: true, isEnabled: false)),
-        ]
-        @State private var choice: Int? = 1
-
-        var body: some View {
-            VStack(alignment: .leading, spacing: 18) {
-                ForEach(states, id: \.0) { title, state in
-                    HStack(spacing: 18) {
-                        Text(verbatim: title).font(.caption.monospaced()).frame(
-                            width: 60, alignment: .leading)
-                        PrimaryButtonAppearance(
-                            label: Text(verbatim: "Apply"), state: state, tint: Theme.accentFill)
-                        SoftButtonAppearance(label: Text(verbatim: "Edit"), state: state)
-                        SoftButtonAppearance(
-                            label: Text(verbatim: "Back to auto"), state: state, tint: Theme.accent)
-                        SoftButtonAppearance(
-                            label: Text(verbatim: "Delete"), state: state, tint: Theme.alarm)
-                        QuietButtonAppearance(
-                            label: Label {
-                                Text(verbatim: "Window")
-                            } icon: {
-                                Image(systemName: "macwindow")
-                            }, state: state)
-                        QuietButtonAppearance(
-                            label: Text(verbatim: "More…"), state: state, isLink: true)
-                        RowButtonAppearance(
-                            label: Text(verbatim: "Row").frame(width: 80, alignment: .leading)
-                                .padding(6), state: state)
-                        CardButtonAppearance(
-                            label: VStack(alignment: .leading, spacing: 6) {
-                                CardHeader("Card", symbol: "cpu", tint: Theme.cpu)
-                                Text(verbatim: "42 %").font(.title2)
-                            }
-                            .padding(14)
-                            .frame(width: 170, alignment: .leading),
-                            state: state, selected: title == "rest", tint: Theme.cpu)
-                    }
-                }
-                SegmentedChoice(
-                    "Mode",
-                    options: [
-                        .init(0, title: "Auto"), .init(1, title: "Balanced"),
-                        .init(2, title: "Strong"), .init(3, title: "Full"),
-                    ],
-                    selection: $choice
-                )
-                .frame(width: 360)
-                HStack(spacing: 12) {
-                    StatusPill(title: "Normal", color: Theme.normalTemperature)
-                    StatusPill(title: "Warm", color: Theme.warning)
-                    IconTile("fanblades", tint: Theme.fanColor(0), size: 40)
-                    MeterBar(fraction: 0.62, tint: Theme.cpu).frame(width: 160)
-                }
+    /// Static visual coverage only. Hover, keyboard delivery and motion need a live window.
+    private struct ComponentGallery: View {
+        @State private var choice = 0
+        private let start = Date(timeIntervalSince1970: 1_800_000_000)
+        private var domain: ClosedRange<Date> { start...start.addingTimeInterval(120) }
+        private var points: [SeriesPoint] {
+            (0...60).map { index in
+                SeriesPoint(
+                    date: start.addingTimeInterval(Double(index) * 2),
+                    value: 44 + sin(Double(index) * 0.18) * 12 + Double(index) * 0.2,
+                    segment: 0)
             }
-            .padding(24)
-            .background(PageBackdrop())
-        }
-    }
-    private struct TemperatureGaugeBoundaryGallery: View {
-        private static let readings: [(label: String, celsius: Double?)] = [
-            ("20", 20), ("79.9", 79.9), ("80", 80), ("88.5", 88.5), ("91.1", 91.1),
-            ("94.9", 94.9), ("95", 95), ("95.1", 95.1), ("110", 110), ("—", nil),
-        ]
-
-        var body: some View {
-            VStack(alignment: .leading, spacing: 12) {
-                group(size: 150, readingSize: 32)
-                group(size: 196, readingSize: 42)
-            }
-            .padding(16)
         }
 
-        private func group(size: CGFloat, readingSize: CGFloat) -> some View {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: "\(Int(size)) pt")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                LazyVGrid(
-                    columns: Array(
-                        repeating: GridItem(.fixed(size), spacing: 8), count: 5),
-                    spacing: 8
-                ) {
-                    ForEach(Array(Self.readings.enumerated()), id: \.offset) { reading in
-                        let (label, celsius) = reading.element
-                        RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
-                            VStack(spacing: 1) {
-                                RollingReadout(
-                                    text: label,
-                                    font: .instrumentDigits(size: readingSize, weight: .light),
-                                    color: TemperatureScale.readoutNSColor(
-                                        celsius, style: Palette.temperatureGaugeStyle))
-                                if celsius != nil {
-                                    Text(verbatim: "°C")
-                                        .font(.app(.caption))
-                                        .foregroundStyle(.secondary)
-                                }
+        var body: some View {
+            PageScaffold(
+                title: "Design foundations",
+                subtitle: "Readouts · absolute temperature · semantic color · continuous history"
+            ) {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top, spacing: 16) {
+                        KeyReadoutTile(
+                            title: "CPU", value: "48", numericValue: 48, unit: "%",
+                            points: points, domain: domain, tint: DesignTokens.Colors.cpu)
+                        DesignCard(hoverable: false) {
+                            CardHeaderRow("Readouts", symbol: "gauge.with.dots.needle.33percent")
+                        } content: {
+                            HStack(spacing: 32) {
+                                DesignReadout(
+                                    value: "62.4", numericValue: 62.4, unit: "W",
+                                    color: DesignTokens.Colors.power)
+                                DesignReadout(value: nil, unit: "RPM")
                             }
                         }
-                        .frame(width: size, height: size)
+                    }
+                    DesignCard(hoverable: false) {
+                        CardHeaderRow("Absolute temperature", symbol: "thermometer.medium")
+                    } content: {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 5),
+                            spacing: 16
+                        ) {
+                            ForEach([30, 50, 61, 70, 85, 90, 95, 105], id: \.self) { value in
+                                TemperatureGauge(celsius: Double(value))
+                                    .frame(width: 140, height: 140)
+                            }
+                            TemperatureGauge(celsius: nil)
+                                .frame(width: 140, height: 140)
+                        }
+                    }
+                    DesignCard(hoverable: false) {
+                        CardHeaderRow("Intensity & state", symbol: "waveform.path")
+                    } content: {
+                        VStack(alignment: .leading, spacing: 16) {
+                            HStack(spacing: 16) {
+                                LoadIntensityBar(fraction: 0.25, tint: DesignTokens.Colors.cpu)
+                                LoadIntensityBar(fraction: 0.65, tint: DesignTokens.Colors.memory)
+                                LoadIntensityBar(
+                                    fraction: 0.95, tint: DesignTokens.Colors.cpu,
+                                    statusColor: DesignTokens.Colors.statusAttention)
+                                LoadIntensityBar(fraction: nil, tint: DesignTokens.Colors.cpu)
+                            }
+                            HStack(spacing: 12) {
+                                StatusCapsule(title: "清晏", color: DesignTokens.Colors.accent)
+                                StatusCapsule(title: "微澜", color: DesignTokens.Colors.statusAttention)
+                                StatusCapsule(title: "风起", color: DesignTokens.Colors.statusElevated)
+                                StatusCapsule(title: "Critical", color: DesignTokens.Colors.statusCritical)
+                            }
+                        }
+                    }
+                    DesignCard(hoverable: false) {
+                        CardHeaderRow("Controls", symbol: "slider.horizontal.3")
+                    } content: {
+                        VStack(alignment: .leading, spacing: 16) {
+                            SegmentedControl(
+                                "Mode", options: [
+                                    .init("Automatic", value: 0), .init("Custom", value: 1),
+                                    .init("Full speed", value: 2),
+                                ], selection: $choice)
+                                .frame(width: 420)
+                            HStack(spacing: 16) {
+                                Button("Apply") {}.buttonStyle(.borderedProminent)
+                                Button("Edit") {}.buttonStyle(.bordered)
+                                Button("Disabled") {}.buttonStyle(.bordered).disabled(true)
+                                Button("Press feedback") {}.buttonStyle(PressScaleButtonStyle())
+                                Button("Selected") {}
+                                    .buttonStyle(SidebarRowButtonStyle(selected: true))
+                            }
+                        }
+                    }
+                    DesignCard(hoverable: false) {
+                        CardHeaderRow("History", symbol: "chart.xyaxis.line")
+                    } content: {
+                        LiveChart(
+                            title: "Load", series: [
+                                LiveChartSeries(
+                                    id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
+                                    points: points),
+                            ],
+                            domain: domain, format: { String(format: "%.0f %%", $0) },
+                            scale: .percentage, threshold: 80, height: 160, startLabel: "−2 min")
                     }
                 }
             }
+            .background(DesignTokens.Colors.canvas)
+            .tint(DesignTokens.Colors.accent)
         }
     }
 
@@ -247,7 +243,7 @@ struct UISnapshotRenderer {
             rootView:
                 view
                 .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
-                .background(Color(nsColor: .windowBackgroundColor)))
+                .background(DesignTokens.Colors.canvas))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size ?? NSSize(width: 414, height: 900)),
             styleMask: [.borderless], backing: .buffered, defer: false)

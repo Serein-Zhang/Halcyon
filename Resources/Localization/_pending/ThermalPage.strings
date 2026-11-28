@@ -1,0 +1,9 @@
+"散热" = "Thermals";
+"最高温度" = "Highest temperature";
+"主温度会话最低" = "Primary · session low";
+"主温度会话最高" = "Primary · session high";
+"无风扇机型" = "Fanless Mac";
+"未采样" = "Not sampled";
+"不支持读取" = "Reading unsupported";
+"传感器设置" = "Sensor settings";
+"−%lld 分钟" = "−%lld min";

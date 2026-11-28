@@ -18,7 +18,6 @@ struct HotkeysSection: View {
     var body: some View {
         SettingsCard(
             String(localized: "全局快捷键"), symbol: "command",
-            disclosureID: SettingsDisclosureID.hotkeys,
             note: String(
                 localized:
                     "默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。"
@@ -27,7 +26,7 @@ struct HotkeysSection: View {
             if configurationUnreadable {
                 SettingsMessage(String(localized: "快捷键配置无法读取，原数据未被覆盖。"))
                 Button("删除无法读取的快捷键配置…", role: .destructive) { confirmingReset = true }
-                    .buttonStyle(SoftButtonStyle(tint: Theme.alarm))
+                    .buttonStyle(.bordered)
                     .padding(.bottom, 4)
             } else {
                 ForEach(Array(HotkeyAction.allCases.enumerated()), id: \.element) { index, action in
@@ -45,7 +44,7 @@ struct HotkeysSection: View {
                     || HotkeyAction.allCases.contains(where: { configuration[$0] != nil })
             {
                 Button("重新检查快捷键") { runtime.manager?.reload() }
-                    .buttonStyle(SoftButtonStyle())
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(recording != nil)
                     .padding(.top, 8)
@@ -86,7 +85,7 @@ struct HotkeysSection: View {
         let shortcut = configuration[action]
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(action.title).font(.app(.body))
+                Text(action.title).font(DesignTokens.TypeSize.bodyFont)
                 if shortcut != nil {
                     registrationLabel(for: action)
                 }
@@ -97,11 +96,11 @@ struct HotkeysSection: View {
                     save(nil, for: action)
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13 + Theme.fontIncrease))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                 }
-                .buttonStyle(QuietButtonStyle())
+                .buttonStyle(PressScaleButtonStyle())
                 .help("删除")
                 .accessibilityLabel(Text("删除\(action.title)快捷键"))
             }
@@ -132,9 +131,9 @@ struct HotkeysSection: View {
             case .registered:
                 stateLabel(
                     Text("已向 macOS 注册"), symbol: "checkmark.circle.fill",
-                    tint: Theme.normalTemperature)
+                    tint: DesignTokens.Colors.textSecondary)
             case .paused:
-                stateLabel(Text("录制期间暂停"), symbol: "pause.circle.fill", tint: Theme.faint)
+                stateLabel(Text("录制期间暂停"), symbol: "pause.circle.fill", tint: DesignTokens.Colors.textTertiary)
             case .reservedBySystem:
                 problemLabel(Text("此组合已被系统快捷键占用，请更换。"))
             case .registrationFailed(let status):
@@ -147,27 +146,27 @@ struct HotkeysSection: View {
         } else if runtime.manager == nil {
             problemLabel(Text("快捷键服务尚未运行；此组合未注册。"))
         } else {
-            stateLabel(Text("等待更新注册状态…"), symbol: "clock", tint: Theme.faint)
+            stateLabel(Text("等待更新注册状态…"), symbol: "clock", tint: DesignTokens.Colors.textTertiary)
         }
     }
 
     private func stateLabel(_ text: Text, symbol: String, tint: Color) -> some View {
         Label {
-            text.foregroundStyle(.secondary)
+            text.foregroundStyle(DesignTokens.Colors.textSecondary)
         } icon: {
             Image(systemName: symbol).foregroundStyle(tint)
         }
-        .font(.app(.caption))
+        .font(DesignTokens.TypeSize.metadataFont)
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func problemLabel(_ text: Text) -> some View {
         Label {
-            text.foregroundStyle(Theme.alarm)
+            text.foregroundStyle(DesignTokens.Colors.statusCritical)
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.alarm)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DesignTokens.Colors.statusCritical)
         }
-        .font(.app(.caption))
+        .font(DesignTokens.TypeSize.metadataFont)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -268,6 +267,8 @@ private final class HotkeyRecorderButton: NSButton {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         bezelStyle = .rounded
+        font = .systemFont(ofSize: DesignTokens.TypeSize.body)
+        contentTintColor = DesignTokens.Colors.accentNSColor
         target = self
         action = #selector(toggleRecording(_:))
     }

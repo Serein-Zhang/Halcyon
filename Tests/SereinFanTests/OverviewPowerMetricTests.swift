@@ -29,6 +29,8 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
 
         #expect(metric.value == DisplayFormat.wattsValue(24))
         #expect(metric.unit == "W")
+        #expect(metric.title == String(localized: "整机功耗"))
+        #expect(metric.numericValue == 24)
         #expect(metric.caption == String(localized: "整机功耗") + " · "
             + String(localized: "电池电量") + " " + DisplayFormat.unavailable)
         #expect(metric.points.map(\.value) == [12, 22, 24])
@@ -49,6 +51,8 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
 
         #expect(metric.value == DisplayFormat.percentValue(percentage / 100))
         #expect(metric.unit == "%")
+        #expect(metric.title == String(localized: "电池电量"))
+        #expect(metric.numericValue == percentage)
         #expect(metric.caption == String(localized: "整机功耗 \(DisplayFormat.watts(24))"))
         #expect(metric.points.map(\.value) == [percentage])
         #expect(metric.chargeFraction == percentage / 100)
@@ -70,5 +74,46 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
     let unknown = OverviewPowerMetric(power: nil, samples: [], maximumGap: 6)
     #expect(unknown.value == DisplayFormat.unavailable)
     #expect(unknown.unit == "W")
+    #expect(unknown.numericValue == nil)
     #expect(unknown.points.isEmpty)
+}
+
+@Test func invalidSystemPowerDoesNotBecomeZeroAndValidZeroRemainsReadable() {
+    for watts in [Double.nan, Double.infinity, -Double.infinity, -1] {
+        let metric = OverviewPowerMetric(
+            power: PowerReadings(systemWatts: watts), samples: [], maximumGap: 6)
+        #expect(metric.numericValue == nil)
+        #expect(metric.value == DisplayFormat.unavailable)
+        #expect(metric.points.isEmpty)
+    }
+    let zero = OverviewPowerMetric(power: PowerReadings(systemWatts: 0), samples: [], maximumGap: 6)
+    #expect(zero.numericValue == 0)
+    #expect(zero.value == DisplayFormat.wattsValue(0))
+    #expect(zero.unit == "W")
+}
+
+@Test func overviewPeakTemperatureMatchesItsSensorAndHistory() {
+    var history = TelemetryHistory(historyMinutes: 1, intervalSeconds: 2)
+    var latest: HardwareSnapshot?
+    for (time, primary, peak) in [(0.0, 50.0, 70.0), (2.0, 55.0, 65.0)] {
+        let snapshot = HardwareSnapshot(
+            model: "Mac", pressure: .nominal,
+            temperature: TemperatureReading(label: "PMU tdie", celsius: primary),
+            fans: .fanless,
+            sensors: [
+                TemperatureSensor(id: "soc", name: "SoC die", source: "IOHID", group: .soc, celsius: peak),
+                TemperatureSensor(id: "unknown", name: "Unknown", source: "IOHID", group: .soc, celsius: .nan),
+            ],
+            sampledAt: Date(timeIntervalSinceReferenceDate: time))
+        history.record(snapshot)
+        latest = snapshot
+    }
+    let metric = OverviewPeakTemperatureMetric(
+        snapshot: latest, history: history, samples: Array(history.samples), maximumGap: 6, unit: .celsius)
+    #expect(metric.celsius == 65)
+    #expect(metric.source == "SoC die")
+    #expect(metric.points.map(\.value) == [70, 65])
+    let fahrenheit = OverviewPeakTemperatureMetric(
+        snapshot: latest, history: history, samples: Array(history.samples), maximumGap: 6, unit: .fahrenheit)
+    #expect(fahrenheit.points.map(\.value) == [158, 149])
 }

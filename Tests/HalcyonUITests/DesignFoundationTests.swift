@@ -35,7 +35,7 @@ import Testing
 
 @Test func temperatureRampStopsEndAtTheCurrentAbsoluteReading() throws {
     let stops = TemperatureRamp.stops(through: 50, in: 20...110, scheme: .dark)
-    #expect(stops.count == 3)
+    #expect(stops.count == 31)
     #expect(stops.first?.location == 0)
     #expect(stops.last?.location == 1)
     let finalColor = try #require(TemperatureRamp.nsColor(at: 50, scheme: .dark))

@@ -244,10 +244,14 @@ package struct DesignReadout: View {
                     .monospacedDigit()
                     .tracking(size >= 40 ? -0.5 : 0)
                     .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : color)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 if value != nil, let unit {
                     Text(unit)
                         .font(.system(size: max(11, size * 0.52), weight: .regular))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }
@@ -279,10 +283,13 @@ package struct KeyReadoutTile: View {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
     let tint: Color
+    let readoutColor: Color?
+    let subtitle: String?
 
     package init(
         title: String, value: String?, numericValue: Double? = nil, unit: String? = nil,
-        points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color
+        points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
+        readoutColor: Color? = nil, subtitle: String? = nil
     ) {
         self.title = title
         self.value = value
@@ -291,19 +298,30 @@ package struct KeyReadoutTile: View {
         self.points = points
         self.domain = domain
         self.tint = tint
+        self.readoutColor = readoutColor
+        self.subtitle = subtitle
     }
 
     package var body: some View {
         DesignCard {
             CardHeaderRow(title)
         } content: {
-            HStack(alignment: .bottom, spacing: DesignTokens.Spacing.x3) {
-                DesignReadout(value: value, numericValue: numericValue, unit: unit, size: 24)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                DesignReadout(
+                    value: value, numericValue: numericValue, unit: unit, size: 24,
+                    color: readoutColor ?? DesignTokens.Colors.textPrimary)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
                 Sparkline(points: points, domain: domain, tint: tint)
-                    .frame(maxWidth: 84)
                     .frame(height: 32)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -313,6 +331,7 @@ package struct TemperatureGauge: View {
     let celsius: Double?
     let range: ClosedRange<Double>
     let lineWidth: CGFloat
+    let unit: TemperatureUnit
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.surfaceIsActive) private var surfaceIsActive
@@ -320,11 +339,12 @@ package struct TemperatureGauge: View {
 
     package init(
         celsius: Double?, range: ClosedRange<Double> = TemperatureRamp.gaugeRange,
-        lineWidth: CGFloat = 8
+        lineWidth: CGFloat = 8, unit: TemperatureUnit = .celsius
     ) {
         self.celsius = celsius
         self.range = range
         self.lineWidth = lineWidth
+        self.unit = unit
     }
 
     package var body: some View {
@@ -345,12 +365,14 @@ package struct TemperatureGauge: View {
                 .stroke(
                     AngularGradient(
                         gradient: Gradient(stops: stops.isEmpty ? fallback.stops : stops),
-                        center: .center, startAngle: .degrees(135), endAngle: .degrees(405)),
+                        center: .center, startAngle: .degrees(0),
+                        endAngle: .degrees(max(fraction * 270, 0.001))),
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(135))
             DesignReadout(
-                value: value.map { String(format: "%.0f", $0) }, numericValue: value,
-                unit: "°C", size: 44,
+                value: value.map { String(format: "%.0f", unit.value(fromCelsius: $0)) },
+                numericValue: value.map(unit.value(fromCelsius:)),
+                unit: unit.symbol, size: 44,
                 color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) } ?? DesignTokens.Colors.textTertiary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }

@@ -5,8 +5,8 @@ import HalcyonUI
 import MistCore
 import SwiftUI
 
-/// The curve's color, as everywhere on the fan page.
-private var curveTint: Color { SidebarPage.fanControl.tint }
+/// Fan output is a data series, not a page decoration.
+private var curveTint: Color { DesignTokens.Colors.fan1 }
 
 /// Edits one curve: drag a point, double-click empty space to add one or a point to remove it,
 /// and pick the sensor. Nothing reaches the fans until 「应用」; 「保存」 only saves.
@@ -16,6 +16,7 @@ struct FanCurveEditor: View {
     let locked: Bool
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @State private var selection: Int?
     @State private var problem: String?
@@ -26,27 +27,32 @@ struct FanCurveEditor: View {
         let celsius = curve.reading(in: state.snapshot)
         // The output follows the smoothed reading while this curve is in control.
         let output = celsius == nil ? nil : state.outputCelsius(for: curve)
-        VStack(alignment: .leading, spacing: 14) {
-            CardHeader(
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+            CardHeaderRow(
                 saved == nil ? String(localized: "新曲线") : String(localized: "曲线"),
                 symbol: "chart.xyaxis.line", tint: curveTint
             ) {
                 HStack(spacing: 12) {
                     if saved != nil, saved != curve {
-                        StatusPill(title: String(localized: "有未存储的修改"), color: Theme.power)
+                        StatusCapsule(
+                            title: String(localized: "有未存储的修改"),
+                            color: DesignTokens.Colors.statusAttention)
                     }
                     Button("收起") { draft.curveDraft = nil }
-                        .buttonStyle(QuietButtonStyle(isLink: true))
+                        .buttonStyle(PressScaleButtonStyle())
+                        .foregroundStyle(DesignTokens.Colors.accent)
                 }
             }
-            HStack(spacing: 12) {
-                AccessibleDraftTextField(
-                    placeholder: String(localized: "曲线名称"), text: $curve.name,
-                    accessibilityLabel: String(localized: "曲线名称")
-                )
-                .frame(width: 180)
-                SensorPicker(sensorID: $curve.sensorID, snapshot: state.snapshot)
-                Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    curveName
+                    SensorPicker(sensorID: $curve.sensorID, snapshot: state.snapshot)
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    curveName
+                    SensorPicker(sensorID: $curve.sensorID, snapshot: state.snapshot)
+                }
             }
             VStack(alignment: .leading, spacing: 12) {
                 reading(celsius, output: output)
@@ -55,37 +61,36 @@ struct FanCurveEditor: View {
                     outputCelsius: output, fans: fans, unit: unit
                 )
                 .frame(height: 230)
-                Divider()
+                HairlineDivider()
                 PointControls(points: $curve.points, selection: $selection, unit: unit)
             }
-            .padding(14)
-            .background(
-                Theme.panel,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             if let problem {
                 Label(problem, systemImage: "exclamationmark.circle.fill")
-                    .font(.app(.caption))
-                    .foregroundStyle(Theme.alarm)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.statusCritical)
             }
             HStack(spacing: 10) {
                 if saved != nil {
                     Button("删除…", role: .destructive) { confirmingDelete = true }
-                        .buttonStyle(SoftButtonStyle(tint: Theme.alarm))
+                        .buttonStyle(.bordered)
                         .disabled(state.isBusy)
                 }
                 Spacer(minLength: 12)
                 Button("保存") { _ = save() }
-                    .buttonStyle(SoftButtonStyle())
+                    .buttonStyle(.bordered)
                     .disabled(saved == curve || state.curveReadFailed)
                 Button("应用") {
                     guard save() else { return }
                     let mode = FanMode.curve(curve.id)
                     Task { await state.select(mode, presets: draft.presets) }
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(.borderedProminent)
                 .disabled(locked || fans.isEmpty || state.curveReadFailed)
             }
         }
+        .font(DesignTokens.TypeSize.bodyFont)
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .tint(DesignTokens.Colors.accent)
         .confirmationDialog("删除曲线「\(curve.name)」？", isPresented: $confirmingDelete) {
             Button("删除", role: .destructive) { delete() }
         } message: {
@@ -93,6 +98,14 @@ struct FanCurveEditor: View {
                 Text("这条曲线正在使用，删除前会先交回系统自动。")
             }
         }
+    }
+
+    private var curveName: some View {
+        AccessibleDraftTextField(
+            placeholder: String(localized: "曲线名称"), text: $curve.name,
+            accessibilityLabel: String(localized: "曲线名称")
+        )
+        .frame(minWidth: 120, idealWidth: 180, maxWidth: 220)
     }
 
     /// The raw reading, and the output for `output`, the temperature the curve follows. Its marks
@@ -116,21 +129,23 @@ struct FanCurveEditor: View {
             if let celsius, output != nil {
                 HStack(spacing: 3) {
                     Capsule()
-                        .fill(TemperatureScale.valueColor(celsius))
+                        .fill(
+                            TemperatureRamp.color(at: celsius, scheme: colorScheme)
+                                ?? DesignTokens.Colors.textTertiary)
                         .frame(width: 2, height: 11)
                     Circle()
-                        .fill(Theme.accent)
+                        .fill(curveTint)
                         .frame(width: 7, height: 7)
                 }
                 .accessibilityHidden(true)
             } else {
                 Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .accessibilityHidden(true)
             }
             Text(text)
-                .font(.app(.caption).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
     }
 
@@ -195,16 +210,14 @@ private struct SensorPicker: View {
                 Text("\(FanCurve.sensorName(sensorID, in: snapshot))（读不到）").tag(sensorID)
             }
         }
-        .fixedSize()
+        .frame(maxWidth: 360, alignment: .leading)
     }
 }
 
 // MARK: - Chart
 
-/// The curve on a 20…110 °C by 0…100 % plane, its area washed in the page color. In the heat color:
-/// a rule at the sensor's raw reading; in the accent, the current output on the curve at the
-/// reading it follows. A point within reach of the pointer grows a halo and shows its values, and
-/// the pointer turns into a hand.
+/// Temperature is encoded on the X-axis wash and raw-reading rule. Mint denotes output.
+/// Point geometry and editing constraints remain in the core's Celsius coordinate space.
 private struct FanCurveChart: View {
     @Binding var points: [FanCurvePoint]
     @Binding var selection: Int?
@@ -212,15 +225,14 @@ private struct FanCurveChart: View {
     let outputCelsius: Double?
     let fans: [FanReading]
     let unit: TemperatureUnit
+    @Environment(\.colorScheme) private var colorScheme
     @State private var drag: PointDrag?
     /// The point a press would grab; nil while the pointer is away from every point.
     @State private var hovered: Int?
 
     private static let hitRadius: CGFloat = 10
     private static let percentTicks: [Double] = [0, 25, 50, 75, 100]
-    private static let gridColor = Color.primary.opacity(0.09)
-    private static let labelFont = Font.system(size: 10 + Theme.fontIncrease).monospacedDigit()
-    private static let floorColor = Color.primary.opacity(0.18)
+    private static let labelFont = Font.system(size: 11, weight: .medium).monospacedDigit()
 
     private struct PointDrag {
         let index: Int
@@ -240,43 +252,52 @@ private struct FanCurveChart: View {
         let domain =
             unit.value(fromCelsius: range.lowerBound)...unit.value(fromCelsius: range.upperBound)
         let rpmRange = sharedRange
+        let curvePoints = line(in: domain)
         Chart {
-            curveArea(in: domain)
-            curveLine(in: domain)
+            curveArea(curvePoints)
+            curveLine(curvePoints)
             readingMarks
             pointMarks
         }
         .chartXScale(domain: domain)
         .chartYScale(domain: 0...100)
+        .chartPlotStyle { plot in
+            plot.background {
+                LinearGradient(
+                    stops: TemperatureRamp.stops(
+                        through: range.upperBound, in: range, scheme: colorScheme),
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .opacity(colorScheme == .dark ? 0.07 : 0.045)
+            }
+        }
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 6)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
-                    .foregroundStyle(Self.gridColor)
-                AxisValueLabel(anchor: .top) {
+            AxisMarks(values: [domain.lowerBound, domain.upperBound]) { value in
+                AxisValueLabel(
+                    anchor: value.index == 0 ? .topLeading : .topTrailing,
+                    collisionResolution: .disabled
+                ) {
                     if let degrees = value.as(Double.self) {
                         Text("\(Int(degrees.rounded()))\(unit.symbol)")
                     }
                 }
                 .font(Self.labelFont)
-                // Explicit: inside a chart `.secondary` derives from the series color.
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
         .chartYAxis {
             AxisMarks(position: .leading, values: Self.percentTicks) { value in
-                // The floor is solid; the levels above it are dashed.
-                let floor = value.as(Double.self) == 0
-                AxisGridLine(
-                    stroke: StrokeStyle(lineWidth: floor ? 1 : 0.5, dash: floor ? [] : [2, 3])
-                )
-                .foregroundStyle(floor ? Self.floorColor : Self.gridColor)
+                if value.as(Double.self) != 0 {
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(DesignTokens.Colors.hairline)
+                }
                 AxisValueLabel {
                     if let percent = value.as(Double.self) {
                         Text("\(Int(percent))%")
                     }
                 }
                 .font(Self.labelFont)
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             // RPM only when every fan shares one range, so the labels hold for all of them.
             AxisMarks(position: .trailing, values: rpmRange == nil ? [] : [0.0, 50, 100]) { value in
@@ -288,7 +309,7 @@ private struct FanCurveChart: View {
                     }
                 }
                 .font(Self.labelFont)
-                .foregroundStyle(Theme.faint)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
         .chartOverlay { proxy in
@@ -352,29 +373,48 @@ private struct FanCurveChart: View {
         }
     }
 
-    /// The points joined, extended flat to both edges where the curve holds its end values.
+    /// Densify the core's piecewise-linear output before monotone rendering. This keeps the
+    /// working marker on the actual output rather than a visibly different smoothed estimate.
     private func line(in domain: ClosedRange<Double>) -> [Plotted] {
-        [Plotted(id: -1, x: domain.lowerBound, y: points.first?.percent ?? 0)] + plotted
+        let knots =
+            [Plotted(id: -1, x: domain.lowerBound, y: points.first?.percent ?? 0)] + plotted
             + [Plotted(id: points.count, x: domain.upperBound, y: points.last?.percent ?? 100)]
+        var result: [Plotted] = []
+        result.reserveCapacity((knots.count - 1) * 8 + 1)
+        for (left, right) in zip(knots, knots.dropFirst()) where right.x > left.x {
+            for step in 0..<8 {
+                let fraction = Double(step) / 8
+                result.append(
+                    Plotted(
+                        id: result.count, x: left.x + (right.x - left.x) * fraction,
+                        y: left.y + (right.y - left.y) * fraction))
+            }
+        }
+        if let last = knots.last {
+            result.append(Plotted(id: result.count, x: last.x, y: last.y))
+        }
+        return result
     }
 
     @ChartContentBuilder
-    private func curveArea(in domain: ClosedRange<Double>) -> some ChartContent {
-        ForEach(line(in: domain)) { point in
+    private func curveArea(_ curvePoints: [Plotted]) -> some ChartContent {
+        ForEach(curvePoints) { point in
             AreaMark(x: .value("温度", point.x), y: .value("输出", point.y))
+                .interpolationMethod(.monotone)
                 .foregroundStyle(
                     LinearGradient(
-                        colors: [curveTint.opacity(0.2), curveTint.opacity(0.02)],
+                        colors: [curveTint.opacity(0.22), curveTint.opacity(0)],
                         startPoint: .top, endPoint: .bottom))
         }
     }
 
     @ChartContentBuilder
-    private func curveLine(in domain: ClosedRange<Double>) -> some ChartContent {
-        ForEach(line(in: domain)) { point in
+    private func curveLine(_ curvePoints: [Plotted]) -> some ChartContent {
+        ForEach(curvePoints) { point in
             LineMark(x: .value("温度", point.x), y: .value("输出", point.y))
+                .interpolationMethod(.monotone)
                 .foregroundStyle(curveTint)
-                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
         }
     }
 
@@ -382,7 +422,9 @@ private struct FanCurveChart: View {
     private var readingMarks: some ChartContent {
         if let celsius, let outputCelsius {
             RuleMark(x: .value("当前温度", plottedX(celsius)))
-                .foregroundStyle(TemperatureScale.valueColor(celsius))
+                .foregroundStyle(
+                    TemperatureRamp.color(at: celsius, scheme: colorScheme)
+                        ?? DesignTokens.Colors.textTertiary)
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             PointMark(
                 x: .value("跟随温度", plottedX(outputCelsius)),
@@ -507,14 +549,14 @@ private struct FanCurveChart: View {
     }
 }
 
-/// A curve point: a ring in the curve color at rest, a halo when the pointer can grab it, and an
-/// accent fill when selected or held.
+/// Output-colored handles become accent-colored when selected or held.
 private struct PointHandle: View {
     enum Emphasis {
         case normal, hovered, selected, dragging
     }
 
     let emphasis: Emphasis
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let active = emphasis == .selected || emphasis == .dragging
@@ -524,30 +566,32 @@ private struct PointHandle: View {
             if emphasis != .normal {
                 Circle()
                     .fill(
-                        (active ? Theme.accent : curveTint).opacity(
+                        (active ? DesignTokens.Colors.accent : curveTint).opacity(
                             emphasis == .dragging ? 0.26 : 0.16)
                     )
                     .frame(width: halo, height: halo)
             }
             Circle()
-                .fill(active ? Theme.accent : Color(nsColor: .controlBackgroundColor))
+                .fill(active ? DesignTokens.Colors.accent : DesignTokens.Colors.surface)
                 .frame(width: diameter, height: diameter)
             Circle()
-                .strokeBorder(active ? Color.white.opacity(0.95) : curveTint, lineWidth: 2)
+                .strokeBorder(active ? DesignTokens.Colors.surface : curveTint, lineWidth: 2)
                 .frame(width: diameter, height: diameter)
         }
         .frame(width: 30, height: 30)
-        .shadow(color: .black.opacity(active ? 0.18 : 0), radius: 2, y: 1)
+        .animation(
+            DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion),
+            value: emphasis)
     }
 }
 
-/// The curve's current output: an accent dot ringed in white, inside a faint halo.
+/// The actual working point stays distinct from editable handles.
 private struct OutputMarker: View {
     var body: some View {
         ZStack {
-            Circle().fill(Theme.accent.opacity(0.2)).frame(width: 18, height: 18)
-            Circle().fill(Theme.accent).frame(width: 9, height: 9)
-            Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5).frame(
+            Circle().fill(curveTint.opacity(0.3)).frame(width: 22, height: 22)
+            Circle().fill(curveTint).frame(width: 9, height: 9)
+            Circle().strokeBorder(DesignTokens.Colors.surface, lineWidth: 1.5).frame(
                 width: 9, height: 9)
         }
         .frame(width: 20, height: 20)
@@ -560,13 +604,13 @@ private struct ValueBubble: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(.system(size: 10 + Theme.fontIncrease, weight: .semibold).monospacedDigit())
-            .foregroundStyle(.primary)
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+            .padding(.vertical, 4)
+            .background(
+                DesignTokens.Colors.surfaceRaised,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
             .fixedSize()
     }
 }
@@ -622,45 +666,51 @@ private struct PointControls: View {
     let unit: TemperatureUnit
 
     var body: some View {
-        HStack(spacing: 14) {
-            if let index = selection, points.indices.contains(index) {
-                let point = points[index]
-                Text("点 \(index + 1)")
-                    .font(.app(.caption).weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Theme.accent.opacity(0.12)))
-                Stepper(value: celsius(at: index), in: FanCurveEditing.temperatureRange, step: 1) {
-                    Text(DisplayFormat.temperature(point.celsius, unit: unit, fractionDigits: 0))
-                        .monospacedDigit()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                if let index = selection, points.indices.contains(index) {
+                    let point = points[index]
+                    Text("点 \(index + 1)")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            DesignTokens.Colors.accent.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
+                    Stepper(value: celsius(at: index), in: FanCurveEditing.temperatureRange, step: 1) {
+                        Text(DisplayFormat.temperature(point.celsius, unit: unit, fractionDigits: 0))
+                            .monospacedDigit()
+                    }
+                    .accessibilityLabel("点 \(index + 1) 的温度")
+                    Stepper(value: percent(at: index), in: 0...100, step: 1) {
+                        Text("\(DisplayFormat.number(point.percent, fractionDigits: 0))%")
+                            .monospacedDigit()
+                    }
+                    .accessibilityLabel("点 \(index + 1) 的转速")
+                } else {
+                    Label("拖动点调整。双击空白处添加点，双击点将其删除。", systemImage: "hand.draw")
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
-                .accessibilityLabel("点 \(index + 1) 的温度")
-                Stepper(value: percent(at: index), in: 0...100, step: 1) {
-                    Text("\(DisplayFormat.number(point.percent, fractionDigits: 0))%")
-                        .monospacedDigit()
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 8)
+                Button {
+                    addPoint()
+                } label: {
+                    Label("添加点", systemImage: "plus")
                 }
-                .accessibilityLabel("点 \(index + 1) 的转速")
-            } else {
-                Label("拖动点调整。双击空白处添加点，双击点将其删除。", systemImage: "hand.draw")
-                    .foregroundStyle(.secondary)
+                .disabled(FanCurveEditing.insertingInWidestGap(points) == nil)
+                Button {
+                    removeSelected()
+                } label: {
+                    Label("删除点", systemImage: "minus")
+                }
+                .disabled(selection == nil || points.count <= FanCurveEditing.pointCount.lowerBound)
             }
-            Spacer(minLength: 8)
-            Button {
-                addPoint()
-            } label: {
-                Label("添加点", systemImage: "plus")
-            }
-            .disabled(FanCurveEditing.insertingInWidestGap(points) == nil)
-            Button {
-                removeSelected()
-            } label: {
-                Label("删除点", systemImage: "minus")
-            }
-            .disabled(selection == nil || points.count <= FanCurveEditing.pointCount.lowerBound)
         }
-        .font(.app(.callout))
-        .buttonStyle(SoftButtonStyle())
+        .font(DesignTokens.TypeSize.metadataFont)
+        .buttonStyle(.bordered)
         .controlSize(.small)
     }
 
