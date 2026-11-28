@@ -442,6 +442,8 @@ final class GaugeBarView: NSView {
     /// objects every sample, so restyling compares what they draw.
     private var tintComponents: [CGFloat]?
     private var temperature = false
+    private var gaugeStyle = TemperatureGaugeStyle.gradient
+    private var temperatureRole: PaletteRole?
     private var paletteRevision = -1
     private var barHeight: CGFloat = 4
     private var hasUpdated = false
@@ -469,9 +471,15 @@ final class GaugeBarView: NSView {
     ) {
         let components = resolvedComponents(tint)
         let revision = PaletteStore.shared.revision
+        let gaugeStyle = temperature ? Palette.temperatureGaugeStyle : .gradient
+        let temperatureRole =
+            temperature && gaugeStyle == .current
+            ? TemperatureScale.statusRole(atGaugeFraction: fraction) : nil
+        let tintChanged = components != tintComponents
+        let roleChanged = temperatureRole != self.temperatureRole
         let restyled =
-            !hasUpdated || components != tintComponents || barHeight != self.barHeight
-            || temperature != self.temperature || revision != paletteRevision
+            !hasUpdated || barHeight != self.barHeight || temperature != self.temperature
+            || gaugeStyle != self.gaugeStyle || revision != paletteRevision
         self.fraction = fraction
         self.range = range
         self.secondary = secondary
@@ -479,9 +487,15 @@ final class GaugeBarView: NSView {
         self.tint = tint
         tintComponents = components
         self.temperature = temperature
+        self.gaugeStyle = gaugeStyle
+        self.temperatureRole = temperatureRole
         paletteRevision = revision
-        self.barHeight = barHeight
-        if restyled { recolor() }
+        if restyled {
+            recolor()
+        } else {
+            if roleChanged && temperature && gaugeStyle == .current { recolorCurrentFill() }
+            if tintChanged { recolorMarkers() }
+        }
         let shouldAnimate = animated && !restyled && window != nil
         if !shouldAnimate {
             LayerMotion.cancelAnimations(on: track)
@@ -598,7 +612,6 @@ final class GaugeBarView: NSView {
     }
 
     private func recolor() {
-        guard let tint else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -606,19 +619,49 @@ final class GaugeBarView: NSView {
             rangeLayer.backgroundColor =
                 NSColor.secondaryLabelColor.withAlphaComponent(0.35).cgColor
             if temperature {
-                let stops = TemperatureScale.stops
-                fillLayer.colors = stops.map {
-                    let color = NSColor($0.color)
-                    return (color.usingColorSpace(.sRGB) ?? color).cgColor
+                if gaugeStyle == .current {
+                    setCurrentFillColor()
+                } else {
+                    let stops = TemperatureScale.stops(for: gaugeStyle)
+                    fillLayer.colors = stops.map {
+                        let color = NSColor($0.color)
+                        return (color.usingColorSpace(.sRGB) ?? color).cgColor
+                    }
+                    fillLayer.locations = stops.map { NSNumber(value: Double($0.location)) }
                 }
-                fillLayer.locations = stops.map { NSNumber(value: Double($0.location)) }
                 fillLayer.startPoint = CGPoint(x: 0, y: 0.5)
                 fillLayer.endPoint = CGPoint(x: 1, y: 0.5)
             }
-            mainMarker.backgroundColor = tint.cgColor
-            secondaryMarker.backgroundColor = NSColor.secondaryLabelColor.cgColor
-            targetMarker.backgroundColor = NSColor.controlAccentColor.cgColor
+            recolorMarkersWithoutTransaction()
         }
+        CATransaction.commit()
+    }
+
+    private func setCurrentFillColor() {
+        let color = Palette.nsColor(temperatureRole ?? .statusNormal)
+        let cgColor = (color.usingColorSpace(.sRGB) ?? color).cgColor
+        fillLayer.colors = [cgColor, cgColor]
+        fillLayer.locations = [0, 1]
+    }
+
+    private func recolorCurrentFill() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance { setCurrentFillColor() }
+        CATransaction.commit()
+    }
+
+    private func recolorMarkersWithoutTransaction() {
+        guard let tint else { return }
+        mainMarker.backgroundColor = tint.cgColor
+        secondaryMarker.backgroundColor = NSColor.secondaryLabelColor.cgColor
+        targetMarker.backgroundColor = NSColor.controlAccentColor.cgColor
+    }
+
+    private func recolorMarkers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance { recolorMarkersWithoutTransaction() }
         CATransaction.commit()
     }
 }
@@ -659,6 +702,8 @@ final class ReadingProgressBarView: NSView {
     private var style: ReadingProgressBar.Style = .meter(temperature: false)
     private var barHeight: CGFloat = 6
     private var paletteRevision = -1
+    private var gaugeStyle = TemperatureGaugeStyle.gradient
+    private var temperatureRole: PaletteRole?
     private var hasUpdated = false
 
     override init(frame: NSRect) {
@@ -683,17 +728,37 @@ final class ReadingProgressBarView: NSView {
     ) {
         let components = resolvedComponents(tint)
         let revision = PaletteStore.shared.revision
+        let isTemperature: Bool
+        if case .meter(let temperature) = style {
+            isTemperature = temperature
+        } else {
+            isTemperature = false
+        }
+        let gaugeStyle = isTemperature ? Palette.temperatureGaugeStyle : .gradient
+        let temperatureRole =
+            isTemperature && gaugeStyle == .current
+            ? TemperatureScale.statusRole(atGaugeFraction: fraction) : nil
+        let tintChanged = components != tintComponents
+        let roleChanged = temperatureRole != self.temperatureRole
         let restyled =
-            components != tintComponents || barHeight != self.barHeight
-            || style != self.style || revision != paletteRevision
+            !hasUpdated || barHeight != self.barHeight || style != self.style
+            || gaugeStyle != self.gaugeStyle || revision != paletteRevision
         self.fraction = fraction
         self.target = target
         self.tint = tint
         tintComponents = components
         self.barHeight = barHeight
         self.style = style
+        self.gaugeStyle = gaugeStyle
+        self.temperatureRole = temperatureRole
         paletteRevision = revision
-        if restyled { recolor() }
+        if restyled {
+            recolor()
+        } else if roleChanged && isTemperature && gaugeStyle == .current {
+            recolorCurrentFill()
+        } else if tintChanged && !isTemperature {
+            recolor()
+        }
         let shouldAnimate = animated && hasUpdated && !restyled && window != nil
         if !shouldAnimate {
             LayerMotion.cancelAnimations(on: track)
@@ -806,12 +871,16 @@ final class ReadingProgressBarView: NSView {
             switch style {
             case .meter(let temperature):
                 if temperature {
-                    let stops = TemperatureScale.stops
-                    fill.colors = stops.map {
-                        let color = NSColor($0.color)
-                        return (color.usingColorSpace(.sRGB) ?? color).cgColor
+                    if gaugeStyle == .current {
+                        setCurrentFillColor()
+                    } else {
+                        let stops = TemperatureScale.stops(for: gaugeStyle)
+                        fill.colors = stops.map {
+                            let color = NSColor($0.color)
+                            return (color.usingColorSpace(.sRGB) ?? color).cgColor
+                        }
+                        fill.locations = stops.map { NSNumber(value: Double($0.location)) }
                     }
-                    fill.locations = stops.map { NSNumber(value: Double($0.location)) }
                 } else {
                     fill.colors = [tint.withAlphaComponent(0.7).cgColor, tint.cgColor]
                     fill.locations = [0, 1]
@@ -830,40 +899,61 @@ final class ReadingProgressBarView: NSView {
         }
         CATransaction.commit()
     }
+
+    private func setCurrentFillColor() {
+        let color = Palette.nsColor(temperatureRole ?? .statusNormal)
+        let cgColor = (color.usingColorSpace(.sRGB) ?? color).cgColor
+        fill.colors = [cgColor, cgColor]
+        fill.locations = [0, 1]
+    }
+
+    private func recolorCurrentFill() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance { setCurrentFillColor() }
+        CATransaction.commit()
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 struct RingGaugeLayer: NSViewRepresentable {
     let fraction: Double?
+    let style: TemperatureGaugeStyle?
     let animated: Bool
     let readingInterval: TimeInterval
 
     func makeNSView(context: Context) -> RingGaugeLayerView { RingGaugeLayerView() }
 
     func updateNSView(_ view: RingGaugeLayerView, context: Context) {
-        view.update(fraction: fraction, animated: animated, readingInterval: readingInterval)
+        view.update(
+            fraction: fraction, style: style, animated: animated,
+            readingInterval: readingInterval
+        )
     }
 }
 
 @MainActor
 final class RingGaugeLayerView: NSView {
+    private static let nominalLineWidth: CGFloat = 12
     private let track = CAShapeLayer()
     private let valueArc = CAShapeLayer()
     private let gradient = CAGradientLayer()
     private var paletteRevision = -1
     private var hasUpdated = false
+    private var gaugeStyle = TemperatureGaugeStyle.gradient
+    private var temperatureRole: PaletteRole?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         track.fillColor = nil
         track.strokeEnd = 1
-        track.lineWidth = 12
+        track.lineWidth = Self.nominalLineWidth
         track.lineCap = .round
         valueArc.fillColor = nil
         valueArc.strokeColor = NSColor.white.cgColor
         valueArc.strokeEnd = 0
-        valueArc.lineWidth = 12
+        valueArc.lineWidth = Self.nominalLineWidth
         valueArc.lineCap = .round
         gradient.type = .conic
         // Core Animation's conic gradient runs counter-clockwise from the start→end direction.
@@ -880,15 +970,29 @@ final class RingGaugeLayerView: NSView {
     required init?(coder: NSCoder) {
         fatalError("Use init(frame:)")
     }
-    func update(fraction: Double?, animated: Bool, readingInterval: TimeInterval) {
+    func update(
+        fraction: Double?, style: TemperatureGaugeStyle?, animated: Bool,
+        readingInterval: TimeInterval
+    ) {
         let revision = PaletteStore.shared.revision
-        let restyled = revision != paletteRevision
+        let gaugeStyle = style ?? Palette.temperatureGaugeStyle
+        let temperatureRole =
+            gaugeStyle == .current ? TemperatureScale.statusRole(atGaugeFraction: fraction) : nil
+        let paletteChanged = revision != paletteRevision
+        let styleChanged = gaugeStyle != self.gaugeStyle
+        let roleChanged = temperatureRole != self.temperatureRole
         paletteRevision = revision
-        let shouldAnimate = animated && hasUpdated && !restyled && window != nil
+        if paletteChanged || styleChanged || roleChanged {
+            self.gaugeStyle = gaugeStyle
+            self.temperatureRole = temperatureRole
+            recolor()
+        }
+        if styleChanged { updatePath() }
+        let shouldAnimate =
+            animated && hasUpdated && !paletteChanged && !styleChanged && window != nil
         if !shouldAnimate {
             LayerMotion.cancelAnimations(on: valueArc)
         }
-        if restyled { recolor() }
         if let fraction, fraction.isFinite {
             LayerMotion.setOpacity(valueArc, to: 1, animated: false, duration: 0)
             LayerMotion.setStrokeEnd(
@@ -905,9 +1009,17 @@ final class RingGaugeLayerView: NSView {
 
     override func layout() {
         super.layout()
+        updatePath()
+    }
+
+    private func updatePath() {
         let localBounds = CGRect(origin: .zero, size: bounds.size)
         let center = CGPoint(x: localBounds.midX, y: localBounds.midY)
-        let radius = min(localBounds.width, localBounds.height) / 2
+        let diameter = max(0, min(localBounds.width, localBounds.height))
+        let nominalWidth: CGFloat = gaugeStyle == .current ? 10 : Self.nominalLineWidth
+        let lineWidth = min(nominalWidth, diameter / 2)
+        // A centered stroke and its round caps must fit within the gradient mask's bounds.
+        let radius = (diameter - lineWidth) / 2
         let path = CGMutablePath()
         path.addArc(
             center: center, radius: radius, startAngle: 5 * .pi / 4,
@@ -915,6 +1027,8 @@ final class RingGaugeLayerView: NSView {
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        track.lineWidth = lineWidth
+        valueArc.lineWidth = lineWidth
         track.frame = localBounds
         valueArc.frame = localBounds
         track.path = path
@@ -934,19 +1048,27 @@ final class RingGaugeLayerView: NSView {
         CATransaction.setDisableActions(true)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             track.strokeColor = Theme.trackColor.cgColor
-            // The arc runs clockwise from 225° (20 °C) to -45° (110 °C). Arc fraction f sits at
-            // conic location 1 - (45° + 270° f) / 360°, so the scale is laid out in reverse.
-            let stops = TemperatureScale.stops.reversed().map { stop -> (Double, CGColor) in
-                let color = NSColor(stop.color)
-                return (
-                    1 - (45 + 270 * Double(stop.location)) / 360,
-                    (color.usingColorSpace(.sRGB) ?? color).cgColor
-                )
+            if gaugeStyle == .current {
+                let color = Palette.nsColor(temperatureRole ?? .statusNormal)
+                let cgColor = (color.usingColorSpace(.sRGB) ?? color).cgColor
+                gradient.colors = [cgColor, cgColor]
+                gradient.locations = [0, 1]
+            } else {
+                // The arc runs clockwise from 225° (20 °C) to -45° (110 °C). Arc fraction f sits at
+                // conic location 1 - (45° + 270° f) / 360°, so the scale is laid out in reverse.
+                let stops = TemperatureScale.stops(for: gaugeStyle).reversed().map {
+                    stop -> (Double, CGColor) in
+                    let color = NSColor(stop.color)
+                    return (
+                        1 - (45 + 270 * Double(stop.location)) / 360,
+                        (color.usingColorSpace(.sRGB) ?? color).cgColor
+                    )
+                }
+                guard let first = stops.first, let last = stops.last else { return }
+                let ordered = [(0, first.1)] + stops + [(1, last.1)]
+                gradient.colors = ordered.map(\.1)
+                gradient.locations = ordered.map { NSNumber(value: $0.0) }
             }
-            guard let first = stops.first, let last = stops.last else { return }
-            let ordered = [(0, first.1)] + stops + [(1, last.1)]
-            gradient.colors = ordered.map(\.1)
-            gradient.locations = ordered.map { NSNumber(value: $0.0) }
         }
         CATransaction.commit()
     }

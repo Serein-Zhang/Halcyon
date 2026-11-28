@@ -56,8 +56,12 @@ struct UISnapshotRenderer {
                 .defaultAppStorage(defaults)
         }
         _ = NSApplication.shared
+        let requestedPages = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
+            Set($0.split(separator: ",").map { String($0) })
+        }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            for page in SidebarPage.allCases {
+            for page in SidebarPage.allCases
+            where requestedPages?.contains(page.rawValue) ?? true {
                 model.selection = page
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 1100, height: 720),
@@ -75,11 +79,51 @@ struct UISnapshotRenderer {
                         "window-\(page.rawValue)-\(name)-narrow.png"))
             }
             try render(
-                hosted(MenuBarPanel()), size: nil, appearance: appearance,
-                to: directory.appendingPathComponent("panel-\(name).png"))
-            try render(
-                InteractionGallery(), size: nil, appearance: appearance,
-                to: directory.appendingPathComponent("components-\(name).png"))
+                hosted(TemperatureGaugeBoundaryGallery())
+                    .environment(\.surfaceIsActive, false),
+                size: NSSize(width: 1080, height: 860), appearance: appearance,
+                to: directory.appendingPathComponent(
+                    "temperature-gauge-boundaries-\(name).png"))
+            if requestedPages?.contains("panel") ?? true {
+                try render(
+                    hosted(MenuBarPanel()), size: nil, appearance: appearance,
+                    to: directory.appendingPathComponent("panel-\(name).png"))
+            }
+            if requestedPages == nil {
+                try render(
+                    InteractionGallery(), size: nil, appearance: appearance,
+                    to: directory.appendingPathComponent("components-\(name).png"))
+            }
+            if requestedPages?.contains(SidebarPage.settings.rawValue) ?? true {
+                let disclosureIDs = [
+                    SettingsDisclosureID.general, SettingsDisclosureID.modules,
+                    SettingsDisclosureID.appearance, SettingsDisclosureID.menuBar,
+                    SettingsDisclosureID.hotkeys, SettingsDisclosureID.notifications,
+                    SettingsDisclosureID.sampling, SettingsDisclosureID.helper,
+                    SettingsDisclosureID.pro, SettingsDisclosureID.updates,
+                    SettingsDisclosureID.about,
+                ]
+                let disclosureKeys = disclosureIDs.map {
+                    SettingsKey.settingsDisclosureExpanded($0)
+                }
+                for key in disclosureKeys {
+                    defaults.set(true, forKey: key)
+                }
+                defer {
+                    for key in disclosureKeys {
+                        defaults.removeObject(forKey: key)
+                    }
+                }
+                model.selection = .settings
+                try render(
+                    hosted(MainWindowView()), size: NSSize(width: 1100, height: 2400),
+                    appearance: appearance,
+                    to: directory.appendingPathComponent("settings-expanded-\(name).png"))
+                try render(
+                    hosted(MainWindowView()), size: NSSize(width: 780, height: 2400),
+                    appearance: appearance,
+                    to: directory.appendingPathComponent("settings-expanded-\(name)-narrow.png"))
+            }
         }
     }
 
@@ -146,6 +190,52 @@ struct UISnapshotRenderer {
             }
             .padding(24)
             .background(PageBackdrop())
+        }
+    }
+    private struct TemperatureGaugeBoundaryGallery: View {
+        private static let readings: [(label: String, celsius: Double?)] = [
+            ("20", 20), ("79.9", 79.9), ("80", 80), ("88.5", 88.5), ("91.1", 91.1),
+            ("94.9", 94.9), ("95", 95), ("95.1", 95.1), ("110", 110), ("—", nil),
+        ]
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                group(size: 150, readingSize: 32)
+                group(size: 196, readingSize: 42)
+            }
+            .padding(16)
+        }
+
+        private func group(size: CGFloat, readingSize: CGFloat) -> some View {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: "\(Int(size)) pt")
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.fixed(size), spacing: 8), count: 5),
+                    spacing: 8
+                ) {
+                    ForEach(Array(Self.readings.enumerated()), id: \.offset) { reading in
+                        let (label, celsius) = reading.element
+                        RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
+                            VStack(spacing: 1) {
+                                RollingReadout(
+                                    text: label,
+                                    font: .instrumentDigits(size: readingSize, weight: .light),
+                                    color: TemperatureScale.readoutNSColor(
+                                        celsius, style: Palette.temperatureGaugeStyle))
+                                if celsius != nil {
+                                    Text(verbatim: "°C")
+                                        .font(.app(.caption))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .frame(width: size, height: size)
+                    }
+                }
+            }
         }
     }
 

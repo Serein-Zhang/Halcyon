@@ -19,6 +19,7 @@ struct MenuBarItemsSection: View {
         let presentation = StatusItemsText.make(state.snapshot, configuration: configuration, unit: unit)
         SettingsCard(
             String(localized: "菜单栏"), symbol: "menubar.rectangle",
+            disclosureID: SettingsDisclosureID.menuBar,
             note: String(localized: "顺序与菜单栏一致；无风扇和读数不可用分别显示。原始 SMC 温度键会在后台持续读取。")
         ) {
             MenuBarPreview(presentation: presentation)

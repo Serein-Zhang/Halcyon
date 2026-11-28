@@ -18,8 +18,11 @@ struct HotkeysSection: View {
     var body: some View {
         SettingsCard(
             String(localized: "全局快捷键"), symbol: "command",
+            disclosureID: SettingsDisclosureID.hotkeys,
             note: String(
-                localized: "默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。")
+                localized:
+                    "默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。"
+            )
         ) {
             if configurationUnreadable {
                 SettingsMessage(String(localized: "快捷键配置无法读取，原数据未被覆盖。"))
@@ -53,10 +56,14 @@ struct HotkeysSection: View {
         }
         .onAppear { loadConfiguration() }
         .onDisappear { cancelRecording() }
-        .onReceive(NotificationCenter.default.publisher(for: .hotkeysConfigurationDidChange)
-            .receive(on: DispatchQueue.main)) { _ in loadConfiguration() }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: DispatchQueue.main)) { _ in loadConfiguration() }
+        .onReceive(
+            NotificationCenter.default.publisher(for: .hotkeysConfigurationDidChange)
+                .receive(on: DispatchQueue.main)
+        ) { _ in loadConfiguration() }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                .receive(on: DispatchQueue.main)
+        ) { _ in loadConfiguration() }
         .confirmationDialog("删除无法读取的快捷键配置？", isPresented: $confirmingReset) {
             Button("删除配置", role: .destructive) {
                 do {
@@ -86,7 +93,9 @@ struct HotkeysSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if shortcut != nil {
-                Button { save(nil, for: action) } label: {
+                Button {
+                    save(nil, for: action)
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13 + Theme.fontIncrease))
                         .foregroundStyle(.secondary)
@@ -269,9 +278,14 @@ private final class HotkeyRecorderButton: NSButton {
     override var acceptsFirstResponder: Bool { true }
 
     func configure(action: HotkeyAction, shortcut: HotkeyShortcut?, recording: Bool) {
-        title = recording ? String(localized: "按下组合键…") : (shortcut?.displayName ?? String(localized: "录制快捷键…"))
+        title =
+            recording
+            ? String(localized: "按下组合键…") : (shortcut?.displayName ?? String(localized: "录制快捷键…"))
         setAccessibilityLabel(String(localized: "\(action.title)快捷键"))
-        setAccessibilityValue(recording ? String(localized: "正在录制") : (shortcut?.accessibilityDescription ?? String(localized: "未设置")))
+        setAccessibilityValue(
+            recording
+                ? String(localized: "正在录制")
+                : (shortcut?.accessibilityDescription ?? String(localized: "未设置")))
         setAccessibilityHelp(String(localized: "按下按钮开始录制；按 Escape 取消。"))
         guard self.recording != recording else { return }
         self.recording = recording
@@ -294,7 +308,8 @@ private final class HotkeyRecorderButton: NSButton {
     private func startMonitoring() {
         guard eventMonitor == nil, let window else { return }
         window.makeFirstResponder(self)
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) {
+            [weak self] event in
             guard let self else { return event }
             // `assumeIsolated` requires a Sendable result; NSEvent itself is not Sendable.
             let consumed = MainActor.assumeIsolated { self.handle(event) == nil }
@@ -316,7 +331,9 @@ private final class HotkeyRecorderButton: NSButton {
 
     private func handle(_ event: NSEvent) -> NSEvent? {
         if event.type == .leftMouseDown {
-            if event.window !== window || !bounds.contains(convert(event.locationInWindow, from: nil)) {
+            if event.window !== window
+                || !bounds.contains(convert(event.locationInWindow, from: nil))
+            {
                 cancel()
             }
             return event
@@ -337,12 +354,16 @@ private final class HotkeyRecorderButton: NSButton {
         }
         let characters = event.charactersIgnoringModifiers
         let keyLabel = characters.flatMap { text -> String? in
-            guard !text.isEmpty, text.unicodeScalars.allSatisfy({ scalar in
-                !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
-            }) else { return nil }
+            guard !text.isEmpty,
+                text.unicodeScalars.allSatisfy({ scalar in
+                    !CharacterSet.controlCharacters.contains(scalar)
+                        && !(0xF700...0xF8FF).contains(scalar.value)
+                })
+            else { return nil }
             return text
         }
-        let shortcut = HotkeyShortcut(keyCode: UInt32(event.keyCode), modifiers: modifiers, keyLabel: keyLabel)
+        let shortcut = HotkeyShortcut(
+            keyCode: UInt32(event.keyCode), modifiers: modifiers, keyLabel: keyLabel)
         guard shortcut.isValid else {
             invalid()
             return nil

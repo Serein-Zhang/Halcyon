@@ -104,34 +104,19 @@ struct DashboardView: View {
                                 }
                             }
                             if model.isEnabled(.batteryPower) {
-                                let power = snapshot?.power
-                                let battery = power?.battery
-                                let percent = battery?.chargePercent
-                                let fraction = percent.flatMap {
-                                    $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
-                                }
-                                // Low charge only matters while the battery is not being refilled.
-                                let refilling =
-                                    battery?.isCharging == true || battery?.fullyCharged == true
-                                let value =
-                                    fraction.map { DisplayFormat.percentValue($0) }
-                                    ?? DisplayFormat.wattsValue(power?.systemWatts)
-                                let valueUnit = fraction == nil ? "W" : "%"
-                                let caption = battery != nil
-                                    ? String(localized: "整机功耗 \(DisplayFormat.watts(power?.systemWatts))")
-                                    : String(localized: "适配器输入 \(DisplayFormat.watts(power?.adapterInputWatts))")
+                                let metric = OverviewPowerMetric(
+                                    power: snapshot?.power, samples: samples, maximumGap: gap)
                                 ModuleCard(
                                     page: .batteryPower,
-                                    spokenValue: MetricBody.spoken(value: value, unit: valueUnit, caption: caption)
+                                    spokenValue: MetricBody.spoken(
+                                        value: metric.value, unit: metric.unit, caption: metric.caption)
                                 ) {
                                     MetricBody(
-                                        value: value, unit: valueUnit, caption: caption,
-                                        points: TelemetryHistory.series(samples, maximumGap: gap) {
-                                            battery != nil ? $0.batteryPercent : $0.systemWatts
-                                        },
+                                        value: metric.value, unit: metric.unit, caption: metric.caption,
+                                        points: metric.points,
                                         domain: domain, tint: SidebarPage.batteryPower.tint, minimumSpan: 5,
-                                        readoutColor: refilling
-                                            ? nil : LoadScale.status(remaining: fraction))
+                                        readoutColor: metric.refilling
+                                            ? nil : LoadScale.status(remaining: metric.chargeFraction))
                                 }
                             }
                         }
@@ -156,6 +141,42 @@ struct DashboardView: View {
     }
 }
 
+/// Keeps the overview's primary power reading, its context and its history on the same metric.
+struct OverviewPowerMetric {
+    let value: String
+    let unit: String
+    let caption: String
+    let points: [SeriesPoint]
+    let chargeFraction: Double?
+    let refilling: Bool
+
+    init(power: PowerReadings?, samples: [TelemetrySample], maximumGap: TimeInterval) {
+        let battery = power?.battery
+        let percent = battery?.chargePercent
+        let fraction = percent.flatMap {
+            $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
+        }
+        chargeFraction = fraction
+        // Low charge only matters while the battery is not being refilled.
+        refilling = battery?.isCharging == true || battery?.fullyCharged == true
+
+        if let fraction {
+            value = DisplayFormat.percentValue(fraction)
+            unit = "%"
+            caption = String(localized: "整机功耗 \(DisplayFormat.watts(power?.systemWatts))")
+            points = TelemetryHistory.series(samples, maximumGap: maximumGap, value: \.batteryPercent)
+        } else {
+            value = DisplayFormat.wattsValue(power?.systemWatts)
+            unit = "W"
+            let context = battery == nil
+                ? String(localized: "适配器输入 \(DisplayFormat.watts(power?.adapterInputWatts))")
+                : String(localized: "电池电量") + " " + DisplayFormat.unavailable
+            caption = String(localized: "整机功耗") + " · " + context
+            points = TelemetryHistory.series(samples, maximumGap: maximumGap, value: \.systemWatts)
+        }
+    }
+}
+
 /// The thermal state at a glance: the primary temperature on its scale, macOS's own thermal
 /// pressure beside it, the session's range and the last minute. It reads only what is always
 /// sampled, so it stays when every module is off.
@@ -169,55 +190,31 @@ private struct ThermalNowCard: View {
     var body: some View {
         let reading = snapshot?.temperature
         let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-        let color = TemperatureScale.valueColor(celsius)
-        HStack(alignment: .center, spacing: 26) {
-            RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
-                VStack(spacing: 1) {
-                    RollingReadout(
-                        text: DisplayFormat.temperatureValue(celsius, unit: unit),
-                        font: .instrumentDigits(size: 32, weight: .light),
-                        color: celsius == nil ? .secondaryLabelColor : NSColor(color))
-                    if celsius != nil {
-                        Text(verbatim: unit.symbol)
-                            .font(.app(.caption))
-                            .foregroundStyle(.secondary)
-                    }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 24) {
+                gauge(celsius)
+                VStack(alignment: .leading, spacing: 16) {
+                    header(reading)
+                    sessionRange
+                    trend(celsius)
                 }
+                .frame(minWidth: 260, maxWidth: .infinity, alignment: .leading)
             }
-            .frame(width: 150, height: 150)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("主温度")
-            .accessibilityValue(spokenTemperature(celsius))
+            .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 16) {
+                header(reading)
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 12) {
-                        title(reading)
-                        Spacer(minLength: 12)
-                        PressureLabel(pressure: snapshot?.pressure)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        title(reading)
-                        PressureLabel(pressure: snapshot?.pressure)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            sessionRange
-                            Spacer(minLength: 12)
-                            Text("近 1 分钟")
-                                .font(.app(.caption2))
-                                .foregroundStyle(.tertiary)
-                        }
+                    HStack(alignment: .center, spacing: 24) {
+                        gauge(celsius)
                         sessionRange
                     }
-                    Sparkline(
-                        points: points, domain: domain, tint: color, minimumSpan: 3, lineWidth: 2
-                    )
-                    .frame(height: 60)
+                    VStack(alignment: .leading, spacing: 16) {
+                        gauge(celsius)
+                        sessionRange
+                    }
                 }
+                trend(celsius)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(Theme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -225,29 +222,91 @@ private struct ThermalNowCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func title(_ reading: TemperatureReading?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("主温度")
-                .font(.app(.headline).weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(
-                verbatim: reading?.label
-                    ?? (snapshot == nil ? String(localized: "等待读取") : String(localized: "不可用"))
-            )
-            .font(.app(.caption))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+    private func gauge(_ celsius: Double?) -> some View {
+        let style = Palette.temperatureGaugeStyle
+        return RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction), style: style) {
+            VStack(spacing: 4) {
+                RollingReadout(
+                    text: DisplayFormat.temperatureValue(celsius, unit: unit),
+                    font: .instrumentDigits(size: 32, weight: .light),
+                    color: TemperatureScale.readoutNSColor(celsius, style: style))
+                if celsius != nil {
+                    Text(verbatim: unit.symbol)
+                        .font(.app(.caption))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 150, height: 150)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("主温度")
+        .accessibilityValue(spokenTemperature(celsius))
+        .help("主温度与本次启动以来的最低、最高温度；刻度为 20–110 °C。")
+    }
+    private func header(_ reading: TemperatureReading?) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 12) {
+                title(reading)
+                Spacer(minLength: 12)
+                PressureLabel(pressure: snapshot?.pressure)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                title(reading)
+                PressureLabel(pressure: snapshot?.pressure)
+            }
         }
     }
 
+    private func title(_ reading: TemperatureReading?) -> some View {
+        let source = reading?.label
+            ?? (snapshot == nil ? String(localized: "等待读取") : String(localized: "不可用"))
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("主温度")
+                .font(.app(.headline).weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: source)
+                .font(.app(.caption))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .help(source)
+    }
+
     private var sessionRange: some View {
-        Text(
-            verbatim: String(
-                localized: "会话最低 \(DisplayFormat.temperature(statistics?.minimum, unit: unit)) · 最高 \(DisplayFormat.temperature(statistics?.maximum, unit: unit))")
-        )
-        .font(.app(.caption))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+        HStack(alignment: .top, spacing: 24) {
+            sessionStatistic("会话最低", statistics?.minimum)
+            sessionStatistic("会话最高", statistics?.maximum)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sessionStatistic(_ title: LocalizedStringKey, _ celsius: Double?) -> some View {
+        let value = DisplayFormat.temperature(celsius, unit: unit)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.app(.caption))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(verbatim: value)
+                .font(.app(.subheadline))
+                .monospacedDigit()
+                .foregroundStyle(value == DisplayFormat.unavailable ? Color.secondary : Color.primary)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func trend(_ celsius: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("近 1 分钟")
+                .font(.app(.caption2))
+                .foregroundStyle(.secondary)
+            Sparkline(
+                points: points, domain: domain, tint: TemperatureScale.valueColor(celsius),
+                minimumSpan: 3, lineWidth: 2)
+            .frame(height: 60)
+            .accessibilityLabel("最近 1 分钟温度变化")
+        }
     }
 
     private func spokenTemperature(_ celsius: Double?) -> String {
@@ -386,6 +445,7 @@ private struct MetricBody: View {
                 text: value, font: .instrumentDigits(size: 30, weight: .light),
                 color: known ? NSColor(readoutColor ?? Color(nsColor: .labelColor)) : .secondaryLabelColor, unit: known ? unit : nil,
                 unitFont: .instrumentDigits(size: 13, weight: .regular))
+            .fixedSize(horizontal: true, vertical: false)
             ViewThatFits(in: .horizontal) {
                 captionText(caption)
                 captionText(caption.replacingOccurrences(of: " · ", with: "\n"))
@@ -422,7 +482,7 @@ private struct KeySensorRows: View {
         }
         return items.map { item in
             let text = DisplayFormat.temperature(item.sensor?.celsius, unit: unit)
-            return "\(item.name) \(text == DisplayFormat.unavailable ? String(localized: "不可用") : text)"
+            return "\(item.detail) \(text == DisplayFormat.unavailable ? String(localized: "不可用") : text)"
         }
         .joined(separator: ", ")
     }
@@ -446,12 +506,15 @@ private struct KeySensorRows: View {
                         let color = TemperatureScale.valueColor(celsius)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(verbatim: item.name)
+                                Text(verbatim: favorites ? item.name : (item.sensor?.group.title ?? item.name))
                                     .lineLimit(1)
-                                Spacer(minLength: 6)
+                                    .help(item.detail)
+                                Spacer(minLength: 4)
                                 Text(verbatim: DisplayFormat.temperature(celsius, unit: unit))
                                     .monospacedDigit()
                                     .foregroundStyle(color)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .layoutPriority(1)
                             }
                             .font(.app(.subheadline))
                             MeterBar(
@@ -581,6 +644,11 @@ struct KeySensorItem: Identifiable {
     let id: String
     let sensor: TemperatureSensor?
     let name: String
+
+    var detail: String {
+        guard let source = sensor?.source, source != name else { return name }
+        return "\(name) (\(source))"
+    }
 }
 
 enum KeySensorSelection {

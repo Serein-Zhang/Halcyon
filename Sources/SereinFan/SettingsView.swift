@@ -50,7 +50,10 @@ struct SettingsView: View {
     }
 
     private var general: some View {
-        SettingsCard(String(localized: "通用"), symbol: "slider.horizontal.3") {
+        SettingsCard(
+            String(localized: "通用"), symbol: "slider.horizontal.3",
+            disclosureID: SettingsDisclosureID.general, expandedByDefault: true
+        ) {
             SettingsRow(String(localized: "登录时启动"), detail: launchAtLogin.statusText) {
                 Toggle(
                     "登录时启动",
@@ -83,8 +86,11 @@ struct SettingsView: View {
     private var modules: some View {
         SettingsCard(
             String(localized: "模块"), symbol: "square.grid.2x2",
+            disclosureID: SettingsDisclosureID.modules,
             note: String(
-                localized: "关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。")
+                localized:
+                    "关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
+            )
         ) {
             ForEach(Array(AppModule.allCases.enumerated()), id: \.element) { index, module in
                 if index > 0 {
@@ -102,8 +108,11 @@ struct SettingsView: View {
     private var notifications: some View {
         SettingsCard(
             String(localized: "通知"), symbol: "bell.badge",
+            disclosureID: SettingsDisclosureID.notifications,
             note: String(
-                localized: "高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。")
+                localized:
+                    "高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。"
+            )
         ) {
             SettingsRow(String(localized: "高温提醒")) {
                 Toggle(
@@ -206,8 +215,11 @@ struct SettingsView: View {
     private var sampling: some View {
         SettingsCard(
             String(localized: "采样与历史"), symbol: "clock.arrow.circlepath",
+            disclosureID: SettingsDisclosureID.sampling,
             note: String(
-                localized: "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「传感器」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及传感器模块开启时收藏的键会持续读取。")
+                localized:
+                    "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「传感器」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及传感器模块开启时收藏的键会持续读取。"
+            )
         ) {
             SettingsRow(String(localized: "采样间隔")) {
                 SegmentedChoice(
@@ -256,6 +268,20 @@ struct SettingsView: View {
 
 // MARK: - Settings layout
 
+enum SettingsDisclosureID {
+    static let general = "general"
+    static let modules = "modules"
+    static let appearance = "appearance"
+    static let menuBar = "menu-bar"
+    static let hotkeys = "hotkeys"
+    static let notifications = "notifications"
+    static let sampling = "sampling"
+    static let helper = "helper"
+    static let pro = "pro"
+    static let updates = "updates"
+    static let about = "about"
+}
+
 enum SettingsLayout {
     /// Settings read as one column; past this width rows only push label and control apart.
     static let maxWidth: CGFloat = 860
@@ -269,30 +295,67 @@ struct SettingsCard<Trailing: View, Content: View>: View {
     let note: String?
     let trailing: Trailing
     let content: Content
+    let disclosureID: String
+    @AppStorage private var isExpanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
-        _ title: String, symbol: String, note: String? = nil,
+        _ title: String, symbol: String, disclosureID: String,
+        note: String? = nil, expandedByDefault: Bool = false,
         @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.symbol = symbol
         self.note = note
+        self.disclosureID = disclosureID
         self.trailing = trailing()
         self.content = content()
+        _isExpanded = AppStorage(
+            wrappedValue: expandedByDefault,
+            SettingsKey.settingsDisclosureExpanded(disclosureID))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CardHeader(title, symbol: symbol) { trailing }
-                .padding(.bottom, 6)
-            content
-            if let note {
-                Text(note)
+            HStack(alignment: .center, spacing: 10) {
+                Button {
+                    withAnimation(reduceMotion ? nil : Motion.disclosure) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    CardHeader(title, symbol: symbol) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10 + Theme.fontIncrease, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(QuietButtonStyle())
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(
+                    Text(isExpanded ? String(localized: "已展开") : String(localized: "已收起"))
+                )
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                trailing
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 10)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.bottom, 6)
+            if isExpanded {
+                content
+                if let note {
+                    Text(note)
+                        .font(.app(.caption))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 10)
+                }
             }
         }
         .padding(Theme.cardPadding)
@@ -303,10 +366,13 @@ struct SettingsCard<Trailing: View, Content: View>: View {
 
 extension SettingsCard where Trailing == EmptyView {
     init(
-        _ title: String, symbol: String, note: String? = nil,
+        _ title: String, symbol: String, disclosureID: String,
+        note: String? = nil, expandedByDefault: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
-        self.init(title, symbol: symbol, note: note, trailing: { EmptyView() }, content: content)
+        self.init(
+            title, symbol: symbol, disclosureID: disclosureID, note: note,
+            expandedByDefault: expandedByDefault, trailing: { EmptyView() }, content: content)
     }
 }
 
@@ -478,7 +544,10 @@ private struct HelperSection: View {
         let busy = state.isBusy || helper == .installing
         let primaryTitle = installTitle(helper)
         let uninstallable = helper == .outdated || helper == .unreachable || helper == .ready
-        SettingsCard(String(localized: "后台助手"), symbol: "lock.shield") {
+        SettingsCard(
+            String(localized: "后台助手"), symbol: "lock.shield",
+            disclosureID: SettingsDisclosureID.helper
+        ) {
             HStack(spacing: 8) {
                 if helper == .checking || helper == .installing {
                     ProgressView()
@@ -576,6 +645,9 @@ private struct HelperSection: View {
 /// details.
 private struct AboutCard: View {
     @State private var showingPrivacy = false
+    @AppStorage(SettingsKey.settingsDisclosureExpanded(SettingsDisclosureID.about))
+    private var isExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let info = Bundle.main.infoDictionary
@@ -583,38 +655,58 @@ private struct AboutCard: View {
         let build = info?["CFBundleVersion"] as? String ?? "—"
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                BrandPaperTile(size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("清晏 · Halcyon")
-                        .font(.app(.headline))
-                        .accessibilityAddTraits(.isHeader)
-                    Text("版本 \(version)（\(build)）")
-                        .font(.app(.caption).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                Button {
+                    withAnimation(reduceMotion ? nil : Motion.disclosure) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 14) {
+                        BrandPaperTile(size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("清晏 · Halcyon")
+                                .font(.app(.headline))
+                            Text("版本 \(version)（\(build)）")
+                                .font(.app(.caption).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10 + Theme.fontIncrease, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 8)
+                .buttonStyle(QuietButtonStyle())
+                .accessibilityLabel(Text("清晏 · Halcyon"))
+                .accessibilityValue(
+                    Text(isExpanded ? String(localized: "已展开") : String(localized: "已收起"))
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button("隐私说明…") { showingPrivacy = true }
                     .buttonStyle(SoftButtonStyle())
                     .controlSize(.small)
             }
-            .padding(.bottom, 14)
-            SettingsDivider()
-            VStack(alignment: .leading, spacing: 10) {
-                note(
-                    "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。",
-                    symbol: "thermometer.medium")
-                note(
-                    "风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。",
-                    symbol: "fanblades")
-                note(
-                    "系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。",
-                    symbol: "gauge.with.dots.needle.33percent")
-                note("读不到或不可信的值显示为「—」，不会以 0 代替。", symbol: "minus.circle")
-                note(
-                    "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。",
-                    symbol: "lock.shield")
+            .padding(.bottom, isExpanded ? 14 : 0)
+            if isExpanded {
+                SettingsDivider()
+                VStack(alignment: .leading, spacing: 10) {
+                    note(
+                        "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。",
+                        symbol: "thermometer.medium")
+                    note(
+                        "风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。",
+                        symbol: "fanblades")
+                    note(
+                        "系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。",
+                        symbol: "gauge.with.dots.needle.33percent")
+                    note("读不到或不可信的值显示为「—」，不会以 0 代替。", symbol: "minus.circle")
+                    note(
+                        "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。",
+                        symbol: "lock.shield")
+                }
+                .padding(.top, 14)
             }
-            .padding(.top, 14)
         }
         .padding(Theme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
