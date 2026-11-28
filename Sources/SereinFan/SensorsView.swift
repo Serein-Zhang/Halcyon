@@ -40,9 +40,7 @@ struct SensorsView: View {
             ScrollView {
                 PageScaffold(title: String(localized: "散热"), subtitle: subtitle(sensors)) {
                     LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                        TemperatureOverview(
-                            snapshot: state.snapshot, statistics: history.temperatureStatistics,
-                            history: history, unit: unit)
+                        TemperatureOverview(snapshot: state.snapshot, unit: unit)
                         ThermalHistoryCard()
                         if state.snapshot == nil {
                             EmptyStateView(
@@ -203,8 +201,6 @@ struct SensorTemperatureReadout: View {
 
 private struct TemperatureOverview: View {
     let snapshot: HardwareSnapshot?
-    let statistics: SensorStatistics?
-    let history: TelemetryHistory
     let unit: TemperatureUnit
 
     var body: some View {
@@ -215,7 +211,7 @@ private struct TemperatureOverview: View {
         let celsius = useSensor ? hottest?.celsius : primary?.celsius
         let label = useSensor ? hottest?.name : primary?.label
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "最高温度"), symbol: "thermometer.medium")
+            CardHeaderRow(String(localized: "当前最高温度"), symbol: "thermometer.medium")
         } content: {
             HStack(alignment: .center, spacing: DesignTokens.Spacing.x6) {
                 VStack(spacing: 0) {
@@ -239,22 +235,13 @@ private struct TemperatureOverview: View {
                             color: pressureColor)
                     }
                     HairlineDivider()
-                    fanReadings
+                    HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
+                        fanReadings
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        dieReadout
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HairlineDivider()
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 4), spacing: 12) {
-                SensorTemperatureReadout(
-                    celsius: statistics?.minimum, unit: unit,
-                    label: String(localized: "主温度会话最低"), size: 18,
-                    color: DesignTokens.Colors.textPrimary)
-                SensorTemperatureReadout(
-                    celsius: statistics?.maximum, unit: unit,
-                    label: String(localized: "主温度会话最高"), size: 18,
-                    color: DesignTokens.Colors.textPrimary)
-                dieReadout
-                trendReadout
             }
         }
     }
@@ -313,9 +300,77 @@ private struct TemperatureOverview: View {
         }
         let average = count == 0 ? nil : sum / Double(count)
         return SensorTemperatureReadout(
-            celsius: average, unit: unit, label: String(localized: "die 平均"), size: 18,
+            celsius: average, unit: unit, label: String(localized: "芯片 die 平均"), size: 18,
             color: DesignTokens.Colors.textPrimary)
             .help(String(localized: "最热 \(hottest?.name ?? DisplayFormat.unavailable)"))
+    }
+}
+
+private struct ThermalHistoryCard: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var state: PanelState
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
+    @AppStorage(SettingsKey.chartRange) private var range = ChartRange.fifteenMinutes
+
+    var body: some View {
+        let history = model.history
+        let primaryLabel = state.snapshot?.temperature?.label ?? DisplayFormat.unavailable
+        let statistics = history.temperatureStatistics
+        let end = history.latest?.date ?? Date()
+        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
+        let points = TelemetryHistory.downsample(
+            TelemetryHistory.series(
+                history.samples(since: start), maximumGap: max(history.intervalSeconds * 2, 1),
+                value: { $0.temperature.map(unit.value(fromCelsius:)) }),
+            maximumCount: 240)
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "主温度历史"), symbol: "chart.xyaxis.line") {
+                SegmentedControl(
+                    String(localized: "时间范围"),
+                    options: ChartRange.allCases.map { .init($0.title, value: $0) }, selection: $range)
+                    .controlSize(.small)
+                    .frame(maxWidth: 240)
+            }
+        } content: {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3),
+                alignment: .leading, spacing: 12
+            ) {
+                SensorTemperatureReadout(
+                    celsius: statistics?.minimum, unit: unit,
+                    label: String(localized: "会话最低"), size: 18,
+                    color: DesignTokens.Colors.textPrimary)
+                SensorTemperatureReadout(
+                    celsius: statistics?.maximum, unit: unit,
+                    label: String(localized: "会话最高"), size: 18,
+                    color: DesignTokens.Colors.textPrimary)
+                trendReadout
+            }
+            HairlineDivider()
+            LiveChart(
+                title: String(localized: "主温度"),
+                series: [.init(
+                    id: "temperature", name: primaryLabel,
+                    color: history.latest?.temperature.flatMap {
+                        TemperatureRamp.color(at: $0, scheme: colorScheme)
+                    } ?? DesignTokens.Colors.textTertiary, points: points)],
+                domain: start...end,
+                format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
+                axisFormat: { DisplayFormat.number($0, fractionDigits: 0) },
+                scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
+                threshold: unit.value(fromCelsius: 75), height: 120,
+                startLabel: String(localized: "−\(min(range.rawValue, historyLength.rawValue)) 分钟"))
+            Text("注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            if range.rawValue > historyLength.rawValue {
+                Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+        }
     }
 
     private var trendReadout: some View {
@@ -333,6 +388,7 @@ private struct TemperatureOverview: View {
     }
 
     private var minuteDelta: Double? {
+        let history = model.history
         guard let latest = history.latest, latest.temperature != nil else { return nil }
         let samples = history.samples(since: latest.date.addingTimeInterval(-60))
         let points = TelemetryHistory.series(
@@ -342,53 +398,6 @@ private struct TemperatureOverview: View {
             last.date.timeIntervalSince(first.date) >= 60 - max(history.intervalSeconds * 2, 5)
         else { return nil }
         return (last.value - first.value) * (unit == .fahrenheit ? 1.8 : 1)
-    }
-}
-
-private struct ThermalHistoryCard: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
-    @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
-    @AppStorage(SettingsKey.chartRange) private var range = ChartRange.fifteenMinutes
-
-    var body: some View {
-        let history = model.history
-        let end = history.latest?.date ?? Date()
-        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
-        let points = TelemetryHistory.downsample(
-            TelemetryHistory.series(
-                history.samples(since: start), maximumGap: max(history.intervalSeconds * 2, 1),
-                value: { $0.temperature.map(unit.value(fromCelsius:)) }),
-            maximumCount: 240)
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "历史"), symbol: "chart.xyaxis.line") {
-                SegmentedControl(
-                    String(localized: "时间范围"),
-                    options: ChartRange.allCases.map { .init($0.title, value: $0) }, selection: $range)
-                    .controlSize(.small)
-                    .frame(maxWidth: 240)
-            }
-        } content: {
-            LiveChart(
-                title: String(localized: "温度"),
-                series: [.init(
-                    id: "temperature", name: String(localized: "主温度"),
-                    color: history.latest?.temperature.flatMap {
-                        TemperatureRamp.color(at: $0, scheme: colorScheme)
-                    } ?? DesignTokens.Colors.textTertiary, points: points)],
-                domain: start...end,
-                format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                axisFormat: { DisplayFormat.number($0, fractionDigits: 0) },
-                scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-                threshold: unit.value(fromCelsius: 75), height: 120,
-                startLabel: String(localized: "−\(min(range.rawValue, historyLength.rawValue)) 分钟"))
-            if range.rawValue > historyLength.rawValue {
-                Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-            }
-        }
     }
 }
 
@@ -722,10 +731,12 @@ private struct SensorRow: View {
                             .font(raw ? DesignTokens.TypeSize.bodyFont.monospaced() : DesignTokens.TypeSize.bodyFont)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(verbatim: raw ? "SMC · \(sensor.source)" : sensor.source)
-                            .font(DesignTokens.TypeSize.metadataFont.monospaced())
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if !sensor.source.isEmpty, raw || sensor.source != sensor.name {
+                            Text(verbatim: raw ? "SMC · \(sensor.source)" : sensor.source)
+                                .font(DesignTokens.TypeSize.metadataFont.monospaced())
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         HStack(spacing: 12) {
                             Text("最低 \(low)")
                             Text("最高 \(high)")

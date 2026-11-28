@@ -102,10 +102,11 @@ private struct BatteryChargeHero: View {
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 40) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x6) {
                         charge(color: color)
-                        Spacer(minLength: 24)
+                            .frame(width: 200, alignment: .leading)
                         remainingTime
+                            .frame(width: 200, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 16) {
                         charge(color: color)
@@ -123,7 +124,8 @@ private struct BatteryChargeHero: View {
                         color: DesignTokens.Colors.textSecondary, points: chargeHistory)],
                     domain: domain,
                     format: { "\(DisplayFormat.number($0, fractionDigits: 0))%" },
-                    scale: .percentage, height: 80)
+                    scale: .percentage, height: 80,
+                    startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
             }
         }
     }
@@ -227,7 +229,8 @@ private struct BatteryPowerSection: View {
                     series: chartSeries,
                     domain: domain,
                     format: { "\(PowerValue.number($0, signed: true) ?? DisplayFormat.unavailable) W" },
-                    scale: .automatic(minimumSpan: 5), height: 120)
+                    scale: .automatic(minimumSpan: 5), height: 120,
+                    startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
                 HairlineDivider()
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 260), spacing: 32, alignment: .top)],

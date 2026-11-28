@@ -10,12 +10,12 @@ import Testing
         (.dark, 60, [45, 212, 191]),
         (.dark, 75, [251, 191, 36]),
         (.dark, 88, [251, 146, 60]),
-        (.dark, 98, [244, 63, 94]),
-        (.light, 45, [50, 170, 223]),
-        (.light, 60, [41, 191, 172]),
-        (.light, 75, [226, 172, 32]),
-        (.light, 88, [226, 131, 54]),
-        (.light, 98, [220, 57, 85]),
+        (.dark, 98, [246, 66, 97]),
+        (.light, 45, [3, 105, 161]),
+        (.light, 60, [15, 118, 110]),
+        (.light, 75, [180, 83, 9]),
+        (.light, 88, [194, 65, 12]),
+        (.light, 98, [190, 18, 60]),
     ]
     for (scheme, temperature, expected) in cases {
         let color = try #require(TemperatureRamp.nsColor(at: temperature, scheme: scheme))

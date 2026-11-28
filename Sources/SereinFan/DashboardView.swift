@@ -18,7 +18,7 @@ struct DashboardView: View {
         let end = history.latest?.date ?? Date()
         let domain = end.addingTimeInterval(-60)...end
         let samples = history.samples(since: domain.lowerBound)
-        let gap = max(history.intervalSeconds * 3, 6)
+        let gap = max(history.intervalSeconds * 2, 4)
         let temperature = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
         let temperatureColor = temperature.flatMap {
             TemperatureRamp.color(at: $0, scheme: colorScheme)
@@ -42,7 +42,7 @@ struct DashboardView: View {
         let power = OverviewPowerMetric(power: snapshot?.power, samples: samples, maximumGap: gap)
         ScrollView {
             PageScaffold(title: String(localized: "概览"), subtitle: subtitle(snapshot)) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.sectionGap) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                     hero(snapshot: snapshot, temperature: temperature, statistics: history.temperatureStatistics)
                     if model.isEnabled(.fanControl), state.status != .automatic {
                         ControlBanner()
@@ -117,7 +117,7 @@ struct DashboardView: View {
         snapshot: HardwareSnapshot?, temperature: Double?, statistics: SensorStatistics?
     ) -> some View {
         HStack(alignment: .center, spacing: 24) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(model.statusAssessment?.title ?? String(localized: "等待读取"))
                     .font(.system(size: 44, weight: .semibold))
                     .tracking(-0.5)
@@ -142,7 +142,7 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 0) {
                 TemperatureGauge(celsius: temperature, unit: unit)
-                    .frame(width: 160, height: 160)
+                    .frame(width: 140, height: 140)
                 Text(String(localized: "主温度"))
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -155,7 +155,6 @@ struct DashboardView: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 8)
         .background(alignment: .topLeading) {
             AmbientGlow(
                 color: statusColor, state: model.statusAssessment?.title ?? "waiting", height: 220)
@@ -178,7 +177,7 @@ struct DashboardView: View {
     }
 
     private func sessionStatistic(_ title: String, _ celsius: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -197,7 +196,12 @@ struct DashboardView: View {
         let hasCards = model.isEnabled(.performance) || model.isEnabled(.sensors)
             || model.isEnabled(.fanControl) || model.isEnabled(.batteryPower)
         if hasCards {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 16, alignment: .topLeading),
+                    GridItem(.flexible(), spacing: 16, alignment: .topLeading),
+                ], spacing: 16
+            ) {
                 if model.isEnabled(.performance) {
                     OverviewModuleCard(page: .performance) {
                         Text(cpuCaption(snapshot))
@@ -328,24 +332,35 @@ private struct OverviewReadoutGrid: Layout {
         let width = max(proposal.width ?? 900, 0)
         let columns = width >= 712 ? 5 : 3
         let cellWidth = max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        let height = subviews.map {
-            $0.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height
-        }.max() ?? 0
-        let rows = (subviews.count + columns - 1) / columns
-        return CGSize(width: width, height: CGFloat(rows) * height + CGFloat(max(0, rows - 1)) * spacing)
+        var totalHeight: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for (index, view) in subviews.enumerated() {
+            rowHeight = max(rowHeight, view.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height)
+            if index % columns == columns - 1 || index == subviews.count - 1 {
+                if totalHeight > 0 { totalHeight += spacing }
+                totalHeight += rowHeight
+                rowHeight = 0
+            }
+        }
+        return CGSize(width: width, height: totalHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let columns = bounds.width >= 712 ? 5 : 3
         let width = max(0, (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        let rows = max(1, (subviews.count + columns - 1) / columns)
-        let height = (bounds.height - CGFloat(rows - 1) * spacing) / CGFloat(rows)
-        for (index, view) in subviews.enumerated() {
-            view.place(
-                at: CGPoint(
-                    x: bounds.minX + CGFloat(index % columns) * (width + spacing),
-                    y: bounds.minY + CGFloat(index / columns) * (height + spacing)),
-                anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
+        var y = bounds.minY
+        for rowStart in stride(from: 0, to: subviews.count, by: columns) {
+            let rowEnd = min(rowStart + columns, subviews.count)
+            var height: CGFloat = 0
+            for index in rowStart..<rowEnd {
+                height = max(height, subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+            }
+            for index in rowStart..<rowEnd {
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX + CGFloat(index - rowStart) * (width + spacing), y: y),
+                    anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
+            }
+            y += height + spacing
         }
     }
 }
@@ -364,7 +379,7 @@ private struct OverviewModuleCard<Content: View>: View {
             }
         } content: {
             content
-                .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .accessibilityLabel(page.title)
         .accessibilityHint(String(localized: "打开「\(page.title)」"))

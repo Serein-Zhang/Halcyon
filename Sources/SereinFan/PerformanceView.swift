@@ -39,7 +39,7 @@ struct PerformanceView: View {
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                     CPUCard(metrics: metrics, charts: charts)
-                    PairedCardsLayout(minimumColumnWidth: 260) {
+                    PerformanceCardsLayout(minimumColumnWidth: 260) {
                         MemoryCard(metrics: metrics, charts: charts)
                         GPUCard(metrics: metrics, charts: charts)
                         DiskCard(metrics: metrics, charts: charts)
@@ -161,10 +161,7 @@ private struct CoreGrid: View {
             .font(DesignTokens.TypeSize.metadataFont)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             if !cores.isEmpty {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 104), spacing: 16, alignment: .leading)],
-                    alignment: .leading, spacing: 12
-                ) {
+                BalancedCoreLayout {
                     ForEach(cores.indices, id: \.self) { index in
                         CoreMeter(index: index, fraction: cores[index])
                     }
@@ -301,7 +298,6 @@ private struct MemoryCard: View {
                 ],
                 domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
                 scale: .percentage, height: 120, startLabel: charts.startLabel)
-                .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
 
@@ -413,7 +409,6 @@ private struct GPUCard: View {
                 ],
                 domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
                 scale: .percentage, height: 120, startLabel: charts.startLabel)
-                .frame(maxHeight: .infinity, alignment: .bottom)
         } footer: {
             Text("显示首个可读取 GPU 的设备占用；部分机型可能不可读。")
                 .performanceFootnote()
@@ -456,7 +451,6 @@ private struct DiskCard: View {
                 axisFormat: { SystemValue.axisRate($0) },
                 scale: .automatic(minimumSpan: 1024, floor: 0), height: 120,
                 startLabel: charts.startLabel)
-                .frame(maxHeight: .infinity, alignment: .bottom)
                 .accessibilityLabel("磁盘读写历史")
         } footer: {
             Text("容量为启动卷；可用容量取系统报告的「重要用途」值。速率为可读取的磁盘设备合计。")
@@ -495,7 +489,6 @@ private struct NetworkCard: View {
                 axisFormat: { SystemValue.axisRate($0) },
                 scale: .automatic(minimumSpan: 1024, floor: 0), height: 120,
                 startLabel: charts.startLabel)
-                .frame(maxHeight: .infinity, alignment: .bottom)
                 .accessibilityLabel("网络速率历史")
         } footer: {
             Text("速率为可读取的物理网卡合计，不包括回环和虚拟接口。")
@@ -615,53 +608,87 @@ extension Text {
     }
 }
 
-// MARK: - Layout shared with BatteryPowerView
+// MARK: - Compact performance layouts
 
-/// Cards in two equal columns when each column gets at least `minimumColumnWidth`, otherwise
-/// in one. Every card in a row is offered the height of the row's tallest card, so neighbors
-/// line up top and bottom.
-struct PairedCardsLayout: Layout {
-    var minimumColumnWidth: CGFloat = 330
+/// Core counts stay balanced across rows without inventing performance/efficiency groups.
+struct BalancedCoreLayout: Layout {
     var spacing: CGFloat = DesignTokens.Spacing.cardGap
+    var rowSpacing: CGFloat = DesignTokens.Spacing.x3
+    var minimumWidth: CGFloat = 104
+
+    func columnCount(for count: Int, width: CGFloat) -> Int {
+        guard count > 0 else { return 1 }
+        let capacity = min(count, max(1, Int((width + spacing) / (minimumWidth + spacing))))
+        let rows = (count + capacity - 1) / capacity
+        return (count + rows - 1) / rows
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? minimumColumnWidth
-        let heights = rowHeights(subviews, width: width)
-        let gaps = spacing * CGFloat(max(heights.count - 1, 0))
-        return CGSize(width: width, height: heights.reduce(0, +) + gaps)
+        let width = proposal.width ?? minimumWidth
+        let columns = columnCount(for: subviews.count, width: width)
+        let rows = (subviews.count + columns - 1) / columns
+        let cellWidth = (width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        let cellHeight = subviews.reduce(CGFloat.zero) {
+            max($0, $1.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height)
+        }
+        return CGSize(
+            width: width,
+            height: CGFloat(rows) * cellHeight + CGFloat(max(rows - 1, 0)) * rowSpacing)
     }
 
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        let columns = columnCount(bounds.width)
-        let width = columnWidth(bounds.width, columns: columns)
-        var y = bounds.minY
-        for (row, height) in rowHeights(subviews, width: bounds.width).enumerated() {
-            for column in 0..<columns where row * columns + column < subviews.count {
-                subviews[row * columns + column].place(
-                    at: CGPoint(x: bounds.minX + CGFloat(column) * (width + spacing), y: y),
-                    anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
-            }
-            y += height + spacing
+        let columns = columnCount(for: subviews.count, width: bounds.width)
+        let width = (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        let cellProposal = ProposedViewSize(width: width, height: nil)
+        let height = subviews.reduce(CGFloat.zero) { max($0, $1.sizeThatFits(cellProposal).height) }
+        for index in subviews.indices {
+            subviews[index].place(
+                at: CGPoint(
+                    x: bounds.minX + CGFloat(index % columns) * (width + spacing),
+                    y: bounds.minY + CGFloat(index / columns) * (height + rowSpacing)),
+                anchor: .topLeading, proposal: cellProposal)
         }
     }
+}
 
-    private func columnCount(_ width: CGFloat) -> Int {
-        width >= minimumColumnWidth * 2 + spacing ? 2 : 1
+/// Each column follows its own content height; a short GPU card never inherits memory's gaps.
+private struct PerformanceCardsLayout: Layout {
+    var minimumColumnWidth: CGFloat
+    var spacing: CGFloat = DesignTokens.Spacing.cardGap
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? minimumColumnWidth
+        let columns = width >= minimumColumnWidth * 2 + spacing ? 2 : 1
+        let cellWidth = (width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        let cellProposal = ProposedViewSize(width: cellWidth, height: nil)
+        var leading: CGFloat = 0
+        var trailing: CGFloat = 0
+        for index in subviews.indices {
+            let height = subviews[index].sizeThatFits(cellProposal).height + spacing
+            if index % columns == 0 { leading += height } else { trailing += height }
+        }
+        return CGSize(width: width, height: max(0, max(leading, trailing) - spacing))
     }
 
-    private func columnWidth(_ width: CGFloat, columns: Int) -> CGFloat {
-        (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-    }
-
-    private func rowHeights(_ subviews: Subviews, width: CGFloat) -> [CGFloat] {
-        let columns = columnCount(width)
-        let proposal = ProposedViewSize(width: columnWidth(width, columns: columns), height: nil)
-        return stride(from: 0, to: subviews.count, by: columns).map { start in
-            subviews[start..<min(start + columns, subviews.count)]
-                .map { $0.sizeThatFits(proposal).height }
-                .max() ?? 0
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let columns = bounds.width >= minimumColumnWidth * 2 + spacing ? 2 : 1
+        let width = (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        let cellProposal = ProposedViewSize(width: width, height: nil)
+        var leading = bounds.minY
+        var trailing = bounds.minY
+        for index in subviews.indices {
+            let isLeading = index % columns == 0
+            subviews[index].place(
+                at: CGPoint(
+                    x: bounds.minX + (isLeading ? 0 : width + spacing),
+                    y: isLeading ? leading : trailing),
+                anchor: .topLeading, proposal: cellProposal)
+            let height = subviews[index].sizeThatFits(cellProposal).height + spacing
+            if isLeading { leading += height } else { trailing += height }
         }
     }
 }

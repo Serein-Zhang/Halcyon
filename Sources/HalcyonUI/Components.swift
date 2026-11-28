@@ -170,7 +170,6 @@ package struct Sparkline: View {
     var lineWidth: CGFloat = 1.5
 
     @Environment(\.surfaceIsActive) private var surfaceIsActive
-    @Environment(\.readingInterval) private var readingInterval
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var snapshot: SparklineSnapshot?
 
@@ -187,7 +186,7 @@ package struct Sparkline: View {
 
     package var body: some View {
         let displayed = snapshot ?? makeSnapshot()
-        let input = SparklineInput(points: points, domain: domain, minimumSpan: minimumSpan, interval: readingInterval)
+        let input = SparklineInput(points: points, domain: domain, minimumSpan: minimumSpan)
         Chart {
             ForEach(displayed.points) { point in
                 AreaMark(
@@ -239,7 +238,7 @@ package struct Sparkline: View {
     private func makeSnapshot() -> SparklineSnapshot {
         let line = RenderedChartSeries.prepare(
             [.init(id: "sparkline", name: "", color: tint, points: points)],
-            domain: domain, interval: readingInterval)[0]
+            domain: domain)[0]
         var low = Double.infinity
         var high = -Double.infinity
         for point in line.points {
@@ -263,7 +262,6 @@ private struct SparklineInput: Equatable {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
     let minimumSpan: Double
-    let interval: TimeInterval
 }
 
 private struct SparklineSnapshot {
