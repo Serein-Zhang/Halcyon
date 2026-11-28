@@ -79,7 +79,7 @@ private struct ChargeCard: View {
 
     var body: some View {
         let status = ChargeStatus(battery)
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             CardHeader(String(localized: "电池"), symbol: "battery.100percent", tint: Theme.battery) {
                 Group {
                     if status == .unknown {
@@ -95,12 +95,11 @@ private struct ChargeCard: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 32) {
-                    level.frame(width: 300, alignment: .leading)
-                    Divider()
+                    level.frame(width: 240, alignment: .leading)
                     facts
                 }
-                VStack(alignment: .leading, spacing: 22) {
-                    level
+                VStack(alignment: .leading, spacing: 20) {
+                    level.frame(maxWidth: 300, alignment: .leading)
                     facts
                 }
             }
@@ -113,13 +112,16 @@ private struct ChargeCard: View {
         // Low charge only matters while the battery is not being refilled.
         let refilling = battery?.isCharging == true || battery?.fullyCharged == true
         let low = refilling ? nil : fraction
+        let value = DisplayFormat.percentValue(fraction)
         return VStack(alignment: .leading, spacing: 12) {
             Readout(
-                label: String(localized: "电量"), value: DisplayFormat.percentValue(fraction),
-                unit: "%", size: 48, color: LoadScale.color(remaining: low, base: .primary))
+                label: String(localized: "电量"), value: value,
+                unit: "%", size: 48,
+                color: value == DisplayFormat.unavailable
+                    ? .secondary : LoadScale.color(remaining: low, base: .primary))
             BatteryLevelGauge(fraction: fraction, charging: battery?.isCharging == true,
                 tint: LoadScale.color(remaining: low, base: Theme.battery))
-                .frame(height: 30)
+                .frame(height: 24)
             if sampled, battery == nil {
                 Text("读不到电池信息")
                     .font(.app(.caption))
@@ -128,37 +130,67 @@ private struct ChargeCard: View {
         }
     }
 
-    /// Two columns that share the width they are given, so the readings spread evenly.
+    /// The readings form an aligned instrument group, or a single column when space is tight.
     private var facts: some View {
         let signed = String(localized: "电池功率和电流为带符号读数：负值表示放电。")
-        return Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 18) {
-            GridRow {
-                fact(
-                    Readout(
-                        label: String(localized: "剩余时间"),
-                        value: PowerValue.remainingTime(battery?.timeRemainingMinutes), size: 20))
-                fact(
-                    Readout(
-                        label: String(localized: "电池功率"),
-                        value: PowerValue.number(battery?.watts, signed: true), unit: "W", size: 20,
-                        help: signed))
+        let time = ChargeFact(
+            label: String(localized: "剩余时间"),
+            value: PowerValue.remainingTime(battery?.timeRemainingMinutes))
+        let power = ChargeFact(
+            label: String(localized: "电池功率"),
+            value: PowerValue.number(battery?.watts, signed: true), unit: "W", help: signed)
+        let current = ChargeFact(
+            label: String(localized: "电流"),
+            value: PowerValue.number(battery?.amperage, digits: 2, signed: true),
+            unit: "A", help: signed)
+        let voltage = ChargeFact(
+            label: String(localized: "电压"),
+            value: PowerValue.number(battery?.voltage, digits: 2), unit: "V")
+
+        return ViewThatFits(in: .horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 16) {
+                GridRow {
+                    time
+                    power
+                }
+                GridRow {
+                    current
+                    voltage
+                }
             }
-            GridRow {
-                fact(
-                    Readout(
-                        label: String(localized: "电压"),
-                        value: PowerValue.number(battery?.voltage, digits: 2), unit: "V", size: 20))
-                fact(
-                    Readout(
-                        label: String(localized: "电流"),
-                        value: PowerValue.number(battery?.amperage, digits: 2, signed: true),
-                        unit: "A", size: 20, help: signed))
+            VStack(alignment: .leading, spacing: 16) {
+                time
+                power
+                current
+                voltage
             }
         }
     }
+}
 
-    private func fact(_ readout: Readout) -> some View {
-        readout.frame(maxWidth: .infinity, alignment: .leading)
+private struct ChargeFact: View {
+    let label: String
+    let value: String
+    var unit: String? = nil
+    var help: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: label)
+                .font(.app(.caption))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            RollingReadout(
+                text: value, font: .instrumentDigits(size: 20, weight: .regular),
+                color: NSColor(value == DisplayFormat.unavailable ? Color.secondary : .primary),
+                unit: value == DisplayFormat.unavailable ? nil : unit,
+                unitFont: .instrumentDigits(size: 11, weight: .regular))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(help ?? "")
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -270,28 +302,25 @@ private struct PowerFlowCard: View {
         let adapter = power?.adapter
         VStack(alignment: .leading, spacing: 16) {
             CardHeader(String(localized: "整机功耗"), symbol: "bolt", tint: Theme.power)
-            VStack(alignment: .leading, spacing: 0) {
-                Readout(
-                    label: String(localized: "当前功耗"),
-                    value: DisplayFormat.wattsValue(power?.systemWatts), unit: "W", size: 34,
-                    help: String(localized: "SMC PSTR · 整机功耗"))
-                Label("电源适配器", systemImage: "powerplug")
-                    .font(.app(.caption).weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .pairedBand(alignment: .bottomLeading)
+            CardReading(
+                label: String(localized: "当前功耗"),
+                value: DisplayFormat.wattsValue(power?.systemWatts), unit: "W",
+                help: String(localized: "SMC PSTR · 整机功耗"))
+            Label("电源适配器", systemImage: "powerplug")
+                .font(.app(.caption).weight(.semibold))
+                .foregroundStyle(.secondary)
+                .pairedBand(alignment: .bottomLeading)
+            VStack(alignment: .leading, spacing: Theme.rowSpacing) {
                 DetailRow(
                     label: String(localized: "实际输入"),
                     value: DisplayFormat.wattsValue(power?.adapterInputWatts), unit: "W",
                     help: String(localized: "SMC PDTR · 外接电源输入功率"))
-                Divider()
                 DetailRow(
                     label: String(localized: "额定功率"),
                     value: PowerValue.number(adapter?.ratedWatts, digits: 0), unit: "W")
-                Divider()
                 DetailRow(
                     label: String(localized: "电压"), value: PowerValue.number(adapter?.voltage),
                     unit: "V")
-                Divider()
                 DetailRow(
                     label: String(localized: "电流"),
                     value: PowerValue.number(adapter?.current, digits: 2), unit: "A")
@@ -310,27 +339,28 @@ private struct BatteryHealthCard: View {
         let health = battery?.healthPercent.map { $0 / 100 }
         VStack(alignment: .leading, spacing: 16) {
             CardHeader(String(localized: "电池健康"), symbol: "heart", tint: Theme.battery)
-            VStack(alignment: .leading, spacing: 0) {
-                Readout(
-                    label: String(localized: "健康度"), value: DisplayFormat.percentValue(health),
-                    unit: "%", size: 34,
-                    color: LoadScale.color(
-                        remaining: health, base: .primary, warning: 0.8, critical: 0.6), help: String(localized: "满充容量与设计容量之比"))
-                MeterBar(fraction: health, tint: LoadScale.color(
-                        remaining: health, base: Theme.battery, warning: 0.8, critical: 0.6), height: 6)
-                    .pairedBand(alignment: .center)
+            CardReading(
+                label: String(localized: "健康度"), value: DisplayFormat.percentValue(health),
+                unit: "%",
+                color: LoadScale.color(
+                    remaining: health, base: .primary, warning: 0.8, critical: 0.6),
+                help: String(localized: "满充容量与设计容量之比"))
+            MeterBar(
+                fraction: health,
+                tint: LoadScale.color(
+                    remaining: health, base: Theme.battery, warning: 0.8, critical: 0.6),
+                height: 6)
+                .pairedBand(alignment: .center)
+            VStack(alignment: .leading, spacing: Theme.rowSpacing) {
                 DetailRow(
                     label: String(localized: "循环次数"),
                     value: (battery?.cycleCount).map { String($0) } ?? DisplayFormat.unavailable)
-                Divider()
                 DetailRow(
                     label: String(localized: "满充容量"),
                     value: PowerValue.number(battery?.fullChargeCapacitymAh, digits: 0), unit: "mAh")
-                Divider()
                 DetailRow(
                     label: String(localized: "设计容量"),
                     value: PowerValue.number(battery?.designCapacitymAh, digits: 0), unit: "mAh")
-                Divider()
                 DetailRow(
                     label: String(localized: "温度"),
                     value: DisplayFormat.temperatureValue(temperature, unit: unit), unit: unit.symbol,
@@ -342,8 +372,28 @@ private struct BatteryHealthCard: View {
     }
 }
 
-/// A label and its reading on one line. The pointer resting on it lights the row, which helps
-/// the eye follow a label across to its value.
+/// A card's primary reading, with its title supplied by the card header.
+private struct CardReading: View {
+    let label: String
+    let value: String
+    let unit: String
+    var color: Color = .primary
+    let help: String
+
+    var body: some View {
+        RollingReadout(
+            text: value, font: .instrumentDigits(size: 34, weight: .light),
+            color: NSColor(value == DisplayFormat.unavailable ? Color.secondary : color),
+            unit: value == DisplayFormat.unavailable ? nil : unit,
+            unitFont: .instrumentDigits(size: 34 * 0.45, weight: .light))
+            .help(help)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityValue(Text(verbatim: value == DisplayFormat.unavailable ? value : "\(value) \(unit)"))
+    }
+}
+
+/// A secondary reading aligned opposite its label.
 private struct DetailRow: View {
     let label: String
     let value: String
@@ -354,18 +404,17 @@ private struct DetailRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Text(label)
-                .font(.app(.callout))
+                .font(.app(.caption))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
             RollingReadout(
-                text: value, font: .instrumentDigits(size: 12, weight: .medium),
-                color: NSColor(color), unit: value == DisplayFormat.unavailable ? nil : unit,
+                text: value, font: .instrumentDigits(size: 14, weight: .medium),
+                color: NSColor(value == DisplayFormat.unavailable ? Color.secondary : color),
+                unit: value == DisplayFormat.unavailable ? nil : unit,
                 unitFont: .instrumentDigits(size: 10, weight: .regular))
+                .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .hoverHighlight()
         .help(help ?? "")
         .accessibilityElement(children: .combine)
     }
@@ -445,11 +494,8 @@ extension View {
             .instrumentCard()
     }
 
-    /// The band between a paired card's reading and its detail rows. Both cards of the pair use
-    /// it, one for a caption and one for a meter, so their rows sit at the same height.
+    /// Keep the caption and meter at the same height above the paired detail rows.
     fileprivate func pairedBand(alignment: Alignment) -> some View {
         frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20, alignment: alignment)
-            .padding(.top, 14)
-            .padding(.bottom, 4)
     }
 }

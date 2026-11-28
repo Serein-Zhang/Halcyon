@@ -184,6 +184,8 @@ package enum PaletteRole: String, CaseIterable, Identifiable, Sendable {
 
 /// How temperature rings and bars color the 20–110 °C scale.
 package enum TemperatureGaugeStyle: String, CaseIterable, Identifiable, Sendable {
+    /// Color the live reading by its current status; full-scale previews still show all bands.
+    case current
     /// Green blends into yellow from 50 °C and into red by 95 °C.
     case gradient
     /// Flat bands that switch at 80 °C and 95 °C.
@@ -193,6 +195,7 @@ package enum TemperatureGaugeStyle: String, CaseIterable, Identifiable, Sendable
 
     package var title: String {
         switch self {
+        case .current: String(localized: "单色")
         case .gradient: String(localized: "渐变")
         case .bands: String(localized: "分段")
         }
@@ -207,7 +210,7 @@ package enum Palette {
         var choices: [PaletteRole: PaletteColor] = [:]
         var colors: [PaletteRole: Color] = [:]
         var nsColors: [PaletteRole: NSColor] = [:]
-        var gaugeStyle = TemperatureGaugeStyle.gradient
+        var gaugeStyle = TemperatureGaugeStyle.current
         var loadColors = true
 
         init(defaults: UserDefaults) {

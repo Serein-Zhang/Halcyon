@@ -174,19 +174,25 @@ package struct StatusPill: View {
 /// A 270-degree temperature scale. Unknown values leave the track empty.
 package struct RingGauge<Content: View>: View {
     let fraction: Double?
+    let style: TemperatureGaugeStyle?
     @ViewBuilder var content: () -> Content
     @Environment(\.animatesReadings) private var animatesReadings
     @Environment(\.readingInterval) private var readingInterval
 
-    package init(fraction: Double?, @ViewBuilder content: @escaping () -> Content) {
+    package init(
+        fraction: Double?, style: TemperatureGaugeStyle? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
         self.fraction = fraction
+        self.style = style
         self.content = content
     }
 
     package var body: some View {
         ZStack {
             RingGaugeLayer(
-                fraction: fraction, animated: animatesReadings, readingInterval: readingInterval
+                fraction: fraction, style: style, animated: animatesReadings,
+                readingInterval: readingInterval
             )
             content()
         }

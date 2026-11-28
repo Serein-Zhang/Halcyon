@@ -106,7 +106,7 @@ package struct MetricChart: View {
     private var chart: some View {
         let axisDomain = displayDomain
         let chartYDomain = yDomain
-        let series = liveSeriesLines
+        let series = liveSeriesLines(yRange: chartYDomain)
         let scrolling = shouldScroll
         return Chart {
             ForEach(lines) { line in
@@ -139,7 +139,7 @@ package struct MetricChart: View {
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.faint)
                 AxisValueLabel(format: .dateTime.hour().minute(), anchor: .top)
                     .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                    .foregroundStyle(Theme.faint)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
         }
         .chartYAxis {
@@ -150,11 +150,11 @@ package struct MetricChart: View {
                         Text(verbatim: axisFormat(number))
                     }
                     .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                    .foregroundStyle(Theme.faint)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 } else {
                     AxisValueLabel()
                         .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 }
             }
         }
@@ -179,7 +179,10 @@ package struct MetricChart: View {
                         .onContinuousHover { phase in
                             switch phase {
                             case .active(let location):
-                                guard let frame = Self.plotFrame(proxy, in: geometry) else {
+                                guard let frame = Self.plotFrame(proxy, in: geometry),
+                                    frame.contains(CGPoint(x: location.x, y: location.y))
+                                else {
+                                    hoverDate = nil
                                     return
                                 }
                                 let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
@@ -199,8 +202,19 @@ package struct MetricChart: View {
     }
 
     private var yDomain: ClosedRange<Double> {
-        let values = lines.flatMap { $0.points.lazy.map(\.value) }.filter(\.isFinite)
-        guard let low = values.min(), let high = values.max() else { return 0...1 }
+        var low = Double.infinity
+        var high = -Double.infinity
+        var hasFiniteValue = false
+        for line in lines {
+            for point in line.points {
+                let value = point.value
+                guard value.isFinite else { continue }
+                low = min(low, value)
+                high = max(high, value)
+                hasFiniteValue = true
+            }
+        }
+        guard hasFiniteValue else { return 0...1 }
         let padding = max((high - low) * 0.15, minimumSpan / 2)
         var lower = low - padding
         let upper = high + padding
@@ -224,8 +238,7 @@ package struct MetricChart: View {
         return lower...upper
     }
 
-    private var liveSeriesLines: [LiveSeriesLine] {
-        let yRange = yDomain
+    private func liveSeriesLines(yRange: ClosedRange<Double>) -> [LiveSeriesLine] {
         let xSpan = domain.upperBound.timeIntervalSince(domain.lowerBound)
         let ySpan = yRange.upperBound - yRange.lowerBound
         return lines.map { line in

@@ -129,40 +129,54 @@ struct MenuBarPanel: View {
                 .accessibilityLabel("最近 30 分钟温度变化")
                 .accessibilityValue(spoken)
             }
-            ScaleBar(fraction: celsius.map(TemperatureScale.gaugeFraction), color: color,
+            ScaleBar(
+                fraction: celsius.map(TemperatureScale.gaugeFraction), color: color,
                 temperature: true)
         }
     }
 
     private func stats(_ snapshot: HardwareSnapshot?) -> some View {
-        HStack(spacing: 8) {
-            if model.isEnabled(.batteryPower) {
-                StatTile(
-                    page: .batteryPower, symbol: "bolt.fill", tint: Theme.power,
-                    title: String(localized: "系统功耗"),
-                    value: DisplayFormat.wattsValue(snapshot?.power.systemWatts), unit: "W")
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 4) {
+                statReadings(snapshot, rowLayout: false)
             }
-            if model.isEnabled(.performance) {
-                let usage = snapshot?.cpuUsage
-                StatTile(
-                    page: .performance, symbol: SidebarPage.performance.symbol,
-                    tint: SidebarPage.performance.tint, title: String(localized: "CPU 占用"),
-                    value: DisplayFormat.percentValue(usage), unit: "%",
-                    readoutColor: LoadScale.status(usage))
+            VStack(alignment: .leading, spacing: 4) {
+                statReadings(snapshot, rowLayout: true)
             }
-            if model.isEnabled(.batteryPower) {
-                let battery = snapshot?.power.battery
-                let fraction = battery?.chargePercent.flatMap {
-                    $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
-                }
-                let refilling = battery?.isCharging == true || battery?.fullyCharged == true
-                StatTile(
-                    page: .batteryPower, symbol: SidebarPage.batteryPower.symbol,
-                    tint: SidebarPage.batteryPower.tint, title: String(localized: "电池"),
-                    value: DisplayFormat.percentValue(fraction),
-                    unit: "%",
-                    readoutColor: refilling ? nil : LoadScale.status(remaining: fraction))
+        }
+        .padding(8)
+        .instrumentCard()
+    }
+
+    @ViewBuilder
+    private func statReadings(_ snapshot: HardwareSnapshot?, rowLayout: Bool) -> some View {
+        if model.isEnabled(.batteryPower) {
+            StatReading(
+                page: .batteryPower, symbol: "bolt.fill",
+                title: String(localized: "系统功耗"),
+                value: DisplayFormat.wattsValue(snapshot?.power.systemWatts), unit: "W",
+                rowLayout: rowLayout)
+        }
+        if model.isEnabled(.performance) {
+            let usage = snapshot?.cpuUsage
+            StatReading(
+                page: .performance, symbol: SidebarPage.performance.symbol,
+                title: String(localized: "CPU 占用"),
+                value: DisplayFormat.percentValue(usage), unit: "%",
+                rowLayout: rowLayout, readoutColor: LoadScale.status(usage))
+        }
+        if model.isEnabled(.batteryPower) {
+            let battery = snapshot?.power.battery
+            let fraction = battery?.chargePercent.flatMap {
+                $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
             }
+            let refilling = battery?.isCharging == true || battery?.fullyCharged == true
+            StatReading(
+                page: .batteryPower, symbol: SidebarPage.batteryPower.symbol,
+                title: String(localized: "电池"),
+                value: DisplayFormat.percentValue(fraction), unit: "%",
+                rowLayout: rowLayout,
+                readoutColor: refilling ? nil : LoadScale.status(remaining: fraction))
         }
     }
 
@@ -211,9 +225,12 @@ struct MenuBarPanel: View {
                         .buttonStyle(
                             RowButtonStyle(
                                 highlightInsets: EdgeInsets(
-                                    top: 0, leading: -8, bottom: 0, trailing: -8)))
+                                    top: 0, leading: -8, bottom: 0, trailing: -8))
+                        )
                         .accessibilityLabel("传感器 \(item.name)")
-                        .accessibilityValue(DisplayFormat.temperature(item.sensor?.celsius, unit: unit))
+                        .accessibilityValue(
+                            DisplayFormat.temperature(item.sensor?.celsius, unit: unit)
+                        )
                         .accessibilityHint("打开传感器页面")
                     }
                 }
@@ -277,14 +294,14 @@ struct MenuBarPanel: View {
     }
 }
 
-/// One reading from a module without a card here; it opens that module's page.
-private struct StatTile: View {
+/// One reading from a module without a separate card; it opens that module's page.
+private struct StatReading: View {
     let page: SidebarPage
     let symbol: String
-    let tint: Color
     let title: String
     let value: String
     let unit: String
+    let rowLayout: Bool
     @Environment(\.appActions) private var actions
 
     var readoutColor: Color? = nil
@@ -294,29 +311,56 @@ private struct StatTile: View {
         Button {
             actions.showMainWindow(page)
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    SymbolBadge(symbol, tint: tint, size: 20)
-                    Text(verbatim: title)
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+            Group {
+                if rowLayout {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            caption.fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 8)
+                            reading
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            caption
+                            reading.frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        caption.fixedSize(horizontal: true, vertical: false)
+                        reading.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                RollingReadout(
-                    text: value, font: .instrumentDigits(size: 17, weight: .regular),
-                    color: known ? NSColor(readoutColor ?? Color(nsColor: .labelColor)) : .secondaryLabelColor, unit: known ? unit : nil,
-                    unitFont: .instrumentDigits(size: 11, weight: .regular))
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 10)
+            .padding(4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(CardButtonStyle(tint: tint))
+        .buttonStyle(RowButtonStyle())
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(Text(verbatim: known ? "\(value) \(unit)" : String(localized: "不可用")))
         .accessibilityHint("打开「\(page.title)」")
+    }
+
+    private var caption: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            Text(verbatim: title)
+                .lineLimit(1)
+        }
+        .font(.app(.caption))
+        .foregroundStyle(.secondary)
+    }
+
+    private var reading: some View {
+        let known = value != DisplayFormat.unavailable
+        return RollingReadout(
+            text: value, font: .instrumentDigits(size: 17, weight: .regular),
+            color: known
+                ? NSColor(readoutColor ?? Color(nsColor: .labelColor)) : .secondaryLabelColor,
+            unit: known ? unit : nil,
+            unitFont: .instrumentDigits(size: 11, weight: .regular)
+        )
+        .fixedSize()
     }
 }
 
@@ -388,7 +432,9 @@ private struct QuickControl: View {
 
     private var options: [SegmentedChoice<FanMode>.Option] {
         [SegmentedChoice<FanMode>.Option(.automatic, title: String(localized: "自动"))]
-            + BoostLevel.allCases.map { SegmentedChoice<FanMode>.Option(.boost($0), title: $0.title) }
+            + BoostLevel.allCases.map {
+                SegmentedChoice<FanMode>.Option(.boost($0), title: $0.title)
+            }
     }
 
     /// A preset or custom mode selects none of the four segments.

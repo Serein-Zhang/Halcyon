@@ -190,87 +190,110 @@ private extension BoostLevel {
     }
 }
 
-/// One fan: its turning glyph, the actual speed large, and the range bar with the controller's
-/// target. The legend tick under the bar takes the same color as the target tick on it.
+/// The actual reading is primary; the controller target and reported range are separate.
 private struct FanOverview: View {
     @EnvironmentObject private var state: PanelState
-    @EnvironmentObject private var draft: FanControlDraft
     let fan: FanReading
 
     var body: some View {
         let range = ScaleBar.fanRange(fan)
         let rpmValue = DisplayFormat.rpmValue(fan.rpm)
         let target = fan.targetRPM.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        let tint = Theme.fanColor(fan.id)
+        let actualFraction = fan.rpm.flatMap { rpm -> Double? in
+            guard let range, range.contains(rpm) else { return nil }
+            return ScaleBar.fraction(rpm, in: range)
+        }
+        let targetFraction = target.flatMap { rpm -> Double? in
+            guard let range, range.contains(rpm) else { return nil }
+            return ScaleBar.fraction(rpm, in: range)
+        }
         let controlling = state.status.isFanfoldControlling
         let targetColor = controlling && target != nil ? Theme.accent : Color.secondary
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 12) {
-                FanGlyph(rpm: fan.rpm, tint: tint)
-                    .frame(width: 38, height: 38)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(tint.opacity(0.13)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("风扇 \(fan.id + 1)").font(.app(.headline).weight(.semibold))
-                    Text("实际转速").font(.app(.caption)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    heading
+                    Spacer(minLength: 8)
+                    readout(rpmValue: rpmValue, target: target, targetFraction: targetFraction, targetColor: targetColor)
                 }
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 2) {
-                    RollingReadout(
-                        text: rpmValue,
-                        font: .instrumentDigits(size: 30, weight: .light),
-                        color: .labelColor,
-                        unit: rpmValue == DisplayFormat.unavailable ? nil : "RPM",
-                        unitFont: .instrumentDigits(size: 12, weight: .regular))
-                    Text(shareOfMaximum)
-                        .font(.app(.caption).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    heading
+                    readout(rpmValue: rpmValue, target: target, targetFraction: targetFraction, targetColor: targetColor)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
-            VStack(alignment: .leading, spacing: 7) {
-                FanProgressBar(
-                    fraction: ScaleBar.fraction(fan.rpm, in: range),
-                    target: ScaleBar.fraction(target, in: range),
-                    controlling: controlling, tint: tint
-                )
-                .help("刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。")
-                HStack(spacing: 6) {
-                    Text(
-                        range.map { String(localized: "最低 \(DisplayFormat.rpmValue($0.lowerBound))") }
-                            ?? String(localized: "范围不可用"))
-                    Spacer(minLength: 6)
-                    HStack(spacing: 5) {
-                        Capsule().fill(targetColor).frame(width: 2, height: 10)
-                        Text("目标 \(DisplayFormat.rpm(target))")
+            VStack(alignment: .leading, spacing: 4) {
+                if let range {
+                    if actualFraction != nil || targetFraction != nil {
+                        FanProgressBar(
+                            fraction: actualFraction, target: targetFraction,
+                            controlling: controlling, tint: Theme.fanColor(fan.id)
+                        )
+                        .help("刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。")
                     }
-                    .foregroundStyle(targetColor)
-                    .help("风扇控制器当前追随的目标转速（SMC F\(fan.id)Tg）")
-                    Spacer(minLength: 6)
-                    Text(
-                        range.map { String(localized: "最高 \(DisplayFormat.rpmValue($0.upperBound))") }
-                            ?? "")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Text("最低 \(DisplayFormat.rpm(range.lowerBound))")
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 8)
+                            Text("最高 \(DisplayFormat.rpm(range.upperBound))")
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("最低 \(DisplayFormat.rpm(range.lowerBound))")
+                            Text("最高 \(DisplayFormat.rpm(range.upperBound))")
+                        }
+                    }
+                } else {
+                    Text("范围不可用")
                 }
-                .font(.app(.caption).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
             }
+            .font(.app(.caption).monospacedDigit())
+            .foregroundStyle(.secondary)
         }
         .padding(Theme.cardPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .instrumentCard()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("风扇 \(fan.id + 1)")
-        .accessibilityValue(
-            "实际转速 \(DisplayFormat.rpm(fan.rpm))，\(shareOfMaximum)，目标转速 \(DisplayFormat.rpm(target))，最低 \(DisplayFormat.rpm(range?.lowerBound))，最高 \(DisplayFormat.rpm(range?.upperBound))，\(state.status.title(presets: draft.presets, curves: state.curves))"
-        )
+        .accessibilityElement(children: .combine)
     }
 
-    private var shareOfMaximum: String {
-        guard let rpm = fan.rpm, rpm.isFinite, rpm >= 0, let maximum = fan.maximumRPM,
-            maximum.isFinite, maximum > 0
-        else { return String(localized: "占最高转速 —") }
-        return String(localized: "占最高转速 \(DisplayFormat.percent(rpm / maximum))")
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("风扇 \(fan.id + 1)").font(.app(.headline).weight(.semibold))
+            HStack(spacing: 8) {
+                Text("实际转速")
+                if fan.rpm == 0 {
+                    Text("已停转")
+                }
+            }
+            .font(.app(.caption))
+            .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func readout(
+        rpmValue: String, target: Double?, targetFraction: Double?, targetColor: Color
+    ) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            RollingReadout(
+                text: rpmValue,
+                font: .instrumentDigits(size: 30, weight: .light),
+                color: rpmValue == DisplayFormat.unavailable ? .secondaryLabelColor : .labelColor,
+                unit: rpmValue == DisplayFormat.unavailable ? nil : "RPM",
+                unitFont: .instrumentDigits(size: 12, weight: .regular))
+            HStack(spacing: 4) {
+                if targetFraction != nil {
+                    Capsule().fill(targetColor).frame(width: 2, height: 10)
+                        .accessibilityHidden(true)
+                }
+                Text("控制器目标 \(DisplayFormat.rpm(target))")
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .font(.app(.caption).monospacedDigit())
+            .foregroundStyle(targetColor)
+            .help("风扇控制器当前追随的目标转速（SMC F\(fan.id)Tg）")
+        }
     }
 }
 

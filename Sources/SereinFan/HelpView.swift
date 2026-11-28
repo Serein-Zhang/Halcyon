@@ -55,26 +55,23 @@ struct HelpView: View {
     }
 
     private var questions: some View {
-        let fan = SidebarPage.fanControl.tint
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             CardHeader(String(localized: "常见问题"), symbol: "questionmark.bubble")
                 .padding(.bottom, 6)
             DisclosureGroup {
                 Text("Apple 芯片机型的主温度来自芯片 die 传感器，Intel 机型使用 TC0P；系统热压力由 macOS 单独报告，并不是温度或风扇转速。风扇实际转速与目标转速也可能不同。不可读取的数据以「—」显示。")
                     .faqAnswer()
             } label: {
-                question(
-                    "温度、热压力与转速分别是什么意思？", symbol: "thermometer.medium",
-                    tint: SidebarPage.sensors.tint)
+                question("温度、热压力与转速分别是什么意思？", index: "01")
             }
-            SettingsDivider(inset: FAQLayout.textInset)
+            SettingsDivider(inset: FAQLayout.textInset).opacity(0.6)
             DisclosureGroup {
                 Text("系统自动由 macOS 调节。均衡、强劲和全速分别按风扇可用范围的 50%、75% 和 100% 计算固定目标；自定义和预设使用指定转速。曲线依据所选温度传感器计算目标，并对变化做平滑和限速。")
                     .faqAnswer()
             } label: {
-                question("自动、均衡、强劲、全速和曲线有何区别？", symbol: "fanblades", tint: fan)
+                question("自动、均衡、强劲、全速和曲线有何区别？", index: "02")
             }
-            SettingsDivider(inset: FAQLayout.textInset)
+            SettingsDivider(inset: FAQLayout.textInset).opacity(0.6)
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("退出清晏、应用连接中断或 Mac 睡眠时，后台助手会尝试交回；睡眠唤醒后，若原连接仍在，会尝试恢复。")
@@ -84,30 +81,30 @@ struct HelpView: View {
                 }
                 .faqAnswer()
             } label: {
-                question("何时会交回系统自动？", symbol: "arrow.uturn.backward", tint: fan)
+                question("何时会交回系统自动？", index: "03")
             }
-            SettingsDivider(inset: FAQLayout.textInset)
+            SettingsDivider(inset: FAQLayout.textInset).opacity(0.6)
             DisclosureGroup {
                 Text("风扇控制面向具有一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证；其他符合条件的机型为测试版。Intel Mac 和无风扇机型只提供监测。")
                     .faqAnswer()
             } label: {
-                question("哪些 Mac 的控制功能处于测试版？", symbol: "laptopcomputer", tint: fan)
+                question("哪些 Mac 的控制功能处于测试版？", index: "04")
             }
-            SettingsDivider(inset: FAQLayout.textInset)
+            SettingsDivider(inset: FAQLayout.textInset).opacity(0.6)
             DisclosureGroup {
                 Text("首次切换到非自动模式时可安装后台助手，安装需要管理员授权；之后可在「设置 › 后台助手」中更新、重新安装或卸载。卸载前会尝试交回系统自动，并再次请求管理员授权。")
                     .faqAnswer()
             } label: {
-                question("如何安装或卸载后台助手？", symbol: "lock.shield", tint: fan)
+                question("如何安装或卸载后台助手？", index: "05")
             }
-            SettingsDivider(inset: FAQLayout.textInset)
+            SettingsDivider(inset: FAQLayout.textInset).opacity(0.6)
             DisclosureGroup {
                 Text("监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。清晏通过 Sparkle 检查更新。")
                     .faqAnswer()
             } label: {
-                question("风扇控制如何收费？", symbol: "key", tint: Theme.accent)
+                question("风扇控制如何收费？", index: "06")
             }
-            SettingsDivider(inset: FAQLayout.textInset)
+            SettingsDivider(inset: FAQLayout.textInset).opacity(0.6)
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("请在 GitHub Issues 描述机型、系统版本和复现步骤。请勿公开许可证或其他敏感信息。")
@@ -123,9 +120,7 @@ struct HelpView: View {
                 }
                 .faqAnswer()
             } label: {
-                question(
-                    "如何反馈问题？", symbol: "bubble.left.and.exclamationmark.bubble.right",
-                    tint: Theme.ink)
+                question("如何反馈问题？", index: "07")
             }
         }
         .disclosureGroupStyle(FAQDisclosureStyle())
@@ -134,11 +129,16 @@ struct HelpView: View {
         .instrumentCard()
     }
 
-    private func question(_ text: LocalizedStringKey, symbol: String, tint: Color) -> some View {
-        HStack(spacing: FAQLayout.badgeSpacing) {
-            SymbolBadge(symbol, tint: tint, size: FAQLayout.badgeSize)
+    private func question(_ text: LocalizedStringKey, index: String) -> some View {
+        HStack(spacing: FAQLayout.indexSpacing) {
+            Text(verbatim: index)
+                .font(.app(.caption).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: FAQLayout.indexWidth, alignment: .leading)
+                .accessibilityHidden(true)
             Text(text)
                 .font(.app(.body))
+                .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -146,10 +146,10 @@ struct HelpView: View {
 }
 
 private enum FAQLayout {
-    static let badgeSize: CGFloat = 26
-    static let badgeSpacing: CGFloat = 12
-    /// Answers and dividers line up with the question text, past the badge.
-    static let textInset = badgeSize + badgeSpacing
+    static let indexWidth: CGFloat = 24
+    static let indexSpacing: CGFloat = 12
+    /// Answers and dividers align with the question text.
+    static let textInset = indexWidth + indexSpacing
 }
 
 private extension View {
@@ -191,6 +191,7 @@ private struct FAQDisclosure: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.vertical, 10)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(

@@ -1,3 +1,4 @@
+import AppKit
 import HalcyonUI
 import SwiftUI
 
@@ -7,6 +8,7 @@ struct AppearanceSection: View {
     var body: some View {
         SettingsCard(
             String(localized: "颜色"), symbol: "paintpalette",
+            disclosureID: SettingsDisclosureID.appearance,
             note: String(
                 localized:
                     "模块颜色用于图表、仪表和模块磁贴；状态颜色表示正常、偏高或严重。"
@@ -62,7 +64,10 @@ struct AppearanceSection: View {
             }
             HStack {
                 Spacer()
-                Button(String(localized: "全部恢复默认")) { palette.resetAll() }
+                Button(String(localized: "全部恢复默认")) {
+                    palette.resetAll()
+                    PaletteColorPanelController.shared.synchronize()
+                }
                     .buttonStyle(SoftButtonStyle())
                     .controlSize(.small)
                     .accessibilityLabel(String(localized: "全部恢复默认"))
@@ -75,94 +80,173 @@ struct AppearanceSection: View {
 private struct PaletteRoleRow: View {
     let role: PaletteRole
     @ObservedObject var palette: PaletteStore
+    @State private var isPresented = false
 
-    private var pickerBinding: Binding<Color> {
-        Binding(
-            get: { palette.choice(for: role).color },
-            set: { color in
-                if let custom = PaletteColor(custom: color) { palette.set(custom, for: role) }
-            })
+    private var choice: PaletteColor { palette.choice(for: role) }
+
+    private var selectedHue: PaletteColor.SystemHue? {
+        guard case .system(let hue) = choice else { return nil }
+        return hue
+    }
+
+    private var selectionDescription: String {
+        switch choice {
+        case .system(let hue):
+            return hue.title
+        case .custom:
+            return String(localized: "自定义颜色") + " · " + choice.storage
+        }
     }
 
     var body: some View {
         SettingsRow(role.title) {
-            HStack(spacing: 7) {
-                PaletteHuePicker(role: role, palette: palette)
-                ColorPicker(
-                    String(localized: "自定义颜色"), selection: pickerBinding, supportsOpacity: false
-                )
-                .labelsHidden()
-                .controlSize(.small)
-                .accessibilityLabel(Text(role.title + " · " + String(localized: "自定义颜色")))
-                if !palette.isDefault(role) {
+            Button {
+                isPresented.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(choice.color)
+                        .overlay(Circle().strokeBorder(Theme.rule, lineWidth: 1))
+                        .frame(width: 20, height: 20)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minWidth: 44, minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(QuietButtonStyle())
+            .help(String(localized: "选择颜色"))
+            .accessibilityLabel(Text(role.title + " · " + String(localized: "选择颜色")))
+            .accessibilityValue(Text(selectionDescription))
+            .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.fixed(32), spacing: 8), count: 4),
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        ForEach(PaletteColor.SystemHue.allCases) { hue in
+                            let selected = selectedHue == hue
+                            Button {
+                                palette.set(.system(hue), for: role)
+                                PaletteColorPanelController.shared.synchronize(role: role)
+                                isPresented = false
+                            } label: {
+                                ZStack {
+                                    if selected {
+                                        Circle()
+                                            .strokeBorder(Color.primary.opacity(0.72), lineWidth: 1.5)
+                                    }
+                                    Circle()
+                                        .fill(PaletteColor.system(hue).color)
+                                        .overlay(Circle().strokeBorder(Theme.rule, lineWidth: 1))
+                                        .frame(width: 24, height: 24)
+                                }
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(QuietButtonStyle())
+                            .help(hue.title)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(hue.title)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
                     Button {
-                        palette.set(nil, for: role)
+                        let selectedRole = role
+                        let store = palette
+                        isPresented = false
+                        DispatchQueue.main.async {
+                            PaletteColorPanelController.shared.present(
+                                for: selectedRole, palette: store)
+                        }
                     } label: {
-                        Image(systemName: "arrow.counterclockwise")
+                        Text(String(localized: "自定义颜色"))
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(QuietButtonStyle())
-                    .help(String(localized: "恢复默认颜色"))
+                    .controlSize(.small)
+                    .accessibilityLabel(Text(role.title + " · " + String(localized: "自定义颜色")))
+                    Button {
+                        palette.set(nil, for: role)
+                        PaletteColorPanelController.shared.synchronize(role: role)
+                        isPresented = false
+                    } label: {
+                        Text(String(localized: "恢复默认颜色"))
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .controlSize(.small)
+                    .disabled(palette.isDefault(role))
                     .accessibilityLabel(Text(role.title + " · " + String(localized: "恢复默认颜色")))
                 }
+                .padding(12)
+                .frame(width: 200, alignment: .leading)
             }
         }
     }
 }
 
-private struct PaletteHuePicker: View {
-    let role: PaletteRole
-    @ObservedObject var palette: PaletteStore
-    @State private var isPresented = false
+/// The system panel outlives the popover, so its active role is owned independently of the row.
+@MainActor
+private final class PaletteColorPanelController: NSObject {
+    static let shared = PaletteColorPanelController()
 
-    private var selectedHue: PaletteColor.SystemHue? {
-        guard case .system(let hue) = palette.choice(for: role) else { return nil }
-        return hue
+    private weak var panel: NSColorPanel?
+    private weak var palette: PaletteStore?
+    private var role: PaletteRole?
+    private var isConfiguring = false
+
+    private override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(panelWillClose(_:)),
+            name: NSWindow.willCloseNotification, object: nil)
     }
 
-    var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            // The color well beside it already shows the current color.
-            Image(systemName: "paintpalette")
-        }
-        .buttonStyle(QuietButtonStyle())
-        .help(String(localized: "选择颜色"))
-        .accessibilityLabel(Text(role.title + " · " + String(localized: "选择颜色")))
-        .accessibilityValue(Text(selectedHue?.title ?? String(localized: "自定义颜色")))
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 4), spacing: 8
-            ) {
-                ForEach(PaletteColor.SystemHue.allCases) { hue in
-                    let selected = selectedHue == hue
-                    Button {
-                        palette.set(.system(hue), for: role)
-                        isPresented = false
-                    } label: {
-                        Circle()
-                            .fill(PaletteColor.system(hue).color)
-                            .frame(width: 24, height: 24)
-                            .overlay {
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .shadow(color: .black.opacity(0.55), radius: 1)
-                                }
-                            }
-                            .frame(width: 30, height: 30)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(QuietButtonStyle())
-                    .help(hue.title)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(hue.title)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(12)
-            .frame(width: 176)
-        }
+    func present(for role: PaletteRole, palette: PaletteStore) {
+        let panel = NSColorPanel.shared
+        isConfiguring = true
+        panel.showsAlpha = false
+        panel.isContinuous = true
+        panel.color = palette.choice(for: role).nsColor
+        self.palette = palette
+        self.role = role
+        self.panel = panel
+        panel.setTarget(self)
+        panel.setAction(#selector(colorDidChange(_:)))
+        isConfiguring = false
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Keep an open panel in sync when its active role is changed by a preset or a reset.
+    func synchronize(role changedRole: PaletteRole? = nil) {
+        guard let panel, let palette, let role,
+            changedRole == nil || changedRole == role
+        else { return }
+        isConfiguring = true
+        panel.color = palette.choice(for: role).nsColor
+        isConfiguring = false
+    }
+
+    @objc private func colorDidChange(_ sender: NSColorPanel) {
+        guard !isConfiguring, sender === panel, let palette, let role,
+            let color = PaletteColor(custom: Color(nsColor: sender.color))
+        else { return }
+        palette.set(color, for: role)
+    }
+
+    @objc private func panelWillClose(_ notification: Notification) {
+        guard let closingPanel = notification.object as? NSColorPanel,
+            closingPanel === panel
+        else { return }
+        closingPanel.setTarget(nil)
+        closingPanel.setAction(nil)
+        panel = nil
+        palette = nil
+        role = nil
     }
 }

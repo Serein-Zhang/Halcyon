@@ -150,15 +150,17 @@ package enum TemperatureScale {
     package static let gaugeRange: ClosedRange<Double> = 20...110
 
     /// Color stops along the 20–110 °C scale (0 = 20 °C, 1 = 110 °C) in the chosen gauge style.
-    /// Gradient: green up to 50 °C, yellow at 80 °C, red from 95 °C. Bands: flat colors whose
-    /// short blends end exactly at 80 °C and 95 °C.
-    package
-        static var stops: [Gradient.Stop]
-    {
+    /// Gradient: green up to 50 °C, yellow at 80 °C, red from 95 °C. Bands switch at 80 °C and
+    /// 95 °C without blending across either threshold.
+    package static var stops: [Gradient.Stop] {
+        stops(for: Palette.temperatureGaugeStyle)
+    }
+
+    static func stops(for style: TemperatureGaugeStyle) -> [Gradient.Stop] {
         let normal = Theme.normalTemperature
         let warning = Theme.warning
         let alarm = Theme.alarm
-        switch Palette.temperatureGaugeStyle {
+        switch style {
         case .gradient:
             return [
                 .init(color: normal, location: 0),
@@ -167,14 +169,14 @@ package enum TemperatureScale {
                 .init(color: alarm, location: CGFloat(gaugeFraction(criticalFrom))),
                 .init(color: alarm, location: 1),
             ]
-        case .bands:
+        case .current, .bands:
             return [
                 .init(color: normal, location: 0),
-                .init(color: normal, location: CGFloat(gaugeFraction(hotFrom - 2))),
-        .init(color: warning, location: CGFloat(gaugeFraction(hotFrom))),
-        .init(color: warning, location: CGFloat(gaugeFraction(criticalFrom - 2))),
-        .init(color:alarm, location: CGFloat(gaugeFraction(criticalFrom))),
-        .init(color: alarm, location: 1),
+                .init(color: normal, location: CGFloat(gaugeFraction(hotFrom))),
+                .init(color: warning, location: CGFloat(gaugeFraction(hotFrom))),
+                .init(color: warning, location: CGFloat(gaugeFraction(criticalFrom))),
+                .init(color: alarm, location: CGFloat(gaugeFraction(criticalFrom))),
+                .init(color: alarm, location: 1),
             ]
         }
     }
@@ -206,21 +208,50 @@ package enum TemperatureScale {
         return min(max((celsius - gaugeRange.lowerBound) / span, 0), 1)
     }
 
-    /// The reading's color: the scale's color at that temperature, so the text matches the tip of
-    /// its ring or bar. Unknown is secondary, never a status color.
-
+    /// The reading's color: the scale's color at that temperature. Unknown is secondary, never a
+    /// status color.
     package static func valueColor(_ celsius: Double?) -> Color {
-        guard let nsColor = valueNSColor(celsius) else { return .secondary }
+        valueColor(celsius, style: Palette.temperatureGaugeStyle)
+    }
+
+    package static func valueColor(_ celsius: Double?, style: TemperatureGaugeStyle) -> Color {
+        guard let nsColor = valueNSColor(celsius, style: style) else { return .secondary }
         return Color(nsColor: nsColor)
     }
 
+    /// The ring's main digit stays neutral in the current-status style; other temperature ink
+    /// follows the selected scale.
+    package static func readoutNSColor(_ celsius: Double?, style: TemperatureGaugeStyle) -> NSColor {
+        guard let celsius, celsius.isFinite else { return .secondaryLabelColor }
+        if style == .current { return .labelColor }
+        return valueNSColor(celsius, style: style) ?? .secondaryLabelColor
+    }
+
     package static func valueNSColor(_ celsius: Double?) -> NSColor? {
+        valueNSColor(celsius, style: Palette.temperatureGaugeStyle)
+    }
+
+    static func statusRole(for celsius: Double?) -> PaletteRole? {
         guard let celsius, celsius.isFinite else { return nil }
-        let normal = Palette.nsColor(.statusNormal)
-        let warning = Palette.nsColor(.statusWarning)
-        let alarm = Palette.nsColor(.statusCritical)
-        switch Palette.temperatureGaugeStyle {
+        if celsius < hotFrom { return .statusNormal }
+        if celsius < criticalFrom { return .statusWarning }
+        return .statusCritical
+    }
+
+    static func statusRole(atGaugeFraction fraction: Double?) -> PaletteRole? {
+        guard let fraction, fraction.isFinite else { return nil }
+        if fraction < gaugeFraction(hotFrom) { return .statusNormal }
+        if fraction < gaugeFraction(criticalFrom) { return .statusWarning }
+        return .statusCritical
+    }
+
+    static func valueNSColor(_ celsius: Double?, style: TemperatureGaugeStyle) -> NSColor? {
+        guard let celsius, celsius.isFinite else { return nil }
+        switch style {
         case .gradient:
+            let normal = Palette.nsColor(.statusNormal)
+            let warning = Palette.nsColor(.statusWarning)
+            let alarm = Palette.nsColor(.statusCritical)
             switch celsius {
             case ..<warmFrom: return normal
             case ..<hotFrom:
@@ -231,12 +262,9 @@ package enum TemperatureScale {
                     warning, alarm, fraction: (celsius - hotFrom) / (criticalFrom - hotFrom))
             default: return alarm
             }
-        case .bands:
-            switch celsius {
-            case ..<hotFrom: return normal
-            case ..<criticalFrom: return warning
-            default: return alarm
-            }
+        case .current, .bands:
+            guard let role = statusRole(for: celsius) else { return nil }
+            return Palette.nsColor(role)
         }
     }
 }

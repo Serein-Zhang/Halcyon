@@ -20,6 +20,9 @@ package enum SettingsKey {
     package static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
     package static let temperatureGaugeStyle = "halcyon.appearance.temperatureGauge"
     package static let loadStatusColors = "halcyon.appearance.loadStatusColors"
+    package static func settingsDisclosureExpanded(_ sectionID: String) -> String {
+        "halcyon.settings.disclosure.\(sectionID).expanded"
+    }
 
     /// A user color for a palette role; missing means the role's default.
     package static func paletteColor(_ role: String) -> String {

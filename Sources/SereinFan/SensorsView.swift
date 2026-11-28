@@ -213,17 +213,20 @@ private struct TemperatureOverview: View {
     var body: some View {
         let reading = snapshot?.temperature
         let celsius = reading.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+        let gaugeStyle = Palette.temperatureGaugeStyle
         VStack(alignment: .leading, spacing: 6) {
             CardHeader(
                 String(localized: "温度"), symbol: "thermometer.medium",
                 tint: SidebarPage.sensors.tint)
             HStack(alignment: .center, spacing: 28) {
-                RingGauge(fraction: celsius.map(TemperatureScale.gaugeFraction)) {
+                RingGauge(
+                    fraction: celsius.map(TemperatureScale.gaugeFraction), style: gaugeStyle
+                ) {
                     VStack(spacing: 2) {
                         RollingReadout(
                             text: DisplayFormat.temperatureValue(celsius, unit: unit),
                             font: .instrumentDigits(size: 42, weight: .light),
-                            color: NSColor(TemperatureScale.valueColor(celsius)),
+                            color: TemperatureScale.readoutNSColor(celsius, style: gaugeStyle),
                             unit: celsius == nil ? nil : unit.symbol,
                             unitFont: .instrumentDigits(size: 16, weight: .regular))
                         Text(
@@ -247,15 +250,15 @@ private struct TemperatureOverview: View {
                 VStack(alignment: .leading, spacing: 16) {
                     sessionRange(celsius: celsius)
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { tiles }
+                        HStack(alignment: .top, spacing: 16) { tiles }
                             .fixedSize(horizontal: false, vertical: true)
-                        VStack(spacing: 10) {
-                            HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(alignment: .top, spacing: 16) {
                                 sessionLowTile
                                 sessionHighTile
                             }
                             .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 10) {
+                            HStack(alignment: .top, spacing: 16) {
                                 dieTile
                                 trendTile
                             }
@@ -299,21 +302,21 @@ private struct TemperatureOverview: View {
     }
 
     private var sessionLowTile: some View {
-        SensorStatTile {
-            Readout(
-                label: String(localized: "会话最低"),
-                value: DisplayFormat.temperatureValue(statistics?.minimum, unit: unit),
-                unit: unit.symbol, size: 17)
-        }
+        let value = DisplayFormat.temperatureValue(statistics?.minimum, unit: unit)
+        return Readout(
+            label: String(localized: "会话最低"),
+            value: value, unit: unit.symbol, size: 17,
+            color: value == DisplayFormat.unavailable ? .secondary : .primary)
+            .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var sessionHighTile: some View {
-        SensorStatTile {
-            Readout(
-                label: String(localized: "会话最高"),
-                value: DisplayFormat.temperatureValue(statistics?.maximum, unit: unit),
-                unit: unit.symbol, size: 17)
-        }
+        let value = DisplayFormat.temperatureValue(statistics?.maximum, unit: unit)
+        return Readout(
+            label: String(localized: "会话最高"),
+            value: value, unit: unit.symbol, size: 17,
+            color: value == DisplayFormat.unavailable ? .secondary : .primary)
+            .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var dieTile: some View {
@@ -324,19 +327,19 @@ private struct TemperatureOverview: View {
             dieSensors.isEmpty
             ? nil : dieSensors.reduce(0.0) { $0 + $1.celsius } / Double(dieSensors.count)
         let hottestDie = dieSensors.max { $0.celsius < $1.celsius }
-        return SensorStatTile {
-            VStack(alignment: .leading, spacing: 3) {
-                Readout(
-                    label: String(localized: "die 平均"),
-                    value: DisplayFormat.temperatureValue(dieAverage, unit: unit),
-                    unit: unit.symbol, size: 17)
-                Text("最热 \(hottestDie?.name ?? DisplayFormat.unavailable)")
-                    .font(.app(.caption2))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
+        return VStack(alignment: .leading, spacing: 3) {
+            Readout(
+                label: String(localized: "die 平均"),
+                value: DisplayFormat.temperatureValue(dieAverage, unit: unit),
+                unit: unit.symbol, size: 17,
+                color: dieAverage == nil ? .secondary : .primary)
+            Text("最热 \(hottestDie?.name ?? DisplayFormat.unavailable)")
+                .font(.app(.caption2))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
         .help("当前可读取的芯片 die 温度的平均值及最热传感器。")
     }
 
@@ -345,11 +348,11 @@ private struct TemperatureOverview: View {
             let direction = delta > 0.05 ? "↑" : delta < -0.05 ? "↓" : "↔"
             return "\(direction) \(DisplayFormat.number(abs(delta), fractionDigits: 1))"
         }
-        return SensorStatTile {
-            Readout(
-                label: String(localized: "最近 1 分钟"),
-                value: value ?? DisplayFormat.unavailable, unit: unit.symbol, size: 17)
-        }
+        return Readout(
+            label: String(localized: "最近 1 分钟"),
+            value: value ?? DisplayFormat.unavailable, unit: unit.symbol, size: 17,
+            color: value == nil ? .secondary : .primary)
+        .frame(minWidth: 100, maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("最近 1 分钟温度变化")
         .accessibilityValue(value.map { "\($0) \(unit.symbol)" } ?? DisplayFormat.unavailable)
@@ -380,6 +383,7 @@ private struct BandLegend: View {
     var body: some View {
         Group {
             switch Palette.temperatureGaugeStyle {
+            case .current: current
             case .gradient: gradient
             case .bands: bands
             }
@@ -426,6 +430,16 @@ private struct BandLegend: View {
         .frame(maxWidth: 360, alignment: .leading)
     }
 
+    private var current: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Capsule()
+                .fill(TemperatureScale.barGradient)
+                .frame(height: 6)
+                .accessibilityHidden(true)
+            bands
+        }
+        .frame(maxWidth: 360, alignment: .leading)
+    }
     private var bands: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             swatch(TemperatureScale.valueColor(TemperatureScale.hotFrom)) {

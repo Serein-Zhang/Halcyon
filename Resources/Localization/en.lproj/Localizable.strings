@@ -761,3 +761,6 @@
 "自定义颜色" = "Custom Color";
 "恢复默认颜色" = "Restore Default Color";
 "选择颜色" = "Choose Color";
+"已停转" = "Stopped";
+"控制器目标 %@" = "Controller target %@";
+"单色" = "Single Color";

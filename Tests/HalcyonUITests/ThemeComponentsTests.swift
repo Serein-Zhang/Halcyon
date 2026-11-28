@@ -27,12 +27,61 @@ import Testing
 }
 
 @Test func temperatureStopsLandOnTheDisplayThresholds() {
-    let stops = TemperatureScale.stops
-    let hot = stops.first { $0.location == CGFloat(TemperatureScale.gaugeFraction(80)) }
-    let critical = stops.first { $0.location == CGFloat(TemperatureScale.gaugeFraction(95)) }
-    #expect(hot?.color == Theme.warning)
-    #expect(critical?.color == Theme.alarm)
+    let stops = TemperatureScale.stops(for: .gradient)
+    #expect(
+        stops.contains {
+            $0.location == CGFloat(TemperatureScale.gaugeFraction(80)) && $0.color == Theme.warning
+        })
+    #expect(
+        stops.contains {
+            $0.location == CGFloat(TemperatureScale.gaugeFraction(95)) && $0.color == Theme.alarm
+        })
     #expect(stops.map(\.location) == stops.map(\.location).sorted())
+}
+
+@Test func temperatureBandStopsAndValuesSwitchAtTheSameThresholds() {
+    let hot = CGFloat(TemperatureScale.gaugeFraction(80))
+    let critical = CGFloat(TemperatureScale.gaugeFraction(95))
+    let stops = TemperatureScale.stops(for: .bands)
+    #expect(stops.map(\.location) == [0, hot, hot, critical, critical, 1])
+    #expect(
+        stops.map(\.color) == [
+            Theme.normalTemperature, Theme.normalTemperature, Theme.warning,
+            Theme.warning, Theme.alarm, Theme.alarm,
+        ])
+
+    let readings: [(Double, PaletteRole)] = [
+        (78, .statusNormal), (79.999, .statusNormal), (80, .statusWarning),
+        (93, .statusWarning), (94.999, .statusWarning), (95, .statusCritical),
+    ]
+    for (celsius, role) in readings {
+        #expect(TemperatureScale.valueNSColor(celsius, style: .bands) == Palette.nsColor(role))
+    }
+}
+
+@Test func temperatureStyleDefaultsWithoutOverwritingExplicitChoices() throws {
+    let suite = "halcyon.tests.thermal-style.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let key = "halcyon.appearance.temperatureGauge"  // Previously shipped preference.
+    let freshStyle = Palette.Snapshot(defaults: defaults).gaugeStyle
+    #expect(freshStyle == .current)
+    #expect(defaults.object(forKey: key) == nil)
+    for style in TemperatureGaugeStyle.allCases {
+        defaults.set(style.rawValue, forKey: key)
+        #expect(Palette.Snapshot(defaults: defaults).gaugeStyle == style)
+        #expect(defaults.string(forKey: key) == style.rawValue)
+    }
+    for (celsius, role) in [
+        (79.9, PaletteRole.statusNormal), (80, .statusWarning),
+        (91.1, .statusWarning), (94.9, .statusWarning), (95, .statusCritical),
+    ] {
+        #expect(TemperatureScale.valueNSColor(celsius, style: freshStyle) == Palette.nsColor(role))
+    }
+    #expect(TemperatureScale.valueNSColor(nil, style: freshStyle) == nil)
+    #expect(TemperatureScale.readoutNSColor(91.1, style: .current) == NSColor.labelColor)
+    #expect(TemperatureScale.readoutNSColor(nil, style: .current) == NSColor.secondaryLabelColor)
+    #expect(TemperatureScale.valueNSColor(.nan, style: freshStyle) == nil)
 }
 
 @Test func paletteColorStorageRoundTrips() {
@@ -69,7 +118,10 @@ import Testing
     #expect(filled.contains(CGPoint(x: 12.5, y: 75)))
     #expect(!filled.contains(CGPoint(x: 50, y: 75)))
     #expect(filled.contains(CGPoint(x: 87.5, y: 75)))
-    #expect(SparklineShape(points: [points[0]], filled: true).path(in: CGRect(x: 0, y: 0, width: 100, height: 100)).isEmpty)
+    #expect(
+        SparklineShape(points: [points[0]], filled: true).path(
+            in: CGRect(x: 0, y: 0, width: 100, height: 100)
+        ).isEmpty)
 }
 
 @Test func fanScalePreservesUnknownAndClampsValidReadings() {
@@ -81,6 +133,8 @@ import Testing
     #expect(ScaleBar.fraction(0, in: range) == 0)
     #expect(ScaleBar.fraction(5000, in: range) == 0.5)
     #expect(ScaleBar.fraction(9000, in: range) == 1)
-    #expect(ScaleBar.fanRange(FanReading(id: 0, rpm: nil, minimumRPM: nil, maximumRPM: 8000)) == nil)
-    #expect(ScaleBar.fanRange(FanReading(id: 0, rpm: nil, minimumRPM: 8000, maximumRPM: 8000)) == nil)
+    #expect(
+        ScaleBar.fanRange(FanReading(id: 0, rpm: nil, minimumRPM: nil, maximumRPM: 8000)) == nil)
+    #expect(
+        ScaleBar.fanRange(FanReading(id: 0, rpm: nil, minimumRPM: 8000, maximumRPM: 8000)) == nil)
 }

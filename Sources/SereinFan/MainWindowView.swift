@@ -25,13 +25,13 @@ struct MainWindowView: View {
                     if !pages.isEmpty {
                         if let title = section.title {
                             Section {
-                                SidebarRows(pages: pages)
+                                SidebarRows(pages: pages, selection: model.selection)
                             } header: {
                                 Text(title)
                             }
                         } else {
                             Section {
-                                SidebarRows(pages: pages)
+                                SidebarRows(pages: pages, selection: model.selection)
                             }
                         }
                     }
@@ -115,15 +115,32 @@ private struct PageHost: View {
 
 private struct SidebarRows: View {
     let pages: [SidebarPage]
-    /// Redraws the tiles when a module color changes in Settings, which stays on screen.
-    @ObservedObject private var palette = PaletteStore.shared
+    let selection: SidebarPage
+    @State private var hoveredPage: SidebarPage?
 
     var body: some View {
         ForEach(pages) { page in
             Label {
                 Text(page.title).font(.app(.body))
             } icon: {
-                IconTile(page.symbol, tint: page.tint, size: 22)
+                Image(systemName: page.symbol)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+                    .fill(
+                        Color.primary.opacity(
+                            selection != page && hoveredPage == page ? 0.055 : 0
+                        )
+                    )
+                    .padding(.horizontal, -8)
+                    .animation(Motion.hover, value: hoveredPage == page)
+            }
+            .onHover { hovered in
+                hoveredPage = hovered ? page : nil
             }
             .tag(page)
         }

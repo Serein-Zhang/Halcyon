@@ -19,6 +19,7 @@ struct ProSection: View {
         }()
         SettingsCard(
             String(localized: "清晏 Pro"), symbol: "key",
+            disclosureID: SettingsDisclosureID.pro,
             note: String(localized: "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
         ) {
             ProStatePill(state: state)
@@ -71,7 +72,10 @@ struct UpdateSection: View {
     @EnvironmentObject private var updater: Updater
 
     var body: some View {
-        SettingsCard(String(localized: "更新"), symbol: "arrow.triangle.2.circlepath") {
+        SettingsCard(
+            String(localized: "更新"), symbol: "arrow.triangle.2.circlepath",
+            disclosureID: SettingsDisclosureID.updates
+        ) {
             Button("现在检查") { updater.checkForUpdates() }
                 .buttonStyle(SoftButtonStyle())
                 .controlSize(.small)
@@ -103,9 +107,10 @@ struct ProControlNotice: View {
         switch access.state {
         case .trial(let daysLeft):
             notice(tint: Theme.accent) {
-                Text(daysLeft == 1
-                    ? String(localized: "试用可用：剩余 1 天。首次使用风扇控制时开始计时。")
-                    : String(localized: "试用可用：剩余 \(String(daysLeft)) 天。首次使用风扇控制时开始计时。"))
+                Text(
+                    daysLeft == 1
+                        ? String(localized: "试用可用：剩余 1 天。首次使用风扇控制时开始计时。")
+                        : String(localized: "试用可用：剩余 \(String(daysLeft)) 天。首次使用风扇控制时开始计时。"))
             }
         case .expired:
             notice(tint: Theme.power) {
@@ -116,7 +121,9 @@ struct ProControlNotice: View {
         }
     }
 
-    private func notice<Message: View>(tint: Color, @ViewBuilder message: () -> Message) -> some View {
+    private func notice<Message: View>(tint: Color, @ViewBuilder message: () -> Message)
+        -> some View
+    {
         let text = message()
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let summary = HStack(spacing: 12) {
