@@ -15,7 +15,7 @@ import Testing
     ]
     let lines = RenderedChartSeries.prepare(
         [.init(id: "sparkline", name: "", color: .blue, points: points)],
-        domain: start...start.addingTimeInterval(8), interval: 2)
+        domain: start...start.addingTimeInterval(8))
     #expect(lines[0].points.count == 4)
     #expect(lines[0].points[0].segmentKey == lines[0].points[1].segmentKey)
     #expect(lines[0].points[1].segmentKey != lines[0].points[2].segmentKey)

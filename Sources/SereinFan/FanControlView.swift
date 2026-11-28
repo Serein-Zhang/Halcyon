@@ -243,6 +243,18 @@ private struct FanOverview: View {
                 }
                 .help("风扇控制器当前追随的目标转速（SMC F\(fan.id)Tg）")
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        Text("实际转速范围")
+                        Spacer(minLength: 0)
+                        if targetFraction != nil {
+                            HStack(spacing: DesignTokens.Spacing.x1) {
+                                RoundedRectangle(cornerRadius: 1)
+                                    .fill(targetTint)
+                                    .frame(width: 2, height: 10)
+                                Text("目标刻线")
+                            }
+                        }
+                    }
                     LoadIntensityBar(fraction: actualFraction, tint: tint)
                         .overlay {
                             if let targetFraction {
@@ -349,10 +361,14 @@ private struct ControlStatusCard: View {
         let controlling = status.isFanfoldControlling
         let hint = self.hint
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "后台助手"), symbol: "checkmark.shield")
+            CardHeaderRow(String(localized: "后台助手"), symbol: "checkmark.shield") {
+                Text(helperAvailability)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                if showsStatus {
+                if showsStatus, status != .automatic {
                     statusRow(status, controlling: controlling, hint: hint)
                 }
                 if let hint {
@@ -374,6 +390,17 @@ private struct ControlStatusCard: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
+        }
+    }
+
+    private var helperAvailability: String {
+        switch state.helper {
+        case .checking: String(localized: "正在检查…")
+        case .notInstalled: String(localized: "未安装")
+        case .outdated: String(localized: "需要更新")
+        case .unreachable: String(localized: "无法连接")
+        case .ready: String(localized: "已就绪")
+        case .installing: String(localized: "正在安装…")
         }
     }
 
@@ -572,7 +599,7 @@ private struct ModeList: View {
                 }
             }
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 SegmentedControl<FanMode?>(
                     String(localized: "风扇模式"),
                     options: [
@@ -608,19 +635,23 @@ private struct ModeList: View {
 
     private var currentDetail: some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
-            Image(systemName: state.mode.symbol)
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: 24)
-                .accessibilityHidden(true)
+            if state.mode != .automatic {
+                Image(systemName: state.mode.symbol)
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(DesignTokens.Colors.accent)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
-                    Text(state.mode.title(presets: draft.presets, curves: state.curves))
-                        .font(DesignTokens.TypeSize.cardTitleFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if state.status == .applying(state.mode) {
-                        ProgressView().controlSize(.mini)
+                if state.mode != .automatic || state.status == .applying(state.mode) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                        Text(state.mode.title(presets: draft.presets, curves: state.curves))
+                            .font(DesignTokens.TypeSize.cardTitleFont)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if state.status == .applying(state.mode) {
+                            ProgressView().controlSize(.mini)
+                        }
                     }
                 }
                 switch state.mode {

@@ -15,8 +15,11 @@ struct ChartGallerySnapshot {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = NSApplication.shared
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let size = NSSize(width: 1120, height: 1040)
-            let hosting = NSHostingView(rootView: Gallery()
+            for (suffix, size) in [
+                ("", NSSize(width: 1120, height: 1040)),
+                ("-narrow", NSSize(width: 760, height: 1600)),
+            ] {
+            let hosting = NSHostingView(rootView: Gallery(width: size.width, height: size.height)
                 .environment(\.surfaceIsActive, false)
                 .environment(\.colorScheme, name == "dark" ? .dark : .light))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -35,13 +38,16 @@ struct ChartGallerySnapshot {
             bitmap.size = size
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
-            try png.write(to: directory.appendingPathComponent("charts-\(name).png"))
+            try png.write(to: directory.appendingPathComponent("charts-\(name)\(suffix).png"))
             window.contentView = nil
+            }
         }
     }
 
     private struct Gallery: View {
         @Environment(\.colorScheme) private var scheme
+        let width: CGFloat
+        let height: CGFloat
         private let end = Date(timeIntervalSince1970: 1_800_000_000)
         private var domain: ClosedRange<Date> { end.addingTimeInterval(-240)...end }
 
@@ -52,7 +58,7 @@ struct ChartGallerySnapshot {
                     date: end.addingTimeInterval(Double(index - 120) * 2),
                     value: gaps && index == 78 ? .nan
                         : base + amplitude * sin(Double(index) / 11) + amplitude * 0.15 * cos(Double(index) / 3),
-                    segment: 0)
+                    segment: gaps && index > 54 ? 1 : 0)
             }
         }
 
@@ -67,6 +73,13 @@ struct ChartGallerySnapshot {
             ]
         }
 
+        private var aggregatedTemperature: [SeriesPoint] {
+            TelemetryHistory.downsample((0...450).map {
+                SeriesPoint(date: end.addingTimeInterval(Double($0 - 450) * 2),
+                            value: 56 + sin(Double($0) / 15), segment: 0)
+            }, maximumCount: 160)
+        }
+
         var body: some View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -74,22 +87,21 @@ struct ChartGallerySnapshot {
                     Text("Monotone · stable domain · missing samples remain missing")
                         .font(DesignTokens.TypeSize.bodyFont).foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
-                Grid(horizontalSpacing: 16, verticalSpacing: 16) {
-                    GridRow {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16),
+                                       count: width < 980 ? 1 : 2), spacing: 16) {
                         panel {
                             LiveChart(title: "负载 · 3 系列", series: load, domain: domain,
                                       format: { String(format: "%.0f %%", $0) }, scale: .percentage,
                                       height: 190, startLabel: "−4 分")
                         }
                         panel {
-                            LiveChart(title: "温度 · 自动刻度", series: [
+                            LiveChart(title: "远阈值 · 不压缩走势", series: [
                                 .init(id: "temperature", name: "最高温度", color: DesignTokens.Colors.power,
                                       points: samples(base: 58, amplitude: 7))], domain: domain,
                                       format: { String(format: "%.0f °C", $0) },
-                                      scale: .automatic(minimumSpan: 10), height: 190, startLabel: "−4 分")
+                                      scale: .automatic(minimumSpan: 10), threshold: 95,
+                                      height: 190, startLabel: "−4 分")
                         }
-                    }
-                    GridRow {
                         panel {
                             LiveChart(title: "缺口 · 不跨空值", series: [
                                 .init(id: "gaps", name: "CPU", color: DesignTokens.Colors.cpu,
@@ -100,22 +112,22 @@ struct ChartGallerySnapshot {
                         panel {
                             LiveChart(title: "注意阈值 · 75 °C", series: [
                                 .init(id: "threshold", name: "温度", color: DesignTokens.Colors.power,
-                                      points: samples(base: 56, amplitude: 5))], domain: domain,
+                                      points: samples(base: 68, amplitude: 5))], domain: domain,
                                       format: { String(format: "%.0f °C", $0) },
                                       scale: .automatic(minimumSpan: 10), threshold: 75,
                                       height: 190, startLabel: "−4 分")
                         }
-                    }
                 }
                 panel {
-                    HStack(spacing: 28) {
+                    HStack(spacing: 20) {
                         Text("Sparkline · 32 pt").font(DesignTokens.TypeSize.cardTitleFont)
-                        Sparkline(points: samples(base: 42, amplitude: 25), domain: domain,
-                                  tint: DesignTokens.Colors.cpu).frame(width: 260, height: 32)
+                        Sparkline(points: aggregatedTemperature,
+                                  domain: end.addingTimeInterval(-900)...end,
+                                  tint: DesignTokens.Colors.cpu).frame(maxWidth: .infinity).frame(height: 32)
                         Sparkline(points: samples(base: 42, amplitude: 25, gaps: true), domain: domain,
-                                  tint: DesignTokens.Colors.memory).frame(width: 260, height: 32)
+                                  tint: DesignTokens.Colors.memory).frame(maxWidth: .infinity).frame(height: 32)
                         Sparkline(points: [SeriesPoint(date: end, value: 50, segment: 0)], domain: domain,
-                                  tint: DesignTokens.Colors.fan2).frame(width: 100, height: 32)
+                                  tint: DesignTokens.Colors.fan2).frame(maxWidth: .infinity).frame(height: 32)
                     }
                 }
                 panel {
@@ -151,7 +163,7 @@ struct ChartGallerySnapshot {
             }
             .padding(24)
             .foregroundStyle(DesignTokens.Colors.textPrimary)
-            .frame(width: 1120, height: 1040, alignment: .topLeading)
+            .frame(width: width, height: height, alignment: .topLeading)
             .background(DesignTokens.Colors.canvas)
         }
 

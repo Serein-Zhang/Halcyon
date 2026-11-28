@@ -33,7 +33,9 @@ struct SensorDetailView: View {
         let statistics = history.sensorStatistics[sensor.id]
         ScrollView {
             PageScaffold(
-                title: sensor.name, subtitle: "\(sensor.group.title) · \(sensor.source)"
+                title: sensor.name,
+                subtitle: sensor.source.isEmpty || sensor.source == sensor.name
+                    ? sensor.group.title : "\(sensor.group.title) · \(sensor.source)"
             ) {
                 Button("完成") { dismiss() }
                     .buttonStyle(PressScaleButtonStyle())

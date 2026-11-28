@@ -108,24 +108,27 @@ struct FanCurveEditor: View {
         .frame(minWidth: 120, idealWidth: 180, maxWidth: 220)
     }
 
-    /// The raw reading, and the output for `output`, the temperature the curve follows. Its marks
-    /// match the chart: the reading's rule in the temperature color, the output in the accent.
+    /// Raw sensor temperature and draft-curve estimates, never actual fan readings.
+    /// Fan IDs stay explicit even when their ranges (and therefore estimates) are unavailable.
     private func reading(_ celsius: Double?, output: Double?) -> some View {
         let text: String
         if let celsius, let output {
             let temperature = DisplayFormat.temperature(celsius, unit: unit, fractionDigits: 0)
-            let percent = DisplayFormat.number(curve.percent(at: output), fractionDigits: 0)
-            let targets = curve.targets(at: output, for: fans).map {
-                " · \(DisplayFormat.targets($0))"
-            }
-            let value = "\(percent)%\(targets ?? "")"
-            text = String(localized: "当前 \(temperature) → \(value)")
+            let percent = "\(DisplayFormat.number(curve.percent(at: output), fractionDigits: 0))%"
+            let targets = curve.targets(at: output, for: fans)
+            let fanTargets = fans.map { fan in
+                let rpm = targets?[fan.id].map { DisplayFormat.rpm(Double($0)) }
+                    ?? DisplayFormat.unavailable
+                return String(localized: "风扇 \(fan.id + 1)：\(rpm)")
+            }.joined(separator: " · ")
+            let estimate = String(localized: "传感器 \(temperature) · 预估目标 \(percent)")
+            text = fanTargets.isEmpty ? estimate : "\(estimate)\n\(fanTargets)"
         } else {
             text = String(
                 localized:
                     "\(FanCurve.sensorName(curve.sensorID, in: state.snapshot)) 读不到，曲线暂时无法使用。")
         }
-        return HStack(spacing: 8) {
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let celsius, output != nil {
                 HStack(spacing: 3) {
                     Capsule()
@@ -146,6 +149,7 @@ struct FanCurveEditor: View {
             Text(text)
                 .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -252,6 +256,14 @@ private struct FanCurveChart: View {
         let domain =
             unit.value(fromCelsius: range.lowerBound)...unit.value(fromCelsius: range.upperBound)
         let rpmRange = sharedRange
+        let step = unit == .celsius ? 20.0 : 40.0
+        let interiorTicks = stride(
+            from: ceil(domain.lowerBound / step) * step,
+            through: domain.upperBound, by: step
+        ).filter {
+            $0 - domain.lowerBound >= step / 2 && domain.upperBound - $0 >= step / 2
+        }
+        let temperatureTicks = [domain.lowerBound] + interiorTicks + [domain.upperBound]
         let curvePoints = line(in: domain)
         Chart {
             curveArea(curvePoints)
@@ -272,9 +284,10 @@ private struct FanCurveChart: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: [domain.lowerBound, domain.upperBound]) { value in
+            AxisMarks(values: temperatureTicks) { value in
                 AxisValueLabel(
-                    anchor: value.index == 0 ? .topLeading : .topTrailing,
+                    anchor: value.index == 0 ? .topLeading
+                        : value.index == temperatureTicks.count - 1 ? .topTrailing : .top,
                     collisionResolution: .disabled
                 ) {
                     if let degrees = value.as(Double.self) {
@@ -428,7 +441,7 @@ private struct FanCurveChart: View {
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             PointMark(
                 x: .value("跟随温度", plottedX(outputCelsius)),
-                y: .value("当前输出", FanCurve.percent(at: outputCelsius, points: points))
+                y: .value("预估目标", FanCurve.percent(at: outputCelsius, points: points))
             )
             .symbol { OutputMarker() }
         }
@@ -585,7 +598,7 @@ private struct PointHandle: View {
     }
 }
 
-/// The actual working point stays distinct from editable handles.
+/// The estimated curve target stays distinct from editable handles.
 private struct OutputMarker: View {
     var body: some View {
         ZStack {

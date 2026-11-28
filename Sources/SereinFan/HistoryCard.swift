@@ -24,7 +24,7 @@ struct HistoryCard: View {
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
         let samples = history.samples(since: start)
-        let gap = max(history.intervalSeconds * 3, 6)
+        let gap = max(history.intervalSeconds * 2, 4)
         let unit = unit
         DesignCard {
             CardHeaderRow(String(localized: "历史"), symbol: "chart.xyaxis.line") {

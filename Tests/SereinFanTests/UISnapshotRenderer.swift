@@ -35,12 +35,27 @@ struct UISnapshotRenderer {
             storage: SnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
             now: { Date(timeIntervalSince1970: 1_800_000_000) })
         let updater = Updater()
-        let end = Date()
+        let end = Date(timeIntervalSince1970: 1_800_000_000)
         for index in 0..<451 {
             let sample = fixture(at: end.addingTimeInterval(Double(index - 450) * 2), index: index)
             model.record(sample)
             state.snapshot = sample
         }
+        let curve = FanCurve.template(
+            id: try #require(UUID(uuidString: "D2E74F49-753D-4998-A34E-53882B04E441")),
+            name: "Snapshot curve")
+        try #require(state.saveCurve(curve))
+        automation.load()
+        try #require(automation.save(AutomationRule(
+            id: try #require(UUID(uuidString: "4159968F-A139-4C8F-AE39-097146431908")),
+            isEnabled: true,
+            condition: .cpu(percent: 80, seconds: 30), action: .boost(.full))))
+        try #require(automation.save(AutomationRule(
+            id: try #require(UUID(uuidString: "614E5734-875E-4736-A7D9-511A15E21625")),
+            isEnabled: true,
+            condition: .temperature(
+                sensorID: FanCurve.primarySensorID, celsius: 85, seconds: 30),
+            action: .automatic)))
         func hosted<Content: View>(_ content: Content) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
                 .environmentObject(state)
@@ -64,20 +79,7 @@ struct UISnapshotRenderer {
             where requestedPages?.contains(page.rawValue) ?? true {
                 model.selection = page
                 if page == .fanControl {
-                    let curve = FanCurve.template(name: "Snapshot curve")
                     draft.curveDraft = curve
-                    _ = state.saveCurve(curve)
-                    automation.load()
-                    if automation.configuration.rules.isEmpty {
-                        _ = automation.save(AutomationRule(
-                            id: UUID(), isEnabled: true,
-                            condition: .cpu(percent: 80, seconds: 30), action: .boost(.full)))
-                        _ = automation.save(AutomationRule(
-                            id: UUID(), isEnabled: true,
-                            condition: .temperature(
-                                sensorID: FanCurve.primarySensorID, celsius: 85, seconds: 30),
-                            action: .automatic))
-                    }
                 }
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 1180, height: 760),
@@ -92,6 +94,13 @@ struct UISnapshotRenderer {
                     appearance: appearance,
                     to: directory.appendingPathComponent(
                         "window-\(page.rawValue)-\(name)-narrow.png"))
+                if page == .fanControl {
+                    try render(
+                        hosted(MainWindowView()), size: NSSize(width: 900, height: 3000),
+                        appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "window-\(page.rawValue)-\(name)-narrow-full.png"))
+                }
                 draft.curveDraft = nil
             }
             if requestedPages?.contains("panel") ?? true {
@@ -106,6 +115,18 @@ struct UISnapshotRenderer {
                         .environment(\.surfaceIsActive, false),
                     size: NSSize(width: 1080, height: 1240), appearance: appearance,
                     to: directory.appendingPathComponent("components-\(name).png"))
+                try render(
+                    ScrollView { ComponentGallery() }
+                        .background(DesignTokens.Colors.canvas)
+                        .environment(\.surfaceIsActive, false),
+                    size: NSSize(width: 1080, height: 1800), appearance: appearance,
+                    to: directory.appendingPathComponent("components-\(name)-full.png"))
+                try render(
+                    ScrollView { ComponentGallery() }
+                        .background(DesignTokens.Colors.canvas)
+                        .environment(\.surfaceIsActive, false),
+                    size: NSSize(width: 660, height: 2200), appearance: appearance,
+                    to: directory.appendingPathComponent("components-\(name)-narrow.png"))
             }
             if requestedPages?.contains(SidebarPage.settings.rawValue) ?? true {
                 for category in SettingsCategory.allCases {
@@ -165,7 +186,7 @@ struct UISnapshotRenderer {
                         CardHeaderRow("Absolute temperature", symbol: "thermometer.medium")
                     } content: {
                         LazyVGrid(
-                            columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 5),
+                            columns: [GridItem(.adaptive(minimum: 140), spacing: 16)],
                             spacing: 16
                         ) {
                             ForEach([30, 50, 61, 70, 85, 90, 95, 105], id: \.self) { value in
@@ -211,8 +232,14 @@ struct UISnapshotRenderer {
                                 Button("Edit") {}.buttonStyle(.bordered)
                                 Button("Disabled") {}.buttonStyle(.bordered).disabled(true)
                                 Button("Press feedback") {}.buttonStyle(PressScaleButtonStyle())
+                            }
+                            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                                Text("Sidebar")
+                                    .font(DesignTokens.TypeSize.metadataFont)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 Button("Selected") {}
                                     .buttonStyle(SidebarRowButtonStyle(selected: true))
+                                    .frame(width: 220)
                             }
                         }
                     }

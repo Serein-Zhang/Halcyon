@@ -59,8 +59,11 @@ struct HelpView: View {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.bottom, DesignTokens.Spacing.x3)
             DisclosureGroup(isExpanded: $firstQuestionExpanded) {
-                Text("Apple 芯片机型的主温度来自芯片 die 传感器，Intel 机型使用 TC0P；系统热压力由 macOS 单独报告，并不是温度或风扇转速。风扇实际转速与目标转速也可能不同。不可读取的数据以「—」显示。")
-                    .faqAnswer()
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    Text("Apple 芯片机型的主温度来自芯片 die 传感器，Intel 机型使用 TC0P；系统热压力由 macOS 单独报告，并不是温度或风扇转速。风扇实际转速与目标转速也可能不同。")
+                    Text("不可读取的数据以「—」显示。")
+                }
+                .faqAnswer()
             } label: {
                 question("温度、热压力与转速分别是什么意思？", index: "01")
             }

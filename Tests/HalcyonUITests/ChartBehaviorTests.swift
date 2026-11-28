@@ -8,10 +8,12 @@ import Testing
 @Test func chartPreparationSplitsInvalidAndLongGapsWithoutZeroFill() {
     let start = Date(timeIntervalSince1970: 1_000)
     let samples: [(Double, Double)] = [(0, 40), (2, 42), (4, .nan), (6, 44), (14, 48), (16, 50)]
-    let points = samples.map { SeriesPoint(date: start.addingTimeInterval($0.0), value: $0.1, segment: 0) }
+    let points = samples.map {
+        SeriesPoint(date: start.addingTimeInterval($0.0), value: $0.1, segment: $0.0 >= 14 ? 1 : 0)
+    }
     let prepared = RenderedChartSeries.prepare(
         [.init(id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu, points: points, dashed: true)],
-        domain: start...start.addingTimeInterval(20), interval: 2)[0]
+        domain: start...start.addingTimeInterval(20))[0]
     #expect(prepared.dashed)
     #expect(prepared.points.map(\.value) == [40, 42, 44, 48, 50])
     #expect(prepared.points[0].segmentKey == prepared.points[1].segmentKey)
@@ -30,20 +32,27 @@ import Testing
     ]
     let prepared = RenderedChartSeries.prepare(
         [.init(id: "cpu", name: "CPU", color: .blue, points: points)],
-        domain: start...start.addingTimeInterval(20), interval: 2)[0]
+        domain: start...start.addingTimeInterval(20))[0]
     #expect(prepared.points.map(\.value) == [5, 6])
 }
 
-@Test func axisIncludesFiniteThresholdButPercentageRemainsFixed() {
+@Test func axisIncludesOnlyNearbyFiniteThresholdsAndPercentageRemainsFixed() {
     let now = Date(timeIntervalSince1970: 1_000)
     let scale = LiveChartScale.automatic(minimumSpan: 10)
-    let temperature = YAxisDomainCalculator.update(values: [50, 60], now: now, scale: scale, threshold: 75)
-    #expect(temperature.range.contains(75))
-    let changed = YAxisDomainCalculator.update(
-        values: [50, 60], now: now, previous: temperature, scale: scale, threshold: 95)
-    #expect(changed.range.contains(95))
-    let ignored = YAxisDomainCalculator.update(values: [50, 60], now: now, scale: scale, threshold: .nan)
-    #expect(ignored == YAxisDomainCalculator.update(values: [50, 60], now: now, scale: scale))
+    let baseline = YAxisDomainCalculator.update(values: [50, 60], now: now, scale: scale)
+    let near = YAxisDomainCalculator.update(values: [50, 60], now: now, scale: scale, threshold: 70)
+    #expect(near.range.contains(70))
+    for threshold in [70.01, 75, 95, Double.nan, .infinity] {
+        let far = YAxisDomainCalculator.update(values: [50, 60], now: now, scale: scale, threshold: threshold)
+        #expect(far == baseline)
+    }
+    #expect(YAxisDomainCalculator.visibleThreshold(70, low: 50, high: 60, scale: scale) == 70)
+    #expect(YAxisDomainCalculator.visibleThreshold(70.01, low: 50, high: 60, scale: scale) == nil)
+    #expect(YAxisDomainCalculator.visibleThreshold(90, low: 30, high: 70, scale: scale) == 90)
+    #expect(YAxisDomainCalculator.visibleThreshold(90.01, low: 30, high: 70, scale: scale) == nil)
+    #expect(YAxisDomainCalculator.visibleThreshold(60, low: 50, high: 50, scale: scale) == 60)
+    #expect(YAxisDomainCalculator.visibleThreshold(50, low: .infinity, high: -.infinity, scale: scale) == nil)
+    #expect(YAxisDomainCalculator.visibleThreshold(120, low: 50, high: 100, scale: .percentage) == nil)
     #expect(YAxisDomainCalculator.update(values: [50], now: now, scale: .percentage, threshold: 120).range == 0...100)
 }
 
@@ -100,7 +109,9 @@ import Testing
                 }
             }
             for foreground in data {
-                #expect(((try? contrast(NSColor(foreground), DesignTokens.Colors.surfaceNSColor)) ?? 0) >= 3)
+                for background in backgrounds {
+                    #expect(((try? contrast(NSColor(foreground), background)) ?? 0) >= 4.5)
+                }
             }
         }
     }

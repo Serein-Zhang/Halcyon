@@ -317,11 +317,10 @@ package struct KeyReadoutTile: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
                 Sparkline(points: points, domain: domain, tint: tint)
                     .frame(height: 32)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -552,6 +551,7 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
 
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isFocused) private var focused
 
     var body: some View {
         label
@@ -567,7 +567,7 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
             }
             .overlay {
                 RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.accent.opacity(selected ? 0.25 : 0), lineWidth: 1)
+                    .strokeBorder(DesignTokens.Colors.accent.opacity(focused ? 1 : 0), lineWidth: 2)
             }
             .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
             .onHover { hovering = $0 }

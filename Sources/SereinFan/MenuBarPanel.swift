@@ -134,23 +134,19 @@ struct MenuBarPanel: View {
         let history = model.history
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-30 * 60)
-        let points = TelemetryHistory.downsample(
-            TelemetryHistory.series(
-                history.samples(since: start), maximumGap: max(history.intervalSeconds * 2, 4),
-                value: \.temperature),
-            maximumCount: 160)
-        let celsius = state.snapshot?.temperature?.celsius
+        let points = Self.temperaturePoints(in: history, unit: unit)
+        let celsius = history.latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
         return VStack(spacing: 4) {
             Sparkline(
                 points: points, domain: start...end,
                 tint: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                     ?? DesignTokens.Colors.textTertiary,
-                minimumSpan: 3, lineWidth: 1.75
+                minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75
             )
             .frame(height: 48)
             .environment(\.surfaceIsActive, false)
             HStack {
-                Text("主温度 · 近 30 分钟")
+                Text(String(localized: "主温度 \(DisplayFormat.temperature(celsius, unit: unit)) · 近 30 分钟"))
                 Spacer()
                 Text("现在")
             }
@@ -164,6 +160,20 @@ struct MenuBarPanel: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("最近 30 分钟温度变化")
         .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
+    }
+
+    /// Downsample only after gap detection, and keep the current sample as the exact endpoint.
+    static func temperaturePoints(in history: TelemetryHistory, unit: TemperatureUnit) -> [SeriesPoint] {
+        guard let end = history.latest?.date else { return [] }
+        let source = TelemetryHistory.series(
+            history.samples(since: end.addingTimeInterval(-30 * 60)),
+            maximumGap: max(history.intervalSeconds * 2, 4)
+        ) { $0.temperature.map(unit.value(fromCelsius:)) }
+        var points = TelemetryHistory.downsample(source, maximumCount: 160)
+        if let latest = source.last, !points.isEmpty {
+            points[points.count - 1] = latest
+        }
+        return points
     }
 
     private func favoriteSensors(_ snapshot: HardwareSnapshot?) -> some View {
