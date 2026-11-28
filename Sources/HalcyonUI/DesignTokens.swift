@@ -48,13 +48,19 @@ package enum DesignTokens {
         }
 
         private static func adaptive(dark: UInt32, light: UInt32) -> NSColor {
-            Theme.dynamic(light: color(light), dark: color(dark))
+            dynamic(light: color(light), dark: color(dark))
         }
 
         private static func adaptive(alphaDark: CGFloat, alphaLight: CGFloat) -> NSColor {
-            Theme.dynamic(
+            dynamic(
                 light: NSColor.black.withAlphaComponent(alphaLight),
                 dark: NSColor.white.withAlphaComponent(alphaDark))
+        }
+
+        private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+            NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            }
         }
 
         private static func color(_ rgb: UInt32) -> NSColor {
