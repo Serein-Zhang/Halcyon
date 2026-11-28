@@ -38,18 +38,6 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Semantic page color retained while the remaining page call sites migrate to design tokens.
-    var tint: Color {
-        switch self {
-        case .overview: DesignTokens.Colors.accent
-        case .performance: DesignTokens.Colors.cpu
-        case .sensors: DesignTokens.Colors.textSecondary
-        case .batteryPower: DesignTokens.Colors.power
-        case .fanControl: DesignTokens.Colors.fan1
-        case .settings, .help: DesignTokens.Colors.textPrimary
-        }
-    }
-
     /// The module that can hide this page; nil for pages that are always shown.
     var module: AppModule? {
         switch self {

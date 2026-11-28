@@ -450,7 +450,7 @@ private struct DiskCard: View {
                 title: "",
                 series: [
                     .init(id: "read", name: String(localized: "读取"), color: DesignTokens.Colors.disk, points: charts.points(\.diskReadBytesPerSecond)),
-                    .init(id: "write", name: String(localized: "写入"), color: DesignTokens.Colors.disk.opacity(0.6), points: charts.points(\.diskWriteBytesPerSecond)),
+                    .init(id: "write", name: String(localized: "写入"), color: DesignTokens.Colors.disk, points: charts.points(\.diskWriteBytesPerSecond), dashed: true),
                 ],
                 domain: charts.domain, format: { SystemValue.rate($0) },
                 axisFormat: { SystemValue.axisRate($0) },

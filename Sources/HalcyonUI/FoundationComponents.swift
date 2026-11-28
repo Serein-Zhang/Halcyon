@@ -477,6 +477,7 @@ package struct SegmentedControl<Value: Hashable>: View {
             }
         }
         .pickerStyle(.segmented)
+        .labelsHidden()
         .tint(DesignTokens.Colors.accent)
         .accessibilityLabel(title)
     }

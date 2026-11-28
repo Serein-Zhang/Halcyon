@@ -592,7 +592,6 @@ private struct ModeList: View {
                             guard let mode else { return }
                             Task { await state.select(mode, presets: draft.presets) }
                         }))
-                    .labelsHidden()
                     .help(
                         BoostLevel.allCases.map { level in
                             let targets = level.targets(for: fans).map { DisplayFormat.targets($0) }
@@ -1225,7 +1224,6 @@ private struct FanSpeedHistory: View {
                         SegmentedControl<ChartRange>.Option($0.title, value: $0)
                     },
                     selection: $range)
-                    .labelsHidden()
                     .controlSize(.small)
                     .fixedSize()
             }

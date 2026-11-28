@@ -47,7 +47,7 @@ package struct AccessibleDraftTextField: NSViewRepresentable {
         default: size = .regular
         }
         field.controlSize = size
-        let fontSize = NSFont.systemFontSize(for: size) + Theme.fontIncrease
+        let fontSize = DesignTokens.TypeSize.body
         field.font =
             monospacedDigits
             ? .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
