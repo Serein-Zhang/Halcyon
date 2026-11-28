@@ -124,7 +124,7 @@ private struct CPUSummary: View {
                 label: String(localized: "整体占用"),
                 value: usage.map { DisplayFormat.percentValue($0) },
                 numericValue: usage.map { $0 * 100 }, unit: "%",
-                size: DesignTokens.TypeSize.primaryReadout, color: DesignTokens.Colors.cpu)
+                size: DesignTokens.TypeSize.primaryReadout)
             if let usage, cores > 0 {
                 Text(
                     "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
@@ -271,7 +271,7 @@ private struct MemoryCard: View {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 ByteReadout(
                     label: String(localized: "已用"), bytes: metrics?.memoryUsedBytes,
-                    style: .memory, color: DesignTokens.Colors.memory)
+                    style: .memory)
                     .accessibilityLabel("已用内存与总内存")
                 FactRow(label: String(localized: "总量"), value: SystemValue.memory(metrics?.memoryTotalBytes))
                 composition.bar(statusColor: pressureColor)
@@ -397,8 +397,7 @@ private struct GPUCard: View {
             DesignReadout(
                 label: String(localized: "GPU 占用"),
                 value: fraction.map { DisplayFormat.percentValue($0) },
-                numericValue: fraction.map { $0 * 100 }, unit: "%",
-                color: DesignTokens.Colors.gpu)
+                numericValue: fraction.map { $0 * 100 }, unit: "%")
             LoadIntensityBar(fraction: fraction, tint: DesignTokens.Colors.gpu)
             LiveChart(
                 title: String(localized: "GPU 占用历史"),
@@ -433,13 +432,13 @@ private struct DiskCard: View {
         } content: {
             ByteReadout(
                 label: String(localized: "启动卷可用容量"), bytes: metrics?.diskAvailableBytes,
-                style: .file, color: DesignTokens.Colors.disk)
+                style: .file)
             FactRow(label: String(localized: "总量"), value: SystemValue.disk(metrics?.diskTotalBytes))
             LoadIntensityBar(fraction: used, tint: DesignTokens.Colors.disk, statusColor: status)
             HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
-                RateReadout(label: String(localized: "读取"), rate: metrics?.diskReadBytesPerSecond, color: DesignTokens.Colors.disk)
+                RateReadout(label: String(localized: "读取"), rate: metrics?.diskReadBytesPerSecond)
                 Spacer(minLength: 0)
-                RateReadout(label: String(localized: "写入"), rate: metrics?.diskWriteBytesPerSecond, color: DesignTokens.Colors.disk)
+                RateReadout(label: String(localized: "写入"), rate: metrics?.diskWriteBytesPerSecond)
             }
             LiveChart(
                 title: "",
@@ -472,12 +471,10 @@ private struct NetworkCard: View {
                 value: metrics?.networkInterfaceName ?? DisplayFormat.unavailable)
             HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
                 RateReadout(
-                    label: String(localized: "下载"), rate: metrics?.networkDownloadBytesPerSecond,
-                    color: DesignTokens.Colors.networkDownload)
+                    label: String(localized: "下载"), rate: metrics?.networkDownloadBytesPerSecond)
                 Spacer(minLength: 0)
                 RateReadout(
-                    label: String(localized: "上传"), rate: metrics?.networkUploadBytesPerSecond,
-                    color: DesignTokens.Colors.networkUpload)
+                    label: String(localized: "上传"), rate: metrics?.networkUploadBytesPerSecond)
             }
             LiveChart(
                 title: "",
@@ -502,20 +499,18 @@ private struct ByteReadout: View {
     let label: String
     let bytes: UInt64?
     let style: ByteCountFormatter.CountStyle
-    let color: Color
 
     var body: some View {
         let reading = SystemValue.byteParts(bytes, style: style)
         DesignReadout(
             label: label, value: reading?.value, numericValue: bytes.map(Double.init),
-            unit: reading?.unit, color: color)
+            unit: reading?.unit)
     }
 }
 
 private struct RateReadout: View {
     let label: String
     let rate: Double?
-    let color: Color
 
     var body: some View {
         let bytes = rate.flatMap { value -> UInt64? in
@@ -525,7 +520,7 @@ private struct RateReadout: View {
         let reading = SystemValue.byteParts(bytes, style: .file)
         DesignReadout(
             label: label, value: reading?.value, numericValue: rate,
-            unit: reading.map { $0.unit + "/s" }, color: color)
+            unit: reading.map { $0.unit + "/s" })
     }
 }
 

@@ -168,6 +168,7 @@ package struct Sparkline: View {
     var tint: Color
     var minimumSpan: Double = 0
     var lineWidth: CGFloat = 1.5
+    var fitsDataSpan: Bool = false
 
     @Environment(\.surfaceIsActive) private var surfaceIsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -175,18 +176,20 @@ package struct Sparkline: View {
 
     package init(
         points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
-        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5
+        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5, fitsDataSpan: Bool = false
     ) {
         self.points = points
         self.domain = domain
         self.tint = tint
         self.minimumSpan = minimumSpan
         self.lineWidth = lineWidth
+        self.fitsDataSpan = fitsDataSpan
     }
 
     package var body: some View {
         let displayed = snapshot ?? makeSnapshot()
-        let input = SparklineInput(points: points, domain: domain, minimumSpan: minimumSpan)
+        let input = SparklineInput(
+            points: points, domain: domain, minimumSpan: minimumSpan, fitsDataSpan: fitsDataSpan)
         Chart {
             ForEach(displayed.points) { point in
                 AreaMark(
@@ -249,7 +252,9 @@ package struct Sparkline: View {
         let span = max(minimumSpan.isFinite ? minimumSpan : 0, high - low, 1e-9)
         let middle = low / 2 + high / 2
         return SparklineSnapshot(
-            points: line.points, domain: domain, range: (middle - span / 2)...(middle + span / 2))
+            points: line.points,
+            domain: ChartTimeDomain.fitted(domain, firstSample: line.points.first?.date, enabled: fitsDataSpan),
+            range: (middle - span / 2)...(middle + span / 2))
     }
 
     private func refresh() {
@@ -262,6 +267,7 @@ private struct SparklineInput: Equatable {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
     let minimumSpan: Double
+    let fitsDataSpan: Bool
 }
 
 private struct SparklineSnapshot {

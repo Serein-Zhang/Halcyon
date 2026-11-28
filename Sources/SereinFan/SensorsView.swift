@@ -267,7 +267,7 @@ private struct TemperatureOverview: View {
                         DesignReadout(
                             label: String(localized: "风扇 \(fan.id + 1)"),
                             value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm,
-                            unit: "RPM", size: 24, color: DesignTokens.Colors.fan(fan.id))
+                            unit: "RPM", size: 24)
                     }
                 }
             } else {

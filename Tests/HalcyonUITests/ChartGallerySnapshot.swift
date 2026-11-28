@@ -112,18 +112,20 @@ struct ChartGallerySnapshot {
                         panel {
                             LiveChart(title: "注意阈值 · 75 °C", series: [
                                 .init(id: "threshold", name: "温度", color: DesignTokens.Colors.power,
-                                      points: samples(base: 68, amplitude: 5))], domain: domain,
-                                      format: { String(format: "%.0f °C", $0) },
+                                      points: samples(base: 68, amplitude: 5))],
+                                      domain: end.addingTimeInterval(-480)...end,
+                                      format: { String(format: "%.1f °C", $0) },
                                       scale: .automatic(minimumSpan: 10), threshold: 75,
-                                      height: 190, startLabel: "−4 分")
+                                      height: 190, startLabel: "−8 分", fitsDataSpan: true)
                         }
                 }
                 panel {
                     HStack(spacing: 20) {
                         Text("Sparkline · 32 pt").font(DesignTokens.TypeSize.cardTitleFont)
                         Sparkline(points: aggregatedTemperature,
-                                  domain: end.addingTimeInterval(-900)...end,
-                                  tint: DesignTokens.Colors.cpu).frame(maxWidth: .infinity).frame(height: 32)
+                                  domain: end.addingTimeInterval(-1_800)...end,
+                                  tint: DesignTokens.Colors.cpu, fitsDataSpan: true)
+                            .frame(maxWidth: .infinity).frame(height: 32)
                         Sparkline(points: samples(base: 42, amplitude: 25, gaps: true), domain: domain,
                                   tint: DesignTokens.Colors.memory).frame(maxWidth: .infinity).frame(height: 32)
                         Sparkline(points: [SeriesPoint(date: end, value: 50, segment: 0)], domain: domain,

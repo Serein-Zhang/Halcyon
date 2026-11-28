@@ -304,23 +304,33 @@ package struct KeyReadoutTile: View {
 
     package var body: some View {
         DesignCard {
-            CardHeaderRow(title)
-        } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                DesignReadout(
-                    value: value, numericValue: numericValue, unit: unit, size: 24,
-                    color: readoutColor ?? DesignTokens.Colors.textPrimary)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(DesignTokens.TypeSize.cardTitleFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                 if let subtitle {
                     Text(subtitle)
                         .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(subtitle)
                 }
+                Spacer(minLength: 0)
+            }
+            .frame(height: 16, alignment: .leading)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                DesignReadout(
+                    value: value, numericValue: numericValue, unit: unit, size: 24,
+                    color: readoutColor ?? DesignTokens.Colors.textPrimary)
+                Spacer(minLength: DesignTokens.Spacing.x3)
                 Sparkline(points: points, domain: domain, tint: tint)
                     .frame(height: 32)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
