@@ -1,0 +1,29 @@
+{
+"version": "2.6",
+"ok": true,
+"command": "snapshot",
+"data": {
+"added_lines": 1,
+"app": "清晏 · Halcyon",
+"complete": true,
+"outline_diff": [
+"  window: 清晏 · Halcyon",
+"   group",
+"    group",
+"     group",
+"      e29 scrollarea {Scroll}",
+"-      combobox: 外观 = 浅色 [readonly] {Click,SetFocus,Expand,Collapse}",
+"+      e38 combobox: 外观 = 跟随系统 [readonly] {Click,SetFocus,Expand,Collapse}"
+],
+"ref_count": 42,
+"ref_prefix": "@s28nzlgpvmnn2j:",
+"removed_lines": 1,
+"since": "s1ap0q0yrrpqz4",
+"snapshot_id": "s28nzlgpvmnn2j",
+"unchanged_lines": 50,
+"window": {
+"id": "w-22021",
+"title": "清晏 · Halcyon"
+}
+}
+}
