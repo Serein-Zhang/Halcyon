@@ -1,0 +1,104 @@
+Processes: 1200 total, 15 running, 1 stuck, 1184 sleeping, 10633 threads 
+2026/11/28 17:00:16
+Load Avg: 16.49, 17.80, 18.24 
+CPU usage: 20.37% user, 63.96% sys, 15.66% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 1029890 total, 4381M resident, 113M private, 2503M shared.
+PhysMem: 23G used (6486M wired, 9776M compressor), 141M unused.
+VM: 612T vsize, 57G framework vsize, 35598444(0) swapins, 53045520(0) swapouts.
+Networks: packets: 544946015/862G in, 181622397/544G out.
+Disks: 143175591/7405G read, 28834586/1620G written.
+
+PID    %CPU
+55442  0.0 
+Processes: 1200 total, 15 running, 1185 sleeping, 10624 threads 
+2026/11/28 17:00:17
+Load Avg: 16.49, 17.80, 18.24 
+CPU usage: 13.8% user, 59.67% sys, 27.23% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6307M wired, 9746M compressor), 149M unused.
+VM: 612T vsize, 57G framework vsize, 35598812(368) swapins, 53045520(0) swapouts.
+Networks: packets: 544946090/862G in, 181622467/544G out.
+Disks: 143175842/7405G read, 28834654/1620G written.
+
+PID    %CPU
+55442  3.5 
+Processes: 1200 total, 15 running, 1 stuck, 1184 sleeping, 10604 threads 
+2026/11/28 17:00:18
+Load Avg: 16.45, 17.77, 18.23 
+CPU usage: 19.83% user, 64.11% sys, 16.5% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6441M wired, 9782M compressor), 123M unused.
+VM: 612T vsize, 57G framework vsize, 35599072(260) swapins, 53045520(0) swapouts.
+Networks: packets: 544946193/862G in, 181622566/544G out.
+Disks: 143176114/7405G read, 28835791/1620G written.
+
+PID    %CPU
+55442  54.4
+Processes: 1200 total, 18 running, 1 stuck, 1181 sleeping, 10616 threads 
+2026/11/28 17:00:19
+Load Avg: 16.45, 17.77, 18.23 
+CPU usage: 15.61% user, 64.93% sys, 19.45% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6351M wired, 9771M compressor), 121M unused.
+VM: 612T vsize, 57G framework vsize, 35599240(168) swapins, 53045520(0) swapouts.
+Networks: packets: 544946250/862G in, 181622612/544G out.
+Disks: 143176225/7405G read, 28835804/1620G written.
+
+PID    %CPU
+55442  3.5 
+Processes: 1200 total, 15 running, 1 stuck, 1184 sleeping, 10617 threads 
+2026/11/28 17:00:21
+Load Avg: 16.45, 17.77, 18.23 
+CPU usage: 20.75% user, 62.83% sys, 16.40% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6504M wired, 9842M compressor), 136M unused.
+VM: 612T vsize, 57G framework vsize, 35599423(183) swapins, 53045520(0) swapouts.
+Networks: packets: 544946306/862G in, 181622668/544G out.
+Disks: 143176419/7405G read, 28835821/1620G written.
+
+PID    %CPU
+55442  58.1
+Processes: 1200 total, 16 running, 5 stuck, 1179 sleeping, 10627 threads 
+2026/11/28 17:00:22
+Load Avg: 16.45, 17.77, 18.23 
+CPU usage: 18.81% user, 63.97% sys, 17.20% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6369M wired, 9746M compressor), 150M unused.
+VM: 612T vsize, 57G framework vsize, 35599655(232) swapins, 53045520(0) swapouts.
+Networks: packets: 544946402/862G in, 181622763/544G out.
+Disks: 143176919/7405G read, 28835835/1620G written.
+
+PID    %CPU
+55442  13.0
+Processes: 1200 total, 11 running, 3 stuck, 1186 sleeping, 10615 threads 
+2026/11/28 17:00:23
+Load Avg: 16.98, 17.85, 18.26 
+CPU usage: 20.10% user, 63.21% sys, 16.68% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6478M wired, 9820M compressor), 126M unused.
+VM: 612T vsize, 57G framework vsize, 35599970(315) swapins, 53045520(0) swapouts.
+Networks: packets: 544946474/862G in, 181622836/544G out.
+Disks: 143177090/7405G read, 28835846/1620G written.
+
+PID    %CPU
+55442  45.1
+Processes: 1200 total, 15 running, 1 stuck, 1184 sleeping, 10613 threads 
+2026/11/28 17:00:24
+Load Avg: 16.98, 17.85, 18.26 
+CPU usage: 15.75% user, 64.12% sys, 20.11% idle 
+SharedLibs: 330M resident, 69M data, 131M linkedit.
+MemRegions: 0 total, 0B resident, 113M private, 2503M shared.
+PhysMem: 23G used (6335M wired, 9785M compressor), 122M unused.
+VM: 612T vsize, 57G framework vsize, 35600461(491) swapins, 53045520(0) swapouts.
+Networks: packets: 544946705/862G in, 181623110/544G out.
+Disks: 143177377/7405G read, 28835859/1620G written.
+
+PID    %CPU
+55442  17.8

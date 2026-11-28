@@ -36,4 +36,4 @@
 
 ## 原始证据
 
-本机 `artifacts/tmp/cpu-handoff/`（top 输出与 sample 全文，未纳入版本库）。实机界面验收截图：`artifacts/tmp/live-verify/`。
+`artifacts/tmp/cpu-handoff/`（top 输出与 sample 全文，已随本分支入库）。实机界面验收截图：`artifacts/tmp/live-verify/`。
