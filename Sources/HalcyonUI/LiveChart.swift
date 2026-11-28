@@ -118,18 +118,22 @@ package enum YAxisDomainCalculator {
     package static func ticks(
         for range: ClosedRange<Double>, maximumCount: Int = maximumTickCount
     ) -> [Double] {
+        let span = range.upperBound - range.lowerBound
         guard range.lowerBound.isFinite, range.upperBound.isFinite,
-            range.upperBound > range.lowerBound, maximumCount > 0
+            span.isFinite, span > 0, maximumCount > 0
         else { return [] }
-        let step = niceStep((range.upperBound - range.lowerBound) / Double(max(maximumCount - 1, 1)))
-        guard step.isFinite, step > 0 else { return [] }
-        var value = ceil(range.lowerBound / step) * step
-        var result: [Double] = []
-        while value <= range.upperBound, result.count < maximumCount {
-            result.append(value)
-            value += step
+        let power = pow(10, floor(log10(span / Double(max(maximumCount - 1, 1)))))
+        // Include quarter-decade steps: rounding 0...80 up to a 50-unit step left only two ticks.
+        for factor in [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10] {
+            let step = factor * power
+            guard step.isFinite, step > 0 else { continue }
+            let first = ceil(range.lowerBound / step)
+            let last = floor(range.upperBound / step)
+            let count = last - first + 1
+            guard count >= Double(min(3, maximumCount)), count <= Double(maximumCount) else { continue }
+            return (0..<Int(count)).map { (first + Double($0)) * step }
         }
-        return result
+        return []
     }
 
     private static func niceRange(
@@ -157,6 +161,36 @@ package enum YAxisDomainCalculator {
         else if normalized <= 5 { step = 5 }
         else { step = 10 }
         return step * power
+    }
+}
+
+/// Shared by full charts and sparklines; gaps and invalid samples never set the fitted origin.
+enum ChartTimeDomain {
+    static func fitted(
+        _ window: ClosedRange<Date>, firstSample: Date?, enabled: Bool
+    ) -> ClosedRange<Date> {
+        guard enabled, let firstSample, firstSample > window.lowerBound,
+            firstSample < window.upperBound else { return window }
+        return firstSample...window.upperBound
+    }
+
+    static func startLabel(for domain: ClosedRange<Date>) -> String {
+        let formatter = DateComponentsFormatter()
+        let duration = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        formatter.allowedUnits = duration >= 3_600 ? [.hour, .minute] : duration >= 60 ? [.minute] : [.second]
+        formatter.unitsStyle = .short
+        formatter.maximumUnitCount = 1
+        return "−" + (formatter.string(from: duration) ?? "")
+    }
+}
+
+enum ChartAxisLabel {
+    static func compact(_ formatted: String) -> String {
+        // Keep caller-selected units and locale; strip only an all-zero decimal fraction.
+        let separator = NSLocale.current.decimalSeparator ?? "."
+        return formatted.replacingOccurrences(
+            of: NSRegularExpression.escapedPattern(for: separator) + "0+(?![0-9])",
+            with: "", options: .regularExpression)
     }
 }
 
@@ -254,6 +288,7 @@ private struct ChartInput: Equatable {
     let scale: LiveChartScale
     let threshold: Double?
     let interval: TimeInterval
+    let fitsDataSpan: Bool
 }
 
 private struct ChartSnapshot {
@@ -277,6 +312,10 @@ package struct LiveChart: View {
     let threshold: Double?
     let height: CGFloat
     let startLabel: String?
+    let fitsDataSpan: Bool
+    let showsTitle: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
 
     @Environment(\.readingInterval) private var readingInterval
     @Environment(\.surfaceIsActive) private var surfaceIsActive
@@ -288,7 +327,8 @@ package struct LiveChart: View {
         title: String, series: [LiveChartSeries], domain: ClosedRange<Date>,
         format: @escaping (Double) -> String, axisFormat: ((Double) -> String)? = nil,
         scale: LiveChartScale = .automatic(minimumSpan: 1), threshold: Double? = nil,
-        height: CGFloat = 200, startLabel: String? = nil
+        height: CGFloat = 200, startLabel: String? = nil,
+        fitsDataSpan: Bool = false, showsTitle: Bool = true
     ) {
         precondition(series.count <= 3, "LiveChart supports at most three data series")
         self.title = title
@@ -300,12 +340,15 @@ package struct LiveChart: View {
         self.threshold = threshold.flatMap { $0.isFinite ? $0 : nil }
         self.height = height
         self.startLabel = startLabel
+        self.fitsDataSpan = fitsDataSpan
+        self.showsTitle = showsTitle
     }
 
     package var body: some View {
         let displayed = snapshot ?? makeSnapshot(previous: nil)
         let input = ChartInput(
-            series: series, domain: domain, scale: scale, threshold: threshold, interval: readingInterval)
+            series: series, domain: domain, scale: scale, threshold: threshold,
+            interval: readingInterval, fitsDataSpan: fitsDataSpan)
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             header(displayed)
             if displayed.lines.allSatisfy({ $0.points.isEmpty }) {
@@ -317,7 +360,9 @@ package struct LiveChart: View {
                 VStack(spacing: 4) {
                     chart(displayed)
                     HStack {
-                        Text(startLabel ?? String(localized: "起点"))
+                        Text(displayed.domain.lowerBound != domain.lowerBound
+                             ? ChartTimeDomain.startLabel(for: displayed.domain)
+                             : startLabel ?? String(localized: "起点"))
                         Spacer(minLength: 8)
                         Text(String(localized: "现在"))
                     }
@@ -337,20 +382,24 @@ package struct LiveChart: View {
         }
     }
 
-    private func header(_ displayed: ChartSnapshot) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                chartTitle
-                Spacer(minLength: 4)
-                legend(displayed)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                chartTitle
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { legend(displayed) }
-                    VStack(alignment: .leading, spacing: 4) { legend(displayed) }
+    @ViewBuilder private func header(_ displayed: ChartSnapshot) -> some View {
+        if showsTitle {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    chartTitle
+                    Spacer(minLength: 4)
+                    legend(displayed)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    chartTitle
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { legend(displayed) }
+                        VStack(alignment: .leading, spacing: 4) { legend(displayed) }
+                    }
                 }
             }
+        } else {
+            HStack(spacing: 12) { legend(displayed) }
         }
     }
 
@@ -361,16 +410,17 @@ package struct LiveChart: View {
 
     @ViewBuilder private func legend(_ displayed: ChartSnapshot) -> some View {
         ForEach(displayed.lines) { line in
+            let color = seriesColor(for: line)
             HStack(spacing: 4) {
                 if line.dashed {
                     Path { path in
                         path.move(to: .zero)
                         path.addLine(to: CGPoint(x: 14, y: 0))
                     }
-                    .stroke(line.color, style: StrokeStyle(lineWidth: 1.75, dash: [3, 2]))
+                    .stroke(color, style: StrokeStyle(lineWidth: 1.75, dash: [3, 2]))
                     .frame(width: 14, height: 2).accessibilityHidden(true)
                 } else {
-                    Circle().fill(line.color).frame(width: 6, height: 6).accessibilityHidden(true)
+                    Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
                 }
                 Text(line.name).foregroundStyle(DesignTokens.Colors.textSecondary)
                 Text(line.points.last.map { format($0.value) } ?? String(localized: "—"))
@@ -400,6 +450,7 @@ package struct LiveChart: View {
         let ticks = YAxisDomainCalculator.ticks(for: displayed.axis.range)
         return Chart {
             ForEach(displayed.lines) { line in
+                let color = seriesColor(for: line)
                 ForEach(line.points) { point in
                     AreaMark(
                         x: .value(String(localized: "时间"), point.date),
@@ -408,13 +459,13 @@ package struct LiveChart: View {
                         series: .value(String(localized: "系列"), point.segmentKey))
                         .interpolationMethod(.monotone)
                         .foregroundStyle(LinearGradient(
-                            colors: [line.color.opacity(0.22), line.color.opacity(0)],
+                            colors: [color.opacity(0.22), color.opacity(0)],
                             startPoint: .top, endPoint: .bottom))
                     LineMark(
                         x: .value(String(localized: "时间"), point.date), y: .value(title, point.value),
                         series: .value(String(localized: "系列"), point.segmentKey))
                         .interpolationMethod(.monotone)
-                        .foregroundStyle(line.color)
+                        .foregroundStyle(color)
                         .lineStyle(StrokeStyle(
                             lineWidth: 1.75, lineCap: .round, lineJoin: .round,
                             dash: line.dashed ? [4, 3] : []))
@@ -441,8 +492,9 @@ package struct LiveChart: View {
                     .foregroundStyle(DesignTokens.Colors.hairline)
                 if let number = value.as(Double.self) {
                     AxisValueLabel {
-                        Text(verbatim: axisFormat?(number) ?? format(number))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
                 }
@@ -496,12 +548,13 @@ package struct LiveChart: View {
     ) -> some View {
         ZStack {
             ForEach(displayed.lines) { line in
+                let color = seriesColor(for: line)
                 if let point = line.points.last,
                     let x = proxy.position(forX: point.date), let y = proxy.position(forY: point.value)
                 {
                     ZStack {
-                        Circle().fill(line.color.opacity(0.30)).frame(width: 10, height: 10)
-                        Circle().fill(line.color).frame(width: 4, height: 4)
+                        Circle().fill(color.opacity(0.30)).frame(width: 10, height: 10)
+                        Circle().fill(color).frame(width: 4, height: 4)
                     }
                     .position(x: plotFrame.minX + x, y: plotFrame.minY + y)
                     .accessibilityHidden(true)
@@ -519,7 +572,7 @@ package struct LiveChart: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             ForEach(displayed.lines) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Circle().fill(line.color).frame(width: 5, height: 5)
+                    Circle().fill(seriesColor(for: line)).frame(width: 5, height: 5)
                     Text(line.name)
                     Spacer(minLength: 4)
                     Text(nearestValue(in: line.points, to: date).map(format) ?? String(localized: "—"))
@@ -532,6 +585,18 @@ package struct LiveChart: View {
         .padding(8)
         .background(DesignTokens.Colors.surfaceRaised,
                     in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
+    }
+
+    private func seriesColor(for line: RenderedChartSeries) -> Color {
+        // Sampling snapshots freeze geometry, never appearance. Even inactive charts must use
+        // the current parent's scheme-specific temperature color rather than the cached palette.
+        let current = series.first { $0.id == line.id }?.color ?? line.color
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)!
+        var resolved = NSColor(current)
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = resolved.usingColorSpace(.sRGB) ?? resolved
+        }
+        return Color(nsColor: resolved)
     }
 
     private func makeSnapshot(previous: YAxisDomainState?) -> ChartSnapshot {
@@ -549,7 +614,11 @@ package struct LiveChart: View {
             endpoints.append(line.points.last?.value ?? 0)
         }
         return ChartSnapshot(
-            lines: lines, domain: domain, scale: scale,
+            lines: lines,
+            domain: ChartTimeDomain.fitted(
+                domain, firstSample: fitsDataSpan ? lines.lazy.compactMap { $0.points.first?.date }.min() : nil,
+                enabled: fitsDataSpan),
+            scale: scale,
             axis: YAxisDomainCalculator.update(
                 values: [low, high], now: domain.upperBound, previous: previous,
                 scale: scale, threshold: threshold),
