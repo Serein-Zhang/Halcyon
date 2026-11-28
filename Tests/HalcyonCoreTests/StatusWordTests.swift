@@ -95,5 +95,24 @@ private func snapshot(
         snapshot: snapshot(pressure: .critical, diskAvailable: 1, diskTotal: 1_000))
     #expect(result.title == String(localized: "风起"))
     #expect(result.level == .critical)
-    #expect(result.reason.contains("热压力"))
+    #expect(result.reason.contains("macOS"))
+}
+@Test func windStatusRecoversOnlyAfterAStableMinute() {
+    let start = Date(timeIntervalSince1970: 40_000)
+    let previous = StatusWordAssessment(
+        word: .elevated(reason: "temperature"), holdsClearUntilStable: true)
+
+    let firstClear = StatusWordCalculator.evaluate(snapshot: snapshot(at: start), previous: previous)
+    #expect(firstClear.level == .attention)
+    #expect(firstClear.recoveryStartedAt == start)
+
+    let beforeStable = StatusWordCalculator.evaluate(
+        snapshot: snapshot(at: start.addingTimeInterval(59)), previous: firstClear)
+    #expect(beforeStable.level == .attention)
+    #expect(beforeStable.holdsClearUntilStable)
+
+    let stable = StatusWordCalculator.evaluate(
+        snapshot: snapshot(at: start.addingTimeInterval(60)), previous: beforeStable)
+    #expect(stable.level == .clear)
+    #expect(!stable.holdsClearUntilStable)
 }

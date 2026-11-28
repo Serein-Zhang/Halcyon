@@ -339,8 +339,8 @@ package struct LiveChart: View {
         ZStack {
             ForEach(renderedSeries) { line in
                 if let point = line.points.last,
-                    let x = proxy.position(forX: point.date, as: Date.self),
-                    let y = proxy.position(forY: point.value, as: Double.self)
+                    let x = proxy.position(forX: point.date),
+                    let y = proxy.position(forY: point.value)
                 {
                     ZStack {
                         Circle().fill(line.color.opacity(0.30)).frame(width: 10, height: 10)
@@ -428,8 +428,8 @@ package struct LiveChart: View {
     }
 
     private var endpointKey: [Double] {
-        renderedSeries.flatMap { line in
-            guard let point = line.points.last else { return [.infinity, .infinity] }
+        renderedSeries.flatMap { line -> [Double] in
+            guard let point = line.points.last else { return [Double.infinity, Double.infinity] }
             return [point.date.timeIntervalSinceReferenceDate, point.value]
         }
     }

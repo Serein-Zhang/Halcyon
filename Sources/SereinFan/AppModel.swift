@@ -118,6 +118,8 @@ enum SidebarSection: CaseIterable, Identifiable {
 final class AppModel: ObservableObject {
     @Published var selection: SidebarPage = .overview
     @Published private(set) var history: TelemetryHistory
+    /// Overview and menu-bar status word (清晏／微澜／风起), re-evaluated on every recorded sample.
+    @Published private(set) var statusAssessment: StatusWordAssessment?
     @Published private(set) var enabledModules: Set<AppModule>
     @Published var mainWindowVisible = false
     @Published var popoverVisible = false
@@ -164,6 +166,8 @@ final class AppModel: ObservableObject {
 
     func record(_ snapshot: HardwareSnapshot) {
         history.record(snapshot)
+        statusAssessment = StatusWordCalculator.evaluate(
+            snapshot: snapshot, history: history, previous: statusAssessment)
     }
 
     func configureHistory(_ settings: AppSettings) {

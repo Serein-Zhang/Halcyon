@@ -42,7 +42,7 @@ package struct PageScaffold<Actions: View, Content: View>: View {
             content
         }
         .frame(maxWidth: 1120, alignment: .leading)
-        .padding(DesignTokens.Spacing.x6)
+        .padding(DesignTokens.Spacing.pagePadding)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 }
@@ -149,7 +149,7 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
             footer
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(DesignTokens.Spacing.x4_5)
+        .padding(DesignTokens.Spacing.cardPadding)
         .clipShape(shape)
         .background {
             shape.fill(isHovering && hoverable ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface)

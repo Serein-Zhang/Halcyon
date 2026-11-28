@@ -21,3 +21,4 @@
 "下界" = "Lower bound";
 "系列" = "Series";
 "阈值" = "Threshold";
+"异常信号已消退，正在确认状态稳定。" = "The alert has cleared; confirming that conditions remain stable.";

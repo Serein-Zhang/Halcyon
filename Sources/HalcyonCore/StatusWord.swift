@@ -31,7 +31,8 @@ package enum StatusWord: Equatable, Sendable {
     package var reason: String {
         switch self {
         case .clear(let reason), .attention(let reason), .elevated(let reason),
-            .critical(let reason): reason
+            .critical(let reason):
+            reason
         }
     }
 
@@ -44,10 +45,28 @@ package enum StatusWord: Equatable, Sendable {
         }
     }
 }
+/// Value state carried between sampling ticks so a wind state cannot clear on one quiet sample.
+package struct StatusWordAssessment: Equatable, Sendable {
+    package let word: StatusWord
+    package let recoveryStartedAt: Date?
+    package let holdsClearUntilStable: Bool
 
-/// Stateless status assessment over the current read-only hardware snapshot and, when available,
-/// the existing telemetry history. Time-based rules require continuous valid samples; missing data
-/// never becomes a zero reading or a positive finding.
+    package init(
+        word: StatusWord, recoveryStartedAt: Date? = nil,
+        holdsClearUntilStable: Bool = false
+    ) {
+        self.word = word
+        self.recoveryStartedAt = recoveryStartedAt
+        self.holdsClearUntilStable = holdsClearUntilStable
+    }
+
+    package var title: String { word.title }
+    package var reason: String { word.reason }
+    package var level: StatusWord.Level { word.level }
+}
+
+/// Pure status assessment over the current read-only snapshot, optional telemetry history and
+/// explicit prior state. No hidden mutable state; missing data never becomes a zero reading.
 package enum StatusWordCalculator {
     package static let sustainedCPUThreshold = 0.30
     package static let sustainedCPUInterval: TimeInterval = 5 * 60
@@ -59,8 +78,35 @@ package enum StatusWordCalculator {
     /// Aligns the critical-temperature signal with the existing five-second hardware safety
     /// window; a single sample is not enough to change the word.
     package static let sustainedCriticalTemperatureInterval: TimeInterval = 5
+    /// PRODUCT.md leaves the recovery interval open; one stable minute avoids a transient clear.
+    package static let recoveryStabilityInterval: TimeInterval = 60
 
     package static func evaluate(
+        snapshot: HardwareSnapshot, history: TelemetryHistory? = nil,
+        previous: StatusWordAssessment? = nil
+    ) -> StatusWordAssessment {
+        let candidate = detect(snapshot: snapshot, history: history)
+        if candidate.level >= .elevated {
+            return StatusWordAssessment(word: candidate, holdsClearUntilStable: true)
+        }
+        if candidate.level == .attention {
+            return StatusWordAssessment(
+                word: candidate, holdsClearUntilStable: previous?.holdsClearUntilStable ?? false)
+        }
+        guard previous?.holdsClearUntilStable == true else {
+            return StatusWordAssessment(word: candidate)
+        }
+
+        let startedAt = previous?.recoveryStartedAt ?? snapshot.sampledAt
+        guard snapshot.sampledAt.timeIntervalSince(startedAt) >= recoveryStabilityInterval else {
+            return StatusWordAssessment(
+                word: .attention(reason: String(localized: "异常信号已消退，正在确认状态稳定。")),
+                recoveryStartedAt: startedAt, holdsClearUntilStable: true)
+        }
+        return StatusWordAssessment(word: candidate)
+    }
+
+    private static func detect(
         snapshot: HardwareSnapshot, history: TelemetryHistory? = nil
     ) -> StatusWord {
         var candidates: [(StatusWord.Level, Int, String)] = []
@@ -104,7 +150,7 @@ package enum StatusWordCalculator {
         if sustained(
             in: history, endingAt: now, duration: sustainedCPUInterval,
             interval: history?.intervalSeconds ?? 0,
-            threshold: sustainedCPUThreshold,
+            threshold: sustainedCPUThreshold, inclusive: false,
             value: { $0.cpuUsage })
         {
             candidates.append((.attention, 3, String(localized: "处理器持续高负载超过 5 分钟，请检查占用较高的进程。")))
@@ -113,7 +159,7 @@ package enum StatusWordCalculator {
         if sustained(
             in: history, endingAt: now, duration: sustainedTemperatureInterval,
             interval: history?.intervalSeconds ?? 0,
-            threshold: sustainedTemperatureThreshold,
+            threshold: sustainedTemperatureThreshold, inclusive: false,
             value: { $0.temperature })
         {
             candidates.append((.attention, 4, String(localized: "温度持续偏高，请检查当前负载与散热。")))
@@ -122,16 +168,18 @@ package enum StatusWordCalculator {
         if sustained(
             in: history, endingAt: now, duration: sustainedCriticalTemperatureInterval,
             interval: history?.intervalSeconds ?? 0,
-            threshold: sustainedCriticalTemperatureThreshold,
+            threshold: sustainedCriticalTemperatureThreshold, inclusive: true,
             value: { $0.temperature })
         {
             candidates.append((.elevated, 5, String(localized: "温度持续达到 95 °C，请立即检查负载与散热。")))
         }
 
-        guard let highest = candidates.max(by: {
-            if $0.0 != $1.0 { return $0.0 < $1.0 }
-            return $0.1 > $1.1
-        }) else {
+        guard
+            let highest = candidates.max(by: {
+                if $0.0 != $1.0 { return $0.0 < $1.0 }
+                return $0.1 > $1.1
+            })
+        else {
             return .clear(reason: String(localized: "当前没有检测到需要处理的异常。"))
         }
 
@@ -149,7 +197,8 @@ package enum StatusWordCalculator {
 
     private static func sustained(
         in history: TelemetryHistory?, endingAt end: Date, duration: TimeInterval,
-        interval: TimeInterval, threshold: Double, value: (TelemetrySample) -> Double?
+        interval: TimeInterval, threshold: Double, inclusive: Bool,
+        value: (TelemetrySample) -> Double?
     ) -> Bool {
         guard let history, interval.isFinite, interval > 0 else { return false }
         let start = end.addingTimeInterval(-duration)
@@ -161,7 +210,9 @@ package enum StatusWordCalculator {
 
         var previousDate = first.date
         for (index, sample) in samples.enumerated() {
-            guard let reading = value(sample), reading.isFinite, reading > threshold else {
+            guard let reading = value(sample), reading.isFinite,
+                inclusive ? reading >= threshold : reading > threshold
+            else {
                 return false
             }
             if index > 0, sample.date.timeIntervalSince(previousDate) > interval * 2 {
