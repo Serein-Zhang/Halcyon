@@ -329,6 +329,7 @@ package struct LiveChart: View {
     let showsTitle: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.halcyonTheme) private var halcyonTheme
 
     @Environment(\.readingInterval) private var readingInterval
     @Environment(\.surfaceIsActive) private var surfaceIsActive
@@ -393,6 +394,8 @@ package struct LiveChart: View {
         .help(String(localized: "曲线比读数晚一个采样周期"))
         .onAppear { if snapshot == nil { snapshot = displayed } }
         .onChange(of: input) { _ in refresh() }
+        .onChange(of: colorScheme) { _ in snapshot = makeSnapshot(previous: snapshot?.axis) }
+        .onChange(of: halcyonTheme.id) { _ in snapshot = makeSnapshot(previous: snapshot?.axis) }
         .onChange(of: surfaceIsActive) { active in
             hoverDate = nil
             hoverX = nil

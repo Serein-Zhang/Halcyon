@@ -175,6 +175,7 @@ package struct Sparkline: View {
     @Environment(\.readingInterval) private var readingInterval
     @Environment(\.chartRendersFinalSample) private var rendersFinalSample
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.halcyonTheme) private var halcyonTheme
     @State private var snapshot: SparklineSnapshot?
 
     package init(
@@ -209,6 +210,8 @@ package struct Sparkline: View {
         .accessibilityHidden(true)
         .onAppear { if snapshot == nil { snapshot = displayed } }
         .onChange(of: input) { _ in refresh() }
+        .onChange(of: colorScheme) { _ in snapshot = makeSnapshot() }
+        .onChange(of: halcyonTheme.id) { _ in snapshot = makeSnapshot() }
         .onChange(of: surfaceIsActive) { active in if active { refresh() } }
     }
 

@@ -273,7 +273,9 @@ private struct SidebarFooter: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
+    @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.appActions) private var actions
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState.Binding var focusedPage: SidebarPage?
 
@@ -340,18 +342,39 @@ private struct SidebarFooter: View {
                 )
                 .accessibilityElement(children: .contain)
             }
-            Button {
-                actions.quit()
-            } label: {
-                HStack(spacing: DesignTokens.Spacing.x2) {
-                    Image(systemName: "power")
-                        .frame(width: 20)
-                        .accessibilityHidden(true)
-                    Text("退出清晏")
+            HStack(spacing: DesignTokens.Spacing.x1) {
+                Button {
+                    actions.quit()
+                } label: {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        Image(systemName: "power")
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text("退出清晏")
+                    }
+                    .font(DesignTokens.TypeSize.metadataFont)
                 }
-                .font(DesignTokens.TypeSize.metadataFont)
+                .buttonStyle(SidebarRowButtonStyle())
+                Button {
+                    themeManager.toggleDayNight(currentIsDark: colorScheme == .dark)
+                } label: {
+                    Image(systemName: colorScheme == .dark ? "sun.max" : "moon.stars")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(QuietButtonStyle())
+                .help(
+                    colorScheme == .dark
+                        ? String(localized: "切换到日间主题 (⇧⌘D)")
+                        : String(localized: "切换到夜间主题 (⇧⌘D)")
+                )
+                .accessibilityLabel(String(localized: "切换日间或夜间主题"))
+                .accessibilityValue(
+                    colorScheme == .dark
+                        ? String(localized: "夜间")
+                        : String(localized: "日间"))
             }
-            .buttonStyle(SidebarRowButtonStyle())
             .padding(.horizontal, DesignTokens.Spacing.x3)
         }
         .padding(.bottom, DesignTokens.Spacing.x4)

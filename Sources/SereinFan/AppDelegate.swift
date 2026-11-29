@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let automationRules = AutomationRulesController()
     private let widgetBridge = WidgetBridge()
     private let updater = Updater()
+    private let themeManager = ThemeManager()
     private lazy var hotkeys = HotkeysManager { [weak self] action in
         self?.performHotkey(action)
     }
@@ -58,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var statusItemShowsControl: Bool?
     /// View-menu items by page; a turned-off module's item is hidden.
     private var viewMenuItems: [SidebarPage: NSMenuItem] = [:]
+    private var themeModeMenuItems: [AppAppearanceMode: NSMenuItem] = [:]
     private var samples: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
 
@@ -79,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         IntentBridgeRegistry.bridge = self
-        NSApp.appearance = AppAppearanceMode.saved().nsAppearance
+        themeManager.applyCurrent()
         _ = hotkeys
         let actions = AppActions(
             showMainWindow: { [weak self] page in self?.showMainWindow(page) },
@@ -124,6 +126,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.delegate = self
         mainWindow = window
         installMainMenu()
+        syncThemeSurfaces()
+
+        themeManager.$mode.combineLatest(themeManager.$themeID)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.syncThemeSurfaces() }
+            }
+            .store(in: &observers)
 
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
@@ -177,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environmentObject(sensorPreferences)
             .environmentObject(automationRules)
             .environmentObject(access)
+            .environmentObject(themeManager)
+            .environment(\.halcyonTheme, themeManager.descriptor)
             .environment(\.appActions, actions)
             .environment(\.spaceLensService, spaceLensService)
             .environment(\.dailyToolsService, dailyToolsService)
@@ -376,6 +388,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             pageItem.tag = index
             viewMenuItems[page] = pageItem
         }
+        viewMenu.addItem(.separator())
+        let toggleThemeItem = viewMenu.addItem(
+            withTitle: String(localized: "切换日间 / 夜间主题"),
+            action: #selector(toggleDayNightThemeFromMenu(_:)),
+            keyEquivalent: "d")
+        toggleThemeItem.keyEquivalentModifierMask = [.command, .shift]
+        toggleThemeItem.target = self
+
+        let themeSubmenuItem = viewMenu.addItem(
+            withTitle: String(localized: "主题外观"), action: nil, keyEquivalent: "")
+        let themeMenu = NSMenu(title: String(localized: "主题外观"))
+        themeSubmenuItem.submenu = themeMenu
+        for (index, mode) in AppAppearanceMode.allCases.enumerated() {
+            let item = themeMenu.addItem(
+                withTitle: mode.title, action: #selector(selectThemeModeFromMenu(_:)),
+                keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            themeModeMenuItems[mode] = item
+        }
 
         let windowItem = mainMenu.addItem(
             withTitle: String(localized: "窗口"), action: nil, keyEquivalent: "")
@@ -404,6 +436,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// Hidden items neither show nor answer their shortcut.
     private func updateViewMenu() {
         for (page, item) in viewMenuItems { item.isHidden = !model.isVisible(page) }
+    }
+
+    private func syncThemeSurfaces() {
+        let appearance = themeManager.mode.nsAppearance
+        popover.appearance = appearance
+        mainWindow?.backgroundColor = DesignTokens.Colors.canvasNSColor
+        for (mode, item) in themeModeMenuItems {
+            item.state = mode == themeManager.mode ? .on : .off
+        }
+    }
+
+    @objc private func toggleDayNightThemeFromMenu(_ sender: Any?) {
+        let effectiveAppearance =
+            mainWindow?.effectiveAppearance ?? NSApp.effectiveAppearance
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        themeManager.toggleDayNight(currentIsDark: isDark)
+    }
+
+    @objc private func selectThemeModeFromMenu(_ sender: NSMenuItem) {
+        guard AppAppearanceMode.allCases.indices.contains(sender.tag) else { return }
+        themeManager.setMode(AppAppearanceMode.allCases[sender.tag])
     }
 
     private func showMainWindow(_ page: SidebarPage?) {
