@@ -36,6 +36,31 @@ extension NSFont {
 
 // MARK: - Rolling text
 
+/// 读数布局在每次 SwiftUI 测量和每次 layout 时都会重算；逐字符的 CoreText 测量是热点。
+/// 同一字体下同一字符的宽度不变，按字体与文本缓存测量结果，未命中时仍用原来的测量方式。
+@MainActor
+enum TextWidthCache {
+    private struct Key: Hashable {
+        let font: NSFont
+        let text: String
+    }
+
+    /// 读数只用少数字体和字符；超过上限时整体清空，防止异常输入让缓存无限增长。
+    static let limit = 1024
+    private static var widths: [Key: CGFloat] = [:]
+
+    static var count: Int { widths.count }
+
+    static func width(of text: String, font: NSFont) -> CGFloat {
+        let key = Key(font: font, text: text)
+        if let width = widths[key] { return width }
+        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        if widths.count >= limit { widths.removeAll(keepingCapacity: true) }
+        widths[key] = width
+        return width
+    }
+}
+
 /// A reading whose changed characters roll in from below, drawn by Core Animation. An optional
 /// unit sits on the same baseline and never rolls.
 package struct RollingReadout: View {
@@ -104,7 +129,7 @@ private final class RollingTextView: NSView {
         let unitFrame: CGRect?
         let size: CGSize
 
-        init(_ content: Content) {
+        @MainActor init(_ content: Content) {
             let unitFont = content.unit == nil ? content.font : content.unitFont
             let ascent = max(content.font.ascender, unitFont.ascender)
             let descent = max(-content.font.descender, -unitFont.descender)
@@ -116,16 +141,16 @@ private final class RollingTextView: NSView {
             var x: CGFloat = 0
             var frames: [CGRect] = []
             characters = Array(content.text)
+            frames.reserveCapacity(characters.count)
             for character in characters {
-                let width = (String(character) as NSString).size(withAttributes: [.font: content.font])
-                    .width
+                let width = TextWidthCache.width(of: String(character), font: content.font)
                 frames.append(frame(x: x, width: ceil(width), font: content.font))
                 x += width
             }
             self.frames = frames
             if let unit = content.unit {
                 x += Self.unitSpacing
-                let width = (unit as NSString).size(withAttributes: [.font: unitFont]).width
+                let width = TextWidthCache.width(of: unit, font: unitFont)
                 unitFrame = frame(x: x, width: ceil(width), font: unitFont)
                 x += width
             } else {

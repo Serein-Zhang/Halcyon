@@ -44,8 +44,15 @@ struct MainWindowView: View {
                 SidebarFooter()
             }
         } detail: {
-            PageHost(selection: model.selection)
-                .frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                // 关闭的窗口不保留详情页：页面会订阅每次采样，图表与读数仍会重算和布局。
+                if model.mainWindowIsOpen {
+                    PageHost(selection: model.selection)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 760, minHeight: 520)
         .tint(.accentColor)

@@ -6,7 +6,17 @@ package enum BrandMark {
     package static let ink = CGColor(srgbRed: 35 / 255, green: 39 / 255, blue: 44 / 255, alpha: 1)
     package static let edge = CGColor(srgbRed: 217 / 255, green: 211 / 255, blue: 199 / 255, alpha: 1)
 
+    /// 单位图块中的图形只算一次。布尔并集很贵，而侧边栏图标每次布局、菜单栏图标每次重绘都会取路径；
+    /// 之后每次只做缩放平移，与原先先在单位坐标求并集再变换的结果相同。
+    /// `union` 返回不可变的 CGPath，这里只读不写，跨线程共享是安全的。
+    nonisolated(unsafe) private static let unitGlyphPath: CGPath = makeUnitGlyphPath()
+
     package static func glyphPath(inTile tile: CGRect) -> CGPath {
+        var transform = CGAffineTransform(a: tile.width, b: 0, c: 0, d: tile.height, tx: tile.minX, ty: tile.minY)
+        return unitGlyphPath.copy(using: &transform)!
+    }
+
+    private static func makeUnitGlyphPath() -> CGPath {
         let path = CGMutablePath()
         let center = CGPoint(x: 0.5, y: -0.7321)
         let outer: CGFloat = 0.4464
@@ -34,8 +44,7 @@ package enum BrandMark {
             rib.addLine(to: end)
             combined = combined.union(rib.copy(strokingWithWidth: 0.0268, lineCap: .round, lineJoin: .round, miterLimit: 10))
         }
-        var transform = CGAffineTransform(a: tile.width, b: 0, c: 0, d: tile.height, tx: tile.minX, ty: tile.minY)
-        return combined.copy(using: &transform)!
+        return combined
     }
 
     package static func glyphPath(fitting rect: CGRect) -> CGPath {
