@@ -38,7 +38,46 @@ struct SensorsView: View {
                 history: history, domain: domain, unit: unit,
                 compact: proxy.size.width < Self.compactWidth)
             ScrollView {
-                PageScaffold(title: String(localized: "散热"), subtitle: subtitle(sensors)) {
+                PageScaffold(
+                    title: String(localized: "散热"), subtitle: subtitle(sensors),
+                    actions: {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .accessibilityHidden(true)
+                                TextField(
+                                    "", text: $query,
+                                    prompt: Text("搜索名称或原始键")
+                                )
+                                .textFieldStyle(.plain)
+                                .accessibilityLabel("搜索名称或原始键")
+                                if !query.isEmpty {
+                                    Button {
+                                        query = ""
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("清除搜索")
+                                    .accessibilityLabel("清除搜索")
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(
+                                DesignTokens.Colors.surfaceRaised,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .frame(width: 220)
+                            Menu("导出 CSV…") {
+                                Button("历史样本…") { export(history: true) }
+                                Button("当前传感器表…") { export(history: false) }
+                            }
+                        }
+                    }
+                ) {
                     LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                         TemperatureOverview(snapshot: state.snapshot, unit: unit)
                         ThermalHistoryCard()
@@ -100,13 +139,6 @@ struct SensorsView: View {
             }
         }
         .background(DesignTokens.Colors.canvas)
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索名称或原始键")
-        .toolbar {
-            Menu("导出 CSV…") {
-                Button("历史样本…") { export(history: true) }
-                Button("当前传感器表…") { export(history: false) }
-            }
-        }
         .sheet(item: $selectedSensor) { sensor in
             SensorDetailView(sensor: sensor)
         }

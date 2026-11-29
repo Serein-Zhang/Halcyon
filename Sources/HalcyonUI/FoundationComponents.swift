@@ -23,27 +23,39 @@ package struct PageScaffold<Actions: View, Content: View>: View {
 
     package var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
-            HStack(alignment: .center, spacing: DesignTokens.Spacing.x4) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                    Text(title)
-                        .font(DesignTokens.TypeSize.pageTitleFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(DesignTokens.TypeSize.bodyFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
+                    heading
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: DesignTokens.Spacing.x3)
+                    actions
                 }
-                Spacer(minLength: DesignTokens.Spacing.x3)
-                actions
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                    heading
+                    actions
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             content
         }
         .frame(maxWidth: 1120, alignment: .leading)
         .padding(DesignTokens.Spacing.pagePadding)
         .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            Text(title)
+                .font(DesignTokens.TypeSize.pageTitleFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                Text(subtitle)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

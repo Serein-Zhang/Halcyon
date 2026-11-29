@@ -912,3 +912,4 @@
 "曲线比读数晚一个采样周期" = "The chart trails the readings by one sampling interval";
 "电量危急" = "Critical battery level";
 "电量偏低" = "Low battery level";
+"清除搜索" = "Clear search";
