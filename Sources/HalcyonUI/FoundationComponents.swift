@@ -338,7 +338,7 @@ package struct KeyReadoutTile: View {
 
     package var body: some View {
         DesignCard(tint: tint, action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(title)
                     .font(DesignTokens.TypeSize.cardTitleFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -346,7 +346,7 @@ package struct KeyReadoutTile: View {
                     .layoutPriority(1)
                 if let subtitle {
                     Text(subtitle)
-                        .font(DesignTokens.TypeSize.metadataFont)
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -355,7 +355,7 @@ package struct KeyReadoutTile: View {
                 Spacer(minLength: 0)
                 if action != nil {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textTertiary.opacity(0.75))
                         .accessibilityHidden(true)
                 }
