@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let activateOnLaunch: Bool
     private let state: PanelState
     private let model: AppModel
+    private let spaceLensService: any SpaceLensService
+    private let dailyToolsService: any DailyToolsService
     private let draft = FanControlDraft()
     private let launchAtLogin = LaunchAtLoginController()
     private let alerts = TemperatureAlertController()
@@ -59,8 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var samples: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
 
-    init(activateOnLaunch: Bool = true) {
+    init(
+        activateOnLaunch: Bool = true,
+        spaceLensService: any SpaceLensService = UnavailableSpaceLensService(),
+        dailyToolsService: any DailyToolsService = UnavailableDailyToolsService()
+    ) {
         self.activateOnLaunch = activateOnLaunch
+        self.spaceLensService = spaceLensService
+        self.dailyToolsService = dailyToolsService
         state = PanelState(
             client: FanHelperClient(), installer: LiveHelperInstaller(),
             controlAllowed: { ProAccess.shared.fanControlRefusal() })
@@ -173,6 +181,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environmentObject(automationRules)
             .environmentObject(access)
             .environment(\.appActions, actions)
+            .environment(\.spaceLensService, spaceLensService)
+            .environment(\.dailyToolsService, dailyToolsService)
         return base.environmentObject(updater)
     }
 
@@ -355,10 +365,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             withTitle: String(localized: "视图"), action: nil, keyEquivalent: "")
         let viewMenu = NSMenu(title: String(localized: "视图"))
         viewItem.submenu = viewMenu
-        // Keep the existing shortcuts, including ⌘8 Help, when planned pages leave navigation.
+        // Explicit numbering remains stable when a module is hidden.
         let shortcuts: [SidebarPage: String] = [
             .overview: "1", .performance: "2", .sensors: "3",
-            .batteryPower: "4", .fanControl: "5", .help: "8",
+            .batteryPower: "4", .fanControl: "5", .spaceLens: "6", .dailyTools: "7", .help: "8",
         ]
         for (index, page) in SidebarPage.allCases.enumerated() {
             guard let shortcut = shortcuts[page] else { continue }

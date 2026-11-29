@@ -20,19 +20,23 @@ struct DashboardView: View {
         let samples = history.samples(since: domain.lowerBound)
         let gap = max(history.intervalSeconds * 2, 4)
         let temperature = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-        let temperatureColor = temperature.flatMap {
-            TemperatureRamp.color(at: $0, scheme: colorScheme)
-        } ?? DesignTokens.Colors.textTertiary
+        let temperatureColor =
+            temperature.flatMap {
+                TemperatureRamp.color(at: $0, scheme: colorScheme)
+            } ?? DesignTokens.Colors.textTertiary
         let temperaturePoints = TelemetryHistory.series(samples, maximumGap: gap) {
             $0.temperature.map(unit.value(fromCelsius:))
         }
         let peak = OverviewPeakTemperatureMetric(
             snapshot: snapshot, history: history, samples: samples, maximumGap: gap, unit: unit)
-        let peakColor = peak.celsius.flatMap {
-            TemperatureRamp.color(at: $0, scheme: colorScheme)
-        } ?? DesignTokens.Colors.textTertiary
+        let peakColor =
+            peak.celsius.flatMap {
+                TemperatureRamp.color(at: $0, scheme: colorScheme)
+            } ?? DesignTokens.Colors.textTertiary
         let cpu = snapshot?.cpuUsage.flatMap { $0.isFinite && (0...1).contains($0) ? $0 : nil }
-        let cpuPoints = TelemetryHistory.series(samples, maximumGap: gap) { $0.cpuUsage.map { $0 * 100 } }
+        let cpuPoints = TelemetryHistory.series(samples, maximumGap: gap) {
+            $0.cpuUsage.map { $0 * 100 }
+        }
         let memory = memoryFraction(snapshot)
         let memoryPoints = TelemetryHistory.series(samples, maximumGap: gap) {
             $0.memoryUsedFraction.map { $0 * 100 }
@@ -43,7 +47,9 @@ struct DashboardView: View {
         ScrollView {
             PageScaffold(title: String(localized: "概览"), subtitle: subtitle(snapshot)) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    hero(snapshot: snapshot, temperature: temperature, statistics: history.temperatureStatistics)
+                    hero(
+                        snapshot: snapshot, temperature: temperature,
+                        statistics: history.temperatureStatistics)
                     if model.isEnabled(.fanControl), state.status != .automatic {
                         ControlBanner()
                     }
@@ -53,29 +59,42 @@ struct DashboardView: View {
                             numericValue: cpu.map { $0 * 100 }, unit: "%",
                             points: cpuPoints, domain: domain, tint: DesignTokens.Colors.cpu)
                         KeyReadoutTile(
-                            title: String(localized: "内存"), value: memory.map { DisplayFormat.percentValue($0) },
+                            title: String(localized: "内存"),
+                            value: memory.map { DisplayFormat.percentValue($0) },
                             numericValue: memory.map { $0 * 100 }, unit: "%",
                             points: memoryPoints, domain: domain, tint: DesignTokens.Colors.memory)
                         KeyReadoutTile(
                             title: String(localized: "最高温度"),
-                            value: peak.celsius.map { DisplayFormat.temperatureValue($0, unit: unit) },
-                            numericValue: peak.celsius.map(unit.value(fromCelsius:)), unit: unit.symbol,
+                            value: peak.celsius.map {
+                                DisplayFormat.temperatureValue($0, unit: unit)
+                            },
+                            numericValue: peak.celsius.map(unit.value(fromCelsius:)),
+                            unit: unit.symbol,
                             points: peak.points, domain: domain, tint: peakColor,
                             readoutColor: peakColor, subtitle: peak.source)
                         KeyReadoutTile(
-                            title: String(localized: "风扇实际转速"), value: rpm.map { DisplayFormat.rpmValue($0) },
+                            title: String(localized: "风扇实际转速"),
+                            value: rpm.map { DisplayFormat.rpmValue($0) },
                             numericValue: rpm, unit: "RPM",
-                            points: fanPoints, domain: domain, tint: DesignTokens.Colors.fan1)
-                            .help(fanCaption(snapshot))
+                            points: fanPoints, domain: domain, tint: DesignTokens.Colors.fan1
+                        )
+                        .help(fanCaption(snapshot))
                         KeyReadoutTile(
-                            title: power.title, value: power.numericValue == nil ? nil : power.value,
+                            title: power.title,
+                            value: power.numericValue == nil ? nil : power.value,
                             numericValue: power.numericValue, unit: power.unit,
-                            points: power.points, domain: domain, tint: DesignTokens.Colors.power)
-                            .help(power.caption)
+                            points: power.points, domain: domain, tint: DesignTokens.Colors.power,
+                            readoutColor: power.readoutColor,
+                            subtitle: power.chargeStatus == .charging
+                                ? power.chargeStatus.title : nil,
+                            scale: power.chartScale
+                        )
+                        .help(power.caption)
                     }
                     DesignCard {
                         CardHeaderRow(
-                            trend == .temperature ? String(localized: "温度趋势") : String(localized: "负载趋势"),
+                            trend == .temperature
+                                ? String(localized: "温度趋势") : String(localized: "负载趋势"),
                             symbol: "chart.xyaxis.line"
                         ) {
                             Text(String(localized: "近 1 分钟"))
@@ -84,33 +103,45 @@ struct DashboardView: View {
                             SegmentedControl(
                                 String(localized: "趋势指标"),
                                 options: [
-                                    .init(String(localized: "温度"), value: OverviewTrend.temperature),
+                                    .init(
+                                        String(localized: "温度"), value: OverviewTrend.temperature),
                                     .init(String(localized: "负载"), value: OverviewTrend.load),
-                                ], selection: $trend)
-                                .frame(width: 148)
+                                ], selection: $trend
+                            )
+                            .frame(width: 148)
                         }
                     } content: {
                         if trend == .temperature {
                             LiveChart(
                                 title: String(localized: "温度"),
-                                series: [.init(
-                                    id: "temperature", name: String(localized: "主温度"),
-                                    color: temperatureColor, points: temperaturePoints)],
+                                series: [
+                                    .init(
+                                        id: "temperature", name: String(localized: "主温度"),
+                                        color: temperatureColor, points: temperaturePoints)
+                                ],
                                 domain: domain,
-                                format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
+                                format: {
+                                    "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)"
+                                },
                                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-                                threshold: unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
-                                height: 200, startLabel: String(localized: "−1 分"), showsTitle: false)
+                                threshold: unit.value(
+                                    fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
+                                height: 200, startLabel: String(localized: "−1 分"),
+                                showsTitle: false)
                         } else {
                             LiveChart(
                                 title: String(localized: "占用率"),
                                 series: [
-                                    .init(id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu, points: cpuPoints),
-                                    .init(id: "memory", name: String(localized: "内存"),
-                                          color: DesignTokens.Colors.memory, points: memoryPoints),
+                                    .init(
+                                        id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
+                                        points: cpuPoints),
+                                    .init(
+                                        id: "memory", name: String(localized: "内存"),
+                                        color: DesignTokens.Colors.memory, points: memoryPoints),
                                 ], domain: domain,
                                 format: { "\(DisplayFormat.number($0, fractionDigits: 0)) %" },
-                                scale: .percentage, height: 200, startLabel: String(localized: "−1 分"),
+                                scale: .percentage, height: 200,
+                                startLabel: String(localized: "−1 分"),
                                 showsTitle: false)
                         }
                     }
@@ -164,12 +195,13 @@ struct DashboardView: View {
         .padding(.horizontal, 8)
         .background(alignment: .topLeading) {
             AmbientGlow(
-                color: statusColor, state: model.statusAssessment?.title ?? "waiting", height: 220)
-                .mask {
-                    LinearGradient(
-                        colors: [.clear, DesignTokens.Colors.textPrimary.opacity(0.8), .clear],
-                        startPoint: .top, endPoint: .bottom)
-                }
+                color: statusColor, state: model.statusAssessment?.title ?? "waiting", height: 220
+            )
+            .mask {
+                LinearGradient(
+                    colors: [.clear, DesignTokens.Colors.textPrimary.opacity(0.8), .clear],
+                    startPoint: .top, endPoint: .bottom)
+            }
         }
     }
 
@@ -191,16 +223,19 @@ struct DashboardView: View {
             Text(DisplayFormat.temperature(celsius, unit: unit))
                 .font(DesignTokens.TypeSize.bodyFont)
                 .monospacedDigit()
-                .foregroundStyle(celsius.flatMap {
-                    TemperatureRamp.color(at: $0, scheme: colorScheme)
-                } ?? DesignTokens.Colors.textTertiary)
+                .foregroundStyle(
+                    celsius.flatMap {
+                        TemperatureRamp.color(at: $0, scheme: colorScheme)
+                    } ?? DesignTokens.Colors.textTertiary)
         }
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private func moduleCards(_ snapshot: HardwareSnapshot?, power: OverviewPowerMetric) -> some View {
-        let hasCards = model.isEnabled(.performance) || model.isEnabled(.sensors)
+    private func moduleCards(_ snapshot: HardwareSnapshot?, power: OverviewPowerMetric) -> some View
+    {
+        let hasCards =
+            model.isEnabled(.performance) || model.isEnabled(.sensors)
             || model.isEnabled(.fanControl) || model.isEnabled(.batteryPower)
         if hasCards {
             LazyVGrid(
@@ -218,9 +253,12 @@ struct DashboardView: View {
                     }
                 }
                 if model.isEnabled(.sensors) {
-                    let items = Array(KeySensorSelection.items(
-                        sensors: snapshot?.sensors ?? [], favoriteIDs: preferences.favoriteSensorIDs,
-                        catalog: model.history.sensorCatalog).prefix(3))
+                    let items = Array(
+                        KeySensorSelection.items(
+                            sensors: snapshot?.sensors ?? [],
+                            favoriteIDs: preferences.favoriteSensorIDs,
+                            catalog: model.history.sensorCatalog
+                        ).prefix(3))
                     OverviewModuleCard(page: .sensors) {
                         KeySensorRows(
                             items: items, unit: unit, waiting: snapshot == nil,
@@ -261,16 +299,23 @@ struct DashboardView: View {
 
     private func cpuCaption(_ snapshot: HardwareSnapshot?) -> String {
         let cores = snapshot?.system?.cpuCoreUsage?.count ?? 0
-        guard let usage = snapshot?.cpuUsage, usage.isFinite, (0...1).contains(usage), cores > 0 else {
+        guard let usage = snapshot?.cpuUsage, usage.isFinite, (0...1).contains(usage), cores > 0
+        else {
             return String(localized: "整机 CPU 占用")
         }
-        return String(localized: "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核")
+        return String(
+            localized:
+                "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
+        )
     }
 
     private func fanCaption(_ snapshot: HardwareSnapshot?) -> String {
         switch snapshot?.fans {
         case .available(let fans) where !fans.isEmpty:
-            String(localized: "\(state.status.title(presets: draft.presets, curves: state.curves)) · \(fans.count) 台风扇")
+            String(
+                localized:
+                    "\(state.status.title(presets: draft.presets, curves: state.curves)) · \(fans.count) 台风扇"
+            )
         case .fanless: String(localized: "此机型没有风扇")
         case .unsupported: String(localized: "不支持风扇监测")
         case .available, .unavailable, .notSampled: String(localized: "风扇读数不可用")
@@ -280,7 +325,10 @@ struct DashboardView: View {
 
     private func subtitle(_ snapshot: HardwareSnapshot?) -> String {
         guard let snapshot else { return String(localized: "正在读取传感器…") }
-        return String(localized: "\(snapshot.model) · 更新于 \(snapshot.sampledAt.formatted(date: .omitted, time: .standard))")
+        return String(
+            localized:
+                "\(snapshot.model) · 更新于 \(snapshot.sampledAt.formatted(date: .omitted, time: .standard))"
+        )
     }
 }
 
@@ -297,15 +345,27 @@ struct OverviewPowerMetric {
     let caption: String
     let points: [SeriesPoint]
     let chargeFraction: Double?
-    let refilling: Bool
+    let levelSeverity: BatteryLevelSeverity
+    let chargeStatus: ChargeStatus
+
+    var chartScale: LiveChartScale {
+        chargeFraction != nil ? .percentage : .automatic(minimumSpan: 1)
+    }
+
+    var readoutColor: Color {
+        chargeFraction != nil
+            ? levelSeverity.readoutColor
+            : numericValue == nil
+                ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary
+    }
 
     init(power: PowerReadings?, samples: [TelemetrySample], maximumGap: TimeInterval) {
         let battery = power?.battery
-        let fraction = battery?.chargePercent.flatMap {
-            $0.isFinite && (0...100).contains($0) ? $0 / 100 : nil
-        }
+        let presentation = BatteryPresentation(battery)
+        let fraction = presentation.fraction
         chargeFraction = fraction
-        refilling = battery?.isCharging == true || battery?.fullyCharged == true
+        levelSeverity = presentation.severity
+        chargeStatus = presentation.chargeStatus
         if let fraction {
             title = String(localized: "电池电量")
             numericValue = fraction * 100
@@ -313,14 +373,15 @@ struct OverviewPowerMetric {
             unit = "%"
             caption = String(localized: "整机功耗 \(DisplayFormat.watts(power?.systemWatts))")
             points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
-                $0.batteryPercent.flatMap { $0.isFinite && (0...100).contains($0) ? $0 : nil }
+                BatteryPresentation.validPercent($0.batteryPercent)
             }
         } else {
             title = String(localized: "整机功耗")
             numericValue = power?.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             value = DisplayFormat.wattsValue(numericValue)
             unit = "W"
-            let context = battery == nil
+            let context =
+                battery == nil
                 ? String(localized: "适配器输入 \(DisplayFormat.watts(power?.adapterInputWatts))")
                 : String(localized: "电池电量") + " " + DisplayFormat.unavailable
             caption = String(localized: "整机功耗") + " · " + context
@@ -342,7 +403,9 @@ private struct OverviewReadoutGrid: Layout {
         var totalHeight: CGFloat = 0
         var rowHeight: CGFloat = 0
         for (index, view) in subviews.enumerated() {
-            rowHeight = max(rowHeight, view.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height)
+            rowHeight = max(
+                rowHeight, view.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height
+            )
             if index % columns == columns - 1 || index == subviews.count - 1 {
                 if totalHeight > 0 { totalHeight += spacing }
                 totalHeight += rowHeight
@@ -352,7 +415,9 @@ private struct OverviewReadoutGrid: Layout {
         return CGSize(width: width, height: totalHeight)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
         let columns = bounds.width >= 712 ? 5 : 3
         let width = max(0, (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         var y = bounds.minY
@@ -360,11 +425,15 @@ private struct OverviewReadoutGrid: Layout {
             let rowEnd = min(rowStart + columns, subviews.count)
             var height: CGFloat = 0
             for index in rowStart..<rowEnd {
-                height = max(height, subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+                height = max(
+                    height,
+                    subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+                )
             }
             for index in rowStart..<rowEnd {
                 subviews[index].place(
-                    at: CGPoint(x: bounds.minX + CGFloat(index - rowStart) * (width + spacing), y: y),
+                    at: CGPoint(
+                        x: bounds.minX + CGFloat(index - rowStart) * (width + spacing), y: y),
                     anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
             }
             y += height + spacing
@@ -418,14 +487,17 @@ private struct KeySensorRows: View {
                         Spacer(minLength: 0)
                         Text(DisplayFormat.temperature(celsius, unit: unit))
                             .monospacedDigit()
-                            .foregroundStyle(celsius.flatMap {
-                                TemperatureRamp.color(at: $0, scheme: colorScheme)
-                            } ?? DesignTokens.Colors.textTertiary)
+                            .foregroundStyle(
+                                celsius.flatMap {
+                                    TemperatureRamp.color(at: $0, scheme: colorScheme)
+                                } ?? DesignTokens.Colors.textTertiary
+                            )
                             .fixedSize()
                     }
                     .font(DesignTokens.TypeSize.bodyFont)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(item.detail) \(DisplayFormat.temperature(celsius, unit: unit))")
+                    .accessibilityLabel(
+                        "\(item.detail) \(DisplayFormat.temperature(celsius, unit: unit))")
                 }
                 Text(favorites ? String(localized: "收藏的传感器") : String(localized: "各组最热的传感器"))
                     .font(DesignTokens.TypeSize.metadataFont)
@@ -447,9 +519,13 @@ struct ControlStatusTone {
         case .applying, .controlling:
             (symbol, color, emphasized) = ("fanblades.fill", DesignTokens.Colors.accent, true)
         case .fallback:
-            (symbol, color, emphasized) = ("arrow.uturn.backward", DesignTokens.Colors.statusAttention, true)
+            (symbol, color, emphasized) = (
+                "arrow.uturn.backward", DesignTokens.Colors.statusAttention, true
+            )
         case .failed:
-            (symbol, color, emphasized) = ("exclamationmark.triangle.fill", DesignTokens.Colors.statusCritical, true)
+            (symbol, color, emphasized) = (
+                "exclamationmark.triangle.fill", DesignTokens.Colors.statusCritical, true
+            )
         case .unavailable:
             (symbol, color, emphasized) = ("slash.circle", DesignTokens.Colors.textTertiary, false)
         }
@@ -563,7 +639,8 @@ struct OverviewPeakTemperatureMetric {
         }
         for id in history.sensorCatalog.keys {
             for point in history.sensorSeries(for: id, minutes: 1) where point.celsius.isFinite {
-                highestByDate[point.date] = max(highestByDate[point.date] ?? point.celsius, point.celsius)
+                highestByDate[point.date] = max(
+                    highestByDate[point.date] ?? point.celsius, point.celsius)
             }
         }
         points = TelemetryHistory.series(samples, maximumGap: maximumGap) {

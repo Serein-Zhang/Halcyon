@@ -13,7 +13,18 @@ package enum DesignTokens {
         package static let textSecondaryNSColor = adaptive(dark: 0x9BA3AF, light: 0x5B6270)
         // Metadata must retain ≥3:1 against canvas, surface and raised surface in both schemes.
         package static let textTertiaryNSColor = adaptive(dark: 0x858D9B, light: 0x777F8D)
-        package static let accentNSColor = adaptive(dark: 0x2FB8E0, light: 0x076F91)
+        /// Text and icons retain the original AA palette; fills have their own component palette.
+        package static let accentTextNSColor = adaptive(dark: 0x2FB8E0, light: 0x076F91)
+        package static let accentFillNSColor = adaptive(dark: 0x38C5EC, light: 0x0A8AB0)
+        package static let accentSurfaceNSColor = dynamic(
+            light: color(0x0A8AB0).withAlphaComponent(0.12),
+            dark: color(0x38C5EC).withAlphaComponent(0.12))
+        package static let hoverFillNSColor = adaptive(alphaDark: 0.08, alphaLight: 0.06)
+        package static let pressFillNSColor = adaptive(alphaDark: 0.12, alphaLight: 0.10)
+        package static let primaryButtonFillNSColor = adaptive(dark: 0x38C5EC, light: 0x076F91)
+        package static let primaryButtonForegroundNSColor = adaptive(dark: 0x0E1014, light: 0xFFFFFF)
+        // Compatibility for existing text/data call sites; new interaction code names the role.
+        package static let accentNSColor = accentTextNSColor
 
         package static let canvas = Color(nsColor: canvasNSColor)
         package static let surface = Color(nsColor: surfaceNSColor)
@@ -23,8 +34,16 @@ package enum DesignTokens {
         package static let textPrimary = Color(nsColor: textPrimaryNSColor)
         package static let textSecondary = Color(nsColor: textSecondaryNSColor)
         package static let textTertiary = Color(nsColor: textTertiaryNSColor)
-        package static let accent = Color(nsColor: accentNSColor)
+        package static let accentText = Color(nsColor: accentTextNSColor)
+        package static let accentFill = Color(nsColor: accentFillNSColor)
+        package static let accentSurface = Color(nsColor: accentSurfaceNSColor)
+        package static let hoverFill = Color(nsColor: hoverFillNSColor)
+        package static let pressFill = Color(nsColor: pressFillNSColor)
+        package static let primaryButtonFill = Color(nsColor: primaryButtonFillNSColor)
+        package static let primaryButtonForeground = Color(nsColor: primaryButtonForegroundNSColor)
+        package static let accent = accentText
         package static let lightShadow = Color(nsColor: NSColor.black.withAlphaComponent(0.05))
+        package static let pointerEdgeHighlight = Color(nsColor: NSColor.white.withAlphaComponent(0.30))
 
         package static let cpu = category(dark: 0x2FB8E0, light: 0x076F91)
         package static let memory = category(dark: 0xA78BFA, light: 0x7050CF)
@@ -113,6 +132,8 @@ package enum DesignTokens {
     package enum Motion {
         package enum Token: Sendable {
             case quick
+            case hoverIn
+            case hoverOut
             case standard
             case emphasized
             case ambient
@@ -120,6 +141,8 @@ package enum DesignTokens {
         }
 
         package static let quick = Animation.easeOut(duration: 0.12)
+        package static let hoverIn = Animation.easeOut(duration: 0.14)
+        package static let hoverOut = Animation.easeOut(duration: 0.20)
         package static let standard = Animation.spring(response: 0.32, dampingFraction: 0.86)
         package static let emphasized = Animation.spring(response: 0.5, dampingFraction: 0.82)
         package static let ambient = Animation.easeInOut(duration: 1.2)
@@ -129,11 +152,17 @@ package enum DesignTokens {
             if reduceMotion { return .easeInOut(duration: 0.18) }
             switch token {
             case .quick: return quick
+            case .hoverIn: return hoverIn
+            case .hoverOut: return hoverOut
             case .standard: return standard
             case .emphasized: return emphasized
             case .ambient: return ambient
             case .page: return page
             }
+        }
+
+        package static func pressScale(pressed: Bool, reduceMotion: Bool) -> CGFloat {
+            pressed && !reduceMotion ? 0.985 : 1
         }
 
         package static func pageTransition(reduceMotion: Bool) -> AnyTransition {

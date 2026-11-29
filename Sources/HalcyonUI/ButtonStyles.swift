@@ -40,12 +40,15 @@ private struct InteractiveButton<Appearance: View>: View {
             allowsMotion: !reduceMotion)
         appearance(state)
             .onHover { inside in
-                withAnimation(DesignTokens.Motion.quick) { isHovered = inside }
+                withAnimation(
+                    DesignTokens.Motion.animation(
+                        for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+                ) { isHovered = inside }
             }
             .onChange(of: isPressed) { pressed in
                 withAnimation(
                     DesignTokens.Motion.animation(
-                        for: pressed ? .quick : .standard, reduceMotion: reduceMotion)
+                        for: .standard, reduceMotion: reduceMotion)
                 ) { showsPressed = pressed }
             }
             .modifier(LinkCursor(active: showsLinkCursor && state.hovered))
@@ -129,13 +132,14 @@ struct QuietButtonAppearance<Label: View>: View {
             .modifier(ControlSizeFont())
             .padding(.horizontal, Self.horizontalBleed)
             .padding(.vertical, Self.verticalBleed)
-            .background(
-                shape.fill(
-                    state.pressed ? DesignTokens.Colors.hairline
-                        : state.hovered ? DesignTokens.Colors.surfaceRaised : .clear)
-            )
+            .background {
+                ZStack {
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill).opacity(state.pressed ? 1 : 0)
+                }
+            }
             .contentShape(shape)
-            .scaleEffect(state.scale(pressed: 0.97))
+            .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.4)
             .padding(.horizontal, -Self.horizontalBleed)
             .padding(.vertical, -Self.verticalBleed)
@@ -143,7 +147,8 @@ struct QuietButtonAppearance<Label: View>: View {
 
     @ViewBuilder private var tinted: some View {
         if isLink {
-            label.foregroundStyle(DesignTokens.Colors.accent)
+            label.foregroundStyle(
+                state.hovered || state.pressed ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.accentText)
         } else {
             label
         }
@@ -181,30 +186,29 @@ struct SoftButtonAppearance<Label: View>: View {
             .modifier(ControlSizeFont())
             .fontWeight(.medium)
             .lineLimit(1)
-            .foregroundStyle(tint ?? DesignTokens.Colors.textPrimary)
+            .foregroundStyle(
+                state.hovered || state.pressed ? DesignTokens.Colors.textPrimary : tint ?? DesignTokens.Colors.textPrimary)
             .padding(.horizontal, metrics.horizontal)
             .padding(.vertical, metrics.vertical)
-            .background(shape.fill(fill))
+            .background {
+                ZStack {
+                    shape.fill(tint?.opacity(0.12) ?? DesignTokens.Colors.hoverFill)
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill).opacity(state.pressed ? 1 : 0)
+                }
+            }
             .contentShape(shape)
-            .scaleEffect(state.scale(pressed: 0.97))
+            .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.45)
     }
 
-    private var fill: Color {
-        if let tint {
-            return tint.opacity(state.pressed ? 0.26 : state.hovered ? 0.19 : 0.13)
-        }
-        return state.pressed
-            ? DesignTokens.Colors.hairline
-            : state.hovered ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface
-    }
 }
 
-/// The one action a surface is for: white on the accent, with a light top edge.
+/// The primary action: AA white-on-text-accent in light, dark-on-fill-accent in dark.
 package struct PrimaryButtonStyle: ButtonStyle {
     var tint: Color
 
-    package init(tint: Color = DesignTokens.Colors.accent) {
+    package init(tint: Color = DesignTokens.Colors.primaryButtonFill) {
         self.tint = tint
     }
 
@@ -230,15 +234,19 @@ struct PrimaryButtonAppearance<Label: View>: View {
             .modifier(ControlSizeFont())
             .fontWeight(.semibold)
             .lineLimit(1)
-            .foregroundStyle(state.isEnabled ? Color.white : DesignTokens.Colors.textTertiary)
+            .foregroundStyle(DesignTokens.Colors.primaryButtonForeground)
             .padding(.horizontal, metrics.horizontal + 2)
             .padding(.vertical, metrics.vertical)
             .background {
-                shape.fill(state.isEnabled ? tint : DesignTokens.Colors.surface)
-                    .opacity(state.pressed ? 0.8 : state.hovered ? 0.9 : 1)
+                ZStack {
+                    shape.fill(tint)
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill).opacity(state.pressed ? 1 : 0)
+                }
             }
             .contentShape(shape)
-            .scaleEffect(state.scale(pressed: 0.97))
+            .scaleEffect(state.scale(pressed: 0.985))
+            .opacity(state.isEnabled ? 1 : 0.4)
     }
 }
 
@@ -288,14 +296,19 @@ struct RowButtonAppearance<Label: View>: View {
 
     var body: some View {
         label
-            .background(
-                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .fill(
-                        state.pressed ? DesignTokens.Colors.hairline
-                            : state.hovered ? DesignTokens.Colors.surfaceRaised : .clear)
-                    .padding(highlightInsets)
-            )
-            .scaleEffect(state.scale(pressed: 0.97))
+            .foregroundStyle(tint)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                ZStack {
+                    shape.fill(DesignTokens.Colors.hoverFill)
+                        .opacity(state.hovered && !state.pressed ? 1 : 0)
+                        .padding(highlightInsets)
+                    shape.fill(DesignTokens.Colors.pressFill)
+                        .opacity(state.pressed ? 1 : 0)
+                        .padding(highlightInsets)
+                }
+            }
+            .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.5)
     }
 }
@@ -313,14 +326,19 @@ extension EdgeInsets {
 private struct HoverHighlight: ViewModifier {
     var horizontalBleed: CGFloat
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .fill(isHovered ? DesignTokens.Colors.surfaceRaised : .clear)
+                    .fill(DesignTokens.Colors.hoverFill)
+                    .opacity(isHovered ? 1 : 0)
                     .padding(.horizontal, -horizontalBleed)
-                    .animation(DesignTokens.Motion.quick, value: isHovered)
+                    .animation(
+                        DesignTokens.Motion.animation(
+                            for: isHovered ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+                        value: isHovered)
             )
             .onHover { isHovered = $0 }
     }

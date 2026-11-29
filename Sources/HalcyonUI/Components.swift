@@ -1,4 +1,3 @@
-import Charts
 import HalcyonCore
 import SwiftUI
 
@@ -169,14 +168,19 @@ package struct Sparkline: View {
     var minimumSpan: Double = 0
     var lineWidth: CGFloat = 1.5
     var fitsDataSpan: Bool = false
+    var scale: LiveChartScale?
 
     @Environment(\.surfaceIsActive) private var surfaceIsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.readingInterval) private var readingInterval
+    @Environment(\.chartRendersFinalSample) private var rendersFinalSample
+    @Environment(\.colorScheme) private var colorScheme
     @State private var snapshot: SparklineSnapshot?
 
     package init(
         points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
-        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5, fitsDataSpan: Bool = false
+        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5, fitsDataSpan: Bool = false,
+        scale: LiveChartScale? = nil
     ) {
         self.points = points
         self.domain = domain
@@ -184,54 +188,24 @@ package struct Sparkline: View {
         self.minimumSpan = minimumSpan
         self.lineWidth = lineWidth
         self.fitsDataSpan = fitsDataSpan
+        self.scale = scale
     }
 
     package var body: some View {
         let displayed = snapshot ?? makeSnapshot()
         let input = SparklineInput(
-            points: points, domain: domain, minimumSpan: minimumSpan, fitsDataSpan: fitsDataSpan)
-        Chart {
-            ForEach(displayed.points) { point in
-                AreaMark(
-                    x: .value("time", point.date),
-                    yStart: .value("baseline", displayed.range.lowerBound),
-                    yEnd: .value("value", point.value),
-                    series: .value("segment", point.segmentKey))
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(LinearGradient(
-                        colors: [tint.opacity(0.22), tint.opacity(0)],
-                        startPoint: .top, endPoint: .bottom))
-                LineMark(
-                    x: .value("time", point.date), y: .value("value", point.value),
-                    series: .value("segment", point.segmentKey))
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(tint)
-                    .lineStyle(StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-            }
-        }
-        .chartXScale(domain: displayed.domain, range: .plotDimension(padding: 5))
-        .chartYScale(domain: displayed.range, range: .plotDimension(padding: 5))
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartLegend(.hidden)
-        .transaction { $0.animation = nil }
-        .chartOverlay { proxy in
-            GeometryReader { geometry in
-                if let point = displayed.points.last,
-                    let x = proxy.position(forX: point.date), let y = proxy.position(forY: point.value)
-                {
-                    let frame = geometry[proxy.plotAreaFrame]
-                    ZStack {
-                        Circle().fill(tint.opacity(0.30)).frame(width: 8, height: 8)
-                        Circle().fill(tint).frame(width: 3, height: 3)
-                    }
-                    .position(x: frame.minX + x, y: frame.minY + y)
-                    .animation(surfaceIsActive && !reduceMotion ? DesignTokens.Motion.standard : nil,
-                               value: point.date)
-                }
-            }
-            .allowsHitTesting(false)
-        }
+            points: points, domain: domain, minimumSpan: minimumSpan,
+            fitsDataSpan: fitsDataSpan, scale: scale)
+        ChartPlaybackSurface(
+            lines: [ChartPlaybackLine(
+                id: "sparkline", samples: displayed.points.map {
+                    .init(time: $0.date.timeIntervalSinceReferenceDate,
+                          value: $0.value, segment: $0.segmentKey)
+                }, color: resolvedTint, dashed: false)],
+            domain: displayed.domain, range: displayed.range,
+            interval: readingInterval, active: surfaceIsActive,
+            reduceMotion: reduceMotion, finalSample: rendersFinalSample,
+            fitsDataSpan: fitsDataSpan, lineWidth: lineWidth)
         .accessibilityHidden(true)
         .onAppear { if snapshot == nil { snapshot = displayed } }
         .onChange(of: input) { _ in refresh() }
@@ -251,27 +225,45 @@ package struct Sparkline: View {
         if !low.isFinite { low = 0; high = 1 } // Empty domain only; never emitted as a data value.
         let span = max(minimumSpan.isFinite ? minimumSpan : 0, high - low, 1e-9)
         let middle = low / 2 + high / 2
+        let axis = scale.map {
+            YAxisDomainCalculator.update(
+                values: [low, high], now: domain.upperBound,
+                previous: snapshot?.scale == scale ? snapshot?.axis : nil, scale: $0)
+        }
         return SparklineSnapshot(
             points: line.points,
             domain: ChartTimeDomain.fitted(domain, firstSample: line.points.first?.date, enabled: fitsDataSpan),
-            range: (middle - span / 2)...(middle + span / 2))
+            range: axis?.range ?? ((middle - span / 2)...(middle + span / 2)),
+            scale: scale, axis: axis)
     }
 
     private func refresh() {
         guard surfaceIsActive else { return }
         snapshot = makeSnapshot()
     }
+    private var resolvedTint: NSColor {
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)!
+        var resolved = NSColor(tint)
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = resolved.usingColorSpace(.sRGB) ?? resolved
+        }
+        return resolved
+    }
 }
+
 
 private struct SparklineInput: Equatable {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
     let minimumSpan: Double
     let fitsDataSpan: Bool
+    let scale: LiveChartScale?
 }
 
 private struct SparklineSnapshot {
     let points: [RenderedChartPoint]
     let domain: ClosedRange<Date>
     let range: ClosedRange<Double>
+    let scale: LiveChartScale?
+    let axis: YAxisDomainState?
 }

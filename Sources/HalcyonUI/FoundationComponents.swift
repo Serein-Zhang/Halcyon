@@ -94,7 +94,9 @@ package struct CardHeaderRow<Trailing: View>: View {
 }
 
 extension CardHeaderRow where Trailing == EmptyView {
-    package init(_ title: String, symbol: String? = nil, tint: Color = DesignTokens.Colors.textSecondary) {
+    package init(
+        _ title: String, symbol: String? = nil, tint: Color = DesignTokens.Colors.textSecondary
+    ) {
         self.init(title, symbol: symbol, tint: tint) { EmptyView() }
     }
 }
@@ -113,6 +115,7 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
     @State private var isHovering = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(
         selected: Bool = false, hoverable: Bool = true,
@@ -152,10 +155,24 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
         .padding(DesignTokens.Spacing.cardPadding)
         .clipShape(shape)
         .background {
-            shape.fill(isHovering && hoverable ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface)
+            shape.fill(DesignTokens.Colors.surface)
                 .shadow(
                     color: colorScheme == .light ? DesignTokens.Colors.lightShadow : .clear,
-                    radius: 10, x: 0, y: 2)
+                    radius: 10, x: 0, y: 2
+                )
+                .overlay {
+                    shape.fill(DesignTokens.Colors.surfaceRaised)
+                        .opacity(isHovering && hoverable ? 1 : 0)
+                }
+                .overlay {
+                    shape.fill(DesignTokens.Colors.hoverFill)
+                        .opacity(isHovering && hoverable ? 1 : 0)
+                }
+                .overlay {
+                    if action != nil && hoverable {
+                        PointerGlow(tint: tint, cornerRadius: DesignTokens.Corner.card)
+                    }
+                }
         }
         .overlay(alignment: .top) {
             if colorScheme == .dark {
@@ -169,7 +186,8 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
             if selected {
                 shape.strokeBorder(tint, lineWidth: 1.5)
             } else if colorScheme == .dark {
-                shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1 / max(displayScale, 1))
+                shape.strokeBorder(
+                    DesignTokens.Colors.hairline, lineWidth: 1 / max(displayScale, 1))
             }
         }
         .contentShape(shape)
@@ -177,7 +195,10 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
             guard hoverable else { return }
             isHovering = hovering
         }
-        .animation(DesignTokens.Motion.quick, value: isHovering)
+        .animation(
+            DesignTokens.Motion.animation(
+                for: isHovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+            value: isHovering)
     }
 }
 extension DesignCard where Footer == EmptyView {
@@ -192,7 +213,6 @@ extension DesignCard where Footer == EmptyView {
             header: header, content: content, footer: { EmptyView() })
     }
 }
-
 
 extension DesignCard where Header == EmptyView, Footer == EmptyView {
     package init(
@@ -258,7 +278,8 @@ package struct DesignReadout: View {
         .animation(
             reduceMotion
                 ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false),
-            value: numericValue)
+            value: numericValue
+        )
         .accessibilityElement(children: .combine)
     }
 
@@ -285,11 +306,13 @@ package struct KeyReadoutTile: View {
     let tint: Color
     let readoutColor: Color?
     let subtitle: String?
+    let scale: LiveChartScale?
 
     package init(
         title: String, value: String?, numericValue: Double? = nil, unit: String? = nil,
         points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
-        readoutColor: Color? = nil, subtitle: String? = nil
+        readoutColor: Color? = nil, subtitle: String? = nil,
+        scale: LiveChartScale? = nil
     ) {
         self.title = title
         self.value = value
@@ -300,6 +323,7 @@ package struct KeyReadoutTile: View {
         self.tint = tint
         self.readoutColor = readoutColor
         self.subtitle = subtitle
+        self.scale = scale
     }
 
     package var body: some View {
@@ -327,7 +351,7 @@ package struct KeyReadoutTile: View {
                     value: value, numericValue: numericValue, unit: unit, size: 24,
                     color: readoutColor ?? DesignTokens.Colors.textPrimary)
                 Spacer(minLength: DesignTokens.Spacing.x3)
-                Sparkline(points: points, domain: domain, tint: tint)
+                Sparkline(points: points, domain: domain, tint: tint, scale: scale)
                     .frame(height: 32)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -359,7 +383,8 @@ package struct TemperatureGauge: View {
     package var body: some View {
         let value = celsius.flatMap { $0.isFinite ? $0 : nil }
         let fraction = value.flatMap { TemperatureRamp.fraction($0, in: range) } ?? 0
-        let stops = value.map { TemperatureRamp.stops(through: $0, in: range, scheme: colorScheme) } ?? []
+        let stops =
+            value.map { TemperatureRamp.stops(through: $0, in: range, scheme: colorScheme) } ?? []
         let fallback = Gradient(stops: [
             .init(color: DesignTokens.Colors.textTertiary, location: 0),
             .init(color: DesignTokens.Colors.textTertiary, location: 1),
@@ -367,7 +392,10 @@ package struct TemperatureGauge: View {
         return ZStack {
             Circle()
                 .trim(from: 0, to: 0.75)
-                .stroke(DesignTokens.Colors.hairline, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .stroke(
+                    DesignTokens.Colors.hairline,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
                 .rotationEffect(.degrees(135))
             Circle()
                 .trim(from: 0, to: fraction * 0.75)
@@ -376,20 +404,24 @@ package struct TemperatureGauge: View {
                         gradient: Gradient(stops: stops.isEmpty ? fallback.stops : stops),
                         center: .center, startAngle: .degrees(0),
                         endAngle: .degrees(max(fraction * 270, 0.001))),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
                 .rotationEffect(.degrees(135))
             DesignReadout(
                 value: value.map { String(format: "%.0f", unit.value(fromCelsius: $0)) },
                 numericValue: value.map(unit.value(fromCelsius:)),
                 unit: unit.symbol, size: 44,
-                color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) } ?? DesignTokens.Colors.textTertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                    ?? DesignTokens.Colors.textTertiary
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
         .aspectRatio(1, contentMode: .fit)
         .animation(
             surfaceIsActive && !reduceMotion
                 ? DesignTokens.Motion.animation(for: .emphasized, reduceMotion: false) : nil,
-            value: value)
+            value: value
+        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "温度"))
     }
@@ -429,7 +461,8 @@ package struct LoadIntensityBar: View {
         .animation(
             surfaceIsActive && !reduceMotion
                 ? DesignTokens.Motion.animation(for: .standard, reduceMotion: false) : nil,
-            value: fraction)
+            value: fraction
+        )
         .accessibilityHidden(true)
     }
 }
@@ -453,42 +486,8 @@ package struct StatusCapsule: View {
         }
         .padding(.horizontal, DesignTokens.Spacing.x3)
         .padding(.vertical, DesignTokens.Spacing.x1)
-        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
-    }
-}
-
-/// Native segmented picker with a stable radiogroup label and the design-system accent.
-package struct SegmentedControl<Value: Hashable>: View {
-    package struct Option: Identifiable {
-        package let id: Value
-        package let title: String
-
-        package init(_ title: String, value: Value) {
-            self.id = value
-            self.title = title
-        }
-    }
-
-    let title: String
-    let options: [Option]
-    @Binding var selection: Value
-
-    package init(_ title: String, options: [Option], selection: Binding<Value>) {
-        self.title = title
-        self.options = options
-        self._selection = selection
-    }
-
-    package var body: some View {
-        Picker(title, selection: $selection) {
-            ForEach(options) { option in
-                Text(option.title).tag(option.id)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .tint(DesignTokens.Colors.accent)
-        .accessibilityLabel(title)
+        .background(
+            color.opacity(0.12), in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
     }
 }
 
@@ -537,7 +536,8 @@ package struct HairlineDivider: View {
             .fill(DesignTokens.Colors.hairline)
             .frame(
                 width: axis == .vertical ? 1 / max(displayScale, 1) : nil,
-                height: axis == .horizontal ? 1 / max(displayScale, 1) : nil)
+                height: axis == .horizontal ? 1 / max(displayScale, 1) : nil
+            )
             .accessibilityHidden(true)
     }
 }
@@ -562,27 +562,55 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isFocused) private var focused
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        label
-            .foregroundStyle(selected ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+        let state = InteractionState(
+            isHovered: hovering, isPressed: pressed, isEnabled: isEnabled,
+            allowsMotion: !reduceMotion)
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+        return
+            label
+            .foregroundStyle(
+                selected && !state.pressed
+                    ? DesignTokens.Colors.accentText
+                    : state.hovered || state.pressed
+                        ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary
+            )
             .padding(.horizontal, DesignTokens.Spacing.x3)
             .padding(.vertical, DesignTokens.Spacing.x2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .fill(
-                        selected ? DesignTokens.Colors.accent.opacity(0.12)
-                            : (hovering || pressed ? DesignTokens.Colors.surfaceRaised : .clear))
+                ZStack {
+                    shape.fill(DesignTokens.Colors.accentSurface)
+                        .opacity(selected ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.hoverFill)
+                        .opacity(!selected && state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill)
+                        .opacity(state.pressed ? 1 : 0)
+                }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.accent.opacity(focused ? 1 : 0), lineWidth: 2)
+                    .strokeBorder(
+                        DesignTokens.Colors.accentFill.opacity(focused ? 1 : 0), lineWidth: 2)
             }
             .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
             .onHover { hovering = $0 }
-            .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: hovering)
-            .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: pressed)
+            .scaleEffect(state.scale(pressed: 0.985))
+            .opacity(isEnabled ? 1 : 0.4)
+            .animation(
+                DesignTokens.Motion.animation(
+                    for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+                value: hovering
+            )
+            .animation(
+                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                value: pressed
+            )
+            .animation(
+                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                value: selected)
     }
 }
 
@@ -603,8 +631,12 @@ private struct PressScaleAppearance<Label: View>: View {
 
     var body: some View {
         label
-            .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
+            .scaleEffect(
+                DesignTokens.Motion.pressScale(pressed: pressed, reduceMotion: reduceMotion)
+            )
             .opacity(pressed && reduceMotion ? 0.78 : 1)
-            .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: pressed)
+            .animation(
+                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                value: pressed)
     }
 }

@@ -63,7 +63,7 @@ struct FanControlView: View {
             }
         }
         .font(DesignTokens.TypeSize.bodyFont)
-        .tint(DesignTokens.Colors.accent)
+        .tint(DesignTokens.Colors.accentFill)
         .onAppear {
             draft.loadPresets()
             state.loadCurves()
@@ -1080,7 +1080,7 @@ private struct FanTargetRow: View {
                     Text(DisplayFormat.rpm(range.upperBound))
                 }
                 .labelsHidden()
-                .tint(tint)
+                .tint(DesignTokens.Colors.accentFill)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .monospacedDigit()
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -1162,7 +1162,7 @@ private struct PresetNameSheet: View {
         .padding(20)
         .frame(width: 390)
         .font(DesignTokens.TypeSize.bodyFont)
-        .tint(DesignTokens.Colors.accent)
+        .tint(DesignTokens.Colors.accentFill)
     }
 
     private func commit() {

@@ -1,4 +1,3 @@
-import Charts
 import HalcyonCore
 import SwiftUI
 
@@ -244,24 +243,25 @@ struct RenderedChartSeries: Identifiable {
         return series.map { source in
             var points: [RenderedChartPoint] = []
             points.reserveCapacity(source.points.count)
-            var segment = 0
-            var key = "\(source.id)-0"
+            var key = ""
             var previousSourceSegment: Int?
             var previousDate: Date?
             var afterInvalid = false
-            for point in source.points where domain.contains(point.date) {
+            for point in source.points {
                 guard point.value.isFinite else { afterInvalid = true; continue }
                 // Ordered telemetry is the contract; duplicate/backdated points cannot form a curve.
                 // SeriesPoint.segment is the gap authority, established before downsampling.
                 // Bucket averages have wider date spacing without representing missing samples.
                 if let previousDate, point.date <= previousDate { continue }
-                if afterInvalid
-                    || (previousSourceSegment.map { $0 != point.segment } ?? false)
-                {
-                    segment += 1
-                    key = "\(source.id)-\(segment)"
+                if previousSourceSegment != point.segment {
+                    key = "\(source.id)-\(point.segment)"
                 }
-                points.append(.init(date: point.date, value: point.value, segmentKey: key))
+                if afterInvalid {
+                    key = "\(source.id)-\(point.segment)-\(point.date.timeIntervalSinceReferenceDate)"
+                }
+                if domain.contains(point.date) {
+                    points.append(.init(date: point.date, value: point.value, segmentKey: key))
+                }
                 previousSourceSegment = point.segment
                 previousDate = point.date
                 afterInvalid = false
@@ -311,7 +311,6 @@ private struct ChartSnapshot {
     let scale: LiveChartScale
     let axis: YAxisDomainState
     let threshold: Double?
-    let endpointKey: [Double]
 }
 
 /// Sampling builds one linear-time snapshot. Hover never rebuilds or animates the paths, and a
@@ -334,6 +333,8 @@ package struct LiveChart: View {
     @Environment(\.readingInterval) private var readingInterval
     @Environment(\.surfaceIsActive) private var surfaceIsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.chartRendersFinalSample) private var rendersFinalSample
+    @State private var hoverX: CGFloat?
     @State private var hoverDate: Date?
     @State private var snapshot: ChartSnapshot?
 
@@ -388,10 +389,13 @@ package struct LiveChart: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
+        .accessibilityValue(String(localized: "曲线比读数晚一个采样周期"))
+        .help(String(localized: "曲线比读数晚一个采样周期"))
         .onAppear { if snapshot == nil { snapshot = displayed } }
         .onChange(of: input) { _ in refresh() }
         .onChange(of: surfaceIsActive) { active in
             hoverDate = nil
+            hoverX = nil
             if active { refresh() }
         }
     }
@@ -464,134 +468,104 @@ package struct LiveChart: View {
         let ticks = YAxisDomainCalculator.ticks(for: displayed.axis.range)
         let yLower = min(displayed.axis.range.lowerBound, ticks.first ?? displayed.axis.range.lowerBound)
         let yUpper = max(displayed.axis.range.upperBound, ticks.last ?? displayed.axis.range.upperBound)
-        return Chart {
-            ForEach(displayed.lines) { line in
-                let color = seriesColor(for: line)
-                ForEach(line.points) { point in
-                    AreaMark(
-                        x: .value(String(localized: "时间"), point.date),
-                        yStart: .value(String(localized: "下界"), displayed.axis.range.lowerBound),
-                        yEnd: .value(title, point.value),
-                        series: .value(String(localized: "系列"), point.segmentKey))
-                        .interpolationMethod(.monotone)
-                        .foregroundStyle(LinearGradient(
-                            colors: [color.opacity(0.22), color.opacity(0)],
-                            startPoint: .top, endPoint: .bottom))
-                    LineMark(
-                        x: .value(String(localized: "时间"), point.date), y: .value(title, point.value),
-                        series: .value(String(localized: "系列"), point.segmentKey))
-                        .interpolationMethod(.monotone)
-                        .foregroundStyle(color)
-                        .lineStyle(StrokeStyle(
-                            lineWidth: 1.75, lineCap: .round, lineJoin: .round,
-                            dash: line.dashed ? [4, 3] : []))
-                }
-            }
-            if let threshold = displayed.threshold {
-                RuleMark(y: .value(String(localized: "阈值"), threshold))
-                    .foregroundStyle(DesignTokens.Colors.statusAttention.opacity(0.5))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            }
-            if let hoverDate {
-                RuleMark(x: .value(String(localized: "时间"), hoverDate))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary.opacity(0.75))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            }
-        }
-        .chartXScale(domain: displayed.domain, range: .plotDimension(padding: 6))
-        .chartYScale(domain: yLower...yUpper, range: .plotDimension(padding: 6))
-        .chartLegend(.hidden)
-        .chartXAxis(.hidden)
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: ticks) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(DesignTokens.Colors.hairline)
-                if let number = value.as(Double.self) {
-                    AxisValueLabel {
-                        Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    }
-                }
-            }
-        }
-        // Disable only chart-mark transactions; the endpoint overlay owns its own animation.
-        .transaction { $0.animation = nil }
-        .chartOverlay { proxy in
+        let range = yLower...yUpper
+        return HStack(spacing: 8) {
             GeometryReader { geometry in
-                if let frame = Self.plotFrame(proxy, in: geometry) {
-                    ZStack(alignment: .topLeading) {
-                        Rectangle().fill(.clear).contentShape(Rectangle())
-                            .onContinuousHover { phase in
-                                guard surfaceIsActive else { return }
-                                switch phase {
-                                case .active(let location):
-                                    hoverDate = frame.contains(location)
-                                        ? proxy.value(atX: location.x - frame.minX, as: Date.self) : nil
-                                case .ended: hoverDate = nil
-                                }
-                            }
-                        endpointOverlay(displayed, proxy: proxy, plotFrame: frame)
-                        if let hoverDate, let x = proxy.position(forX: hoverDate) {
-                            // Keep both horizontal edges inset from the endpoint halos; position
-                            // opposite the scan line and below/above any historical endpoint.
-                            let width = min(220, max((frame.width - 32) * 0.48, 1))
-                            let labelHeight = min(frame.height, CGFloat(displayed.lines.count + 1) * 18 + 16)
-                            let endpoints = displayed.lines.compactMap { line -> CGPoint? in
-                                guard let point = line.points.last,
-                                    let px = proxy.position(forX: point.date),
-                                    let py = proxy.position(forY: point.value) else { return nil }
-                                return CGPoint(x: frame.minX + px, y: frame.minY + py)
-                            }
-                            let labelFrame = ChartTooltipLayout.frame(
-                                plot: frame, scanX: frame.minX + x,
-                                size: CGSize(width: width, height: labelHeight), endpoints: endpoints)
-                            hoverTooltip(at: hoverDate, displayed: displayed)
-                                .frame(width: labelFrame.width, height: labelFrame.height, alignment: .topLeading)
-                                .clipped()
-                                .position(x: labelFrame.midX, y: labelFrame.midY)
-                                .allowsHitTesting(false)
+                let plot = CGRect(origin: .zero, size: geometry.size)
+                ZStack(alignment: .topLeading) {
+                    Path { path in
+                        for tick in ticks {
+                            let y = plotY(tick, range: range, height: plot.height)
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: plot.width, y: y))
                         }
                     }
+                    .stroke(DesignTokens.Colors.hairline, lineWidth: 0.5)
+                    if let threshold = displayed.threshold {
+                        Path { path in
+                            let y = plotY(threshold, range: range, height: plot.height)
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: plot.width, y: y))
+                        }
+                        .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
+                                style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    }
+                    ChartPlaybackSurface(
+                        lines: displayed.lines.map { line in
+                            ChartPlaybackLine(
+                                id: line.id, samples: line.points.map {
+                                    .init(time: $0.date.timeIntervalSinceReferenceDate,
+                                          value: $0.value, segment: $0.segmentKey)
+                                }, color: NSColor(seriesColor(for: line)), dashed: line.dashed)
+                        }, domain: displayed.domain, range: range, interval: readingInterval,
+                        active: surfaceIsActive, reduceMotion: reduceMotion,
+                        finalSample: rendersFinalSample, fitsDataSpan: fitsDataSpan,
+                        lineWidth: 1.75, scanX: hoverX,
+                        scanColor: NSColor(DesignTokens.Colors.textTertiary.opacity(0.75)),
+                        onHover: { x, date in hoverX = x; hoverDate = date })
+                    if let hoverDate, let hoverX {
+                        let width = min(220, max((plot.width - 32) * 0.48, 1))
+                        let labelHeight = min(plot.height, CGFloat(displayed.lines.count + 1) * 18 + 16)
+                        let endpoints = displayed.lines.compactMap { line -> CGPoint? in
+                            guard let point = line.points.last else { return nil }
+                            return CGPoint(x: plot.maxX - 6,
+                                           y: plotY(point.value, range: range, height: plot.height))
+                        }
+                        let labelFrame = ChartTooltipLayout.frame(
+                            plot: plot, scanX: hoverX,
+                            size: CGSize(width: width, height: labelHeight), endpoints: endpoints)
+                        hoverTooltip(at: hoverDate, displayed: displayed)
+                            .frame(width: labelFrame.width, height: labelFrame.height, alignment: .topLeading)
+                            .clipped()
+                            .position(x: labelFrame.midX, y: labelFrame.midY)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
+            // Hidden copies reserve the widest caller-formatted label without a guessed gutter.
+            VStack {
+                ForEach(ticks, id: \.self) { number in
+                    Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
+                }
+            }
+            .hidden()
+            .frame(maxHeight: .infinity)
+            .overlay {
+                GeometryReader { geometry in
+                    ForEach(ticks, id: \.self) { number in
+                        Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
+                            .fixedSize()
+                            .position(x: geometry.size.width / 2,
+                                      y: plotY(number, range: range, height: geometry.size.height))
+                    }
+                    .animation(surfaceIsActive && !reduceMotion ? DesignTokens.Motion.standard : nil,
+                               value: displayed.axis.range)
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
+        .transaction { $0.animation = nil }
     }
 
-    private func endpointOverlay(
-        _ displayed: ChartSnapshot, proxy: ChartProxy, plotFrame: CGRect
-    ) -> some View {
-        ZStack {
-            ForEach(displayed.lines) { line in
-                let color = seriesColor(for: line)
-                if let point = line.points.last,
-                    let x = proxy.position(forX: point.date), let y = proxy.position(forY: point.value)
-                {
-                    ZStack {
-                        Circle().fill(color.opacity(0.30)).frame(width: 10, height: 10)
-                        Circle().fill(color).frame(width: 4, height: 4)
-                    }
-                    .position(x: plotFrame.minX + x, y: plotFrame.minY + y)
-                    .accessibilityHidden(true)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .animation(surfaceIsActive && !reduceMotion ? DesignTokens.Motion.standard : nil,
-                   value: displayed.endpointKey)
+    private func plotY(_ value: Double, range: ClosedRange<Double>, height: CGFloat) -> CGFloat {
+        6 + (range.upperBound - value) / max(1e-12, range.upperBound - range.lowerBound) * max(0, height - 12)
     }
 
     private func hoverTooltip(at date: Date, displayed: ChartSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(date.formatted(date: .omitted, time: .shortened))
+            Text((displayed.lines.compactMap { ChartHoverSample.nearest(in: $0.points, to: date, interval: readingInterval) }
+                .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.date ?? date)
+                .formatted(.dateTime.hour().minute().second()))
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             ForEach(displayed.lines) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Circle().fill(seriesColor(for: line)).frame(width: 5, height: 5)
                     Text(line.name)
                     Spacer(minLength: 4)
-                    Text(nearestValue(in: line.points, to: date).map(format) ?? String(localized: "—"))
+                    Text(ChartHoverSample.nearest(in: line.points, to: date, interval: readingInterval)
+                        .map { format($0.value) } ?? String(localized: "—"))
                         .monospacedDigit().fixedSize()
                 }
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -619,15 +593,11 @@ package struct LiveChart: View {
         let lines = RenderedChartSeries.prepare(series, domain: domain)
         var low = Double.infinity
         var high = -Double.infinity
-        var endpoints: [Double] = []
-        endpoints.reserveCapacity(lines.count * 2)
         for line in lines {
             for point in line.points {
                 low = min(low, point.value)
                 high = max(high, point.value)
             }
-            endpoints.append(line.points.last?.date.timeIntervalSinceReferenceDate ?? 0)
-            endpoints.append(line.points.last?.value ?? 0)
         }
         return ChartSnapshot(
             lines: lines,
@@ -638,8 +608,7 @@ package struct LiveChart: View {
             axis: YAxisDomainCalculator.update(
                 values: [low, high], now: domain.upperBound, previous: previous,
                 scale: scale, threshold: threshold),
-            threshold: YAxisDomainCalculator.visibleThreshold(threshold, low: low, high: high, scale: scale),
-            endpointKey: endpoints)
+            threshold: YAxisDomainCalculator.visibleThreshold(threshold, low: low, high: high, scale: scale))
     }
 
     private func refresh() {
@@ -647,28 +616,4 @@ package struct LiveChart: View {
         snapshot = makeSnapshot(previous: snapshot?.scale == scale ? snapshot?.axis : nil)
     }
 
-    private func nearestValue(in points: [RenderedChartPoint], to date: Date) -> Double? {
-        // Binary search avoids scanning the whole history on each pointer event.
-        var lower = 0
-        var upper = points.count
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            if points[middle].date < date { lower = middle + 1 } else { upper = middle }
-        }
-        var nearest: RenderedChartPoint?
-        if lower < points.count { nearest = points[lower] }
-        if lower > 0 {
-            let before = points[lower - 1]
-            if nearest == nil || abs(before.date.timeIntervalSince(date))
-                < abs(nearest!.date.timeIntervalSince(date)) { nearest = before }
-        }
-        let tolerance = readingInterval.isFinite && readingInterval > 0 ? readingInterval : 2
-        guard let nearest, abs(nearest.date.timeIntervalSince(date)) <= tolerance else { return nil }
-        return nearest.value
-    }
-
-    private static func plotFrame(_ proxy: ChartProxy, in geometry: GeometryProxy) -> CGRect? {
-        if #available(macOS 14.0, *) { return proxy.plotFrame.map { geometry[$0] } }
-        return geometry[proxy.plotAreaFrame]
-    }
 }

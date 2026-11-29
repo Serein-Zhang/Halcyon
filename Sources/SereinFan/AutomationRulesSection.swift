@@ -53,7 +53,7 @@ struct AutomationRulesSection: View {
                         set: { _ = rules.setEnabled($0) })
                 )
                 .toggleStyle(.switch)
-                .tint(DesignTokens.Colors.accent)
+                .tint(DesignTokens.Colors.accentFill)
                 .controlSize(.small)
                 .labelsHidden()
                 .disabled(!canEdit)
@@ -65,7 +65,7 @@ struct AutomationRulesSection: View {
         }
         .font(DesignTokens.TypeSize.bodyFont)
         .foregroundStyle(DesignTokens.Colors.textPrimary)
-        .tint(DesignTokens.Colors.accent)
+        .tint(DesignTokens.Colors.accentFill)
         .onAppear { rules.load() }
         .confirmationDialog(
             "删除这条规则？",
@@ -258,7 +258,7 @@ struct AutomationRulesSection: View {
                     set: { _ = rules.setRuleEnabled(id: rule.id, $0) })
             )
             .toggleStyle(.switch)
-            .tint(DesignTokens.Colors.accent)
+            .tint(DesignTokens.Colors.accentFill)
             .controlSize(.mini)
             .labelsHidden()
             .disabled(!canEdit)
@@ -268,7 +268,7 @@ struct AutomationRulesSection: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: conditionSymbol(rule.condition))
                         .foregroundStyle(
-                            holding ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+                            holding ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
                         .accessibilityHidden(true)
                     Text(conditionTitle(rule.condition))
                         .font(.system(size: 13, weight: .medium))
@@ -314,17 +314,20 @@ struct AutomationRulesSection: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 14)
-        .background(
-            holding
-                ? DesignTokens.Colors.accent.opacity(0.08)
-                : hoveredRule == rule.id
-                    ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface,
-            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
-        )
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
+                    .fill(DesignTokens.Colors.accentSurface)
+                    .opacity(holding ? 1 : 0)
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
+                    .fill(DesignTokens.Colors.hoverFill)
+                    .opacity(!holding && hoveredRule == rule.id ? 1 : 0)
+            }
+        }
         .onHover { hoveredRule = $0 ? rule.id : nil }
         .animation(
             DesignTokens.Motion.animation(
-                for: .quick, reduceMotion: reduceMotion),
+                for: hoveredRule == rule.id ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
             value: hoveredRule)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "规则 \(String(index + 1))：\(summary(rule))"))
@@ -672,7 +675,7 @@ private struct AutomationRuleEditor: View {
             }
         }
         .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-        .tint(DesignTokens.Colors.accent)
+        .tint(DesignTokens.Colors.accentFill)
     }
 
     @ViewBuilder private var conditionFields: some View {

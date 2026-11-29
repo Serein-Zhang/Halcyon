@@ -72,6 +72,63 @@ import Testing
     #expect(rendered.points.allSatisfy { !(400...440).contains($0.date.timeIntervalSince(start)) })
 }
 
+@Test @MainActor func interactionRolesMeetContrastInLightAndDarkAppearances() throws {
+    for (name, surfaces) in [
+        (NSAppearance.Name.aqua, [UInt32(0xFFFFFF), 0xF4F5F7, 0xF8F9FB]),
+        (NSAppearance.Name.darkAqua, [UInt32(0x15181D), 0x0E1014, 0x1C2027]),
+    ] {
+        let appearance = try #require(NSAppearance(named: name))
+        appearance.performAsCurrentDrawingAppearance {
+            do {
+                let text = DesignTokens.Colors.accentTextNSColor
+                let fill = DesignTokens.Colors.accentFillNSColor
+                let selected = DesignTokens.Colors.accentSurfaceNSColor
+                let hover = DesignTokens.Colors.hoverFillNSColor
+                let press = DesignTokens.Colors.pressFillNSColor
+                #expect(DesignTokens.Colors.accentNSColor == text)
+                #expect(try #require(selected.usingColorSpace(.sRGB)).alphaComponent == 0.12)
+                let expectedHover: CGFloat = name == .aqua ? 0.06 : 0.08
+                let expectedPress: CGFloat = name == .aqua ? 0.10 : 0.12
+                #expect(try #require(hover.usingColorSpace(.sRGB)).alphaComponent == expectedHover)
+                #expect(try #require(press.usingColorSpace(.sRGB)).alphaComponent == expectedPress)
+                for surface in surfaces {
+                    let background = foundationColor(surface)
+                    #expect(try foundationContrast(text, background) >= 4.5)
+                    #expect(try foundationContrast(fill, background) >= 3)
+                    let selection = try foundationComposite(selected, over: background)
+                    #expect(try foundationContrast(text, selection) >= 4.5)
+                    for overlay in [hover, press] {
+                        let highlighted = try foundationComposite(overlay, over: background)
+                        #expect(try foundationContrast(DesignTokens.Colors.textPrimaryNSColor, highlighted) >= 4.5)
+                    }
+                    // Selected rows use primary text while pressed, avoiding accent-on-darkened-tint.
+                    let pressedSelection = try foundationComposite(press, over: selection)
+                    #expect(try foundationContrast(DesignTokens.Colors.textPrimaryNSColor, pressedSelection) >= 4.5)
+                }
+                let primaryFill = DesignTokens.Colors.primaryButtonFillNSColor
+                let primaryText = DesignTokens.Colors.primaryButtonForegroundNSColor
+                #expect(try foundationContrast(primaryText, primaryFill) >= 4.5)
+                for overlay in [hover, press] {
+                    let highlighted = try foundationComposite(overlay, over: primaryFill)
+                    #expect(try foundationContrast(primaryText, highlighted) >= 4.5)
+                }
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+}
+
+private func foundationComposite(_ foreground: NSColor, over background: NSColor) throws -> NSColor {
+    let front = try #require(foreground.usingColorSpace(.sRGB))
+    let back = try #require(background.usingColorSpace(.sRGB))
+    let alpha = front.alphaComponent
+    return NSColor(
+        srgbRed: front.redComponent * alpha + back.redComponent * (1 - alpha),
+        green: front.greenComponent * alpha + back.greenComponent * (1 - alpha),
+        blue: front.blueComponent * alpha + back.blueComponent * (1 - alpha), alpha: 1)
+}
+
 private func foundationColor(_ hex: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
             green: CGFloat((hex >> 8) & 255) / 255,

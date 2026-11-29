@@ -8,6 +8,10 @@ private struct ReadingIntervalKey: EnvironmentKey {
     static var defaultValue: TimeInterval { 2 }
 }
 
+private struct ChartRendersFinalSampleKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
 extension EnvironmentValues {
     /// False while the hosting window or popover is hidden or fully covered; pauses decorative motion.
     package var surfaceIsActive: Bool {
@@ -20,5 +24,12 @@ extension EnvironmentValues {
     package var readingInterval: TimeInterval {
         get { self[ReadingIntervalKey.self] }
         set { self[ReadingIntervalKey.self] = newValue }
+    }
+
+    /// Deterministic image capture: show all received samples without a playback buffer.
+    /// Native views in an invisible/offscreen window also use this atomic mode automatically.
+    package var chartRendersFinalSample: Bool {
+        get { self[ChartRendersFinalSampleKey.self] }
+        set { self[ChartRendersFinalSampleKey.self] = newValue }
     }
 }

@@ -54,7 +54,7 @@ struct SettingsView: View {
                 subtitle: String(localized: "为这台 Mac 调整清晏的工作方式")
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.sectionGap) {
-                    SegmentedControl(
+                    CategoryTabs(
                         String(localized: "设置分类"),
                         options: SettingsCategory.allCases.map { .init($0.title, value: $0) },
                         selection: $category
@@ -130,8 +130,7 @@ struct SettingsView: View {
                     "关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
             )
         ) {
-            let availableModules = AppModule.allCases.filter { $0 != .spaceLens && $0 != .dailyTools }
-            ForEach(Array(availableModules.enumerated()), id: \.element) { index, module in
+            ForEach(Array(AppModule.allCases.enumerated()), id: \.element) { index, module in
                 if index > 0 {
                     SettingsDivider(inset: ModuleRow.textInset)
                 }
@@ -484,6 +483,11 @@ private struct ModuleRow: View {
                 Text(module.settingsDetail)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                switch module {
+                case .spaceLens: SpaceLensBackendBadge()
+                case .dailyTools: DailyToolsBackendBadge()
+                default: EmptyView()
+                }
             }
             .opacity(isEnabled ? 1 : 0.5)
             .frame(maxWidth: .infinity, alignment: .leading)

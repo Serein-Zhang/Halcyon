@@ -1,6 +1,6 @@
 # 清晏 UI 第二阶段精修计划（v2）
 
-状态：**只有计划，未实施。** 等用户重启后说「继续」，按第 9 节启动。本轮未改源码、配置、应用状态，未构建、测试或操作 App。v2 取代 GPT-6.1 Sol 起草的 v1。
+状态：**已实施并完成当前可后台执行的验收。** 构建、针对性检查、静态截图、连续位移与原生 AX 证据见 `UI_HANDOFF.md`；前台光标动效、菜单栏弹窗、120 Hz 等未测项明确保留，不宣称全量现场通过。第 9 节保留为实施分工记录。v2 取代 GPT-6.1 Sol 起草的 v1。
 
 用户已实测确认：侧栏与卡片有悬停反馈、图表能看到竖线、整体方向满意。这些是有效验收，不再重复验证；要解决的是动效品质，不是推翻布局。
 
@@ -261,7 +261,6 @@ package protocol DailyToolsService: AnyObject, Sendable {
 - `CHANGELOG.md`：用户视角一条。
 - `MODULE_BACKEND_HANDOFF.md`：Phase A 产出，供核心分支接入。
 
-**本轮到此停止。以上均为方案，不是已实现或已测通过。**
 
 参考：
 - https://developer.apple.com/documentation/appkit/nsview/displaylink(target:selector:)（备选，v2 不依赖）

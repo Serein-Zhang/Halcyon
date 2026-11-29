@@ -160,7 +160,7 @@ struct MenuBarPanel: View {
                 minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75, fitsDataSpan: true
             )
             .frame(height: 48)
-            .environment(\.surfaceIsActive, false)
+            .environment(\.surfaceIsActive, model.popoverVisible)
             HStack {
                 Text(verbatim: caption)
                 Spacer()
@@ -289,6 +289,7 @@ private struct PanelReading: View {
     let page: SidebarPage
     var spokenValue: String? = nil
     @Environment(\.appActions) private var actions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
@@ -304,11 +305,15 @@ private struct PanelReading: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .background {
                 RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .fill(hovering ? DesignTokens.Colors.surfaceRaised : .clear)
+                    .fill(DesignTokens.Colors.hoverFill)
+                    .opacity(hovering ? 1 : 0)
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(DesignTokens.Motion.quick, value: hovering)
+            .animation(
+                DesignTokens.Motion.animation(
+                    for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+                value: hovering)
         }
         .buttonStyle(PressScaleButtonStyle())
         .accessibilityElement(children: .ignore)

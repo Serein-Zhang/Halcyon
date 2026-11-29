@@ -635,9 +635,15 @@ private struct RowHighlight: View {
     let pressed: Bool
 
     var body: some View {
-        RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-            .fill(hovered || pressed ? DesignTokens.Colors.surfaceRaised : .clear)
-            .padding(.horizontal, -8)
+        ZStack {
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .fill(DesignTokens.Colors.hoverFill)
+                .opacity(hovered && !pressed ? 1 : 0)
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .fill(DesignTokens.Colors.pressFill)
+                .opacity(pressed ? 1 : 0)
+        }
+        .padding(.horizontal, -8)
     }
 }
 
@@ -663,7 +669,8 @@ private struct FavoriteButton: View {
         }
         .buttonStyle(PressScaleButtonStyle())
         .onHover { inside in
-            withAnimation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion)) {
+            withAnimation(DesignTokens.Motion.animation(
+                for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
                 isHovered = inside
             }
         }
@@ -674,7 +681,7 @@ private struct FavoriteButton: View {
     }
 
     private var color: Color {
-        if isFavorite || isHovered { return DesignTokens.Colors.accent }
+        if isFavorite || isHovered { return DesignTokens.Colors.accentText }
         return rowHovered ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary
     }
 }
@@ -773,9 +780,10 @@ private struct SensorRow: View {
         .padding(.vertical, 12)
         .background(RowHighlight(hovered: isHovered, pressed: isPressed))
         .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
-        .animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion), value: isPressed)
+        .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: isPressed)
         .onHover { inside in
-            withAnimation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion)) {
+            withAnimation(DesignTokens.Motion.animation(
+                for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
                 isHovered = inside
             }
         }
@@ -825,7 +833,8 @@ private struct MissingFavoriteRow: View {
         .padding(.vertical, 12)
         .background(RowHighlight(hovered: isHovered, pressed: false))
         .onHover { inside in
-            withAnimation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion)) {
+            withAnimation(DesignTokens.Motion.animation(
+                for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
                 isHovered = inside
             }
         }

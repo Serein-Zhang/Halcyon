@@ -12,16 +12,21 @@ import Testing
 struct UISnapshotRenderer {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
     @MainActor
-    func renderPages() throws {
+    func renderPages() async throws {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Finish asynchronous fixture loading before AppKit's nested rendering run loops.
+        let lens = SpaceLensViewModel()
+        await lens.start(.startupVolume, service: ModuleSnapshotFixtures.spaceLensService).value
+        let tools = try await ModuleSnapshotFixtures.dailyToolsModel()
         let suite = "halcyon.snapshot.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "halcyon.onboarding.completed.v1")
-        let model = AppModel(settings: AppSettings(defaults: defaults))
+        let settings = AppSettings(defaults: defaults)
+        let model = AppModel(settings: settings)
         model.applyModules(Set(AppModule.allCases))
         model.mainWindowVisible = true
         model.popoverVisible = true
@@ -35,9 +40,18 @@ struct UISnapshotRenderer {
             storage: SnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
             now: { Date(timeIntervalSince1970: 1_800_000_000) })
         let updater = Updater()
+        let unavailableLens = UnavailableSpaceLensService()
+        let unavailableTools = UnavailableDailyToolsService()
         let end = Date(timeIntervalSince1970: 1_800_000_000)
+        let standardBattery = BatteryReadings.parse([
+            "CurrentCapacity": 82, "MaxCapacity": 100, "IsCharging": true,
+            "ExternalConnected": true, "CycleCount": 128, "DesignCapacity": 6000,
+            "AppleRawMaxCapacity": 5700, "Voltage": 12000, "Amperage": 1000,
+        ])
         for index in 0..<451 {
-            let sample = fixture(at: end.addingTimeInterval(Double(index - 450) * 2), index: index)
+            let sample = fixture(
+                at: end.addingTimeInterval(Double(index - 450) * 2), index: index,
+                battery: standardBattery)
             model.record(sample)
             state.snapshot = sample
         }
@@ -60,10 +74,12 @@ struct UISnapshotRenderer {
                     condition: .temperature(
                         sensorID: FanCurve.primarySensorID, celsius: 85, seconds: 30),
                     action: .automatic)))
-        func hosted<Content: View>(_ content: Content) -> some View {
+        func hosted<Content: View>(
+            _ content: Content, panelState: PanelState? = nil, appModel: AppModel? = nil
+        ) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
-                .environmentObject(state)
-                .environmentObject(model)
+                .environmentObject(panelState ?? state)
+                .environmentObject(appModel ?? model)
                 .environmentObject(draft)
                 .environmentObject(login)
                 .environmentObject(alerts)
@@ -72,15 +88,27 @@ struct UISnapshotRenderer {
                 .environmentObject(updater)
                 .environmentObject(access)
                 .environment(\.appActions, AppActions())
+                .environment(\.spaceLensService, unavailableLens)
+                .environment(\.dailyToolsService, unavailableTools)
+                .environment(\.chartRendersFinalSample, true)
                 .defaultAppStorage(defaults)
         }
         _ = NSApplication.shared
         let requestedPages = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
             Set($0.split(separator: ",").map { String($0) })
         }
+        func requested(_ page: String, alias: String? = nil) -> Bool {
+            guard let requestedPages else { return true }
+            return requestedPages.contains(page)
+                || alias.map { requestedPages.contains($0) } == true
+        }
+        let pages = SidebarPage.allCases.filter { page in
+            requested(
+                page.rawValue,
+                alias: page == .spaceLens || page == .dailyTools ? "module-states" : nil)
+        }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            for page in SidebarPage.allCases
-            where requestedPages?.contains(page.rawValue) ?? true {
+            for page in pages {
                 model.selection = page
                 if page == .fanControl {
                     draft.curveDraft = curve
@@ -108,32 +136,54 @@ struct UISnapshotRenderer {
                 }
                 draft.curveDraft = nil
             }
-            if requestedPages?.contains("panel") ?? true {
+            if requested("panel") {
                 try render(
                     hosted(MenuBarPanel()), size: nil, appearance: appearance,
                     to: directory.appendingPathComponent("panel-\(name).png"))
             }
-            if requestedPages?.contains("components") ?? true {
+            if requested("components") {
                 try render(
                     ScrollView { ComponentGallery() }
                         .background(DesignTokens.Colors.canvas)
-                        .environment(\.surfaceIsActive, false),
+                        .environment(\.surfaceIsActive, false)
+                        .environment(\.chartRendersFinalSample, true),
                     size: NSSize(width: 1080, height: 1240), appearance: appearance,
                     to: directory.appendingPathComponent("components-\(name).png"))
                 try render(
                     ScrollView { ComponentGallery() }
                         .background(DesignTokens.Colors.canvas)
-                        .environment(\.surfaceIsActive, false),
+                        .environment(\.surfaceIsActive, false)
+                        .environment(\.chartRendersFinalSample, true),
                     size: NSSize(width: 1080, height: 1800), appearance: appearance,
                     to: directory.appendingPathComponent("components-\(name)-full.png"))
                 try render(
                     ScrollView { ComponentGallery() }
                         .background(DesignTokens.Colors.canvas)
-                        .environment(\.surfaceIsActive, false),
+                        .environment(\.surfaceIsActive, false)
+                        .environment(\.chartRendersFinalSample, true),
                     size: NSSize(width: 660, height: 2200), appearance: appearance,
                     to: directory.appendingPathComponent("components-\(name)-narrow.png"))
             }
-            if requestedPages?.contains(SidebarPage.settings.rawValue) ?? true {
+            if requested("selection-controls") {
+                for width in [CGFloat(760), CGFloat(430)] {
+                    try render(
+                        SelectionControlsGallery()
+                            .environment(\.surfaceIsActive, false)
+                            .environment(\.chartRendersFinalSample, true),
+                        size: NSSize(width: width, height: 860), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "selection-controls-\(name)-\(Int(width)).png"))
+                }
+                try render(
+                    SelectionControlsGallery()
+                        .environment(\.surfaceIsActive, false)
+                        .environment(\.locale, Locale(identifier: "en"))
+                        .environment(\.chartRendersFinalSample, true),
+                    size: NSSize(width: 430, height: 1100), appearance: appearance,
+                    to: directory.appendingPathComponent(
+                        "selection-controls-\(name)-english-long.png"))
+            }
+            if requested("settings") {
                 for category in SettingsCategory.allCases {
                     try render(
                         hosted(SettingsView(category: category)),
@@ -148,6 +198,157 @@ struct UISnapshotRenderer {
                         to: directory.appendingPathComponent(
                             "settings-\(category.rawValue)-\(name)-narrow.png"))
                 }
+            }
+            if requested("module-states", alias: "spaceLens") {
+                try render(
+                    hosted(
+                        SpaceLensView(model: lens)
+                            .environment(
+                                \.spaceLensService, ModuleSnapshotFixtures.spaceLensService)),
+                    size: NSSize(width: 900, height: 720), appearance: appearance,
+                    to: directory.appendingPathComponent("spaceLens-ready-\(name).png"))
+                try render(
+                    hosted(
+                        SpaceLensView(model: lens)
+                            .environment(
+                                \.spaceLensService, ModuleSnapshotFixtures.spaceLensService)),
+                    size: NSSize(width: 660, height: 720), appearance: appearance,
+                    to: directory.appendingPathComponent("spaceLens-ready-\(name)-narrow.png"))
+            }
+            if requested("module-states", alias: "dailyTools") {
+                try render(
+                    hosted(
+                        DailyToolsContent(model: tools)
+                            .environment(
+                                \.dailyToolsService, ModuleSnapshotFixtures.dailyToolsService)),
+                    size: NSSize(width: 900, height: 720), appearance: appearance,
+                    to: directory.appendingPathComponent("dailyTools-active-\(name).png"))
+                try render(
+                    hosted(
+                        DailyToolsContent(model: tools)
+                            .environment(
+                                \.dailyToolsService, ModuleSnapshotFixtures.dailyToolsService)),
+                    size: NSSize(width: 660, height: 720), appearance: appearance,
+                    to: directory.appendingPathComponent("dailyTools-active-\(name)-narrow.png"))
+            }
+            if requested("battery-states", alias: SidebarPage.batteryPower.rawValue) {
+                for scenario in batteryFixtures {
+                    let batteryModel = AppModel(settings: settings)
+                    batteryModel.applyModules(Set(AppModule.allCases))
+                    let batteryState = PanelState(client: nil, installer: nil, defaults: defaults)
+                    for index in 0..<451 {
+                        let snapshot = fixture(
+                            at: end.addingTimeInterval(Double(index - 450) * 2), index: index,
+                            battery: scenario.battery,
+                            systemWatts: scenario.name == "invalid-level-watts" ? 24 : nil)
+                        batteryModel.record(snapshot)
+                        batteryState.snapshot = snapshot
+                    }
+                    try render(
+                        hosted(DashboardView(), panelState: batteryState, appModel: batteryModel),
+                        size: NSSize(width: 1180, height: 760), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "battery-\(scenario.name)-dashboard-\(name).png"))
+                    try render(
+                        hosted(
+                            BatteryPowerView(), panelState: batteryState, appModel: batteryModel),
+                        size: NSSize(width: 900, height: 900), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "battery-\(scenario.name)-power-\(name).png"))
+                }
+            }
+        }
+    }
+
+    /// Isolated fixture: these bindings never reach PanelState or any fan helper.
+    /// The same controls can be hosted in a test window for live keyboard and AX checks.
+    struct SelectionControlsGallery: View {
+        @State private var mode = 0
+        @State private var englishMode = 1
+        @State private var category = 0
+        @State private var englishCategory = 5
+        @State private var refusedRequest: Int?
+
+        private let modeOptions: [SegmentedControl<Int>.Option] = [
+            .init("自动", value: 0), .init("自定", value: 1), .init("全速", value: 2),
+        ]
+        private let englishModes: [SegmentedControl<Int>.Option] = [
+            .init("System automatic", value: 0), .init("Custom curve", value: 1),
+            .init("Full speed", value: 2),
+        ]
+        private let categories: [SegmentedControl<Int>.Option] = [
+            .init("通用", value: 0), .init("外观", value: 1), .init("模块", value: 2),
+            .init("菜单栏", value: 3), .init("快捷键", value: 4), .init("通知", value: 5),
+            .init("助手", value: 6), .init("关于", value: 7),
+        ]
+        private let englishCategories: [SegmentedControl<Int>.Option] = [
+            .init("General preferences", value: 0), .init("Appearance", value: 1),
+            .init("Enabled modules", value: 2), .init("Menu bar items", value: 3),
+            .init("Keyboard shortcuts", value: 4), .init("Notifications", value: 5),
+            .init("System helper", value: 6), .init("About Halcyon", value: 7),
+        ]
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("Selection controls")
+                    .font(DesignTokens.TypeSize.pageTitleFont)
+                Text("Isolated fixture · no hardware actions")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                row("Fan mode · AX name: 风扇模式") {
+                    SegmentedControl("风扇模式", options: modeOptions, selection: $mode)
+                }
+                row("Small") {
+                    SegmentedControl("Small mode", options: modeOptions, selection: $mode)
+                        .controlSize(.small)
+                }
+                row("Disabled") {
+                    SegmentedControl(
+                        "Disabled mode", options: modeOptions, selection: .constant(1)
+                    )
+                    .disabled(true)
+                }
+                row("Long English labels") {
+                    SegmentedControl(
+                        "English mode", options: englishModes, selection: $englishMode)
+                }
+                row("Rejected setter · selection must remain Automatic") {
+                    SegmentedControl(
+                        "Confirmation fixture", options: englishModes,
+                        selection: Binding(get: { 0 }, set: { refusedRequest = $0 }))
+                    Text(refusedRequest.map { "Rejected request: \($0)" } ?? "No request")
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                row("Categories · intrinsic width, left aligned") {
+                    CategoryTabs("设置分类", options: categories, selection: $category)
+                }
+                row("English overflow · selected item starts offscreen") {
+                    CategoryTabs(
+                        "Settings categories", options: englishCategories,
+                        selection: $englishCategory)
+                }
+                row("Disabled categories") {
+                    CategoryTabs(
+                        "Disabled categories", options: englishCategories, selection: .constant(0)
+                    )
+                    .disabled(true)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(DesignTokens.TypeSize.bodyFont)
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(DesignTokens.Colors.canvas)
+        }
+
+        private func row<Content: View>(
+            _ title: String, @ViewBuilder content: () -> Content
+        ) -> some View {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                content()
             }
         }
     }
@@ -279,7 +480,9 @@ struct UISnapshotRenderer {
             rootView:
                 view
                 .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
+                .frame(width: size?.width, height: size?.height, alignment: .topLeading)
                 .background(DesignTokens.Colors.canvas))
+        hosting.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size ?? NSSize(width: 414, height: 900)),
             styleMask: [.borderless], backing: .buffered, defer: false)
@@ -292,6 +495,7 @@ struct UISnapshotRenderer {
         hosting.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         hosting.layoutSubtreeIfNeeded()
+        try #require(hosting.bounds.size == target)
         let bitmap = try #require(
             NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: Int(target.width * 2),
@@ -304,7 +508,50 @@ struct UISnapshotRenderer {
         try data.write(to: url)
     }
 
-    private func fixture(at date: Date, index: Int) -> HardwareSnapshot {
+    private var batteryFixtures: [(name: String, battery: BatteryReadings?)] {
+        [
+            (
+                "full-100",
+                BatteryReadings.parse([
+                    "CurrentCapacity": 100, "MaxCapacity": 100, "IsCharging": false,
+                    "ExternalConnected": true, "FullyCharged": true,
+                ])
+            ),
+            (
+                "low-8",
+                BatteryReadings.parse([
+                    "CurrentCapacity": 8, "MaxCapacity": 100, "IsCharging": false,
+                    "ExternalConnected": false,
+                ])
+            ),
+            (
+                "charging-50",
+                BatteryReadings.parse([
+                    "CurrentCapacity": 50, "MaxCapacity": 100, "IsCharging": true,
+                    "ExternalConnected": true,
+                ])
+            ),
+            (
+                "low-charging-8",
+                BatteryReadings.parse([
+                    "CurrentCapacity": 8, "MaxCapacity": 100, "IsCharging": true,
+                    "ExternalConnected": true,
+                ])
+            ),
+            ("missing", nil),
+            (
+                "invalid-level-watts",
+                BatteryReadings.parse([
+                    "CurrentCapacity": 140, "MaxCapacity": 100, "IsCharging": false,
+                    "ExternalConnected": false, "Voltage": 12000, "Amperage": -1500,
+                ])
+            ),
+        ]
+    }
+
+    private func fixture(
+        at date: Date, index: Int, battery: BatteryReadings?, systemWatts: Double? = nil
+    ) -> HardwareSnapshot {
         var system = SystemMetrics()
         // A slow swell plus a little jitter, so charts look like a real session rather than a tone.
         let wave = sin(Double(index) / 60) * 0.8 + sin(Double(index) / 7) * 0.2
@@ -331,11 +578,6 @@ struct UISnapshotRenderer {
         system.networkUploadBytesPerSecond = 400_000 + wave * 100_000
         system.networkInterfaceName = "en0"
         system.gpuUsagePercent = 26 + wave * 8
-        let battery = BatteryReadings.parse([
-            "CurrentCapacity": 82, "MaxCapacity": 100, "IsCharging": true,
-            "ExternalConnected": true, "CycleCount": 128, "DesignCapacity": 6000,
-            "AppleRawMaxCapacity": 5700, "Voltage": 12000, "Amperage": 1000,
-        ])
         return HardwareSnapshot(
             model: "MacBook Pro · Apple M3 Pro", pressure: .nominal,
             temperature: TemperatureReading(label: "PMU tdie", celsius: 54 + wave * 3),
@@ -363,7 +605,8 @@ struct UISnapshotRenderer {
                     id: "smc:Tp01", name: "Tp01", source: "Tp01", group: .smcRaw, celsius: 58.2),
             ],
             power: PowerReadings(
-                systemWatts: 32 + wave * 3, adapterInputWatts: 48, battery: battery),
+                systemWatts: systemWatts ?? (32 + wave * 3),
+                adapterInputWatts: 48, battery: battery),
             cpuUsage: system.cpuUsage, system: system, sampledAt: date)
     }
 }

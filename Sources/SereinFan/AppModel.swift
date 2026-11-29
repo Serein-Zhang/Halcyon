@@ -9,6 +9,8 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case sensors
     case batteryPower
     case fanControl
+    case spaceLens
+    case dailyTools
     case settings
     case help
 
@@ -21,6 +23,8 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: String(localized: "散热")
         case .batteryPower: String(localized: "电源")
         case .fanControl: String(localized: "折扇")
+        case .spaceLens: String(localized: "空间透镜")
+        case .dailyTools: String(localized: "日常工具")
         case .settings: String(localized: "设置")
         case .help: String(localized: "帮助")
         }
@@ -33,6 +37,8 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: "thermometer.medium"
         case .batteryPower: "bolt.batteryblock"
         case .fanControl: "fanblades"
+        case .spaceLens: "internaldrive"
+        case .dailyTools: "wrench.and.screwdriver"
         case .settings: "gearshape"
         case .help: "questionmark.circle"
         }
@@ -45,20 +51,23 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: .sensors
         case .batteryPower: .batteryPower
         case .fanControl: .fanControl
+        case .spaceLens: .spaceLens
+        case .dailyTools: .dailyTools
         case .overview, .settings, .help: nil
         }
     }
 }
 
 extension AppModule {
-    /// Planned modules retain their settings metadata, but have no navigable page.
-    var page: SidebarPage? {
+    /// Every registered module has a destination, even when its backend is unavailable.
+    var page: SidebarPage {
         switch self {
         case .performance: .performance
         case .sensors: .sensors
         case .batteryPower: .batteryPower
         case .fanControl: .fanControl
-        case .spaceLens, .dailyTools: nil
+        case .spaceLens: .spaceLens
+        case .dailyTools: .dailyTools
         }
     }
 
@@ -87,7 +96,7 @@ extension AppModule {
 
 /// Main navigation only. Settings and help remain fixed in the sidebar footer.
 enum SidebarSection: CaseIterable, Identifiable {
-    case home, monitoring, control
+    case home, monitoring, control, tools
 
     var id: Self { self }
 
@@ -95,6 +104,7 @@ enum SidebarSection: CaseIterable, Identifiable {
         switch self {
         case .monitoring: String(localized: "监测")
         case .control: String(localized: "控制")
+        case .tools: String(localized: "工具")
         case .home: nil
         }
     }
@@ -104,6 +114,7 @@ enum SidebarSection: CaseIterable, Identifiable {
         case .home: [.overview]
         case .monitoring: [.performance, .sensors, .batteryPower]
         case .control: [.fanControl]
+        case .tools: [.spaceLens, .dailyTools]
         }
     }
 }
