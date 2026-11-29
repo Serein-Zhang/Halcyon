@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 主窗口关闭后不再随每次采样重算详情页：此前打开过性能页再关闭窗口，后台 CPU 约为未打开时的两倍，内存也不回落。读数布局缓存字符宽度，品牌图形缓存路径，切换页面的首帧开销降低。测量见 `docs/SAMPLING-PERFORMANCE.md`。
+
 - 由「折扇 · Fanfold」（SereinFan 仓库，已归档）迁移为「清晏 · Halcyon」：应用显示名、应用包 `Halcyon.app`、链接与 Sparkle 订阅地址（`Serein-Zhang/Halcyon`）、构建脚本环境变量（`HALCYON_*`）与维护者签名材料目录改名；应用、小组件、后台助手、钥匙串、app group、设置键与许可证前缀改用 `com.serein.halcyon`、`halcyon.`、`HALCYON1-`。
 - 清晏不读取折扇、听岚的旧设置、预设、试用记录和许可证（移除旧版设置迁移）。首次启用风扇控制时安装清晏自己的后台助手（一次管理员授权）；折扇时期安装的旧助手 `com.serein.fanfold.helper` 不再被使用，可按 README 中的命令手动移除。
 

@@ -105,6 +105,9 @@ final class AppModel: ObservableObject {
     private(set) var history: TelemetryHistory
     @Published private(set) var enabledModules: Set<AppModule>
     @Published var mainWindowVisible = false
+    /// 主窗口已打开（可能被遮挡或最小化）。关闭时卸载详情页，否则每次采样都会继续重算并布局
+    /// 最后停留的页面；遮挡与最小化不卸载，以免回到窗口时先看到空白页。
+    @Published var mainWindowIsOpen = false
     @Published var popoverVisible = false
     @Published var showOnboarding = false
 

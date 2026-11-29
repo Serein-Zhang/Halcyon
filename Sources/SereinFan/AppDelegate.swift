@@ -148,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if activateOnLaunch {
             showMainWindow(nil)
         } else {
+            model.mainWindowIsOpen = true
             mainWindow?.orderFront(nil)
             updateMainWindowVisibility()
         }
@@ -366,6 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if let page { model.selection = model.isVisible(page) ? page : .overview }
         if popover.isShown { popover.performClose(nil) }
         guard let mainWindow else { return }
+        // 与置前放在同一轮运行循环里，窗口的第一帧就带上详情页内容。
+        model.mainWindowIsOpen = true
         if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
         if #available(macOS 14.0, *) {
             NSApp.activate()
@@ -467,6 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func windowWillClose(_ notification: Notification) {
         model.mainWindowVisible = false
+        model.mainWindowIsOpen = false
     }
 
     private func updateMainWindowVisibility() {
@@ -474,6 +478,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let visible =
             mainWindow.isVisible && !mainWindow.isMiniaturized
             && mainWindow.occlusionState.contains(.visible)
+        // 兜底：窗口若绕过 showMainWindow 出现，也要恢复详情页。
+        if mainWindow.isVisible, !model.mainWindowIsOpen { model.mainWindowIsOpen = true }
         if model.mainWindowVisible != visible { model.mainWindowVisible = visible }
     }
 
