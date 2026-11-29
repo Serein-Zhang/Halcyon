@@ -102,7 +102,7 @@ enum SidebarSection: CaseIterable, Identifiable {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var selection: SidebarPage = .overview
-    @Published private(set) var history: TelemetryHistory
+    private(set) var history: TelemetryHistory
     @Published private(set) var enabledModules: Set<AppModule>
     @Published var mainWindowVisible = false
     @Published var popoverVisible = false
@@ -147,10 +147,13 @@ final class AppModel: ObservableObject {
     }
 
     func record(_ snapshot: HardwareSnapshot) {
+        // Publish before the in-place write so observers can safely read the old history.
+        objectWillChange.send()
         history.record(snapshot)
     }
 
     func configureHistory(_ settings: AppSettings) {
+        objectWillChange.send()
         history.configure(
             historyMinutes: settings.historyLength.rawValue,
             intervalSeconds: settings.samplingInterval.seconds)

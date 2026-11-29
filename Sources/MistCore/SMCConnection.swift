@@ -27,7 +27,7 @@ enum SMCError: LocalizedError {
         switch self {
         case .serviceUnavailable:
             "No Apple SMC service is available."
-        case let .permissionDenied(operation, code):
+        case .permissionDenied(let operation, let code):
             "Apple SMC \(operation) is not permitted (0x\(String(code, radix: 16)))."
         case .missingKey:
             "The requested key is not present in the Apple SMC."
@@ -35,11 +35,11 @@ enum SMCError: LocalizedError {
             "An Apple SMC key must be exactly four ASCII bytes."
         case .invalidValue:
             "The Apple SMC value has an invalid type or payload size."
-        case let .malformedResponse(operation, length):
+        case .malformedResponse(let operation, let length):
             "Apple SMC \(operation) returned a \(length)-byte response; expected 80 bytes."
-        case let .ioKit(operation, code):
+        case .ioKit(let operation, let code):
             "Apple SMC \(operation) failed in IOKit (0x\(String(code, radix: 16)))."
-        case let .firmware(operation, code):
+        case .firmware(let operation, let code):
             "Apple SMC firmware rejected \(operation) (0x\(String(code, radix: 16)))."
         }
     }
@@ -48,11 +48,15 @@ enum SMCError: LocalizedError {
         switch status.code {
         case CSMCStatusOK: return
         case CSMCStatusServiceUnavailable: throw Self.serviceUnavailable
-        case CSMCStatusPermissionDenied: throw Self.permissionDenied(operation: operation, code: status.detail)
+        case CSMCStatusPermissionDenied:
+            throw Self.permissionDenied(operation: operation, code: status.detail)
         case CSMCStatusMissingKey: throw Self.missingKey
         case CSMCStatusInvalidValue: throw Self.invalidValue
-        case CSMCStatusBadResponseSize: throw Self.malformedResponse(operation: operation, length: status.detail)
-        case CSMCStatusFirmwareFailure: throw Self.firmware(operation: operation, code: UInt8(truncatingIfNeeded: status.detail))
+        case CSMCStatusBadResponseSize:
+            throw Self.malformedResponse(operation: operation, length: status.detail)
+        case CSMCStatusFirmwareFailure:
+            throw Self.firmware(
+                operation: operation, code: UInt8(truncatingIfNeeded: status.detail))
         default: throw Self.ioKit(operation: operation, code: status.detail)
         }
     }
@@ -77,12 +81,41 @@ final class SMCConnection {
         var value = CSMCValue()
         try SMCError.check(CSMCRead(connection, code, &value), operation: "read")
 
-        guard value.type & 0x80808080 == 0 else { throw SMCError.invalidValue }
+        guard value.type & 0x8080_8080 == 0 else { throw SMCError.invalidValue }
         var typeCode = value.type.bigEndian
         let type = withUnsafeBytes(of: &typeCode) { String(decoding: $0, as: UTF8.self) }
         let size = Int(value.size)
         let bytes = withUnsafeBytes(of: &value.bytes) { Array($0[..<size]) }
         return SMCValue(type: type, bytes: bytes, attributes: value.attributes)
+    }
+
+    func fanTelemetry(cache: inout CSMCTelemetryCache) throws -> FanReadings {
+        try withUnsafeTemporaryAllocation(
+            of: CSMCFanTelemetry.self, capacity: Int(CSMCTelemetryMaxFans)
+        ) { readings in
+            var count: Int32 = 0
+            try SMCError.check(
+                CSMCReadFanTelemetry(connection, &cache, readings.baseAddress!, &count),
+                operation: "read")
+            guard (0...readings.count).contains(Int(count)) else { return .unavailable }
+            guard count > 0 else { return .fanless }
+            return .available(
+                (0..<Int(count)).map { id in
+                    let value = readings[id]
+                    return FanReading(
+                        id: id, rpm: value.rpm.availableTelemetry,
+                        minimumRPM: value.minimumRPM.availableTelemetry,
+                        maximumRPM: value.maximumRPM.availableTelemetry,
+                        targetRPM: value.targetRPM.availableTelemetry)
+                })
+        }
+    }
+
+    func powerTelemetry(cache: inout CSMCTelemetryCache) -> (
+        systemWatts: Double?, adapterInputWatts: Double?
+    ) {
+        let value = CSMCReadPowerTelemetry(connection, &cache)
+        return (value.systemWatts.availableTelemetry, value.adapterInputWatts.availableTelemetry)
     }
 
     /// The resident helper's only write path.
@@ -146,6 +179,11 @@ final class SMCConnection {
         }
         return code
     }
+}
+
+extension Double {
+    /// The native sampler uses NaN for missing or invalid readings, never zero.
+    fileprivate var availableTelemetry: Double? { isFinite ? self : nil }
 }
 
 /// Key metadata from the read-only key-info command, cached so later reads skip it.

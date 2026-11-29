@@ -9,7 +9,7 @@
 - `Sources/HalcyonUI/`：共享的 SwiftUI 与 AppKit 组件、主题、动效、滚动读数和历史图表。依赖方向固定为 `MistCore` ← `HalcyonCore` ← `HalcyonUI` ← `SereinFan`，跨 target 使用的声明标 `package`。
 - `Sources/MistCore/`：只读硬件快照与诊断、XPC 协议、助手客户端、安装器及风扇控制器。电池和适配器数据来自可用的 `AppleSmartBattery` 属性，功耗仍分别读取 SMC `PSTR`、`PDTR`。不可用值以状态表达，不用零替代；系统热压力、温度和实测转速各有不同含义。
 - `Sources/SereinFanHelper/`：root LaunchDaemon，以串行队列管理 XPC 连接、控制归属、定时检查及电源事件。仅接受符合安装时记录的应用代码签名要求的连接。
-- `Sources/CSMC/`：SMC、IOHID 温度读取及特权安装所需的 C 桥接。相关接口不是稳定的公开硬件控制契约。
+- `Sources/CSMC/`：SMC、IOHID 温度读取及特权安装所需的 C 桥接。风扇和功耗的只读快照经 C++ 采样器：按连接缓存 SMC 键的类型和长度，每轮读取实时值。助手的读写不走这条缓存路径。相关接口不是稳定的硬件契约；测量见[采样性能记录](SAMPLING-PERFORMANCE.md)。
 - `Sources/Brand/` 和 `Sources/IconRenderer/`：共享标志几何和图标生成工具；`swift run IconRenderer Resources/AppIcon.icns` 重新生成图标。
 - `Tests/MistCoreTests/`、`Tests/HalcyonCoreTests/`、`Tests/HalcyonUITests/` 和 `Tests/SereinFanTests/`：按 target 分目录的解码、诊断、控制、面板状态、界面组件及应用模型测试；测试替身不能证明真实设备行为。
 - `Scripts/build-app.sh` 和 `Resources/Info.plist`：脚本组装 `.build/Halcyon.app`。签名依次选择显式身份、可用 Developer ID、本地自签名、ad-hoc；详见[签名说明](RELEASING.md#本地签名)。

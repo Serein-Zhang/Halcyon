@@ -151,7 +151,7 @@ struct SensorsView: View {
         let csv: String
         if history {
             csv = TelemetryCSV.history(
-                Array(model.history.samples), fanIDs: state.snapshot?.fanList.map(\.id) ?? [])
+                model.history.samples, fanIDs: state.snapshot?.fanList.map(\.id) ?? [])
         } else {
             csv = TelemetryCSV.sensors(
                 state.snapshot?.sensors ?? [], statistics: model.history.sensorStatistics)

@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum { CSMCMaxValueSize = 32 };
 
 typedef enum {
@@ -40,5 +44,9 @@ CSMCStatus CSMCKeyInfo(uint32_t connection, uint32_t key, CSMCValue * _Nonnull i
  * `bytes` must hold at least `size` bytes. */
 CSMCStatus CSMCReadSized(uint32_t connection, uint32_t key, uint32_t size, uint8_t * _Nonnull bytes);
 CSMCStatus CSMCWrite(uint32_t connection, uint32_t key, const uint8_t * _Nullable bytes, size_t size);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
