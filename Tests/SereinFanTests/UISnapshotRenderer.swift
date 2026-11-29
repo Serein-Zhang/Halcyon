@@ -539,7 +539,9 @@ struct UISnapshotRenderer {
                 .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
                 .frame(width: size?.width, height: size?.height, alignment: .topLeading)
                 .background(DesignTokens.Colors.canvas))
-        hosting.sizingOptions = []
+        if size != nil {
+            hosting.sizingOptions = []
+        }
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size ?? NSSize(width: 414, height: 900)),
             styleMask: [.borderless], backing: .buffered, defer: false)
