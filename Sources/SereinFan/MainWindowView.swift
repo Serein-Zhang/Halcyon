@@ -1,3 +1,4 @@
+import AppKit
 import Brand
 import HalcyonCore
 import HalcyonUI
@@ -9,10 +10,22 @@ struct MainWindowView: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focusedPage: SidebarPage?
     @AppStorage("halcyon.onboarding.completed.v1") private var onboardingCompleted = false
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
         .samplingInterval
+
+    @MainActor
+    static func configureWindow(_ window: NSWindow) {
+        window.styleMask.insert(.fullSizeContentView)
+        window.title = String(localized: "清晏 · Halcyon")
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .unifiedCompact
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = DesignTokens.Colors.canvasNSColor
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -20,28 +33,34 @@ struct MainWindowView: View {
                 SidebarBrand()
                     .fixedSize(horizontal: false, vertical: true)
                 ScrollViewReader { proxy in
-                    List {
-                        ForEach(SidebarSection.allCases) { section in
-                            let pages = section.pages.filter { model.isVisible($0) }
-                            if !pages.isEmpty {
-                                if let title = section.title {
-                                    Section {
-                                        SidebarRows(pages: pages, focusedPage: $focusedPage)
-                                    } header: {
-                                        Text(title)
-                                            .font(DesignTokens.TypeSize.metadataFont)
-                                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                    }
-                                } else {
-                                    Section {
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                            ForEach(SidebarSection.allCases) { section in
+                                let pages = section.pages.filter { model.isVisible($0) }
+                                if !pages.isEmpty {
+                                    if let title = section.title {
+                                        VStack(
+                                            alignment: .leading,
+                                            spacing: DesignTokens.Spacing.x1
+                                        ) {
+                                            Text(title)
+                                                .font(DesignTokens.TypeSize.metadataFont)
+                                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                                .padding(.horizontal, DesignTokens.Spacing.x3)
+                                            SidebarRows(
+                                                pages: pages, focusedPage: $focusedPage)
+                                        }
+                                    } else {
                                         SidebarRows(pages: pages, focusedPage: $focusedPage)
                                     }
                                 }
                             }
                         }
+                        .padding(.vertical, DesignTokens.Spacing.x1)
                     }
-                    .listStyle(.sidebar)
+                    .scrollIndicators(.hidden)
                     .frame(minHeight: 0, maxHeight: .infinity)
+                    .clipped()
                     .onAppear {
                         let scrollToSelection: @MainActor @Sendable () -> Void = {
                             proxy.scrollTo(model.selection, anchor: .center)
@@ -59,6 +78,10 @@ struct MainWindowView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(minHeight: 0, maxHeight: .infinity)
+            .background {
+                SidebarMaterialBackground()
+                    .ignoresSafeArea(edges: .top)
+            }
             .navigationSplitViewColumnWidth(220)
             .onMoveCommand { direction in
                 let pages = SidebarPage.allCases.filter { model.isVisible($0) }
@@ -76,6 +99,7 @@ struct MainWindowView: View {
             PageHost(selection: model.selection)
                 .frame(minWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .toolbarColorScheme(colorScheme, for: .windowToolbar)
         .frame(minWidth: 900, minHeight: 600)
         .tint(DesignTokens.Colors.accent)
         .environment(\.surfaceIsActive, model.mainWindowVisible)
@@ -114,7 +138,7 @@ private struct PageHost: View {
                 .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(DesignTokens.Colors.canvas)
+        .background(DesignTokens.Colors.canvas.ignoresSafeArea(edges: .top))
         .animation(
             DesignTokens.Motion.animation(for: .page, reduceMotion: reduceMotion),
             value: selection)
@@ -141,27 +165,28 @@ private struct SidebarRows: View {
     @FocusState.Binding var focusedPage: SidebarPage?
 
     var body: some View {
-        ForEach(pages) { page in
-            Button {
-                model.selection = page
-                focusedPage = page
-            } label: {
-                HStack(spacing: DesignTokens.Spacing.x2) {
-                    Image(systemName: page.symbol)
-                        .symbolRenderingMode(.monochrome)
-                        .frame(width: 20)
-                        .accessibilityHidden(true)
-                    Text(page.title)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(pages) { page in
+                Button {
+                    model.selection = page
+                    focusedPage = page
+                } label: {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        Image(systemName: page.symbol)
+                            .symbolRenderingMode(.monochrome)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text(page.title)
+                    }
+                    .font(DesignTokens.TypeSize.bodyFont)
                 }
-                .font(DesignTokens.TypeSize.bodyFont)
+                .id(page)
+                .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
+                .padding(.horizontal, DesignTokens.Spacing.x3)
+                .focused($focusedPage, equals: page)
+                .accessibilityAddTraits(model.selection == page ? .isSelected : [])
+                .accessibilityLabel(page.title)
             }
-            .id(page)
-            .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
-            .focused($focusedPage, equals: page)
-            .accessibilityAddTraits(model.selection == page ? .isSelected : [])
-            .accessibilityLabel(page.title)
-            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-            .listRowBackground(Color.clear)
         }
     }
 }
@@ -212,8 +237,8 @@ private struct SidebarBrand: View {
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 20)
+        .padding(.top, DesignTokens.Spacing.pagePadding)
+        .padding(.bottom, DesignTokens.Spacing.x3)
         .animation(
             DesignTokens.Motion.animation(for: .ambient, reduceMotion: reduceMotion),
             value: model.statusAssessment?.level
@@ -253,7 +278,7 @@ private struct SidebarFooter: View {
 
     var body: some View {
         let status = state.status
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             VStack(spacing: DesignTokens.Spacing.x1) {
                 ForEach([SidebarPage.settings, .help]) { page in
                     Button {
@@ -270,12 +295,14 @@ private struct SidebarFooter: View {
                         .font(DesignTokens.TypeSize.bodyFont)
                     }
                     .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
+                    .padding(.horizontal, DesignTokens.Spacing.x3)
                     .focused($focusedPage, equals: page)
                     .accessibilityAddTraits(model.selection == page ? .isSelected : [])
                     .accessibilityLabel(page.title)
                 }
             }
             HairlineDivider()
+                .padding(.horizontal, DesignTokens.Spacing.x3)
                 .padding(.vertical, DesignTokens.Spacing.x2)
             if model.isEnabled(.fanControl) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
@@ -319,9 +346,20 @@ private struct SidebarFooter: View {
                     .font(DesignTokens.TypeSize.metadataFont)
             }
             .buttonStyle(SidebarRowButtonStyle())
+            .padding(.horizontal, DesignTokens.Spacing.x3)
         }
-        .padding(.horizontal, DesignTokens.Spacing.x3)
         .padding(.bottom, DesignTokens.Spacing.x3)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+private struct SidebarMaterialBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

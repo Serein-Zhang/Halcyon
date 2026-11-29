@@ -109,14 +109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = String(localized: "清晏 · Halcyon")
-        window.titleVisibility = .hidden
-        window.toolbarStyle = .unified
-        window.backgroundColor = DesignTokens.Colors.canvasNSColor
+        MainWindowView.configureWindow(window)
         window.isReleasedWhenClosed = false
         window.contentViewController = hostingController
         window.contentMinSize = NSSize(width: 900, height: 600)

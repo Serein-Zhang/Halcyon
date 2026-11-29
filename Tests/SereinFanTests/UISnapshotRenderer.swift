@@ -97,6 +97,8 @@ struct UISnapshotRenderer {
         let requestedPages = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
             Set($0.split(separator: ",").map { String($0) })
         }
+        let nativeWindowSnapshots =
+            ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_NATIVE_WINDOW"] == "1"
         func requested(_ page: String, alias: String? = nil) -> Bool {
             guard let requestedPages else { return true }
             return requestedPages.contains(page)
@@ -115,22 +117,22 @@ struct UISnapshotRenderer {
                 }
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 1180, height: 760),
-                    appearance: appearance,
+                    appearance: appearance, nativeWindow: nativeWindowSnapshots,
                     to: directory.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 1180, height: 2400),
-                    appearance: appearance,
+                    appearance: appearance, nativeWindow: nativeWindowSnapshots,
                     to: directory.appendingPathComponent("window-\(page.rawValue)-\(name)-full.png")
                 )
                 try render(
                     hosted(MainWindowView()), size: NSSize(width: 900, height: 600),
-                    appearance: appearance,
+                    appearance: appearance, nativeWindow: nativeWindowSnapshots,
                     to: directory.appendingPathComponent(
                         "window-\(page.rawValue)-\(name)-narrow.png"))
                 if page == .fanControl {
                     try render(
                         hosted(MainWindowView()), size: NSSize(width: 900, height: 3000),
-                        appearance: appearance,
+                        appearance: appearance, nativeWindow: nativeWindowSnapshots,
                         to: directory.appendingPathComponent(
                             "window-\(page.rawValue)-\(name)-narrow-full.png"))
                 }
@@ -474,8 +476,63 @@ struct UISnapshotRenderer {
 
     @MainActor
     private func render<Content: View>(
-        _ view: Content, size: NSSize?, appearance: NSAppearance.Name, to url: URL
+        _ view: Content, size: NSSize?, appearance: NSAppearance.Name,
+        nativeWindow: Bool = false, to url: URL
     ) throws {
+        if nativeWindow {
+            let target = try #require(size)
+            let fixtureAppearance = try #require(NSAppearance(named: appearance))
+            let previousApplicationAppearance = NSApplication.shared.appearance
+            NSApplication.shared.appearance = fixtureAppearance
+            defer { NSApplication.shared.appearance = previousApplicationAppearance }
+            let rootView =
+                view
+                .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
+                .frame(width: target.width, height: target.height, alignment: .topLeading)
+                .background(DesignTokens.Colors.canvas)
+            let hostingController = NSHostingController(rootView: rootView)
+            hostingController.sizingOptions = []
+            if #available(macOS 14.0, *) {
+                hostingController.sceneBridgingOptions = .toolbars
+            }
+
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: target),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            window.appearance = fixtureAppearance
+            MainWindowView.configureWindow(window)
+            window.toolbar?.autosavesConfiguration = false
+            window.contentViewController = hostingController
+            window.setContentSize(target)
+            defer {
+                window.orderOut(nil)
+                window.close()
+            }
+
+            hostingController.view.wantsLayer = true
+            hostingController.view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            hostingController.view.layoutSubtreeIfNeeded()
+            window.toolbar?.autosavesConfiguration = false
+            let frameView = try #require(window.contentView?.superview)
+            frameView.layoutSubtreeIfNeeded()
+            let captureRect = frameView.bounds
+            let bitmap = try #require(
+                NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: Int(captureRect.width * 2),
+                    pixelsHigh: Int(captureRect.height * 2),
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = captureRect.size
+            fixtureAppearance.performAsCurrentDrawingAppearance {
+                frameView.cacheDisplay(in: captureRect, to: bitmap)
+            }
+            let data = try #require(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: url)
+            return
+        }
+
         let hosting = NSHostingView(
             rootView:
                 view
