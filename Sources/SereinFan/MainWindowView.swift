@@ -46,7 +46,8 @@ struct MainWindowView: View {
                                             Text(title)
                                                 .font(DesignTokens.TypeSize.metadataFont)
                                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                                .padding(.horizontal, DesignTokens.Spacing.x3)
+                                                .padding(.horizontal, DesignTokens.Spacing.x6)
+                                                .padding(.top, DesignTokens.Spacing.x1)
                                             SidebarRows(
                                                 pages: pages, focusedPage: $focusedPage)
                                         }
@@ -236,7 +237,7 @@ private struct SidebarBrand: View {
                 .tracking(1.6)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, DesignTokens.Spacing.x6)
         .padding(.top, DesignTokens.Spacing.pagePadding)
         .padding(.bottom, DesignTokens.Spacing.x3)
         .animation(
@@ -302,10 +303,10 @@ private struct SidebarFooter: View {
                 }
             }
             HairlineDivider()
-                .padding(.horizontal, DesignTokens.Spacing.x3)
-                .padding(.vertical, DesignTokens.Spacing.x2)
+                .padding(.horizontal, DesignTokens.Spacing.x4)
+                .padding(.vertical, 6)
             if model.isEnabled(.fanControl) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                     Label {
                         Text(status.title(presets: draft.presets, curves: state.curves))
                             .font(DesignTokens.TypeSize.cardTitleFont)
@@ -327,12 +328,12 @@ private struct SidebarFooter: View {
                         }
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.accent)
-                        .buttonStyle(PressScaleButtonStyle())
+                        .buttonStyle(QuietButtonStyle(isLink: true))
                         .disabled(state.isBusy)
                     }
                 }
-                .padding(.horizontal, DesignTokens.Spacing.x3)
-                .padding(.bottom, DesignTokens.Spacing.x1)
+                .padding(.horizontal, DesignTokens.Spacing.x6)
+                .padding(.vertical, DesignTokens.Spacing.x1)
                 .animation(
                     DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
                     value: status
@@ -342,13 +343,18 @@ private struct SidebarFooter: View {
             Button {
                 actions.quit()
             } label: {
-                Label("退出清晏", systemImage: "power")
-                    .font(DesignTokens.TypeSize.metadataFont)
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    Image(systemName: "power")
+                        .frame(width: 20)
+                        .accessibilityHidden(true)
+                    Text("退出清晏")
+                }
+                .font(DesignTokens.TypeSize.metadataFont)
             }
             .buttonStyle(SidebarRowButtonStyle())
             .padding(.horizontal, DesignTokens.Spacing.x3)
         }
-        .padding(.bottom, DesignTokens.Spacing.x3)
+        .padding(.bottom, DesignTokens.Spacing.x4)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

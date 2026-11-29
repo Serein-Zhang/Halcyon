@@ -20,9 +20,8 @@ struct HelpView: View {
                     HairlineDivider()
                     questions
                 }
+                .frame(maxWidth: DesignTokens.Layout.formMaxWidth, alignment: .leading)
             }
-            .frame(maxWidth: 768)
-            .frame(maxWidth: .infinity)
         }
         .background(DesignTokens.Colors.canvas)
         .tint(DesignTokens.Colors.accent)
@@ -119,8 +118,7 @@ struct HelpView: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .buttonStyle(.link)
-                    .tint(DesignTokens.Colors.accent)
+                    .buttonStyle(QuietButtonStyle(isLink: true))
                 }
                 .faqAnswer()
             } label: {

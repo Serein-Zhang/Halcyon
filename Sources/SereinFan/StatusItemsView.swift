@@ -238,7 +238,7 @@ private struct StatusItemsRow: View {
                             .onSubmit { applyRawKey() }
                             .frame(maxWidth: 300)
                         Button("应用") { applyRawKey() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(SoftButtonStyle())
                             .controlSize(.small)
                             .disabled(!validRawKey || item.sensorID == "smc:" + rawKey)
                     }

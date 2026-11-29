@@ -106,6 +106,11 @@ package enum DesignTokens {
         package static let compactCardPadding: CGFloat = 14
     }
 
+    package enum Layout {
+        package static let pageMaxWidth: CGFloat = 1120
+        package static let formMaxWidth: CGFloat = 760
+    }
+
     package enum Corner {
         package static let card: CGFloat = 14
         package static let control: CGFloat = 8

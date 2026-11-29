@@ -113,7 +113,7 @@ struct SpaceLensView: View {
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         HStack {
                             Button("刷新状态") { availability = service.availability }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(SoftButtonStyle())
                             Spacer(minLength: 0)
                         }
                     }
@@ -135,10 +135,10 @@ struct SpaceLensView: View {
                             Spacer(minLength: 0)
                             if model.isScanning {
                                 Button("取消扫描") { model.cancel() }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(SoftButtonStyle())
                             } else {
                                 Button("开始扫描") { startScan() }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(PrimaryButtonStyle())
                                     .disabled(capability != .ready || (target == .folder && folder == nil))
                             }
                         }
@@ -150,7 +150,7 @@ struct SpaceLensView: View {
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Button("选择文件夹…") { choosingFolder = true }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(SoftButtonStyle())
                                     .disabled(model.isScanning)
                             }
                         }

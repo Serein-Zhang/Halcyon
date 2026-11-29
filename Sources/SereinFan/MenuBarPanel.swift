@@ -143,10 +143,7 @@ struct MenuBarPanel: View {
         let points = Self.temperaturePoints(in: history, unit: unit)
         let celsius = history.latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
         let span = end.timeIntervalSince(max(start, points.first?.date ?? end))
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.hour, .minute]
-        let duration = formatter.string(from: max(span, 60)) ?? DisplayFormat.unavailable
+        let duration = Self.durationLabel(for: span)
         let caption =
             points.isEmpty
             ? String(localized: "暂无数据")
@@ -256,6 +253,14 @@ struct MenuBarPanel: View {
         return highest
     }
 
+    static func durationLabel(for seconds: TimeInterval) -> String {
+        let minutes = max(1, Int((max(seconds, 60) / 60).rounded()))
+        if minutes >= 60 {
+            return String(localized: "\(minutes / 60) 小时")
+        }
+        return String(localized: "\(minutes) 分钟")
+    }
+
     private var footer: some View {
         HStack {
             Button {
@@ -264,17 +269,16 @@ struct MenuBarPanel: View {
                 Label("打开清晏", systemImage: "macwindow")
             }
             .accessibilityLabel("打开主窗口")
-            Spacer()
+            Spacer(minLength: 12)
             Button {
                 actions.quit()
             } label: {
                 Label("退出清晏", systemImage: "power")
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(DesignTokens.TypeSize.metadataFont)
         .foregroundStyle(DesignTokens.Colors.textSecondary)
-        .buttonStyle(SidebarRowButtonStyle())
-        .controlSize(.small)
+        .buttonStyle(QuietButtonStyle())
     }
 }
 

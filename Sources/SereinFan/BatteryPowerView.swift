@@ -113,7 +113,7 @@ private struct BatteryChargeHero: View {
                 }
             }
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x6) {
                         charge(presentation)
@@ -136,7 +136,7 @@ private struct BatteryChargeHero: View {
                         color: DesignTokens.Colors.power, points: chargeHistory)],
                     domain: domain,
                     format: { "\(DisplayFormat.number($0, fractionDigits: 0))%" },
-                    scale: .percentage, height: 80,
+                    scale: .percentage, height: 68,
                     startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
             }
         }
@@ -218,45 +218,62 @@ private struct BatteryPowerSection: View {
                     format: { "\(PowerValue.number($0, signed: true) ?? DisplayFormat.unavailable) W" },
                     scale: .automatic(minimumSpan: 5), height: 120,
                     startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
-                HairlineDivider()
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 260), spacing: 32, alignment: .top)],
-                    alignment: .leading, spacing: 20
-                ) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("电源适配器")
-                            .font(DesignTokens.TypeSize.cardTitleFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        BatteryDetailRow(
-                            label: String(localized: "额定功率"),
-                            value: PowerValue.number(power?.adapter?.ratedWatts, digits: 0), unit: "W")
-                        BatteryDetailRow(
-                            label: String(localized: "电压"),
-                            value: PowerValue.number(power?.adapter?.voltage), unit: "V")
-                        BatteryDetailRow(
-                            label: String(localized: "电流"),
-                            value: PowerValue.number(power?.adapter?.current, digits: 2), unit: "A")
-                    }
-                    if let battery = power?.battery {
+                if hasElectricalDetails {
+                    HairlineDivider()
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 260), spacing: 32, alignment: .top)],
+                        alignment: .leading, spacing: 20
+                    ) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("电池")
+                            Text("电源适配器")
                                 .font(DesignTokens.TypeSize.cardTitleFont)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                             BatteryDetailRow(
+                                label: String(localized: "额定功率"),
+                                value: PowerValue.number(power?.adapter?.ratedWatts, digits: 0), unit: "W")
+                            BatteryDetailRow(
                                 label: String(localized: "电压"),
-                                value: PowerValue.number(battery.voltage, digits: 2), unit: "V")
+                                value: PowerValue.number(power?.adapter?.voltage), unit: "V")
                             BatteryDetailRow(
                                 label: String(localized: "电流"),
-                                value: PowerValue.number(battery.amperage, digits: 2, signed: true), unit: "A")
+                                value: PowerValue.number(power?.adapter?.current, digits: 2), unit: "A")
+                        }
+                        if let battery = power?.battery {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("电池")
+                                    .font(DesignTokens.TypeSize.cardTitleFont)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                BatteryDetailRow(
+                                    label: String(localized: "电压"),
+                                    value: PowerValue.number(battery.voltage, digits: 2), unit: "V")
+                                BatteryDetailRow(
+                                    label: String(localized: "电流"),
+                                    value: PowerValue.number(battery.amperage, digits: 2, signed: true), unit: "A")
+                            }
                         }
                     }
+                    Text("电池功率和电流为带符号读数：负值表示放电。")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("适配器与电池的电压、电流明细当前不可读；电池功率负值表示放电。")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("电池功率和电流为带符号读数：负值表示放电。")
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var hasElectricalDetails: Bool {
+        let adapter = power?.adapter
+        let battery = power?.battery
+        return PowerValue.number(adapter?.ratedWatts, digits: 0) != nil
+            || PowerValue.number(adapter?.voltage) != nil
+            || PowerValue.number(adapter?.current, digits: 2) != nil
+            || PowerValue.number(battery?.voltage, digits: 2) != nil
+            || PowerValue.number(battery?.amperage, digits: 2, signed: true) != nil
     }
 
     private var chartSeries: [LiveChartSeries] {

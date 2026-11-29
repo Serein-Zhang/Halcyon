@@ -54,7 +54,7 @@ struct OnboardingView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Button("跳过引导", action: finish)
-                .buttonStyle(.plain)
+                .buttonStyle(QuietButtonStyle())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             HStack(spacing: DesignTokens.Spacing.x2) {
                 ForEach(0..<Self.stepCount, id: \.self) { index in
@@ -68,15 +68,15 @@ struct OnboardingView: View {
             Spacer()
             if step > 0 {
                 Button("上一步") { step -= 1 }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
             }
             if step < Self.stepCount - 1 {
                 Button("继续") { step += 1 }
-                    .buttonStyle(SupportPrimaryButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
             } else {
                 Button("开始使用", action: finish)
-                    .buttonStyle(SupportPrimaryButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -165,7 +165,7 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if launchAtLogin.status == .requiresApproval {
                 Button("打开登录项设置…") { launchAtLogin.openLoginItemsSettings() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                     .controlSize(.small)
                     .padding(.top, 2)
             }

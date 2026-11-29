@@ -77,6 +77,7 @@ struct SettingsView: View {
                         }
                     }
                     .id(category)
+                    .frame(maxWidth: DesignTokens.Layout.formMaxWidth, alignment: .leading)
                     .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
                 }
                 .animation(
@@ -104,7 +105,7 @@ struct SettingsView: View {
             }
             if launchAtLogin.status == .requiresApproval {
                 Button("打开登录项设置…") { launchAtLogin.openLoginItemsSettings() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                     .controlSize(.small)
                     .padding(.bottom, 12)
             }
@@ -127,7 +128,7 @@ struct SettingsView: View {
             String(localized: "模块"), symbol: "square.grid.2x2",
             note: String(
                 localized:
-                    "关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
+                    "关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
             )
         ) {
             ForEach(Array(AppModule.allCases.enumerated()), id: \.element) { index, module in
@@ -253,7 +254,7 @@ struct SettingsView: View {
             String(localized: "采样与历史"), symbol: "clock.arrow.circlepath",
             note: String(
                 localized:
-                    "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「传感器」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及传感器模块开启时收藏的键会持续读取。"
+                    "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及散热模块开启时收藏的键会持续读取。"
             )
         ) {
             SettingsRow(String(localized: "采样间隔")) {
@@ -546,12 +547,12 @@ private struct HelperSection: View {
                     }
                     if helper == .unreachable {
                         Button("打开登录项设置") { launchAtLogin.openLoginItemsSettings() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(SoftButtonStyle())
                     }
                     Spacer(minLength: 8)
                     if uninstallable {
                         Button("卸载…", role: .destructive) { confirmingUninstall = true }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                             .disabled(busy)
                     }
                 }
@@ -576,9 +577,9 @@ private struct HelperSection: View {
     private func installButton(_ title: String, prominent: Bool) -> some View {
         let button = Button(title) { state.installRequest = InstallRequest(mode: state.mode) }
         if prominent {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(PrimaryButtonStyle())
         } else {
-            button.buttonStyle(.bordered)
+            button.buttonStyle(SoftButtonStyle())
         }
     }
 
@@ -624,7 +625,7 @@ private struct AboutCard: View {
         let build = info?["CFBundleVersion"] as? String ?? "—"
         SettingsCard(String(localized: "清晏 · Halcyon"), symbol: "info.circle") {
             Button("隐私说明…") { showingPrivacy = true }
-                .buttonStyle(.bordered)
+                .buttonStyle(SoftButtonStyle())
                 .controlSize(.small)
         } content: {
             SettingsRow(String(localized: "版本")) {

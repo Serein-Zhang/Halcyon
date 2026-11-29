@@ -56,4 +56,10 @@ struct FixOverviewPanelTests {
         #expect(MenuBarPanel.temperaturePoints(
             in: TelemetryHistory(historyMinutes: 30, intervalSeconds: 2), unit: .celsius).isEmpty)
     }
+
+    @Test func durationLabelUsesLocalizedMinuteAndHourFormatting() {
+        #expect(MenuBarPanel.durationLabel(for: 30) == String(localized: "1 分钟"))
+        #expect(MenuBarPanel.durationLabel(for: 15 * 60) == String(localized: "15 分钟"))
+        #expect(MenuBarPanel.durationLabel(for: 60 * 60) == String(localized: "1 小时"))
+    }
 }
