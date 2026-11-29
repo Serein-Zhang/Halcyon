@@ -1,28 +1,27 @@
 import AppKit
+import HalcyonCore
 import SwiftUI
 
 /// The shared design-system foundation for all app surfaces and controls.
 package enum DesignTokens {
     package enum Colors {
-        package static let canvasNSColor = adaptive(dark: 0x0E1014, light: 0xF4F5F7)
-        package static let surfaceNSColor = adaptive(dark: 0x15181D, light: 0xFFFFFF)
-        package static let surfaceRaisedNSColor = adaptive(dark: 0x1C2027, light: 0xF8F9FB)
-        package static let hairlineNSColor = adaptive(alphaDark: 0.07, alphaLight: 0.07)
-        package static let edgeHighlightNSColor = adaptive(alphaDark: 0.06, alphaLight: 0)
-        package static let textPrimaryNSColor = adaptive(dark: 0xECEFF3, light: 0x0F1115)
-        package static let textSecondaryNSColor = adaptive(dark: 0x9BA3AF, light: 0x5B6270)
+        package static let canvasNSColor = paletteColor(\.canvas)
+        package static let surfaceNSColor = paletteColor(\.surface)
+        package static let surfaceRaisedNSColor = paletteColor(\.surfaceRaised)
+        package static let hairlineNSColor = dynamic { $0.hairlineNSColor }
+        package static let edgeHighlightNSColor = dynamic { $0.edgeHighlightNSColor }
+        package static let textPrimaryNSColor = paletteColor(\.textPrimary)
+        package static let textSecondaryNSColor = paletteColor(\.textSecondary)
         // Metadata must retain ≥3:1 against canvas, surface and raised surface in both schemes.
-        package static let textTertiaryNSColor = adaptive(dark: 0x858D9B, light: 0x777F8D)
+        package static let textTertiaryNSColor = paletteColor(\.textTertiary)
         /// Text and icons retain the original AA palette; fills have their own component palette.
-        package static let accentTextNSColor = adaptive(dark: 0x2FB8E0, light: 0x076F91)
-        package static let accentFillNSColor = adaptive(dark: 0x38C5EC, light: 0x0A8AB0)
-        package static let accentSurfaceNSColor = dynamic(
-            light: color(0x0A8AB0).withAlphaComponent(0.12),
-            dark: color(0x38C5EC).withAlphaComponent(0.12))
-        package static let hoverFillNSColor = adaptive(alphaDark: 0.08, alphaLight: 0.06)
-        package static let pressFillNSColor = adaptive(alphaDark: 0.12, alphaLight: 0.10)
-        package static let primaryButtonFillNSColor = adaptive(dark: 0x38C5EC, light: 0x076F91)
-        package static let primaryButtonForegroundNSColor = adaptive(dark: 0x0E1014, light: 0xFFFFFF)
+        package static let accentTextNSColor = paletteColor(\.accentText)
+        package static let accentFillNSColor = paletteColor(\.accentFill)
+        package static let accentSurfaceNSColor = dynamic { $0.accentSurfaceNSColor }
+        package static let hoverFillNSColor = dynamic { $0.hoverFillNSColor }
+        package static let pressFillNSColor = dynamic { $0.pressFillNSColor }
+        package static let primaryButtonFillNSColor = paletteColor(\.primaryButtonFill)
+        package static let primaryButtonForegroundNSColor = paletteColor(\.primaryButtonForeground)
         // Compatibility for existing text/data call sites; new interaction code names the role.
         package static let accentNSColor = accentTextNSColor
 
@@ -45,49 +44,37 @@ package enum DesignTokens {
         package static let lightShadow = Color(nsColor: NSColor.black.withAlphaComponent(0.05))
         package static let pointerEdgeHighlight = Color(nsColor: NSColor.white.withAlphaComponent(0.30))
 
-        package static let cpu = category(dark: 0x2FB8E0, light: 0x076F91)
-        package static let memory = category(dark: 0xA78BFA, light: 0x7050CF)
-        package static let gpu = category(dark: 0x7B93FF, light: 0x4F63E0)
-        package static let disk = category(dark: 0x94A3B8, light: 0x556579)
-        package static let networkDownload = category(dark: 0x5AB8FF, light: 0x1D70BE)
-        package static let networkUpload = category(dark: 0xF28DC4, light: 0xB13E7C)
-        package static let power = category(dark: 0xD9B26A, light: 0x85651F)
-        package static let fan1 = category(dark: 0x5EEAD4, light: 0x0F766E)
-        package static let fan2 = category(dark: 0xA7F3E9, light: 0x136F7E)
+        package static let cpu = Color(nsColor: paletteColor(\.cpu))
+        package static let memory = Color(nsColor: paletteColor(\.memory))
+        package static let gpu = Color(nsColor: paletteColor(\.gpu))
+        package static let disk = Color(nsColor: paletteColor(\.disk))
+        package static let networkDownload = Color(nsColor: paletteColor(\.networkDownload))
+        package static let networkUpload = Color(nsColor: paletteColor(\.networkUpload))
+        package static let power = Color(nsColor: paletteColor(\.power))
+        package static let fan1 = Color(nsColor: paletteColor(\.fan1))
+        package static let fan2 = Color(nsColor: paletteColor(\.fan2))
 
-        package static let statusNormal = category(dark: 0x32D583, light: 0x15803D)
-        package static let statusAttention = category(dark: 0xF5A524, light: 0xA35F00)
-        package static let statusElevated = category(dark: 0xFF7A1A, light: 0xB84608)
-        package static let statusCritical = category(dark: 0xFF4D5E, light: 0xC31D34)
+        package static let statusNormal = Color(nsColor: paletteColor(\.statusNormal))
+        package static let statusAttention = Color(nsColor: paletteColor(\.statusAttention))
+        package static let statusElevated = Color(nsColor: paletteColor(\.statusElevated))
+        package static let statusCritical = Color(nsColor: paletteColor(\.statusCritical))
 
         package static func fan(_ id: Int) -> Color { id.isMultiple(of: 2) ? fan1 : fan2 }
 
-        private static func category(dark: UInt32, light: UInt32) -> Color {
-            Color(nsColor: adaptive(dark: dark, light: light))
+        private static func paletteColor(_ keyPath: KeyPath<ThemeColorPalette, UInt32> & Sendable)
+            -> NSColor
+        {
+            dynamic { $0.nsColor($0[keyPath: keyPath]) }
         }
 
-        private static func adaptive(dark: UInt32, light: UInt32) -> NSColor {
-            dynamic(light: color(light), dark: color(dark))
-        }
-
-        private static func adaptive(alphaDark: CGFloat, alphaLight: CGFloat) -> NSColor {
-            dynamic(
-                light: NSColor.black.withAlphaComponent(alphaLight),
-                dark: NSColor.white.withAlphaComponent(alphaDark))
-        }
-
-        private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+        private static func dynamic(_ resolve: @escaping @Sendable (ThemeColorPalette) -> NSColor)
+            -> NSColor
+        {
             NSColor(name: nil) { appearance in
-                appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+                let variant: ResolvedThemeAppearance =
+                    appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
+                return resolve(ThemeRegistry.activeDescriptor.palette(for: variant))
             }
-        }
-
-        private static func color(_ rgb: UInt32) -> NSColor {
-            NSColor(
-                srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255,
-                green: CGFloat((rgb >> 8) & 0xFF) / 255,
-                blue: CGFloat(rgb & 0xFF) / 255,
-                alpha: 1)
         }
     }
 

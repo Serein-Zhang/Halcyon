@@ -40,6 +40,7 @@ struct UISnapshotRenderer {
             storage: SnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
             now: { Date(timeIntervalSince1970: 1_800_000_000) })
         let updater = Updater()
+        let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
         let unavailableLens = UnavailableSpaceLensService()
         let unavailableTools = UnavailableDailyToolsService()
         let end = Date(timeIntervalSince1970: 1_800_000_000)
@@ -87,6 +88,8 @@ struct UISnapshotRenderer {
                 .environmentObject(automation)
                 .environmentObject(updater)
                 .environmentObject(access)
+                .environmentObject(themeManager)
+                .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
                 .environment(\.spaceLensService, unavailableLens)
                 .environment(\.dailyToolsService, unavailableTools)

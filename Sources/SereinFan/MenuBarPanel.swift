@@ -8,6 +8,7 @@ struct MenuBarPanel: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var preferences: SensorPreferences
+    @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.appActions) private var actions
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
@@ -269,7 +270,25 @@ struct MenuBarPanel: View {
                 Label("打开清晏", systemImage: "macwindow")
             }
             .accessibilityLabel("打开主窗口")
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
+            Button {
+                themeManager.toggleDayNight(currentIsDark: colorScheme == .dark)
+            } label: {
+                Image(systemName: colorScheme == .dark ? "sun.max" : "moon.stars")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 20, height: 18)
+            }
+            .help(
+                colorScheme == .dark
+                    ? String(localized: "切换到日间主题 (⇧⌘D)")
+                    : String(localized: "切换到夜间主题 (⇧⌘D)")
+            )
+            .accessibilityLabel(String(localized: "切换日间或夜间主题"))
+            .accessibilityValue(
+                colorScheme == .dark
+                    ? String(localized: "夜间")
+                    : String(localized: "日间"))
+            Spacer(minLength: 8)
             Button {
                 actions.quit()
             } label: {
