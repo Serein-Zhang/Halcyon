@@ -1,3 +1,39 @@
-# 模型角色、提供方顺序、后备链和启动模式都跟随全局 ~/.omp/agent/config.yml，这里不再覆盖。
+# 主会话的模型角色、提供方顺序、后备链和启动模式跟随全局 ~/.omp/agent/config.yml。
+# 子代理按本项目约定覆盖：默认 GPT-6 Luna max + Fast（priority）；需要视觉的代理用 GPT-6.1 Terra max，不开 Fast。
 # 普通 `omp` 启动不恢复上一次会话。
 autoResume: false
+task:
+  agentModelOverrides:
+    # 视觉与桌面
+    automation: openai-codex/gpt-6.1-terra:max
+    desktop-reader: openai-codex/gpt-6.1-terra:max
+    # 其余全部
+    task: openai-codex/gpt-6-luna:max
+    scout: openai-codex/gpt-6-luna:max
+    sonic: openai-codex/gpt-6-luna:max
+    background: openai-codex/gpt-6-luna:max
+    reviewer: openai-codex/gpt-6-luna:max
+    security-reviewer: openai-codex/gpt-6-luna:max
+    sharp-edges-analyzer: openai-codex/gpt-6-luna:max
+    function-analyzer: openai-codex/gpt-6-luna:max
+    adversarial-modeler: openai-codex/gpt-6-luna:max
+    data-flow-analyzer: openai-codex/gpt-6-luna:max
+    exploitability-verifier: openai-codex/gpt-6-luna:max
+    poc-builder: openai-codex/gpt-6-luna:max
+    c-review-worker: openai-codex/gpt-6-luna:max
+  agentServiceTierOverrides:
+    automation: none
+    desktop-reader: none
+    task: priority
+    scout: priority
+    sonic: priority
+    background: priority
+    reviewer: priority
+    security-reviewer: priority
+    sharp-edges-analyzer: priority
+    function-analyzer: priority
+    adversarial-modeler: priority
+    data-flow-analyzer: priority
+    exploitability-verifier: priority
+    poc-builder: priority
+    c-review-worker: priority
