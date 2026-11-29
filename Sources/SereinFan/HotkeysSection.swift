@@ -26,7 +26,7 @@ struct HotkeysSection: View {
             if configurationUnreadable {
                 SettingsMessage(String(localized: "快捷键配置无法读取，原数据未被覆盖。"))
                 Button("删除无法读取的快捷键配置…", role: .destructive) { confirmingReset = true }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                     .padding(.bottom, 4)
             } else {
                 ForEach(Array(HotkeyAction.allCases.enumerated()), id: \.element) { index, action in
@@ -44,7 +44,7 @@ struct HotkeysSection: View {
                     || HotkeyAction.allCases.contains(where: { configuration[$0] != nil })
             {
                 Button("重新检查快捷键") { runtime.manager?.reload() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                     .controlSize(.small)
                     .disabled(recording != nil)
                     .padding(.top, 8)

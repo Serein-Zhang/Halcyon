@@ -18,15 +18,23 @@ struct FanControlView: View {
             return nil
         }()
         let locked = unsupportedReason != nil || helperInstalling || state.isBusy
+        let showsStatusCard = needsControlStatusCard(unsupportedReason: unsupportedReason)
         ScrollView {
             PageScaffold(
                 title: String(localized: "折扇"), subtitle: subtitle(snapshot)
             ) {
-                if case .beta = state.controlSupport {
-                    StatusCapsule(title: String(localized: "测试版"), color: DesignTokens.Colors.statusAttention)
-                        .help("此机型的风扇控制尚在测试，请留意风扇状态。")
-                        .accessibilityLabel("测试版")
-                        .accessibilityHint("此机型的风扇控制尚在测试，请留意风扇状态")
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    if !showsStatusCard {
+                        StatusCapsule(
+                            title: String(localized: "后台助手已就绪"),
+                            color: DesignTokens.Colors.statusNormal)
+                    }
+                    if case .beta = state.controlSupport {
+                        StatusCapsule(title: String(localized: "测试版"), color: DesignTokens.Colors.statusAttention)
+                            .help("此机型的风扇控制尚在测试，请留意风扇状态。")
+                            .accessibilityLabel("测试版")
+                            .accessibilityHint("此机型的风扇控制尚在测试，请留意风扇状态")
+                    }
                 }
             } content: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
@@ -35,8 +43,10 @@ struct FanControlView: View {
                         fans: fans, locked: locked,
                         lockNote: lockNote(unsupported: unsupportedReason != nil),
                         naming: $naming, editing: $editingCustom)
-                    ControlStatusCard(
-                        unsupportedReason: unsupportedReason, showsStatus: showsStatusRow)
+                    if showsStatusCard {
+                        ControlStatusCard(
+                            unsupportedReason: unsupportedReason, showsStatus: showsStatusRow)
+                    }
                     ProControlNotice()
                     EqualColumns(counts: [2, 1], minWidth: 300) {
                         PresetList(fans: fans, locked: locked, naming: $naming)
@@ -78,6 +88,16 @@ struct FanControlView: View {
             PresetNameSheet(naming: naming, fans: fans)
                 .environmentObject(draft)
         }
+    }
+
+    /// Collapse the helper status card into a header capsule when the helper is ready and idle.
+    private func needsControlStatusCard(unsupportedReason: String?) -> Bool {
+        if unsupportedReason != nil { return true }
+        if state.helper != .ready { return true }
+        if state.status != .automatic { return true }
+        if state.message != nil { return true }
+        if case .beta = state.controlSupport { return true }
+        return false
     }
 
     /// False while the status would only say that control waits for the helper the hint offers.
@@ -431,7 +451,7 @@ private struct ControlStatusCard: View {
                 Button("切回自动") {
                     Task { await state.select(.automatic, presets: draft.presets) }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.accent))
                 .disabled(state.isBusy)
             }
         }
@@ -495,7 +515,7 @@ private struct ControlStatusCard: View {
             Button(outdated ? String(localized: "更新后台助手…") : String(localized: "安装后台助手…")) {
                 requestInstall()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PrimaryButtonStyle())
         case .unreachable:
             Button("打开登录项设置") { launchAtLogin.openLoginItemsSettings() }
             Button("重新安装…") { requestInstall() }
@@ -531,7 +551,7 @@ private struct HintRow<Actions: View>: View {
                 actions()
             }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(SoftButtonStyle())
     }
 
     private var message: some View {
@@ -693,7 +713,8 @@ private struct ModeList: View {
                         Button("编辑…") {
                             if draft.curveDraft?.id != curve.id { draft.curveDraft = curve }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(SoftButtonStyle())
+                        .controlSize(.small)
                     }
                 }
             }
@@ -1012,13 +1033,13 @@ private struct CustomEditor: View {
     private func buttons(targets: [Int: Int]?) -> some View {
         HStack(spacing: DesignTokens.Spacing.x2) {
             Button("存为预设…") { naming = .save }
-                .buttonStyle(.bordered)
+                .buttonStyle(SoftButtonStyle())
                 .disabled(targets == nil || draft.presetReadFailed)
             Button("应用") {
                 guard let targets else { return }
                 Task { await state.select(.custom(targets), presets: draft.presets) }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PrimaryButtonStyle())
             .disabled(targets == nil || locked)
         }
     }
@@ -1153,10 +1174,10 @@ private struct PresetNameSheet: View {
                 Spacer()
                 Button("取消") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                 Button(renaming ? String(localized: "重命名") : String(localized: "保存")) { commit() }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PrimaryButtonStyle())
             }
         }
         .padding(20)

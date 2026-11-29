@@ -141,7 +141,7 @@ struct AutomationRulesSection: View {
             } label: {
                 Label("添加规则", systemImage: "plus")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(SoftButtonStyle())
         }
         footnote
     }
@@ -666,11 +666,11 @@ private struct AutomationRuleEditor: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: cancel)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                 Button(isNew ? String(localized: "添加") : String(localized: "保存")) {
                     saveFailed = !save(edited)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(!AutomationRuleEditing.isValid(edited))
             }
         }

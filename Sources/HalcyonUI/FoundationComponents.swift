@@ -130,14 +130,14 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(
-        selected: Bool = false, hoverable: Bool = true,
+        selected: Bool = false, hoverable: Bool? = nil,
         tint: Color = DesignTokens.Colors.accent, action: (() -> Void)? = nil,
         @ViewBuilder header: () -> Header,
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
         self.selected = selected
-        self.hoverable = hoverable
+        self.hoverable = hoverable ?? (action != nil)
         self.tint = tint
         self.action = action
         self.header = header()
@@ -172,10 +172,6 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
                     color: colorScheme == .light ? DesignTokens.Colors.lightShadow : .clear,
                     radius: 10, x: 0, y: 2
                 )
-                .overlay {
-                    shape.fill(DesignTokens.Colors.surfaceRaised)
-                        .opacity(isHovering && hoverable ? 1 : 0)
-                }
                 .overlay {
                     shape.fill(DesignTokens.Colors.hoverFill)
                         .opacity(isHovering && hoverable ? 1 : 0)
@@ -215,7 +211,7 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
 }
 extension DesignCard where Footer == EmptyView {
     package init(
-        selected: Bool = false, hoverable: Bool = true,
+        selected: Bool = false, hoverable: Bool? = nil,
         tint: Color = DesignTokens.Colors.accent, action: (() -> Void)? = nil,
         @ViewBuilder header: () -> Header,
         @ViewBuilder content: () -> Content
@@ -228,7 +224,7 @@ extension DesignCard where Footer == EmptyView {
 
 extension DesignCard where Header == EmptyView, Footer == EmptyView {
     package init(
-        selected: Bool = false, hoverable: Bool = true,
+        selected: Bool = false, hoverable: Bool? = nil,
         tint: Color = DesignTokens.Colors.accent, action: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -319,12 +315,13 @@ package struct KeyReadoutTile: View {
     let readoutColor: Color?
     let subtitle: String?
     let scale: LiveChartScale?
+    let action: (() -> Void)?
 
     package init(
         title: String, value: String?, numericValue: Double? = nil, unit: String? = nil,
         points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
         readoutColor: Color? = nil, subtitle: String? = nil,
-        scale: LiveChartScale? = nil
+        scale: LiveChartScale? = nil, action: (() -> Void)? = nil
     ) {
         self.title = title
         self.value = value
@@ -336,10 +333,11 @@ package struct KeyReadoutTile: View {
         self.readoutColor = readoutColor
         self.subtitle = subtitle
         self.scale = scale
+        self.action = action
     }
 
     package var body: some View {
-        DesignCard {
+        DesignCard(tint: tint, action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
                     .font(DesignTokens.TypeSize.cardTitleFont)
@@ -355,6 +353,12 @@ package struct KeyReadoutTile: View {
                         .help(subtitle)
                 }
                 Spacer(minLength: 0)
+                if action != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary.opacity(0.75))
+                        .accessibilityHidden(true)
+                }
             }
             .frame(height: 16, alignment: .leading)
         } content: {
@@ -377,6 +381,7 @@ package struct TemperatureGauge: View {
     let range: ClosedRange<Double>
     let lineWidth: CGFloat
     let unit: TemperatureUnit
+    let fractionDigits: Int
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.surfaceIsActive) private var surfaceIsActive
@@ -384,12 +389,14 @@ package struct TemperatureGauge: View {
 
     package init(
         celsius: Double?, range: ClosedRange<Double> = TemperatureRamp.gaugeRange,
-        lineWidth: CGFloat = 8, unit: TemperatureUnit = .celsius
+        lineWidth: CGFloat = 8, unit: TemperatureUnit = .celsius,
+        fractionDigits: Int = 0
     ) {
         self.celsius = celsius
         self.range = range
         self.lineWidth = lineWidth
         self.unit = unit
+        self.fractionDigits = max(0, fractionDigits)
     }
 
     package var body: some View {
@@ -401,6 +408,7 @@ package struct TemperatureGauge: View {
             .init(color: DesignTokens.Colors.textTertiary, location: 0),
             .init(color: DesignTokens.Colors.textTertiary, location: 1),
         ])
+        let readoutSize: CGFloat = fractionDigits > 0 ? 30 : 44
         return ZStack {
             Circle()
                 .trim(from: 0, to: 0.75)
@@ -420,9 +428,11 @@ package struct TemperatureGauge: View {
                 )
                 .rotationEffect(.degrees(135))
             DesignReadout(
-                value: value.map { String(format: "%.0f", unit.value(fromCelsius: $0)) },
+                value: value.map {
+                    DisplayFormat.temperatureValue($0, unit: unit, fractionDigits: fractionDigits)
+                },
                 numericValue: value.map(unit.value(fromCelsius:)),
-                unit: unit.symbol, size: 44,
+                unit: unit.symbol, size: readoutSize,
                 color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                     ?? DesignTokens.Colors.textTertiary
             )

@@ -57,14 +57,14 @@ struct HelperInstallSheet: View {
                 }
                 Spacer()
                 Button("取消") { state.installRequest = nil }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.cancelAction)
                     .disabled(installing)
                 Button("安装…") {
                     if openAtLogin, !launchAtLogin.isEnabled { launchAtLogin.setEnabled(true) }
                     Task { await state.confirmInstall(presets: draft.presets) }
                 }
-                .buttonStyle(SupportPrimaryButtonStyle())
+                .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(installing || state.isBusy)
             }

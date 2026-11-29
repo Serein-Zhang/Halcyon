@@ -215,9 +215,11 @@ private struct PerformanceLevels: View {
                     .performanceFootnote()
             }
         } else {
-            FactRow(
-                label: String(localized: "系统报告的性能级别"),
-                value: DisplayFormat.unavailable)
+            Text("系统未报告性能级别。")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityLabel("系统报告的性能级别")
+                .accessibilityValue(DisplayFormat.unavailable)
         }
     }
 

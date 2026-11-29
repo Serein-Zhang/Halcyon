@@ -26,11 +26,11 @@ struct ProSection: View {
             HStack(spacing: 10) {
                 enterLicenseButton(prominent: !licensed)
                 Link("购买…", destination: proPurchaseURL)
-                    .buttonStyle(.link)
+                    .buttonStyle(QuietButtonStyle(isLink: true))
                 Spacer(minLength: 8)
                 if licensed {
                     Button("停用许可证", role: .destructive) { confirmingDeactivation = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                 }
             }
             .padding(.top, 8)
@@ -60,9 +60,9 @@ struct ProSection: View {
     private func enterLicenseButton(prominent: Bool) -> some View {
         let button = Button("输入许可证…") { showingLicense = true }
         if prominent {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(PrimaryButtonStyle())
         } else {
-            button.buttonStyle(.bordered)
+            button.buttonStyle(SoftButtonStyle())
         }
     }
 }
@@ -75,7 +75,7 @@ struct UpdateSection: View {
             String(localized: "更新"), symbol: "arrow.triangle.2.circlepath"
         ) {
             Button("现在检查") { updater.checkForUpdates() }
-                .buttonStyle(.bordered)
+                .buttonStyle(SoftButtonStyle())
                 .controlSize(.small)
                 .disabled(!updater.canCheckForUpdates)
         } content: {
@@ -139,9 +139,9 @@ struct ProControlNotice: View {
         }
         let actions = HStack(spacing: 10) {
             Link("购买…", destination: proPurchaseURL)
-                .buttonStyle(.link)
+                .buttonStyle(QuietButtonStyle(isLink: true))
             Button("输入许可证…") { showingLicense = true }
-                .buttonStyle(.bordered)
+                .buttonStyle(SoftButtonStyle())
         }
         .controlSize(.small)
         return ViewThatFits(in: .horizontal) {
@@ -261,7 +261,7 @@ private struct ProLicenseSheet: View {
             HStack(spacing: 10) {
                 Spacer()
                 Button("取消") { dismiss() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Button("激活") {
                     do {
@@ -271,7 +271,7 @@ private struct ProLicenseSheet: View {
                         errorMessage = error.localizedDescription
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(empty)
             }
         }

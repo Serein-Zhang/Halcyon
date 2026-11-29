@@ -72,19 +72,19 @@ struct FanCurveEditor: View {
             HStack(spacing: 10) {
                 if saved != nil {
                     Button("删除…", role: .destructive) { confirmingDelete = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                         .disabled(state.isBusy)
                 }
                 Spacer(minLength: 12)
                 Button("保存") { _ = save() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SoftButtonStyle())
                     .disabled(saved == curve || state.curveReadFailed)
                 Button("应用") {
                     guard save() else { return }
                     let mode = FanMode.curve(curve.id)
                     Task { await state.select(mode, presets: draft.presets) }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(locked || fans.isEmpty || state.curveReadFailed)
             }
         }
@@ -749,7 +749,7 @@ private struct PointControls: View {
             }
         }
         .font(DesignTokens.TypeSize.metadataFont)
-        .buttonStyle(.bordered)
+        .buttonStyle(SoftButtonStyle())
         .controlSize(.small)
     }
 

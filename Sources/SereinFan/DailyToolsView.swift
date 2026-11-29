@@ -154,28 +154,31 @@ struct DailyToolsContent: View {
                 title: String(localized: "日常工具"),
                 subtitle: String(localized: "临时调整，只以系统实际回读的状态为准。")
             ) {
-                DesignCard(hoverable: false) {
-                    CardHeaderRow(String(localized: "系统小工具"), symbol: "wrench.and.screwdriver") {
-                        StatusCapsule(title: service.availability.statusTitle, color: service.availability.statusColor)
-                    }
-                } content: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(DailyTool.allCases.enumerated()), id: \.element) { index, tool in
-                            if index > 0 { Divider().overlay(DesignTokens.Colors.hairline) }
-                            toolRow(tool)
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                    DesignCard(hoverable: false) {
+                        CardHeaderRow(String(localized: "系统小工具"), symbol: "wrench.and.screwdriver") {
+                            StatusCapsule(title: service.availability.statusTitle, color: service.availability.statusColor)
+                        }
+                    } content: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(DailyTool.allCases.enumerated()), id: \.element) { index, tool in
+                                if index > 0 { Divider().overlay(DesignTokens.Colors.hairline) }
+                                toolRow(tool)
+                            }
                         }
                     }
-                }
-                if let error = model.observationError {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    if let error = model.observationError {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.statusAttention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("清晏退出时恢复本应用做过的更改，不覆盖其他应用或你自行做出的后续更改。")
                         .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.statusAttention)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("清晏退出时恢复本应用做过的更改，不覆盖其他应用或你自行做出的后续更改。")
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: DesignTokens.Layout.formMaxWidth, alignment: .leading)
             }
         }
         .background(DesignTokens.Colors.canvas)
