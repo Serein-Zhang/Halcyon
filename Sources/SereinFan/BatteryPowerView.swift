@@ -218,27 +218,29 @@ private struct BatteryPowerSection: View {
                     format: { "\(PowerValue.number($0, signed: true) ?? DisplayFormat.unavailable) W" },
                     scale: .automatic(minimumSpan: 5), height: 120,
                     startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
-                if hasElectricalDetails {
+                if hasAdapterDetails || hasBatteryElectricalDetails {
                     HairlineDivider()
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 260), spacing: 32, alignment: .top)],
                         alignment: .leading, spacing: 20
                     ) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("电源适配器")
-                                .font(DesignTokens.TypeSize.cardTitleFont)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            BatteryDetailRow(
-                                label: String(localized: "额定功率"),
-                                value: PowerValue.number(power?.adapter?.ratedWatts, digits: 0), unit: "W")
-                            BatteryDetailRow(
-                                label: String(localized: "电压"),
-                                value: PowerValue.number(power?.adapter?.voltage), unit: "V")
-                            BatteryDetailRow(
-                                label: String(localized: "电流"),
-                                value: PowerValue.number(power?.adapter?.current, digits: 2), unit: "A")
+                        if hasAdapterDetails {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("电源适配器")
+                                    .font(DesignTokens.TypeSize.cardTitleFont)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                BatteryDetailRow(
+                                    label: String(localized: "额定功率"),
+                                    value: PowerValue.number(power?.adapter?.ratedWatts, digits: 0), unit: "W")
+                                BatteryDetailRow(
+                                    label: String(localized: "电压"),
+                                    value: PowerValue.number(power?.adapter?.voltage), unit: "V")
+                                BatteryDetailRow(
+                                    label: String(localized: "电流"),
+                                    value: PowerValue.number(power?.adapter?.current, digits: 2), unit: "A")
+                            }
                         }
-                        if let battery = power?.battery {
+                        if hasBatteryElectricalDetails, let battery = power?.battery {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("电池")
                                     .font(DesignTokens.TypeSize.cardTitleFont)
@@ -266,13 +268,16 @@ private struct BatteryPowerSection: View {
         }
     }
 
-    private var hasElectricalDetails: Bool {
+    private var hasAdapterDetails: Bool {
         let adapter = power?.adapter
-        let battery = power?.battery
         return PowerValue.number(adapter?.ratedWatts, digits: 0) != nil
             || PowerValue.number(adapter?.voltage) != nil
             || PowerValue.number(adapter?.current, digits: 2) != nil
-            || PowerValue.number(battery?.voltage, digits: 2) != nil
+    }
+
+    private var hasBatteryElectricalDetails: Bool {
+        let battery = power?.battery
+        return PowerValue.number(battery?.voltage, digits: 2) != nil
             || PowerValue.number(battery?.amperage, digits: 2, signed: true) != nil
     }
 
