@@ -16,34 +16,50 @@ struct MainWindowView: View {
 
     var body: some View {
         NavigationSplitView {
-            List {
-                ForEach(SidebarSection.allCases) { section in
-                    let pages = section.pages.filter { model.isVisible($0) }
-                    if !pages.isEmpty {
-                        if let title = section.title {
-                            Section {
-                                SidebarRows(pages: pages, focusedPage: $focusedPage)
-                            } header: {
-                                Text(title)
-                                    .font(DesignTokens.TypeSize.metadataFont)
-                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            }
-                        } else {
-                            Section {
-                                SidebarRows(pages: pages, focusedPage: $focusedPage)
+            VStack(spacing: 0) {
+                SidebarBrand()
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollViewReader { proxy in
+                    List {
+                        ForEach(SidebarSection.allCases) { section in
+                            let pages = section.pages.filter { model.isVisible($0) }
+                            if !pages.isEmpty {
+                                if let title = section.title {
+                                    Section {
+                                        SidebarRows(pages: pages, focusedPage: $focusedPage)
+                                    } header: {
+                                        Text(title)
+                                            .font(DesignTokens.TypeSize.metadataFont)
+                                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    }
+                                } else {
+                                    Section {
+                                        SidebarRows(pages: pages, focusedPage: $focusedPage)
+                                    }
+                                }
                             }
                         }
                     }
+                    .listStyle(.sidebar)
+                    .frame(minHeight: 0, maxHeight: .infinity)
+                    .onAppear {
+                        let scrollToSelection: @MainActor @Sendable () -> Void = {
+                            proxy.scrollTo(model.selection, anchor: .center)
+                        }
+                        RunLoop.main.perform {
+                            MainActor.assumeIsolated { scrollToSelection() }
+                        }
+                    }
+                    .onChange(of: model.selection) { page in
+                        proxy.scrollTo(page, anchor: .center)
+                    }
                 }
-            }
-            .listStyle(.sidebar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                SidebarBrand()
-            }
-            .navigationSplitViewColumnWidth(220)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+                .layoutPriority(-1)
                 SidebarFooter(focusedPage: $focusedPage)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(minHeight: 0, maxHeight: .infinity)
+            .navigationSplitViewColumnWidth(220)
             .onMoveCommand { direction in
                 let pages = SidebarPage.allCases.filter { model.isVisible($0) }
                 guard let index = pages.firstIndex(of: model.selection) else { return }
@@ -111,6 +127,8 @@ private struct PageHost: View {
         case .sensors: SensorsView()
         case .batteryPower: BatteryPowerView()
         case .fanControl: FanControlView()
+        case .spaceLens: SpaceLensView()
+        case .dailyTools: DailyToolsView()
         case .settings: SettingsView()
         case .help: HelpView()
         }
@@ -128,20 +146,20 @@ private struct SidebarRows: View {
                 model.selection = page
                 focusedPage = page
             } label: {
-                Label {
-                    Text(page.title)
-                        .font(DesignTokens.TypeSize.bodyFont)
-                } icon: {
+                HStack(spacing: DesignTokens.Spacing.x2) {
                     Image(systemName: page.symbol)
                         .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(
-                            model.selection == page
-                                ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+                        .frame(width: 20)
+                        .accessibilityHidden(true)
+                    Text(page.title)
                 }
+                .font(DesignTokens.TypeSize.bodyFont)
             }
+            .id(page)
             .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
             .focused($focusedPage, equals: page)
             .accessibilityAddTraits(model.selection == page ? .isSelected : [])
+            .accessibilityLabel(page.title)
             .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
             .listRowBackground(Color.clear)
         }
@@ -184,8 +202,9 @@ private struct SidebarBrand: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(statusLabel)
-                .help(statusLabel + "\n"
-                    + (model.statusAssessment?.reason ?? String(localized: "等待首次有效采样")))
+                .help(
+                    statusLabel + "\n"
+                        + (model.statusAssessment?.reason ?? String(localized: "等待首次有效采样")))
             }
             Text(verbatim: "HALCYON")
                 .font(.system(size: 10, weight: .medium))
@@ -197,7 +216,8 @@ private struct SidebarBrand: View {
         .padding(.bottom, 20)
         .animation(
             DesignTokens.Motion.animation(for: .ambient, reduceMotion: reduceMotion),
-            value: model.statusAssessment?.level)
+            value: model.statusAssessment?.level
+        )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("清晏 · Halcyon"))
     }
@@ -240,12 +260,19 @@ private struct SidebarFooter: View {
                         model.selection = page
                         focusedPage = page
                     } label: {
-                        Label(page.title, systemImage: page.symbol)
-                            .font(DesignTokens.TypeSize.bodyFont)
+                        HStack(spacing: DesignTokens.Spacing.x2) {
+                            Image(systemName: page.symbol)
+                                .symbolRenderingMode(.monochrome)
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
+                            Text(page.title)
+                        }
+                        .font(DesignTokens.TypeSize.bodyFont)
                     }
                     .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
                     .focused($focusedPage, equals: page)
                     .accessibilityAddTraits(model.selection == page ? .isSelected : [])
+                    .accessibilityLabel(page.title)
                 }
             }
             HairlineDivider()
@@ -281,7 +308,8 @@ private struct SidebarFooter: View {
                 .padding(.bottom, DesignTokens.Spacing.x1)
                 .animation(
                     DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
-                    value: status)
+                    value: status
+                )
                 .accessibilityElement(children: .contain)
             }
             Button {

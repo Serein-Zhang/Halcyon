@@ -96,3 +96,37 @@ import Testing
     #expect(gauge.unit.symbol == "°F")
     #expect(TemperatureGauge(celsius: nil).celsius == nil)
 }
+
+@Test func hoverMotionHasAsymmetricInterruptibleDurations() {
+    #expect(DesignTokens.Motion.hoverIn == .easeOut(duration: 0.14))
+    #expect(DesignTokens.Motion.hoverOut == .easeOut(duration: 0.20))
+    #expect(DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: false) == DesignTokens.Motion.hoverIn)
+    #expect(DesignTokens.Motion.animation(for: .hoverOut, reduceMotion: false) == DesignTokens.Motion.hoverOut)
+    #expect(DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: true) == .easeInOut(duration: 0.18))
+    #expect(DesignTokens.Motion.animation(for: .hoverOut, reduceMotion: true) == .easeInOut(duration: 0.18))
+}
+
+@Test func cardAndSidebarPressRespectReduceMotion() {
+    #expect(DesignTokens.Motion.pressScale(pressed: true, reduceMotion: false) == 0.985)
+    #expect(DesignTokens.Motion.pressScale(pressed: false, reduceMotion: false) == 1)
+    #expect(DesignTokens.Motion.pressScale(pressed: true, reduceMotion: true) == 1)
+    let reduced = InteractionState(isHovered: true, isPressed: true, allowsMotion: false)
+    #expect(reduced.scale(pressed: 0.985) == 1)
+    #expect(reduced.hovered && reduced.pressed)
+}
+
+@Test func pointerGlowIsLocalAndReduceMotionKeepsItCenteredAtHalfStrength() {
+    let size = CGSize(width: 320, height: 180)
+    let pointer = CGPoint(x: 21, y: 63)
+    #expect(PointerGlowGeometry.radius == 160)
+    #expect(PointerGlowGeometry.center(pointer: pointer, size: size, reduceMotion: false) == pointer)
+    for location in [pointer, CGPoint(x: 319, y: 179)] {
+        #expect(PointerGlowGeometry.center(pointer: location, size: size, reduceMotion: true)
+                == CGPoint(x: 160, y: 90))
+    }
+    #expect(PointerGlowGeometry.center(pointer: nil, size: size, reduceMotion: false) == CGPoint(x: 160, y: 90))
+    #expect(PointerGlowGeometry.opacity(scheme: .light, reduceMotion: false) == 0.07)
+    #expect(PointerGlowGeometry.opacity(scheme: .dark, reduceMotion: false) == 0.14)
+    #expect(PointerGlowGeometry.opacity(scheme: .light, reduceMotion: true) == 0.035)
+    #expect(PointerGlowGeometry.opacity(scheme: .dark, reduceMotion: true) == 0.07)
+}

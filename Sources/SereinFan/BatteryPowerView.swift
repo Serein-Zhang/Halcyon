@@ -48,7 +48,9 @@ struct BatteryPowerView: View {
                     if let battery {
                         BatteryChargeHero(
                             battery: battery,
-                            chargeHistory: points(samples, gap: gap, value: \.batteryPercent),
+                            chargeHistory: points(samples, gap: gap) {
+                                BatteryPresentation.validPercent($0.batteryPercent)
+                            },
                             domain: start...end)
                     } else {
                         DesignCard(hoverable: false) {
@@ -62,8 +64,12 @@ struct BatteryPowerView: View {
                     }
                     BatteryPowerSection(
                         power: snapshot?.power,
-                        systemHistory: points(samples, gap: gap, value: \.systemWatts),
-                        batteryHistory: points(samples, gap: gap, value: \.batteryWatts),
+                        systemHistory: points(samples, gap: gap) {
+                            $0.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+                        },
+                        batteryHistory: points(samples, gap: gap) {
+                            $0.batteryWatts.flatMap { $0.isFinite ? $0 : nil }
+                        },
                         domain: start...end)
                     if let battery {
                         BatteryHealthSection(battery: battery, temperature: temperature, unit: unit)
@@ -90,39 +96,44 @@ private struct BatteryChargeHero: View {
     let domain: ClosedRange<Date>
 
     var body: some View {
-        let status = ChargeStatus(battery)
-        let color = status.color(for: battery)
-        let readoutColor = status == .charging ? DesignTokens.Colors.textPrimary : color
+        let presentation = BatteryPresentation(battery)
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "电池"), symbol: "battery.100percent") {
-                StatusCapsule(title: status.title, color: color)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("充电状态")
-                    .accessibilityValue(status.title)
+            CardHeaderRow(
+                String(localized: "电池"), symbol: "battery.100percent",
+                tint: presentation.percent == nil
+                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.power
+            ) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        badges(presentation)
+                    }
+                    VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
+                        badges(presentation)
+                    }
+                }
             }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x6) {
-                        charge(color: readoutColor)
+                        charge(presentation)
                             .frame(width: 200, alignment: .leading)
                         remainingTime
                             .frame(width: 200, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 16) {
-                        charge(color: readoutColor)
+                        charge(presentation)
                         remainingTime
                     }
                 }
                 LoadIntensityBar(
-                    fraction: battery.chargePercent.map { $0 / 100 },
-                    tint: DesignTokens.Colors.textSecondary,
-                    statusColor: color, height: 6)
+                    fraction: presentation.fraction,
+                    tint: DesignTokens.Colors.power, height: 6)
                 LiveChart(
                     title: String(localized: "电池电量"),
                     series: [.init(
                         id: "batteryPercent", name: String(localized: "电量"),
-                        color: DesignTokens.Colors.textSecondary, points: chargeHistory)],
+                        color: DesignTokens.Colors.power, points: chargeHistory)],
                     domain: domain,
                     format: { "\(DisplayFormat.number($0, fractionDigits: 0))%" },
                     scale: .percentage, height: 80,
@@ -131,12 +142,25 @@ private struct BatteryChargeHero: View {
         }
     }
 
-    private func charge(color: Color) -> some View {
+    @ViewBuilder
+    private func badges(_ presentation: BatteryPresentation) -> some View {
+        if let warning = presentation.severity.warningTitle {
+            StatusCapsule(title: warning, color: presentation.severity.readoutColor)
+        }
+        StatusCapsule(
+            title: presentation.chargeStatus.title, color: presentation.chargeStatus.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("充电状态")
+            .accessibilityValue(presentation.chargeStatus.title)
+    }
+
+    private func charge(_ presentation: BatteryPresentation) -> some View {
         DesignReadout(
             label: String(localized: "电量"),
-            value: PowerValue.number(battery.chargePercent, digits: 0),
-            numericValue: battery.chargePercent, unit: "%",
-            size: DesignTokens.TypeSize.primaryReadout, color: color)
+            value: PowerValue.number(presentation.percent, digits: 0),
+            numericValue: presentation.percent, unit: "%",
+            size: DesignTokens.TypeSize.primaryReadout,
+            color: presentation.severity.readoutColor)
     }
 
     private var remainingTime: some View {
@@ -144,47 +168,6 @@ private struct BatteryChargeHero: View {
             label: String(localized: "剩余时间"),
             value: PowerValue.remainingTime(battery.timeRemainingMinutes),
             size: DesignTokens.TypeSize.cardReadout)
-    }
-}
-
-private enum ChargeStatus {
-    case charging, full, pluggedInNotCharging, onBattery, notCharging, unknown
-
-    init(_ battery: BatteryReadings) {
-        if battery.isCharging == true {
-            self = .charging
-        } else if battery.fullyCharged == true {
-            self = .full
-        } else if battery.externalConnected == true, battery.isCharging == false {
-            self = .pluggedInNotCharging
-        } else if battery.externalConnected == false {
-            self = .onBattery
-        } else if battery.isCharging == false {
-            self = .notCharging
-        } else {
-            self = .unknown
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .charging: String(localized: "正在充电")
-        case .full: String(localized: "已充满")
-        case .pluggedInNotCharging: String(localized: "已接通电源，未充电")
-        case .onBattery: String(localized: "使用电池")
-        case .notCharging: String(localized: "未充电")
-        case .unknown: DisplayFormat.unavailable
-        }
-    }
-
-    func color(for battery: BatteryReadings) -> Color {
-        if self == .charging { return DesignTokens.Colors.statusNormal }
-        if self != .full, let charge = battery.chargePercent, charge.isFinite {
-            if charge <= 10 { return DesignTokens.Colors.statusCritical }
-            if charge <= 20 { return DesignTokens.Colors.statusAttention }
-        }
-        return self == .unknown
-            ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary
     }
 }
 
@@ -206,20 +189,26 @@ private struct BatteryPowerSection: View {
                 HStack(alignment: .firstTextBaseline, spacing: 24) {
                     DesignReadout(
                         label: String(localized: "整机功耗"),
-                        value: PowerValue.number(power?.systemWatts),
-                        numericValue: power?.systemWatts, unit: "W")
+                        value: PowerValue.number(
+                            power?.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }),
+                        numericValue: power?.systemWatts.flatMap {
+                            $0.isFinite && $0 >= 0 ? $0 : nil
+                        }, unit: "W")
                         .help(String(localized: "SMC PSTR · 整机功耗"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     DesignReadout(
                         label: String(localized: "实际输入"),
-                        value: PowerValue.number(power?.adapterInputWatts),
-                        numericValue: power?.adapterInputWatts, unit: "W")
+                        value: PowerValue.number(
+                            power?.adapterInputWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }),
+                        numericValue: power?.adapterInputWatts.flatMap {
+                            $0.isFinite && $0 >= 0 ? $0 : nil
+                        }, unit: "W")
                         .help(String(localized: "SMC PDTR · 外接电源输入功率"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     DesignReadout(
                         label: String(localized: "电池功率"),
                         value: PowerValue.number(power?.battery?.watts, signed: true),
-                        numericValue: power?.battery?.watts, unit: "W")
+                        numericValue: power?.battery?.watts.flatMap { $0.isFinite ? $0 : nil }, unit: "W")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 LiveChart(
@@ -277,7 +266,7 @@ private struct BatteryPowerSection: View {
         if power?.battery != nil || !batteryHistory.isEmpty {
             series.append(.init(
                 id: "batteryPower", name: String(localized: "电池功率"),
-                color: DesignTokens.Colors.textSecondary, points: batteryHistory))
+                color: DesignTokens.Colors.power, points: batteryHistory, dashed: true))
         }
         return series
     }

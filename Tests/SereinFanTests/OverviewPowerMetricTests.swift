@@ -1,4 +1,5 @@
 import Foundation
+import HalcyonUI
 import MistCore
 import Testing
 
@@ -35,12 +36,19 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
             + String(localized: "电池电量") + " " + DisplayFormat.unavailable)
         #expect(metric.points.map(\.value) == [12, 22, 24])
         #expect(metric.chargeFraction == nil)
+        #expect(metric.chartScale == .automatic(minimumSpan: 1))
+        #expect(metric.levelSeverity == .unknown)
+        #expect(metric.readoutColor == DesignTokens.Colors.textPrimary)
     }
 }
 
-@Test func validBatteryChargeUsesPercentageHistoryAndPreservesRefillingState() throws {
+@Test func validBatteryChargeUsesPercentageHistoryAndIndependentChargeStatus() throws {
     var battery = try #require(BatteryReadings.parse(["CurrentCapacity": 10, "MaxCapacity": 100]))
-    for (percentage, charging, full) in [(0.0, false, false), (10.0, true, false), (100.0, false, true)] {
+    let cases: [(Double, Bool, Bool, ChargeStatus)] = [
+        (0, false, false, .unknown), (8, true, false, .charging),
+        (10, false, false, .unknown), (100, false, true, .full),
+    ]
+    for (percentage, charging, full, status) in cases {
         battery.chargePercent = percentage
         battery.isCharging = charging
         battery.fullyCharged = full
@@ -56,7 +64,10 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
         #expect(metric.caption == String(localized: "整机功耗 \(DisplayFormat.watts(24))"))
         #expect(metric.points.map(\.value) == [percentage])
         #expect(metric.chargeFraction == percentage / 100)
-        #expect(metric.refilling == (charging || full))
+        #expect(metric.chargeStatus == status)
+        #expect(metric.chartScale == .percentage)
+        #expect(metric.levelSeverity == (percentage <= 10 ? .critical : .normal))
+        #expect(metric.readoutColor == metric.levelSeverity.readoutColor)
     }
 }
 
@@ -76,6 +87,8 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
     #expect(unknown.unit == "W")
     #expect(unknown.numericValue == nil)
     #expect(unknown.points.isEmpty)
+    #expect(unknown.readoutColor == DesignTokens.Colors.textTertiary)
+    #expect(unknown.chargeStatus == .unknown)
 }
 
 @Test func invalidSystemPowerDoesNotBecomeZeroAndValidZeroRemainsReadable() {
@@ -116,4 +129,21 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
     let fahrenheit = OverviewPeakTemperatureMetric(
         snapshot: latest, history: history, samples: Array(history.samples), maximumGap: 6, unit: .fahrenheit)
     #expect(fahrenheit.points.map(\.value) == [158, 149])
+}
+
+@Test func missingAndInvalidBatterySamplesBreakThePercentageTrend() throws {
+    var battery = try #require(BatteryReadings.parse(["CurrentCapacity": 80, "MaxCapacity": 100]))
+    var history = TelemetryHistory(historyMinutes: 1, intervalSeconds: 2)
+    let percentages: [Double?] = [100, nil, 8, 101, 10, .nan, 20]
+    for (index, percentage) in percentages.enumerated() {
+        battery.chargePercent = percentage
+        history.record(overviewPowerSnapshot(
+            PowerReadings(systemWatts: 24, battery: battery), at: Double(index * 2)))
+    }
+    let metric = OverviewPowerMetric(
+        power: PowerReadings(systemWatts: 24, battery: battery),
+        samples: Array(history.samples), maximumGap: 6)
+    #expect(metric.points.map(\.value) == [100, 8, 10, 20])
+    #expect(metric.points.map(\.segment) == [0, 1, 2, 3])
+    #expect(metric.chartScale == .percentage)
 }

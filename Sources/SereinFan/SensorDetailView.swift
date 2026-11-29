@@ -238,7 +238,7 @@ private struct OptionRow<Content: View>: View {
         HStack(alignment: .center, spacing: 10) { content }
             .font(DesignTokens.TypeSize.bodyFont)
             .foregroundStyle(DesignTokens.Colors.textPrimary)
-            .tint(DesignTokens.Colors.accent)
+            .tint(DesignTokens.Colors.accentFill)
             .frame(minHeight: 30)
             .padding(.vertical, 6)
     }

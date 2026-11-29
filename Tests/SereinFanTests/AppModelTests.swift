@@ -33,24 +33,46 @@ struct AppModelTests {
     }
 
     @Test
-    func sidebarContainsOnlyImplementedPrimaryDestinations() {
+    func sidebarContainsAllModuleDestinationsInStableGroups() {
         #expect(SidebarSection.allCases.flatMap(\.pages) == [
-            .overview, .performance, .sensors, .batteryPower, .fanControl,
+            .overview, .performance, .sensors, .batteryPower, .fanControl, .spaceLens, .dailyTools,
         ])
         #expect(SidebarPage.allCases == [
-            .overview, .performance, .sensors, .batteryPower, .fanControl, .settings, .help,
+            .overview, .performance, .sensors, .batteryPower, .fanControl, .spaceLens, .dailyTools,
+            .settings, .help,
         ])
         #expect(SidebarSection.monitoring.title == String(localized: "监测"))
         #expect(SidebarSection.control.title == String(localized: "控制"))
+        #expect(SidebarSection.tools.title == String(localized: "工具"))
+        #expect(SidebarSection.tools.pages == [.spaceLens, .dailyTools])
     }
 
     @Test
-    func plannedModulesKeepMetadataWithoutNavigablePages() {
-        #expect(AppModule.spaceLens.page == nil)
-        #expect(AppModule.dailyTools.page == nil)
+    func everyModuleHasAMatchingNavigablePage() {
+        for module in AppModule.allCases {
+            #expect(module.page.module == module)
+            #expect(module.page.rawValue == module.rawValue)
+        }
         #expect(AppModule.spaceLens.title == String(localized: "空间透镜"))
         #expect(AppModule.dailyTools.symbol == "wrench.and.screwdriver")
-        #expect(AppModule.fanControl.page == .fanControl)
+    }
+
+    @Test(arguments: [AppModule.spaceLens, .dailyTools]) @MainActor
+    func restoredModulesRespectVisibilityAndSelectionFallback(_ module: AppModule) throws {
+        let suite = "halcyon.tests.restored-modules.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(settings: AppSettings(defaults: defaults))
+        model.setModuleEnabled(module, true, defaults: defaults)
+        #expect(model.isVisible(module.page))
+        model.selection = module.page
+        model.setModuleEnabled(module, false, defaults: defaults)
+        #expect(!model.isVisible(module.page))
+        #expect(model.selection == .overview)
+        #expect(!AppSettings(defaults: defaults).enabledModules.contains(module))
+        model.setModuleEnabled(module, true, defaults: defaults)
+        #expect(model.isVisible(module.page))
+        #expect(AppSettings(defaults: defaults).enabledModules.contains(module))
     }
 
     @Test @MainActor
