@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pure classification, validation, aggregation and ordering of temperature sensors.
+/// Classification, validation and ordering of temperature sensors.
 ///
 /// Names and groups follow only what a sensor's own name states; anything else keeps its raw name.
 enum TemperatureSensorCatalog {
@@ -28,40 +28,13 @@ enum TemperatureSensorCatalog {
         return (.other, product)
     }
 
-    /// One sensor per product name, holding the hottest valid level among its services.
-    static func hidSensors(_ readings: [(product: String, celsius: Double)]) -> [TemperatureSensor] {
-        var hottest: [String: Double] = [:]
-        for (product, celsius) in readings where !product.isEmpty && isValidHIDCelsius(celsius) {
-            hottest[product] = max(hottest[product] ?? celsius, celsius)
-        }
-        return sorted(
-            hottest.map { product, celsius in
-                let (group, name) = classify(product: product)
-                return TemperatureSensor(
-                    id: "hid:\(product)", name: name, source: product, group: group,
-                    celsius: celsius)
-            })
-    }
-
-    /// Raw SMC `T***` readings, shown by key. Rejects implausible values and an exact 0.0, which
-    /// these keys report when the sensor is absent or idle rather than measuring 0 °C.
+    /// Raw SMC readings in natural key order, as supplied by the cached key inventory.
+    /// Rejects implausible values and an exact 0.0, which indicates an absent or idle sensor.
     static func smcSensors(_ readings: [(key: String, value: SMCValue)]) -> [TemperatureSensor] {
-        sorted(
-            readings.compactMap { key, value in
-                guard let celsius = value.temperature, celsius != 0 else { return nil }
-                return TemperatureSensor(
-                    id: "smc:\(key)", name: key, source: key, group: .smcRaw, celsius: celsius)
-            })
-    }
-
-    /// Group order, then natural name order, then natural source order.
-    static func sorted(_ sensors: [TemperatureSensor]) -> [TemperatureSensor] {
-        let rank = Dictionary(
-            uniqueKeysWithValues: TemperatureSensorGroup.allCases.enumerated().map { ($1, $0) })
-        return sensors.sorted { lhs, rhs in
-            if lhs.group != rhs.group { return rank[lhs.group]! < rank[rhs.group]! }
-            if lhs.name != rhs.name { return naturallyPrecedes(lhs.name, rhs.name) }
-            return naturallyPrecedes(lhs.source, rhs.source)
+        readings.compactMap { key, value in
+            guard let celsius = value.temperature, celsius != 0 else { return nil }
+            return TemperatureSensor(
+                id: "smc:\(key)", name: key, source: key, group: .smcRaw, celsius: celsius)
         }
     }
 
@@ -100,6 +73,85 @@ enum TemperatureSensorCatalog {
             start = end
         }
         return result
+    }
+}
+
+/// Fixed HID metadata and per-service dormancy, with fresh readings on every sample.
+struct HIDTemperatureCatalog {
+    private struct Product {
+        let id: String
+        let name: String
+        let source: String
+        let group: TemperatureSensorGroup
+    }
+
+    private struct Service {
+        let productIndex: Int?
+        let isPMUDie: Bool
+        var isDormant = false
+    }
+
+    private let products: [Product]
+    private var services: [Service]
+    private var sampleCount = 0
+    private static let dormantRecheckInterval = 60
+
+    init(services: [(product: String, isPMUDie: Bool)]) {
+        var productsBySource: [String: Product] = [:]
+        for service in services where !service.product.isEmpty {
+            guard productsBySource[service.product] == nil else { continue }
+            let (group, name) = TemperatureSensorCatalog.classify(product: service.product)
+            productsBySource[service.product] = Product(
+                id: "hid:\(service.product)", name: name, source: service.product, group: group)
+        }
+        let groupOrder = Dictionary(
+            uniqueKeysWithValues: TemperatureSensorGroup.allCases.enumerated().map { ($1, $0) })
+        let products = productsBySource.values.sorted { lhs, rhs in
+            if lhs.group != rhs.group { return groupOrder[lhs.group]! < groupOrder[rhs.group]! }
+            if lhs.name != rhs.name {
+                return TemperatureSensorCatalog.naturallyPrecedes(lhs.name, rhs.name)
+            }
+            return TemperatureSensorCatalog.naturallyPrecedes(lhs.source, rhs.source)
+        }
+        self.products = products
+        let indicesBySource = Dictionary(
+            uniqueKeysWithValues: products.enumerated().map { ($1.source, $0) })
+        self.services = services.map {
+            Service(productIndex: indicesBySource[$0.product], isPMUDie: $0.isPMUDie)
+        }
+    }
+
+    mutating func sample(
+        includeAuxiliary: Bool, read: (Int) -> Double
+    ) -> (hottestDie: Double?, sensors: [TemperatureSensor]) {
+        guard !services.isEmpty else { return (nil, []) }
+        let recheck = sampleCount % Self.dormantRecheckInterval == 0
+        sampleCount &+= 1
+        var hottestDie: Double?
+        var hottest = [Double?](repeating: nil, count: products.count)
+        for index in services.indices {
+            let isPMUDie = services[index].isPMUDie
+            guard isPMUDie || (includeAuxiliary && (recheck || !services[index].isDormant)) else {
+                continue
+            }
+            let celsius = read(index)
+            let valid = TemperatureSensorCatalog.isValidHIDCelsius(celsius)
+            services[index].isDormant = !valid
+            guard valid else { continue }
+            if isPMUDie { hottestDie = max(hottestDie ?? celsius, celsius) }
+            if let productIndex = services[index].productIndex {
+                hottest[productIndex] = max(hottest[productIndex] ?? celsius, celsius)
+            }
+        }
+        var sensors: [TemperatureSensor] = []
+        sensors.reserveCapacity(products.count)
+        for (index, product) in products.enumerated() {
+            guard let celsius = hottest[index] else { continue }
+            sensors.append(TemperatureSensor(
+                id: product.id, name: product.name, source: product.source, group: product.group,
+                celsius: celsius))
+        }
+        return (hottestDie, sensors)
     }
 }
 

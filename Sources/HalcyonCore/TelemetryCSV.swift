@@ -3,57 +3,125 @@ import MistCore
 
 /// CSV fields use RFC 4180 escaping; numeric values use Swift's locale-independent representation.
 package enum TelemetryCSV {
-    package static func history(_ samples: [TelemetrySample], fanIDs: [Int] = []) -> String {
-        let fans = Set(fanIDs + samples.flatMap { $0.fanRPM.keys }).sorted()
-        let header = ["时间", "主温度 (°C)"] + fans.map { "风扇 \($0 + 1) (RPM)" } // localization-ignore: stable CSV column identifiers
-            + ["系统功耗 (W)", "适配器输入 (W)", "CPU (%)", "电池功率 (W)", "电池电量 (%)", // localization-ignore: stable CSV column identifiers
-               "内存已用 (%)", "GPU (%)", "下载 (B/s)", "上传 (B/s)", "磁盘读取 (B/s)", "磁盘写入 (B/s)"] // localization-ignore: stable CSV column identifiers
+    package static func history<Samples: Collection>(
+        _ samples: Samples, fanIDs: [Int] = []
+    ) -> String where Samples.Element == TelemetrySample {
+        var fanIDs = Set(fanIDs)
+        for sample in samples {
+            fanIDs.formUnion(sample.fanRPM.keys)
+        }
+        let fans = fanIDs.sorted()
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        var rows = [header]
-        rows.reserveCapacity(samples.count + 1)
-        for sample in samples {
-            rows.append(
-                [formatter.string(from: sample.date), number(sample.temperature)]
-                + fans.map { number(sample.fanRPM[$0]) }
-                + [number(sample.systemWatts), number(sample.adapterWatts),
-                   number(sample.cpuUsage.map { $0 * 100 }), number(sample.batteryWatts),
-                   number(sample.batteryPercent), number(sample.memoryUsedFraction.map { $0 * 100 }),
-                   number(sample.gpuPercent), number(sample.networkDownloadBytesPerSecond),
-                   number(sample.networkUploadBytesPerSecond), number(sample.diskReadBytesPerSecond),
-                   number(sample.diskWriteBytesPerSecond)])
+
+        var csv = CSVWriter()
+        csv.appendRaw("时间,主温度 (°C)") // localization-ignore: stable CSV column identifiers
+        for fan in fans {
+            csv.appendRaw(",风扇 \(fan + 1) (RPM)") // localization-ignore: stable CSV column identifiers
         }
-        return encode(rows)
+        csv.appendRaw(",系统功耗 (W),适配器输入 (W),CPU (%),电池功率 (W),电池电量 (%)") // localization-ignore: stable CSV column identifiers
+        csv.appendRaw(",内存已用 (%),GPU (%),下载 (B/s),上传 (B/s),磁盘读取 (B/s),磁盘写入 (B/s)") // localization-ignore: stable CSV column identifiers
+        csv.endRow()
+        for sample in samples {
+            csv.appendUnescaped(formatter.string(from: sample.date))
+            csv.appendNumber(sample.temperature)
+            for fan in fans {
+                csv.appendNumber(sample.fanRPM[fan])
+            }
+            csv.appendNumber(sample.systemWatts)
+            csv.appendNumber(sample.adapterWatts)
+            csv.appendNumber(sample.cpuUsage.map { $0 * 100 })
+            csv.appendNumber(sample.batteryWatts)
+            csv.appendNumber(sample.batteryPercent)
+            csv.appendNumber(sample.memoryUsedFraction.map { $0 * 100 })
+            csv.appendNumber(sample.gpuPercent)
+            csv.appendNumber(sample.networkDownloadBytesPerSecond)
+            csv.appendNumber(sample.networkUploadBytesPerSecond)
+            csv.appendNumber(sample.diskReadBytesPerSecond)
+            csv.appendNumber(sample.diskWriteBytesPerSecond)
+            csv.endRow()
+        }
+        return csv.output
     }
 
     package static func sensors(_ sensors: [TemperatureSensor], statistics: [String: SensorStatistics]) -> String {
         // Column identifiers are stable across locales; names and groups follow the UI language.
-        var rows = [["id", "名称", "分组", "来源", "当前 (°C)", "最低 (°C)", "平均 (°C)", "最高 (°C)"]] // localization-ignore: stable CSV column identifiers
-        rows.reserveCapacity(sensors.count + 1)
+        var csv = CSVWriter()
+        csv.appendRaw("id,名称,分组,来源,当前 (°C),最低 (°C),平均 (°C),最高 (°C)") // localization-ignore: stable CSV column identifiers
+        csv.endRow()
         for sensor in sensors {
             let stats = statistics[sensor.id]
-            rows.append([
-                sensor.id, sensor.name, sensor.group.title, sensor.source, number(sensor.celsius),
-                number(stats?.minimum), number(stats?.average), number(stats?.maximum),
-            ])
+            csv.appendField(sensor.id)
+            csv.appendField(sensor.name)
+            csv.appendField(sensor.group.title)
+            csv.appendField(sensor.source)
+            csv.appendNumber(sensor.celsius)
+            csv.appendNumber(stats?.minimum)
+            csv.appendNumber(stats?.average)
+            csv.appendNumber(stats?.maximum)
+            csv.endRow()
         }
-        return encode(rows)
+        return csv.output
+    }
+}
+
+private struct CSVWriter {
+    private(set) var output = ""
+    private var isFirstField = true
+
+    mutating func appendRaw(_ text: String) {
+        output.append(contentsOf: text)
     }
 
-    static func encode(_ rows: [[String]]) -> String {
-        rows.map { row in
-            row.map { field in
-                if field.contains(",") || field.contains("\"") || field.contains("\r") || field.contains("\n") {
-                    return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-                }
-                return field
-            }.joined(separator: ",")
-        }.joined(separator: "\r\n") + "\r\n"
+    mutating func appendUnescaped(_ field: String) {
+        beginField()
+        output.append(contentsOf: field)
     }
 
-    private static func number(_ value: Double?) -> String {
-        guard let value, value.isFinite else { return "" }
-        return String(value)
+    mutating func appendNumber(_ value: Double?) {
+        beginField()
+        guard let value, value.isFinite else { return }
+        output.append(contentsOf: String(value))
+    }
+
+    mutating func appendField(_ field: String) {
+        beginField()
+        let bytes = field.utf8
+        guard let firstSpecial = bytes.firstIndex(where: {
+            $0 == 0x22 || $0 == 0x2C || $0 == 0x0D || $0 == 0x0A
+        }) else {
+            output.append(contentsOf: field)
+            return
+        }
+
+        output.append("\"")
+        var segmentStart = bytes.startIndex
+        var index = firstSpecial
+        while index < bytes.endIndex {
+            if bytes[index] == 0x22 {
+                output.append(contentsOf: field[segmentStart..<index])
+                output.append(contentsOf: "\"\"")
+                bytes.formIndex(after: &index)
+                segmentStart = index
+            } else {
+                bytes.formIndex(after: &index)
+            }
+        }
+        output.append(contentsOf: field[segmentStart..<bytes.endIndex])
+        output.append("\"")
+    }
+
+    mutating func endRow() {
+        output.append(contentsOf: "\r\n")
+        isFirstField = true
+    }
+
+    private mutating func beginField() {
+        if isFirstField {
+            isFirstField = false
+        } else {
+            output.append(",")
+        }
     }
 }

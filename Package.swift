@@ -14,7 +14,7 @@ let package = Package(
     ],
     dependencies: [
         // Website updates. Pinned exactly; source and licence: docs/RELEASING.md.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")
     ],
     targets: [
         .target(
@@ -49,8 +49,12 @@ let package = Package(
         .executableTarget(name: "IconRenderer", dependencies: ["Brand"]),
         .executableTarget(name: "LicenseTool", dependencies: ["LicenseCore"]),
         .testTarget(name: "MistCoreTests", dependencies: ["MistCore"]),
-        .testTarget(name: "HalcyonCoreTests", dependencies: ["HalcyonCore", "MistCore", "LicenseCore"]),
+        .testTarget(
+            name: "HalcyonCoreTests", dependencies: ["HalcyonCore", "MistCore", "LicenseCore"]),
         .testTarget(name: "HalcyonUITests", dependencies: ["HalcyonUI", "MistCore"]),
-        .testTarget(name: "SereinFanTests", dependencies: ["SereinFan", "HalcyonCore", "MistCore", "LicenseCore"]),
-    ]
+        .testTarget(
+            name: "SereinFanTests",
+            dependencies: ["SereinFan", "HalcyonCore", "MistCore", "LicenseCore"]),
+    ],
+    cxxLanguageStandard: .cxx14
 )
