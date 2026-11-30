@@ -59,8 +59,16 @@ final class SweepViewModel: ObservableObject {
     private var requestID: UUID?
     private var activeBatch: SweepBatch?
 
-    var isScanning: Bool { if case .scanning = phase { return true }; return false }
-    var scanResult: SweepScanResult? { guard case .finished(let result) = phase else { return nil }; return result }
+    var isScanning: Bool {
+        if case .scanning = phase {
+            return true
+        }
+        return false
+    }
+    var scanResult: SweepScanResult? {
+        guard case .finished(let result) = phase else { return nil }
+        return result
+    }
     var currentNode: SweepNode? { path.last ?? scanResult?.root }
     var selectionSummary: SelectionSummary {
         let allocated = selectedItems.reduce(Int64(0)) { total, item in
@@ -100,7 +108,10 @@ final class SweepViewModel: ObservableObject {
         let work = Task { [weak self] in
             guard let self else { return }
             defer {
-                if requestID == id { scanTask = nil; requestID = nil }
+                if requestID == id {
+                    scanTask = nil
+                    requestID = nil
+                }
             }
             do {
                 try Task.checkCancellation()
@@ -112,12 +123,17 @@ final class SweepViewModel: ObservableObject {
                     try Task.checkCancellation()
                     guard requestID == id else { return }
                     switch event {
-                    case .progress(let progress): scanProgress = progress
-                    case .finished(let result): phase = .finished(result); return
+                    case .progress(let progress):
+                        scanProgress = progress
+                    case .finished(let result):
+                        phase = .finished(result)
+                        return
                     }
                 }
                 try Task.checkCancellation()
-                if requestID == id { phase = .failed(SweepFailure.scanEndedWithoutResult.userMessage) }
+                if requestID == id {
+                    phase = .failed(SweepFailure.scanEndedWithoutResult.userMessage)
+                }
             } catch {
                 guard requestID == id else { return }
                 phase = Task.isCancelled || error is CancellationError ? .cancelled : .failed(userMessage(for: error))
@@ -139,11 +155,17 @@ final class SweepViewModel: ObservableObject {
         guard !isBusy, node.isDrillable, currentNode?.children.contains(node) == true else { return }
         path.append(node)
     }
-    func goBack() { guard !isBusy, !path.isEmpty else { return }; path.removeLast() }
+    func goBack() {
+        guard !isBusy, !path.isEmpty else { return }
+        path.removeLast()
+    }
     func go(toDepth depth: Int) {
         guard !isBusy else { return }
-        if depth < 0 { path = [] }
-        else if depth < path.count { path = Array(path.prefix(depth + 1)) }
+        if depth < 0 {
+            path = []
+        } else if depth < path.count {
+            path = Array(path.prefix(depth + 1))
+        }
     }
 
     func selectionState(for node: SweepNode) -> NodeSelectionState {
@@ -187,14 +209,20 @@ final class SweepViewModel: ObservableObject {
     }
     func clearSelection() {
         guard !isBusy else { return }
-        selectedPaths = []; selectedItems = []
+        selectedPaths = []
+        selectedItems = []
     }
-    func dismissBatchResult() { batchResult = nil; lastBatchItems = [:] }
+    func dismissBatchResult() {
+        batchResult = nil
+        lastBatchItems = [:]
+    }
 
     func moveSelectionToTrash(using service: any SweepService) async {
         guard canCleanSelection, let result = scanResult else { return }
         let paths = selectedPaths
-        isOperating = true; actionError = nil; batchResult = nil
+        isOperating = true
+        actionError = nil
+        batchResult = nil
         lastBatchKind = .trash
         lastBatchItems = Dictionary(uniqueKeysWithValues: selectedItems.map { ($0.id, $0) })
         defer { isOperating = false }
@@ -202,44 +230,63 @@ final class SweepViewModel: ObservableObject {
             let selection = try await service.prepareSelection(scanID: result.id, paths: paths)
             guard scanResult?.id == result.id else { return }
             await execute(try service.clean(selection, using: .trash))
-        } catch { actionError = userMessage(for: error) }
+        } catch {
+            actionError = userMessage(for: error)
+        }
     }
     func requestDirectDeletion(using service: any SweepService) async {
         guard canCleanSelection, let result = scanResult else { return }
         let paths = selectedPaths
-        isOperating = true; actionError = nil
+        isOperating = true
+        actionError = nil
         defer { isOperating = false }
         do {
             let selection = try await service.prepareSelection(scanID: result.id, paths: paths)
             guard scanResult?.id == result.id else { return }
             let confirmation = try await service.prepareDirectDeletion(selection)
             guard scanResult?.id == result.id else { return }
-            pendingDirectDeletion = DirectDeletionPrompt(selection: selection, confirmation: confirmation, items: selectedItems)
-        } catch { actionError = userMessage(for: error) }
+            pendingDirectDeletion = DirectDeletionPrompt(
+                selection: selection, confirmation: confirmation, items: selectedItems)
+        } catch {
+            actionError = userMessage(for: error)
+        }
     }
     func dismissDirectDeletion() { pendingDirectDeletion = nil }
     @discardableResult
     func confirmDirectDeletion(using service: any SweepService) -> Task<Void, Never>? {
         guard !isOperating, let pending = pendingDirectDeletion else { return nil }
         pendingDirectDeletion = nil
-        guard scanResult?.id == pending.selection.scanID else { actionError = SweepFailure.notScanned.userMessage; return nil }
-        isOperating = true; actionError = nil; batchResult = nil
+        guard scanResult?.id == pending.selection.scanID else {
+            actionError = SweepFailure.notScanned.userMessage
+            return nil
+        }
+        isOperating = true
+        actionError = nil
+        batchResult = nil
         lastBatchKind = .direct
         lastBatchItems = Dictionary(uniqueKeysWithValues: pending.items.map { ($0.id, $0) })
         return Task { [weak self] in
             guard let self else { return }
             defer { isOperating = false }
-            do { await execute(try service.clean(pending.selection, using: .direct(pending.confirmation))) }
-            catch { actionError = userMessage(for: error) }
+            do {
+                await execute(try service.clean(pending.selection, using: .direct(pending.confirmation)))
+            } catch {
+                actionError = userMessage(for: error)
+            }
         }
     }
     func undo(using service: any SweepService) async {
         guard !isBusy, let receipt = undoReceipt else { return }
-        isOperating = true; actionError = nil; batchResult = nil
+        isOperating = true
+        actionError = nil
+        batchResult = nil
         lastBatchKind = .undo
         defer { isOperating = false }
-        do { await execute(try service.undo(receipt), restoring: true) }
-        catch { actionError = userMessage(for: error) }
+        do {
+            await execute(try service.undo(receipt), restoring: true)
+        } catch {
+            actionError = userMessage(for: error)
+        }
     }
     func cancelBatch() { activeBatch?.cancel() }
 
@@ -248,23 +295,38 @@ final class SweepViewModel: ObservableObject {
         batchProgress = nil
         let progressStream = batch.progress
         let progressTask = Task { [weak self] in
-            for await progress in progressStream { guard let self else { return }; batchProgress = progress }
+            for await progress in progressStream {
+                guard let self else { return }
+                batchProgress = progress
+            }
         }
-        defer { progressTask.cancel(); activeBatch = nil }
+        defer {
+            progressTask.cancel()
+            activeBatch = nil
+        }
         do {
             let result = try await batch.result()
             batchResult = result
-            if let receipt = result.undoReceipt { undoReceipt = receipt }
-            else if restoring { undoReceipt = nil }
+            if let receipt = result.undoReceipt {
+                undoReceipt = receipt
+            } else if restoring {
+                undoReceipt = nil
+            }
             for item in result.items {
                 switch item.outcome {
-                case .trashed, .deleted: removedPaths.insert(item.url)
-                case .restored: removedPaths.remove(item.url)
-                case .failed, .notStarted: break
+                case .trashed, .deleted:
+                    removedPaths.insert(item.url)
+                case .restored:
+                    removedPaths.remove(item.url)
+                case .failed, .notStarted:
+                    break
                 }
             }
-            selectedPaths = []; selectedItems = []
-        } catch { actionError = userMessage(for: error) }
+            selectedPaths = []
+            selectedItems = []
+        } catch {
+            actionError = userMessage(for: error)
+        }
     }
     private func userMessage(for error: Error) -> String { (error as? SweepFailure)?.userMessage ?? error.localizedDescription }
     private static func isAncestor(_ ancestor: URL, of descendant: URL) -> Bool {

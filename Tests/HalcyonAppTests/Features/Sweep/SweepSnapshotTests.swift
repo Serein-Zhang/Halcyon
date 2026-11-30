@@ -25,9 +25,12 @@ struct SweepSnapshotTests {
         ]
         let wideStates = [
             "idle-ready", "idle-unavailable", "scanning", "results-space", "results-drilled",
-            "results-owner", "results-category", "cleaned-partial", "failed", "cancelled", "empty",
+            "results-owner", "results-category", "results-drilled-deep", "cleaned-partial", "failed", "cancelled", "empty",
         ]
-        let narrowStates: Set<String> = ["results-space", "results-drilled", "cleaned-partial"]
+        let narrowStates: Set<String> = [
+            "results-space", "results-drilled", "results-drilled-deep", "results-owner",
+            "results-category", "cleaned-partial",
+        ]
 
         for appearance in appearances {
             for stateName in wideStates {
@@ -56,6 +59,51 @@ struct SweepSnapshotTests {
                 width: 440, height: 340, appearance: appearance.appearance,
                 service: deletion.service,
                 to: directory.appendingPathComponent("sweep-deletion-sheet-\(appearance.name).png"))
+        }
+    }
+
+    /// Read-only: scans the folder in `HALCYON_SWEEP_REAL_SCAN` and renders it. Never cleans.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil
+        && ProcessInfo.processInfo.environment["HALCYON_SWEEP_REAL_SCAN"] != nil))
+    @MainActor
+    func renderRealScan() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let directory = URL(fileURLWithPath: try #require(environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
+        let folder = URL(fileURLWithPath: try #require(environment["HALCYON_SWEEP_REAL_SCAN"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+
+        let model = SweepViewModel()
+        let service = LiveSweepService()
+        await model.start(.folder(folder), service: service).value
+        guard case .finished(let result) = model.phase else {
+            Issue.record("真实拂尘扫描未完成：\(model.phase)")
+            return
+        }
+        let largestFolder = result.root.children
+            .filter(\.isDrillable)
+            .max { ($0.allocated ?? 0) < ($1.allocated ?? 0) }
+
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for (mode, explorerMode) in [
+                ("space", SweepViewModel.ExplorerMode.space), ("owner", .owner), ("category", .category),
+            ] {
+                model.explorerMode = explorerMode
+                try Self.render(
+                    SweepView(model: model), width: 900, height: 1500, appearance: appearance,
+                    service: service, to: directory.appendingPathComponent("sweep-real-\(mode)-\(name).png"))
+            }
+            model.explorerMode = .space
+            try Self.render(
+                SweepView(model: model), width: 660, height: 1500, appearance: appearance,
+                service: service, to: directory.appendingPathComponent("sweep-real-space-\(name)-narrow.png"))
+            if let largestFolder {
+                model.drill(into: largestFolder)
+                try Self.render(
+                    SweepView(model: model), width: 900, height: 1500, appearance: appearance,
+                    service: service, to: directory.appendingPathComponent("sweep-real-drilled-\(name).png"))
+                model.go(toDepth: -1)
+            }
         }
     }
 
@@ -91,8 +139,9 @@ struct SweepSnapshotTests {
             let task = model.start(.startupVolume, service: service)
             await task.value
             return RenderFixture(model: model, service: service)
-        case "results-space", "results-drilled", "results-owner", "results-category", "cleaned-partial", "empty":
-            var result = SweepFixtures.result()
+        case "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep", "cleaned-partial", "empty":
+            var result = SweepFixtures.realisticResult()
+            service.root = result.root
             if name == "empty" {
                 let root = result.root
                 let emptyRoot = SweepNode(
@@ -114,17 +163,28 @@ struct SweepSnapshotTests {
                 Self.drillToLibrary(model, root: result.root)
                 Self.select(
                     [
-                        "Users/serein/Library/Developer/Xcode/DerivedData",
-                        "Users/serein/Library/Caches",
+                        "Users/serein/Library/Developer",
+                        "Users/serein/Library/Containers/com.docker.docker",
                         "Users/serein/Library/Application Support/Slack",
+                    ], model: model, root: result.root)
+            case "results-drilled-deep":
+                Self.drillToLibrary(model, root: result.root)
+                if let caches = SweepFixtures.node("Users/serein/Library/Caches", in: result.root) {
+                    model.drill(into: caches)
+                }
+                Self.select(
+                    [
+                        "Users/serein/Library/Caches/Homebrew",
+                        "Users/serein/Library/Caches/pip",
+                        "Users/serein/Library/Caches/Yarn",
                     ], model: model, root: result.root)
             case "cleaned-partial":
                 Self.drillToLibrary(model, root: result.root)
-                let partialURL = SweepFixtures.url("Users/serein/Library/Developer/Xcode/DerivedData")
+                let partialURL = SweepFixtures.url("Users/serein/Library/Developer")
                 let changedURL = SweepFixtures.url("Users/serein/Library/Caches")
                 Self.select(
                     [
-                        "Users/serein/Library/Developer/Xcode/DerivedData",
+                        "Users/serein/Library/Developer",
                         "Users/serein/Library/Caches",
                         "Users/serein/Library/Application Support/Slack",
                         "Users/serein/Library/Containers/com.docker.docker",
@@ -151,18 +211,19 @@ struct SweepSnapshotTests {
     private static func makeDeletionPrompt() async throws -> (prompt: SweepViewModel.DirectDeletionPrompt, service: FakeSweepService) {
         let model = SweepViewModel()
         let service = FakeSweepService()
-        let result = SweepFixtures.result()
+        let result = SweepFixtures.realisticResult()
+        service.root = result.root
         service.scanEvents = [.progress(SweepFixtures.progress), .finished(result)]
         let task = model.start(.startupVolume, service: service)
         await task.value
         drillToLibrary(model, root: result.root)
         select(
             [
-                "Users/serein/Library/Developer/Xcode/DerivedData",
+                "Users/serein/Library/Developer",
                 "Users/serein/Library/Caches",
                 "Users/serein/Library/Application Support/Slack",
                 "Users/serein/Library/Containers/com.docker.docker",
-                "Users/serein/Library/Logs",
+                "Users/serein/Library/Group Containers",
             ], model: model, root: result.root)
         await model.requestDirectDeletion(using: service)
         return (try #require(model.pendingDirectDeletion), service)
@@ -170,12 +231,13 @@ struct SweepSnapshotTests {
 
     @MainActor
     private static func drillToLibrary(_ model: SweepViewModel, root: SweepNode) {
-        for path in ["Users/serein", "Users/serein/Library"] {
+        for path in ["Users", "Users/serein", "Users/serein/Library"] {
             guard let node = SweepFixtures.node(path, in: root) else {
                 Issue.record("夹具缺少下钻路径：\(path)")
                 return
             }
             model.drill(into: node)
+            #expect(model.currentNode?.id == node.id, "下钻失败：\(path)")
         }
     }
 
