@@ -3,6 +3,8 @@
 # 普通 `omp` 启动不恢复上一次会话。
 autoResume: false
 task:
+  # 子代理并发上限（本项目设定为 128）。
+  maxConcurrency: 128
   agentModelOverrides:
     # 视觉与桌面
     automation: openai-codex/gpt-6.1-terra:max
