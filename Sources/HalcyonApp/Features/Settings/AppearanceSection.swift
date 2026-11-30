@@ -39,7 +39,7 @@ struct AppearanceSection: View {
                         }
                     }
                 }
-                .padding(.top, DesignTokens.Spacing.x1)
+                .padding(.vertical, 12)
             }
 
             SettingsCard(
@@ -56,7 +56,7 @@ struct AppearanceSection: View {
                         }
                     }
                 }
-                .padding(.top, DesignTokens.Spacing.x1)
+                .padding(.vertical, 12)
             }
         }
     }

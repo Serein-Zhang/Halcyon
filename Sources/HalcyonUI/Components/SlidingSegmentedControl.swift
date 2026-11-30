@@ -46,6 +46,10 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     @StateObject private var nativeFocus = SelectionControlFocus()
     @State private var optionFrames: [Int: CGRect] = [:]
     @State private var hovered: Value?
+    /// Focus that arrived with a click: arrow keys still work, but no ring until the keyboard
+    /// is actually used (the selection moves to a value the pointer did not pick).
+    @State private var pointerFocused = false
+    @State private var pointerSelection: Value?
 
     private var height: CGFloat {
         contentWidth ? 32 : (controlSize == .small || controlSize == .mini ? 24 : 28)
@@ -57,6 +61,8 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                 let option = options[index]
                 Button {
                     guard isEnabled else { return }
+                    pointerFocused = true
+                    pointerSelection = option.id
                     nativeFocus.requestFocus()
                     if option.id != selection { selection = option.id }
                 } label: {
@@ -72,9 +78,8 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                         .frame(maxWidth: contentWidth ? nil : .infinity)
                         .frame(height: height - 4)
                         .background {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(DesignTokens.Colors.hoverFill)
-                                .opacity(isEnabled && hovered == option.id && option.id != selection ? 1 : 0)
+                            // Hover only brightens the label: one surface — the slider — marks
+                            // the selection, so two options never look selected at once.
                             if option.id == selection {
                                 if reduceMotion {
                                     selectedSurface.transition(.opacity)
@@ -122,8 +127,8 @@ struct SlidingSelectionRail<Value: Hashable>: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
-                .opacity(nativeFocus.isFocused && isEnabled ? 1 : 0)
+                .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
+                .opacity(nativeFocus.isFocused && !pointerFocused && isEnabled ? 1 : 0)
                 .allowsHitTesting(false)
         }
         .opacity(isEnabled ? 1 : 0.4)
@@ -131,6 +136,12 @@ struct SlidingSelectionRail<Value: Hashable>: View {
             surfaceIsActive
                 ? DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion) : nil,
             value: selection)
+        .onChange(of: nativeFocus.isFocused) { focused in
+            if !focused { pointerFocused = false }
+        }
+        .onChange(of: selection) { value in
+            if value != pointerSelection { pointerFocused = false }
+        }
         // Only the native bridge is exposed. The visible buttons keep mouse/hover delivery.
         .accessibilityHidden(true)
         .overlay {

@@ -10,17 +10,28 @@ struct AboutCard: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "—"
         let build = info?["CFBundleVersion"] as? String ?? "—"
-        SettingsCard(String(localized: "清晏 · Halcyon"), symbol: "info.circle") {
-            Button("隐私说明…") { showingPrivacy = true }
-                .buttonStyle(SoftButtonStyle())
-                .controlSize(.small)
-        } content: {
+        SettingsCard(
+            String(localized: "清晏 · Halcyon"), symbol: "info.circle",
+            note: String(localized: "版本、读数来源与隐私说明。")
+        ) {
             SettingsRow(String(localized: "版本")) {
                 Text(verbatim: "\(version) (\(build))")
                     .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .textSelection(.enabled)
             }
             SettingsDivider()
+            SettingsRow(String(localized: "隐私")) {
+                Button("隐私说明…") { showingPrivacy = true }
+                    .buttonStyle(SoftButtonStyle())
+                    .controlSize(.small)
+            }
+            SettingsDivider()
+            Text("读数来源")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 14)
             VStack(alignment: .leading, spacing: 12) {
                 note(
                     "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。",
@@ -36,7 +47,8 @@ struct AboutCard: View {
                     "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。",
                     symbol: "lock.shield")
             }
-            .padding(.top, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 14)
         }
         .sheet(isPresented: $showingPrivacy) {
             PrivacyDetailsView()

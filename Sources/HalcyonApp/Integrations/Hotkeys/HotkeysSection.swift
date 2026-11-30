@@ -18,7 +18,8 @@ struct HotkeysSection: View {
     var body: some View {
         SettingsCard(
             String(localized: "全局快捷键"), symbol: "command",
-            note: String(
+            note: String(localized: "为常用操作设置全局组合键；点击右侧按钮后按下组合即可录制。"),
+            details: String(
                 localized:
                     "默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。"
             )
@@ -266,9 +267,14 @@ private final class HotkeyRecorderButton: NSButton {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        bezelStyle = .rounded
-        font = .systemFont(ofSize: DesignTokens.TypeSize.body)
-        contentTintColor = DesignTokens.Colors.accentNSColor
+        // Drawn as a quiet field on the design tokens rather than a system bezel, so the system
+        // accent never appears; focus and recording show as the token accent border instead.
+        isBordered = false
+        focusRingType = .none
+        wantsLayer = true
+        layer?.cornerRadius = DesignTokens.Corner.control
+        layer?.borderWidth = 1
+        font = .systemFont(ofSize: DesignTokens.TypeSize.body, weight: .medium)
         target = self
         action = #selector(toggleRecording(_:))
     }
@@ -282,15 +288,84 @@ private final class HotkeyRecorderButton: NSButton {
         title =
             recording
             ? String(localized: "按下组合键…") : (shortcut?.displayName ?? String(localized: "录制快捷键…"))
+        isSet = shortcut != nil
         setAccessibilityLabel(String(localized: "\(action.title)快捷键"))
         setAccessibilityValue(
             recording
                 ? String(localized: "正在录制")
                 : (shortcut?.accessibilityDescription ?? String(localized: "未设置")))
         setAccessibilityHelp(String(localized: "按下按钮开始录制；按 Escape 取消。"))
-        guard self.recording != recording else { return }
-        self.recording = recording
-        if recording { startMonitoring() } else { stopMonitoring() }
+        if self.recording != recording {
+            self.recording = recording
+            if recording { startMonitoring() } else { stopMonitoring() }
+        }
+        refreshAppearance()
+    }
+
+    private var isSet = false
+    private var isHovered = false
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        refreshAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        refreshAppearance()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        defer { refreshAppearance() }
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        defer { refreshAppearance() }
+        return super.resignFirstResponder()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    /// A set combination reads in primary ink, the prompt in secondary; recording or keyboard
+    /// focus draws the accent border.
+    private func refreshAppearance() {
+        let focused = recording || window?.firstResponder === self
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor =
+                (isHovered || recording
+                    ? DesignTokens.Colors.pressFillNSColor : DesignTokens.Colors.hoverFillNSColor)
+                .cgColor
+            layer?.borderColor =
+                (focused ? DesignTokens.Colors.accentFillNSColor : DesignTokens.Colors.hairlineNSColor)
+                .cgColor
+        }
+        let color =
+            recording
+            ? DesignTokens.Colors.accentTextNSColor
+            : (isSet ? DesignTokens.Colors.textPrimaryNSColor : DesignTokens.Colors.textSecondaryNSColor)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [
+                .font: font ?? .systemFont(ofSize: DesignTokens.TypeSize.body),
+                .foregroundColor: color, .paragraphStyle: paragraph,
+            ])
     }
 
     override func viewDidMoveToWindow() {

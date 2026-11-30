@@ -3,51 +3,143 @@ import SwiftUI
 
 // MARK: - Settings layout
 
-/// A single settings group; categories, rather than persistent disclosures, keep the page short.
+/// Geometry shared by every settings section.
+enum SettingsLayout {
+    /// Width of the column that names and explains a section beside its card.
+    static let headerWidth: CGFloat = 224
+    static let columnGap: CGFloat = 32
+    /// Below this content width a section's name and explanation sit above its card.
+    static let wideThreshold: CGFloat = 720
+    /// Text that follows a 28-point icon tile in a row.
+    static let iconTile: CGFloat = 28
+}
+
+private struct SettingsWideLayoutKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// Whether settings sections lay out in two columns: name and explanation, then the card.
+    var settingsWideLayout: Bool {
+        get { self[SettingsWideLayoutKey.self] }
+        set { self[SettingsWideLayoutKey.self] = newValue }
+    }
+}
+
+/// A single settings group. Its name, a short explanation and any status sit in a column beside
+/// the card on wide windows and above it on narrow ones, so the card holds only the settings and
+/// the page uses its full width. `details` is fine print that belongs to the controls; it closes
+/// the card under a hairline.
 struct SettingsCard<Trailing: View, Content: View>: View {
     let title: String
     let symbol: String
     let note: String?
+    let details: String?
     let trailing: Trailing
     let content: Content
 
+    @Environment(\.settingsWideLayout) private var wide
+
     init(
-        _ title: String, symbol: String, note: String? = nil,
+        _ title: String, symbol: String, note: String? = nil, details: String? = nil,
         @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.symbol = symbol
         self.note = note
+        self.details = details
         self.trailing = trailing()
         self.content = content()
     }
 
     var body: some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(title, symbol: symbol) { trailing }
-        } content: {
-            VStack(alignment: .leading, spacing: 0) {
-                content
-                if let note {
-                    HairlineDivider()
-                        .padding(.top, 8)
-                    Text(note)
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
+        Group {
+            if wide {
+                HStack(alignment: .top, spacing: SettingsLayout.columnGap) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        heading
+                        noteText
+                        trailing.padding(.top, 2)
+                    }
+                    .frame(width: SettingsLayout.headerWidth, alignment: .leading)
+                    .padding(.top, 14)
+                    card
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        heading
+                        Spacer(minLength: 8)
+                        trailing
+                    }
+                    noteText
+                    card
                 }
             }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var heading: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    @ViewBuilder private var noteText: some View {
+        if let note {
+            Text(note)
+                .font(.system(size: 12))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, wide ? 0 : 24)
+        }
+    }
+
+    private var card: some View {
+        DesignCard(hoverable: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                content
+                if let details {
+                    HairlineDivider()
+                        .padding(.top, 4)
+                    Label {
+                        Text(details)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    }
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+                }
+            }
+            // The rows carry their own vertical padding; trim the card's so the first and last
+            // row sit as close to the edge as the gap between rows.
+            .padding(.vertical, -6)
         }
     }
 }
 
 extension SettingsCard where Trailing == EmptyView {
     init(
-        _ title: String, symbol: String, note: String? = nil,
+        _ title: String, symbol: String, note: String? = nil, details: String? = nil,
         @ViewBuilder content: () -> Content
     ) {
-        self.init(title, symbol: symbol, note: note, trailing: { EmptyView() }, content: content)
+        self.init(
+            title, symbol: symbol, note: note, details: details, trailing: { EmptyView() },
+            content: content)
     }
 }
 
@@ -72,6 +164,7 @@ struct SettingsRow<Control: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .accessibilityHidden(true)
                 if let detail {
                     Text(detail)
@@ -85,7 +178,7 @@ struct SettingsRow<Control: View>: View {
             control
         }
         .padding(.vertical, 10)
-        .frame(minHeight: 46)
+        .frame(minHeight: 48)
     }
 }
 
@@ -130,22 +223,40 @@ struct SettingsMessage: View {
     }
 }
 
-/// Removes one entry of a list: the white minus on red that macOS uses for removal, with the
-/// quiet highlight under the pointer.
+/// Removes one entry of a list. At rest a quiet cross in the tertiary ink; under the pointer it
+/// takes the critical color on a faint fill. `visible` lets a row show it only while hovered —
+/// it stays in place (and in the accessibility tree), so nothing shifts when it appears.
 struct RemoveButton: View {
     let label: Text
+    var visible = true
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "minus.circle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(DesignTokens.Colors.statusCritical.opacity(isEnabled ? 1 : 0.4))
-                .frame(width: 28, height: 28)
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(
+                    isHovered && isEnabled
+                        ? DesignTokens.Colors.statusCritical : DesignTokens.Colors.textTertiary)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(DesignTokens.Colors.statusCritical.opacity(0.12))
+                        .opacity(isHovered && isEnabled ? 1 : 0))
+                .contentShape(Circle())
         }
         .buttonStyle(PressScaleButtonStyle())
+        .opacity(visible || isHovered ? (isEnabled ? 1 : 0.4) : 0)
+        .onHover { inside in
+            withAnimation(
+                DesignTokens.Motion.animation(
+                    for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+            ) { isHovered = inside }
+        }
         .help("删除")
         .accessibilityLabel(label)
     }

@@ -29,6 +29,7 @@ struct UISnapshotRenderer {
         let model = AppModel(settings: settings)
         model.applyModules(Set(AppModule.allCases))
         model.mainWindowVisible = true
+        model.mainWindowIsOpen = true
         model.popoverVisible = true
         let state = PanelState(client: nil, installer: nil, defaults: defaults)
         let draft = FanControlDraft()
@@ -491,7 +492,8 @@ struct UISnapshotRenderer {
             let rootView =
                 view
                 .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
-                .frame(width: target.width, height: target.height, alignment: .topLeading)
+                // The window sets the size; a fixed root frame would ignore the titlebar inset.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(DesignTokens.Colors.canvas)
             let hostingController = NSHostingController(rootView: rootView)
             hostingController.sizingOptions = []
