@@ -10,6 +10,7 @@ import Sparkle
 final class Updater: ObservableObject {
     private let controller: SPUStandardUpdaterController
     @Published private(set) var canCheckForUpdates = false
+    @Published private(set) var isCheckingForUpdates = false
 
     init() {
         controller = SPUStandardUpdaterController(
@@ -20,6 +21,7 @@ final class Updater: ObservableObject {
         controller.updater.sendsSystemProfile = false
         controller.startUpdater()
         controller.updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheckForUpdates)
+        controller.updater.publisher(for: \.sessionInProgress).assign(to: &$isCheckingForUpdates)
     }
 
     /// Bind a Toggle to this. Sparkle stores the choice in the app's user defaults.

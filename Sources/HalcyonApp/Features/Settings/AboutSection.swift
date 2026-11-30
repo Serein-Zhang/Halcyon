@@ -27,28 +27,28 @@ struct AboutCard: View {
                     .controlSize(.small)
             }
             SettingsDivider()
-            Text("读数来源")
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 14)
-            VStack(alignment: .leading, spacing: 12) {
-                note(
-                    "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。",
-                    symbol: "thermometer.medium")
-                note(
-                    "风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。",
-                    symbol: "fanblades")
-                note(
-                    "系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。",
-                    symbol: "gauge.with.dots.needle.33percent")
-                note("读不到或不可信的值显示为「—」，不会以 0 代替。", symbol: "minus.circle")
-                note(
-                    "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。",
-                    symbol: "lock.shield")
+            VStack(alignment: .leading, spacing: 10) {
+                Text("读数来源")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 10) {
+                    note(
+                        "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。",
+                        symbol: "thermometer.medium")
+                    note(
+                        "风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。",
+                        symbol: "fanblades")
+                    note(
+                        "系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。",
+                        symbol: "gauge.with.dots.needle.33percent")
+                    note("读不到或不可信的值显示为「—」，不会以 0 代替。", symbol: "minus.circle")
+                    note(
+                        "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。",
+                        symbol: "lock.shield")
+                }
             }
-            .padding(.top, 10)
-            .padding(.bottom, 14)
+            .padding(.vertical, 12)
         }
         .sheet(isPresented: $showingPrivacy) {
             PrivacyDetailsView()
@@ -58,13 +58,14 @@ struct AboutCard: View {
     private func note(_ text: LocalizedStringKey, symbol: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .frame(width: 18)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .frame(width: 16)
                 .accessibilityHidden(true)
             Text(text)
-                .font(DesignTokens.TypeSize.metadataFont)
+                .font(.system(size: 12))
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

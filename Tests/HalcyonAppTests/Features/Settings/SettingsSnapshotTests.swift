@@ -159,15 +159,15 @@ private struct SelectGallery: View {
                 .init("PMU tdie1", value: "a"), .init("PMU tdie2", value: "b"),
                 .init("PMU tdie3", value: "c"),
             ]),
-        .init("存储", id: 2, options: [.init("NAND CH0 temp", value: "d", detail: "NAND CH0 temp · IOHID")]),
+        .init("存储", id: 2, options: [.init("NAND CH0 temp", value: "d", detail: "IOHID")]),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                SelectMenu("传感器", selection: $value, sections: sections).frame(width: 200)
+                SelectMenu("传感器", selection: $value, sections: sections).frame(width: 170)
                 SelectMenu("传感器", selection: $value, sections: sections)
-                    .controlSize(.small).frame(width: 160)
+                    .controlSize(.small).frame(width: 140)
                 SelectMenu("传感器", selection: $value, sections: sections)
                     .disabled(true).frame(width: 120)
             }
@@ -179,14 +179,7 @@ private struct SelectGallery: View {
             }
             SelectMenuList(
                 title: "传感器", sections: sections, selection: "b", width: 260,
-                choose: { _ in }, dismiss: {}
-            )
-            .background(
-                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .fill(DesignTokens.Colors.surfaceRaised))
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1))
+                initialHighlight: "c", choose: { _ in }, dismiss: {})
         }
         .padding(24)
     }

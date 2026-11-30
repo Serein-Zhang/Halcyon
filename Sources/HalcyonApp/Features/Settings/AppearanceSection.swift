@@ -20,12 +20,14 @@ struct AppearanceSection: View {
             } content: {
                 LazyVGrid(
                     columns: [
-                        GridItem(.adaptive(minimum: 180), spacing: DesignTokens.Spacing.x3),
+                        GridItem(.flexible(), spacing: 16),
+                        GridItem(.flexible(), spacing: 16),
+                        GridItem(.flexible(), spacing: 16),
                     ],
-                    spacing: DesignTokens.Spacing.x3
+                    spacing: 16
                 ) {
                     ForEach(AppAppearanceMode.allCases) { option in
-                        AppearanceModeCard(
+                        AppearanceModeOption(
                             mode: option,
                             theme: themeManager.descriptor,
                             selected: themeManager.mode == option
@@ -46,14 +48,9 @@ struct AppearanceSection: View {
                 String(localized: "主题方案"), symbol: "paintpalette",
                 note: String(localized: "图表颜色区分类别，温度与状态颜色表达读数含义；日间与夜间色板均保持对比度达标。")
             ) {
-                VStack(spacing: DesignTokens.Spacing.x2) {
+                VStack(spacing: 0) {
                     ForEach(ThemeRegistry.all) { descriptor in
-                        ThemeFamilyRow(
-                            descriptor: descriptor,
-                            selected: themeManager.themeID == descriptor.id
-                        ) {
-                            themeManager.setTheme(descriptor.id)
-                        }
+                        ThemeFamilyRow(descriptor: descriptor)
                     }
                 }
                 .padding(.vertical, 12)
@@ -62,7 +59,7 @@ struct AppearanceSection: View {
     }
 }
 
-private struct AppearanceModeCard: View {
+private struct AppearanceModeOption: View {
     let mode: AppAppearanceMode
     let theme: ThemeDescriptor
     let selected: Bool
@@ -72,60 +69,51 @@ private struct AppearanceModeCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let thumbnailShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let selectionShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
         Button(action: action) {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            VStack(spacing: 6) {
                 ThemeMiniPreview(mode: mode, theme: theme)
-                    .frame(height: 82)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(thumbnailShape)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+                        thumbnailShape.strokeBorder(
+                            isHovering
+                                ? DesignTokens.Colors.textTertiary.opacity(0.45)
+                                : DesignTokens.Colors.hairline,
+                            lineWidth: 1)
                     }
-                HStack(alignment: .center, spacing: 6) {
+                    .padding(3)
+                    .overlay {
+                        selectionShape.strokeBorder(
+                            selected ? DesignTokens.Colors.accentFill : .clear,
+                            lineWidth: 2)
+                    }
+                HStack(spacing: 6) {
                     Image(systemName: mode.symbol)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(
-                            selected
-                                ? DesignTokens.Colors.accentText
-                                : DesignTokens.Colors.textSecondary)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .accessibilityHidden(true)
                     Text(mode.title)
-                        .font(DesignTokens.TypeSize.cardTitleFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Spacer(minLength: 4)
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(DesignTokens.Colors.accentFill)
-                            .accessibilityHidden(true)
-                    }
+                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 }
-                Text(mode.subtitle)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape.fill(
+                .foregroundStyle(
                     selected
-                        ? DesignTokens.Colors.accentSurface
-                        : DesignTokens.Colors.surfaceRaised
+                        ? DesignTokens.Colors.textPrimary
+                        : DesignTokens.Colors.textSecondary
                 )
-                .overlay {
-                    shape.fill(DesignTokens.Colors.hoverFill)
-                        .opacity(isHovering && !selected ? 1 : 0)
-                }
+                .frame(maxWidth: .infinity)
+                Text(mode.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
             }
-            .overlay {
-                shape.strokeBorder(
-                    selected ? DesignTokens.Colors.accentFill : DesignTokens.Colors.hairline,
-                    lineWidth: selected ? 1.5 : 1)
-            }
-            .contentShape(shape)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
             .onHover { isHovering = $0 }
             .animation(
                 DesignTokens.Motion.animation(
@@ -134,7 +122,7 @@ private struct AppearanceModeCard: View {
         }
         .buttonStyle(PressScaleButtonStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(mode.title)
+        .accessibilityLabel("\(mode.title)，\(mode.subtitle)")
         .accessibilityValue(selected ? String(localized: "已选") : "")
     }
 }
@@ -255,50 +243,28 @@ private struct MiniWindowMock: View {
 
 private struct ThemeFamilyRow: View {
     let descriptor: ThemeDescriptor
-    let selected: Bool
-    let action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 12) {
-                HStack(spacing: 4) {
-                    swatchPair(descriptor.day)
-                    swatchPair(descriptor.night)
-                }
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(descriptor.title)
-                        .font(DesignTokens.TypeSize.cardTitleFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Text(descriptor.summary)
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.Colors.accentFill)
-                        .accessibilityHidden(true)
-                }
+        HStack(spacing: 12) {
+            HStack(spacing: 4) {
+                swatchPair(descriptor.day)
+                swatchPair(descriptor.night)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                selected ? DesignTokens.Colors.accentSurface : DesignTokens.Colors.surfaceRaised,
-                in: shape
-            )
-            .overlay {
-                shape.strokeBorder(
-                    selected ? DesignTokens.Colors.accentFill : DesignTokens.Colors.hairline,
-                    lineWidth: selected ? 1.5 : 1)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(descriptor.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text(descriptor.summary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
             }
+            Spacer(minLength: 8)
         }
-        .buttonStyle(PressScaleButtonStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(descriptor.title)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func swatchPair(_ palette: ThemeColorPalette) -> some View {
@@ -317,3 +283,4 @@ private struct ThemeFamilyRow: View {
         }
     }
 }
+

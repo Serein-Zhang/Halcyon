@@ -12,6 +12,7 @@ struct MenuBarItemsSection: View {
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     /// The row being dragged, so the list can reorder live as it passes over other rows.
     @State private var dragging: UUID?
+    @FocusState private var focusedItemID: UUID?
 
     private var configuration: StatusItemsConfiguration {
         StatusItemsConfiguration.decode(storedConfiguration)
@@ -75,6 +76,23 @@ struct MenuBarItemsSection: View {
                 .padding(.bottom, 8)
             }
         }
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                Button("上移") {
+                    if let focusedItemID { move(focusedItemID, -1) }
+                }
+                .keyboardShortcut(.upArrow, modifiers: .option)
+                .disabled(focusedItemID == nil)
+                Button("下移") {
+                    if let focusedItemID { move(focusedItemID, 1) }
+                }
+                .keyboardShortcut(.downArrow, modifiers: .option)
+                .disabled(focusedItemID == nil)
+            }
+            .frame(width: 0, height: 0)
+            .clipped()
+            .accessibilityHidden(true)
+        }
         .onAppear { _ = StatusItemsConfiguration.load() }
     }
 
@@ -106,7 +124,8 @@ struct MenuBarItemsSection: View {
                 StatusItemRow(
                     item: item, snapshot: state.snapshot, isDragging: dragging == item.id,
                     canMoveUp: index > 0, canMoveDown: index + 1 < items.count,
-                    update: update, move: move, remove: remove)
+                    update: update, move: move, remove: remove,
+                    focusedItemID: $focusedItemID, moveFocus: moveFocus)
                     .onDrag {
                         dragging = item.id
                         return NSItemProvider(object: item.id.uuidString as NSString)
@@ -130,7 +149,7 @@ struct MenuBarItemsSection: View {
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .accessibilityAddTraits(.isHeader)
-            FlowLayout(spacing: 6) {
+            FlowLayout(spacing: 8) {
                 ForEach(StatusItemsConfiguration.Kind.allCases) { kind in
                     AddItemChip(
                         kind: kind,
@@ -170,6 +189,14 @@ struct MenuBarItemsSection: View {
             guard configuration.items.indices.contains(destination) else { return }
             configuration.items.swapAt(index, destination)
         }
+    }
+
+    private func moveFocus(_ id: UUID, _ offset: Int) {
+        let items = configuration.items
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let destination = index + offset
+        guard items.indices.contains(destination) else { return }
+        focusedItemID = items[destination].id
     }
 
     /// Puts the dragged item where `target` is now; the rows between shift by one.
@@ -213,10 +240,13 @@ private struct StatusItemDropDelegate: DropDelegate {
     }
 }
 
-/// The menu bar as it will look: a strip of menu bar over a hint of desktop, with the system's
-/// own menus and icons dimmed around 清晏's item, which is drawn by the same renderer as the real
-/// status item and shown highlighted.
+/// A compact desktop scene with an adaptive menu strip; the live status image stays at its
+/// intrinsic size while surrounding system chrome gives way on narrower cards.
 private struct MenuBarPreview: View {
+    private enum MenuGroup {
+        case full, compact, appleOnly
+    }
+
     let presentation: StatusItemsPresentation
 
     @Environment(\.colorScheme) private var colorScheme
@@ -224,55 +254,38 @@ private struct MenuBarPreview: View {
     var body: some View {
         let dark = colorScheme == .dark
         let ink = dark ? Color.white : Color.black
+        let statusImage = Image(nsImage: StatusItemsRenderer.image(presentation, brandImage: AppDelegate.statusImage))
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
         ZStack(alignment: .top) {
+            dark ? DesignTokens.Colors.canvas : DesignTokens.Colors.surfaceRaised
             LinearGradient(
-                colors: dark
-                    ? [DesignTokens.Colors.accentFill.opacity(0.32), DesignTokens.Colors.canvas]
-                    : [DesignTokens.Colors.accentFill.opacity(0.28), DesignTokens.Colors.surfaceRaised],
+                colors: [
+                    DesignTokens.Colors.accentFill.opacity(dark ? 0.19 : 0.13),
+                    DesignTokens.Colors.accentFill.opacity(dark ? 0.10 : 0.055),
+                    .clear,
+                ],
                 startPoint: .topTrailing, endPoint: .bottomLeading)
-            HStack(spacing: 0) {
-                HStack(spacing: 16) {
-                    Image(systemName: "apple.logo")
-                        .font(.system(size: 13, weight: .medium))
-                    Text("访达").fontWeight(.bold)
-                    Text("文件")
-                    Text("编辑")
-                    Text("显示")
+
+            VStack(spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    menuBarRow(.full, compactSystem: false, statusImage: statusImage, ink: ink, dark: dark)
+                    menuBarRow(.full, compactSystem: true, statusImage: statusImage, ink: ink, dark: dark)
+                    menuBarRow(.compact, compactSystem: true, statusImage: statusImage, ink: ink, dark: dark)
+                    menuBarRow(.appleOnly, compactSystem: true, statusImage: statusImage, ink: ink, dark: dark)
                 }
-                .foregroundStyle(ink.opacity(0.5))
-                .lineLimit(1)
-                .layoutPriority(-1)
-                Spacer(minLength: 16)
-                HStack(spacing: 14) {
-                    Image(nsImage: StatusItemsRenderer.image(presentation, brandImage: AppDelegate.statusImage))
-                        .renderingMode(.template)
-                        .foregroundStyle(ink)
-                        .padding(.horizontal, 7)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(ink.opacity(dark ? 0.16 : 0.10)))
-                    HStack(spacing: 14) {
-                        Image(systemName: "wifi")
-                        Image(systemName: "battery.75percent")
-                        Image(systemName: "switch.2")
-                        Text("周四 09:41").monospacedDigit()
-                    }
-                    .foregroundStyle(ink.opacity(0.5))
-                    .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(dark ? Color.black.opacity(0.34) : Color.white.opacity(0.64))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(ink.opacity(0.08)).frame(height: 1)
                 }
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .frame(maxWidth: .infinity)
-            .background(dark ? Color.black.opacity(0.42) : Color.white.opacity(0.62))
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(ink.opacity(0.08)).frame(height: 1)
+                Spacer(minLength: 0)
             }
         }
-        .frame(height: 72)
+        .frame(maxWidth: .infinity)
+        .frame(height: 62)
         .clipShape(shape)
         .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
         .accessibilityElement(children: .ignore)
@@ -280,6 +293,82 @@ private struct MenuBarPreview: View {
         .accessibilityValue(
             presentation.accessibilityText.isEmpty
                 ? String(localized: "仅图标") : presentation.accessibilityText)
+    }
+
+    private func menuBarRow(
+        _ menu: MenuGroup, compactSystem: Bool, statusImage: Image, ink: Color, dark: Bool
+    ) -> some View {
+        HStack(spacing: 0) {
+            menuGroup(menu, ink: ink)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 8)
+            HStack(spacing: 11) {
+                statusBadge(statusImage, ink: ink, dark: dark)
+                systemItems(compact: compactSystem, ink: ink)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder
+    private func menuGroup(_ group: MenuGroup, ink: Color) -> some View {
+        Group {
+            switch group {
+            case .full:
+                HStack(spacing: 11) {
+                    Image(systemName: "apple.logo")
+                    Text("访达").fontWeight(.semibold)
+                    Text("文件")
+                    Text("编辑")
+                    Text("显示")
+                }
+            case .compact:
+                HStack(spacing: 11) {
+                    Image(systemName: "apple.logo")
+                    Text("访达").fontWeight(.semibold)
+                    Text("文件")
+                }
+            case .appleOnly:
+                Image(systemName: "apple.logo")
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(ink.opacity(0.56))
+        .lineLimit(1)
+    }
+
+    private func statusBadge(_ image: Image, ink: Color, dark: Bool) -> some View {
+        image
+            .renderingMode(.template)
+            .foregroundStyle(ink)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(ink.opacity(dark ? 0.17 : 0.105)))
+            .overlay(alignment: .bottom) {
+                Image(systemName: "triangle.fill")
+                    .font(.system(size: 5, weight: .medium))
+                    .rotationEffect(.degrees(180))
+                    .foregroundStyle(ink.opacity(dark ? 0.18 : 0.14))
+                    .offset(y: 3)
+                    .accessibilityHidden(true)
+            }
+            .frame(height: 30)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func systemItems(compact: Bool, ink: Color) -> some View {
+        HStack(spacing: 11) {
+            if !compact { Image(systemName: "wifi") }
+            Image(systemName: "battery.75percent")
+            if !compact { Image(systemName: "switch.2") }
+            Text("周四 09:41").monospacedDigit()
+        }
+        .foregroundStyle(ink.opacity(0.50))
+        .fixedSize()
     }
 }
 
@@ -294,8 +383,11 @@ private struct StatusItemRow: View {
     let update: (StatusItemsConfiguration.Item) -> Void
     let move: (UUID, Int) -> Void
     let remove: (UUID) -> Void
+    @FocusState.Binding var focusedItemID: UUID?
+    let moveFocus: (UUID, Int) -> Void
 
     @State private var isHovered = false
+    @State private var isKeyboardFocused = false
     @State private var rawKey = ""
     @State private var showsRawKey = false
 
@@ -338,10 +430,23 @@ private struct StatusItemRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                if item.kind == .sensor { sensorChoice }
-                if item.kind == .fan { fanChoice }
-                RemoveButton(label: Text("删除 \(item.kind.title)"), visible: isHovered) {
-                    remove(item.id)
+                if item.kind == .sensor {
+                    RemoveButton(
+                        label: Text("删除 \(item.kind.title)"),
+                        visible: isHovered || focusedItemID == item.id
+                    ) { remove(item.id) }
+                    sensorChoice
+                } else if item.kind == .fan {
+                    RemoveButton(
+                        label: Text("删除 \(item.kind.title)"),
+                        visible: isHovered || focusedItemID == item.id
+                    ) { remove(item.id) }
+                    fanChoice
+                } else {
+                    RemoveButton(
+                        label: Text("删除 \(item.kind.title)"),
+                        visible: isHovered || focusedItemID == item.id
+                    ) { remove(item.id) }
                 }
             }
             if item.kind == .sensor { rawKeyEditor }
@@ -353,12 +458,40 @@ private struct StatusItemRow: View {
             RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                 .fill(DesignTokens.Colors.hoverFill)
                 .opacity(isHovered || isDragging ? 1 : 0))
+        .overlay {
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
+                .opacity(isKeyboardFocused && focusedItemID == item.id ? 1 : 0)
+                .allowsHitTesting(false)
+        }
         .opacity(isDragging ? 0.55 : 1)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .focusable()
+        .focused($focusedItemID, equals: item.id)
+        .onMoveCommand { direction in
+            switch direction {
+            case .up:
+                if canMoveUp { moveFocus(item.id, -1) }
+            case .down:
+                if canMoveDown { moveFocus(item.id, 1) }
+            default:
+                break
+            }
+        }
+        .onChange(of: focusedItemID) { focusedItemID in
+            isKeyboardFocused = focusedItemID == item.id
+        }
+        .onHover { inside in
+            isHovered = inside
+            if inside { isKeyboardFocused = false }
+        }
         .contextMenu {
-            Button("上移") { move(item.id, -1) }.disabled(!canMoveUp)
-            Button("下移") { move(item.id, 1) }.disabled(!canMoveDown)
+            Button("上移") { move(item.id, -1) }
+                .keyboardShortcut(.upArrow, modifiers: .option)
+                .disabled(!canMoveUp)
+            Button("下移") { move(item.id, 1) }
+                .keyboardShortcut(.downArrow, modifiers: .option)
+                .disabled(!canMoveDown)
             Divider()
             Button("删除", role: .destructive) { remove(item.id) }
         }
@@ -393,7 +526,7 @@ private struct StatusItemRow: View {
                 .init(
                     group.title, id: index,
                     options: members.map {
-                        .init($0.name, value: $0.id, detail: $0.source == $0.name ? nil : $0.source)
+                        .init($0.name, value: $0.id, detail: sourceDetail(for: $0))
                     }))
         }
         return SelectMenu(
@@ -430,7 +563,21 @@ private struct StatusItemRow: View {
             options: options
         )
         .controlSize(.small)
-        .frame(width: 140)
+        .frame(width: 200)
+    }
+
+    private func sourceDetail(for sensor: TemperatureSensor) -> String? {
+        let source = sensor.source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty else { return nil }
+        guard !sensor.name.isEmpty else { return source }
+        guard
+            let range = source.range(
+                of: sensor.name, options: [.caseInsensitive, .diacriticInsensitive])
+        else { return source }
+        let remainder = source.replacingCharacters(in: range, with: "")
+            .trimmingCharacters(
+                in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "·•,;:()[]{}-–—")))
+        return remainder.isEmpty ? nil : remainder
     }
 
     /// A raw SMC key is the exception, so its editor stays behind a quiet link until asked for or
@@ -505,26 +652,25 @@ private struct AddItemChip: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: added ? "checkmark" : "plus")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(
                         added ? DesignTokens.Colors.textTertiary
                             : (active ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary))
-                Image(systemName: kind.symbol)
-                    .font(.system(size: 11))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Text(kind.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(added ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(added ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(shape.fill(active ? DesignTokens.Colors.accentSurface : DesignTokens.Colors.hoverFill))
+            .background(
+                shape.fill(active ? DesignTokens.Colors.accentSurface : DesignTokens.Colors.hoverFill)
+                    .opacity(added ? 0.48 : 1))
             .overlay(
                 shape.strokeBorder(
-                    active ? DesignTokens.Colors.accentFill.opacity(0.6) : DesignTokens.Colors.hairline,
+                    active ? DesignTokens.Colors.accentFill.opacity(0.6)
+                        : DesignTokens.Colors.hairline.opacity(added ? 0.55 : 1),
                     lineWidth: 1))
             .contentShape(shape)
-            .opacity(added ? 0.6 : 1)
         }
         .buttonStyle(PressScaleButtonStyle())
         .disabled(added)
