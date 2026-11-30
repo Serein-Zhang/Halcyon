@@ -62,23 +62,84 @@ struct FavoritesCard: View {
     }
 }
 
+/// A labeled group. Unfolded it lists every sensor; folded it keeps the same card and header
+/// and shows every reading as a compact cell, so folding never hides which sensor is hot.
 struct SensorGroup: View {
     let group: TemperatureSensorGroup
     let sensors: [TemperatureSensor]
     let window: SensorWindow
+    let expanded: Bool
+    /// Nil while a search holds the group open.
+    let toggle: (() -> Void)?
     let open: (TemperatureSensor) -> Void
 
     var body: some View {
         SensorCard {
-            CardHeaderRow(group.title, symbol: group.iconSymbol) {
-                GroupSummary(
-                    count: sensors.count,
-                    hottest: sensors.lazy.map(\.celsius).filter(\.isFinite).max(),
-                    unit: window.unit)
-            }
+            GroupHeader(
+                group: group, sensors: sensors, unit: window.unit, expanded: expanded,
+                toggle: toggle)
         } rows: {
-            SensorRows(sensors: sensors, window: window, open: open)
+            if expanded {
+                SensorRows(sensors: sensors, window: window, open: open)
+            } else {
+                SensorHeatGrid(sensors: sensors, window: window, open: open)
+                    .transition(.opacity)
+            }
         }
+    }
+}
+
+/// The card header, which folds and unfolds the group when it may.
+private struct GroupHeader: View {
+    let group: TemperatureSensorGroup
+    let sensors: [TemperatureSensor]
+    let unit: TemperatureUnit
+    let expanded: Bool
+    let toggle: (() -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let header = CardHeaderRow(group.title, symbol: group.iconSymbol) {
+            HStack(spacing: 10) {
+                GroupSummary(sensors: sensors, unit: unit)
+                if toggle != nil {
+                    DisclosureChevron(expanded: expanded)
+                }
+            }
+        }
+        if let toggle {
+            Button {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    toggle()
+                }
+            } label: {
+                header.contentShape(Rectangle())
+            }
+            .buttonStyle(
+                RowButtonStyle(
+                    highlightInsets: EdgeInsets(top: -6, leading: -8, bottom: -6, trailing: -8)))
+            .help(expanded ? String(localized: "收起为概览") : String(localized: "展开全部传感器"))
+            .accessibilityLabel(group.title)
+            .accessibilityValue(expanded ? String(localized: "已展开") : String(localized: "已收起"))
+            .accessibilityHint("展开或收起这一组传感器")
+        } else {
+            header
+        }
+    }
+}
+
+/// Points right while folded and down while unfolded.
+private struct DisclosureChevron: View {
+    let expanded: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .frame(width: 14)
+            .accessibilityHidden(true)
     }
 }
 
@@ -105,30 +166,47 @@ private struct RowSeparator: View {
     }
 }
 
+/// Count, hottest and mean of the readable sensors. Unreadable readings take no part, and a
+/// group without a readable value shows neither figure rather than a zero.
 private struct GroupSummary: View {
-    let count: Int
-    let hottest: Double?
+    let sensors: [TemperatureSensor]
     let unit: TemperatureUnit
 
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
+        let readable = sensors.lazy.map(\.celsius).filter(\.isFinite)
+        let hottest = readable.max()
+        let count = readable.reduce(0) { total, _ in total + 1 }
+        let mean = count > 0 ? readable.reduce(0, +) / Double(count) : nil
         HStack(spacing: 6) {
-            Text("\(count) 个")
+            Text("\(sensors.count) 个")
             if let hottest {
-                Circle()
-                    .fill(DesignTokens.Colors.textTertiary)
-                    .frame(width: 3, height: 3)
-                    .accessibilityHidden(true)
+                SummaryDot()
                 Text("最高 \(DisplayFormat.temperature(hottest, unit: unit))")
                     .fontWeight(.medium)
                     .foregroundStyle(
                         TemperatureRamp.color(at: hottest, scheme: colorScheme)
                             ?? DesignTokens.Colors.textTertiary)
             }
+            if let mean, count > 1 {
+                SummaryDot()
+                Text("平均 \(DisplayFormat.temperature(mean, unit: unit))")
+            }
         }
         .font(DesignTokens.TypeSize.metadataFont)
         .foregroundStyle(DesignTokens.Colors.textSecondary)
         .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
+private struct SummaryDot: View {
+    var body: some View {
+        Circle()
+            .fill(DesignTokens.Colors.textTertiary)
+            .frame(width: 3, height: 3)
+            .accessibilityHidden(true)
     }
 }
 
@@ -166,17 +244,11 @@ struct RawSensorsGroup: View {
                     }
                     Spacer(minLength: 8)
                     if loaded {
-                        GroupSummary(
-                            count: sensors.count,
-                            hottest: sensors.lazy.map(\.celsius).filter(\.isFinite).max(),
-                            unit: window.unit)
+                        GroupSummary(sensors: sensors, unit: window.unit)
                     } else {
                         ProgressView().controlSize(.small)
                     }
-                    Image(systemName: "chevron.right")
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .rotationEffect(.degrees(showsRows ? 90 : 0))
+                    DisclosureChevron(expanded: showsRows)
                 }
                 .contentShape(Rectangle())
             }

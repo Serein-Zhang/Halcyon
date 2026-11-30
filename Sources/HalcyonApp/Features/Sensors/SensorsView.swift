@@ -10,8 +10,8 @@ struct SensorsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var sensorPreferences: SensorPreferences
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @AppStorage(SensorGroupDisclosure.storageKey) private var disclosure = SensorGroupDisclosure()
     @State private var query = ""
-    @State private var showsRawSensors = false
     @State private var selectedSensor: TemperatureSensor?
     @State private var exportError: String?
 
@@ -41,41 +41,11 @@ struct SensorsView: View {
                 PageScaffold(
                     title: String(localized: "散热"), subtitle: subtitle(sensors),
                     actions: {
-                        HStack(spacing: 8) {
-                            HStack(spacing: 7) {
-                                Image(systemName: "magnifyingglass")
-                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                    .accessibilityHidden(true)
-                                TextField(
-                                    "", text: $query,
-                                    prompt: Text("搜索名称或原始键")
-                                )
-                                .textFieldStyle(.plain)
-                                .accessibilityLabel("搜索名称或原始键")
-                                if !query.isEmpty {
-                                    Button {
-                                        query = ""
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("清除搜索")
-                                    .accessibilityLabel("清除搜索")
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(
-                                DesignTokens.Colors.surfaceRaised,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .frame(width: 220)
-                            Menu("导出 CSV…") {
-                                Button("历史样本…") { export(history: true) }
-                                Button("当前传感器表…") { export(history: false) }
-                            }
+                        HStack(spacing: DesignTokens.Spacing.x2) {
+                            SensorSearchField(query: $query)
+                            ExportMenuButton { export(history: $0) }
                         }
+                        .fixedSize()
                     }
                 ) {
                     LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
@@ -106,22 +76,34 @@ struct SensorsView: View {
                             ForEach(Self.labeledGroups, id: \.self) { group in
                                 let rows = matches.filter { $0.group == group }
                                 if !rows.isEmpty {
-                                    SensorGroup(group: group, sensors: rows, window: window) {
-                                        selectedSensor = $0
-                                    }
+                                    SensorGroup(
+                                        group: group, sensors: rows, window: window,
+                                        expanded: isSearching
+                                            || disclosure.isExpanded(group, count: rows.count),
+                                        toggle: isSearching
+                                            ? nil
+                                            : {
+                                                disclosure.setExpanded(
+                                                    !disclosure.isExpanded(group, count: rows.count),
+                                                    for: group)
+                                            }
+                                    ) { selectedSensor = $0 }
                                 }
                             }
                             if state.snapshot != nil {
                                 RawSensorsGroup(
                                     sensors: rawSensors,
                                     loaded: sensors.contains { $0.group == .smcRaw },
-                                    isSearching: !query.isEmpty, expanded: $showsRawSensors,
+                                    isSearching: isSearching,
+                                    expanded: Binding(
+                                        get: { disclosure.isExpanded(.smcRaw, count: rawSensors.count) },
+                                        set: { disclosure.setExpanded($0, for: .smcRaw) }),
                                     window: window, open: { selectedSensor = $0 }
                                 )
                             }
                         }
                     }
-                    if !query.isEmpty, matches.isEmpty, !sensors.isEmpty {
+                    if isSearching, matches.isEmpty, !sensors.isEmpty {
                         NoMatches(query: query)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -153,6 +135,10 @@ struct SensorsView: View {
         } message: {
             Text(exportError ?? "")
         }
+    }
+
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func subtitle(_ sensors: [TemperatureSensor]) -> String {
@@ -193,6 +179,82 @@ struct SensorsView: View {
         } catch {
             exportError = error.localizedDescription
         }
+    }
+}
+
+/// The page's search field, as tall as the export button beside it.
+private struct SensorSearchField: View {
+    @Binding var query: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            TextField("", text: $query, prompt: Text("搜索名称或原始键"))
+                .textFieldStyle(.plain)
+                .accessibilityLabel("搜索名称或原始键")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("清除搜索")
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 220, height: ExportMenuButton.height)
+        .background(
+            DesignTokens.Colors.surfaceRaised,
+            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+        )
+    }
+}
+
+/// A compact lozenge that lists what can be exported, in place of a full-width pop-up.
+private struct ExportMenuButton: View {
+    static let height: CGFloat = 30
+    let export: (_ history: Bool) -> Void
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+        Menu {
+            Button("历史样本…") { export(true) }
+            Button("当前传感器表…") { export(false) }
+        } label: {
+            Label("导出 CSV", systemImage: "square.and.arrow.up")
+                .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .tint(isHovered ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+        .padding(.horizontal, 12)
+        .frame(height: Self.height)
+        .background {
+            ZStack {
+                shape.fill(DesignTokens.Colors.surfaceRaised)
+                shape.fill(DesignTokens.Colors.hoverFill).opacity(isHovered ? 1 : 0)
+            }
+        }
+        .contentShape(shape)
+        .onHover { inside in
+            withAnimation(DesignTokens.Motion.animation(
+                for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
+                isHovered = inside
+            }
+        }
+        .help("导出历史样本或当前传感器表")
+        .accessibilityLabel("导出 CSV")
     }
 }
 

@@ -953,3 +953,12 @@
 "低眩光深色仪表，适合夜间环境" = "Low-glare dark instrument surface for nighttime";
 "清晏 · 静奢精密" = "Halcyon · Quiet Precision";
 "翠羽强调色配中性灰阶，日间与夜间均满足 AA 文字对比度。" = "Kingfisher accent with neutral grays; meets AA text contrast in both day and night modes.";
+
+/* 散热页 */
+"收起为概览" = "Collapse to overview";
+"展开全部传感器" = "Show all sensors";
+"展开或收起这一组传感器" = "Expand or collapse this sensor group";
+"平均 %@" = "Avg %@";
+"%@，已收藏" = "%@, favorite";
+"导出 CSV" = "Export CSV";
+"导出历史样本或当前传感器表" = "Export history samples or the current sensor table";
