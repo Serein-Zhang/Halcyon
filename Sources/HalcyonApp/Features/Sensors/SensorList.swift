@@ -1,0 +1,218 @@
+import HalcyonCore
+import HalcyonPlatform
+import HalcyonUI
+import SwiftUI
+
+// MARK: - Sensor lists
+
+/// What every sensor row needs to draw its sparkline and extremes, and how much room it has.
+struct SensorWindow {
+    let history: TelemetryHistory
+    let domain: ClosedRange<Date>
+    let unit: TemperatureUnit
+    /// Narrow rows retain a smaller sparkline and put extremes below the sensor name.
+    let compact: Bool
+
+    func points(_ sensor: TemperatureSensor) -> [SeriesPoint] {
+        let series = history.sensorSeries(for: sensor.id, minutes: 5)
+        return TelemetryHistory.series(
+            series, since: domain.lowerBound, maximumGap: max(history.intervalSeconds * 2, 1))
+    }
+}
+
+/// A favorite whose sensor is missing from the current sample.
+struct MissingFavorite: Identifiable {
+    let id: String
+    let name: String
+}
+
+/// A raised card: a header over sensor rows parted by inset hairlines.
+private struct SensorCard<Header: View, Rows: View>: View {
+    @ViewBuilder let header: Header
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        DesignCard(hoverable: false) {
+            header
+        } content: {
+            LazyVStack(alignment: .leading, spacing: 0) { rows }
+        }
+    }
+}
+
+struct FavoritesCard: View {
+    let favorites: [TemperatureSensor]
+    let missing: [MissingFavorite]
+    let window: SensorWindow
+    let open: (TemperatureSensor) -> Void
+
+    var body: some View {
+        SensorCard {
+            CardHeaderRow(String(localized: "收藏"), symbol: "star.fill") {
+                Text("\(favorites.count + missing.count) 个")
+                    .monospacedDigit()
+            }
+        } rows: {
+            SensorRows(sensors: favorites, window: window, open: open)
+            ForEach(Array(missing.enumerated()), id: \.element.id) { index, item in
+                if index > 0 || !favorites.isEmpty { RowSeparator() }
+                MissingFavoriteRow(item: item)
+            }
+        }
+    }
+}
+
+struct SensorGroup: View {
+    let group: TemperatureSensorGroup
+    let sensors: [TemperatureSensor]
+    let window: SensorWindow
+    let open: (TemperatureSensor) -> Void
+
+    var body: some View {
+        SensorCard {
+            CardHeaderRow(group.title, symbol: group.iconSymbol) {
+                GroupSummary(
+                    count: sensors.count,
+                    hottest: sensors.lazy.map(\.celsius).filter(\.isFinite).max(),
+                    unit: window.unit)
+            }
+        } rows: {
+            SensorRows(sensors: sensors, window: window, open: open)
+        }
+    }
+}
+
+struct SensorRows: View {
+    let sensors: [TemperatureSensor]
+    let window: SensorWindow
+    let open: (TemperatureSensor) -> Void
+
+    var body: some View {
+        ForEach(Array(sensors.enumerated()), id: \.element.id) { index, sensor in
+            if index > 0 { RowSeparator() }
+            SensorRow(sensor: sensor, window: window) { open(sensor) }
+        }
+    }
+}
+
+/// A hairline that starts where the sensor names start, clear of the favorite column.
+/// `Divider` keeps it on whole pixels, so every separator draws at the same weight.
+private struct RowSeparator: View {
+    var body: some View {
+        HairlineDivider()
+            .padding(.leading, SensorRow.textInset)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct GroupSummary: View {
+    let count: Int
+    let hottest: Double?
+    let unit: TemperatureUnit
+
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(count) 个")
+            if let hottest {
+                Circle()
+                    .fill(DesignTokens.Colors.textTertiary)
+                    .frame(width: 3, height: 3)
+                    .accessibilityHidden(true)
+                Text("最高 \(DisplayFormat.temperature(hottest, unit: unit))")
+                    .fontWeight(.medium)
+                    .foregroundStyle(
+                        TemperatureRamp.color(at: hottest, scheme: colorScheme)
+                            ?? DesignTokens.Colors.textTertiary)
+            }
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .monospacedDigit()
+    }
+}
+
+/// The unlabeled SMC keys: a recessed panel rather than a raised card, collapsed until asked
+/// for, so the labeled sensors stay the page's subject.
+struct RawSensorsGroup: View {
+    let sensors: [TemperatureSensor]
+    let loaded: Bool
+    let isSearching: Bool
+    @Binding var expanded: Bool
+    let window: SensorWindow
+    let open: (TemperatureSensor) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let showsRows = expanded || (isSearching && !sensors.isEmpty)
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.card, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: TemperatureSensorGroup.smcRaw.iconSymbol)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(TemperatureSensorGroup.smcRaw.title)
+                            .font(DesignTokens.TypeSize.cardTitleFont)
+                        Text("按原始键名显示，不推断含义；收藏或用于菜单栏、提醒时会持续读取。")
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if loaded {
+                        GroupSummary(
+                            count: sensors.count,
+                            hottest: sensors.lazy.map(\.celsius).filter(\.isFinite).max(),
+                            unit: window.unit)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .rotationEffect(.degrees(showsRows ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleButtonStyle())
+            .accessibilityLabel(TemperatureSensorGroup.smcRaw.title)
+            .accessibilityValue(showsRows ? String(localized: "已展开") : String(localized: "已收起"))
+            .accessibilityHint("展开或收起原始 SMC 温度键")
+
+            if showsRows {
+                Group {
+                    if !loaded {
+                        Text("正在读取 SMC 原始温度键…")
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .padding(.vertical, 8)
+                    } else if sensors.isEmpty {
+                        Text(
+                            isSearching
+                                ? String(localized: "没有匹配的原始键。")
+                                : String(localized: "未读到通过校验的 SMC 原始温度键。")
+                        )
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .padding(.vertical, 8)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            SensorRows(sensors: sensors, window: window, open: open)
+                        }
+                    }
+                }
+                .padding(.top, 12)
+                .transition(.opacity)
+            }
+        }
+        .padding(DesignTokens.Spacing.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(DesignTokens.Colors.surface))
+    }
+}

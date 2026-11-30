@@ -1,0 +1,122 @@
+import AppKit
+import HalcyonCore
+import HalcyonPlatform
+
+extension AppDelegate {
+    // MARK: Sampling
+
+    /// Samples off the main actor; a restart takes a fresh sample immediately. Each sample reads
+    /// what enabled modules, menu-bar items and alerts need, plus what curves and rules read while
+    /// Fan Control is on.
+    func restartSampling() {
+        samples?.cancel()
+        samples = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let fanControl = model.isEnabled(.fanControl)
+                let groups = SamplingPlan.groups(
+                    modules: model.enabledModules, settings: settings, statusItems: statusItems,
+                    fanControl: automationRules.samplingGroups(curves: state.curves)
+                        .union(state.curveSamplingGroups))
+                let snapshot = await sampler.read(
+                    groups: groups, includeSMCSensors: model.wantsRawSensors,
+                    smcSensorKeys: settings.referencedSMCKeys(
+                        includingFavorites: model.isEnabled(.sensors)
+                    )
+                    .union(statusItems.referencedSMCKeys)
+                    .union(
+                        fanControl
+                            ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []))
+                guard !Task.isCancelled else { return }
+                state.snapshot = snapshot
+                model.record(snapshot)
+                alerts.evaluate(snapshot.temperature, settings: settings)
+                alerts.evaluateSensorsAndFans(snapshot, settings: settings)
+                if model.isEnabled(.fanControl) {
+                    // Trial expiry can occur while a fixed or curve mode is already active. Check
+                    // before curve re-targeting; licensed and monitoring-only sessions do not repeat
+                    // Keychain reads.
+                    if case .trial = access.state, state.status.isHalcyonControlling {
+                        access.refresh()
+                    }
+                    await enforceAccess()
+                    await state.refresh(presets: draft.presets)
+                    // Only the first call resumes; it waits until the fan ranges are known.
+                    if !snapshot.fanList.isEmpty {
+                        await state.resumeAtLaunch(presets: draft.presets)
+                    }
+                    await enforceAccess()
+                    await automationRules.evaluate(
+                        snapshot: snapshot, state: state, presets: draft.presets)
+                } else {
+                    // Halcyon holds no fans while Fan Control is off. An unconfirmed hand-back keeps
+                    // following the helper's state and is retried on the next sample.
+                    if state.status.isHalcyonControlling {
+                        await state.refresh(presets: draft.presets)
+                    }
+                    _ = await state.prepareForModuleOff(presets: draft.presets)
+                }
+                widgetBridge.publish(
+                    snapshot: snapshot, status: state.status,
+                    presets: draft.presets, curves: state.curves)
+                updateStatusItem()
+                try? await Task.sleep(for: .seconds(settings.samplingInterval.seconds))
+            }
+        }
+    }
+
+    func settingsDidChange() {
+        let updated = AppSettings(defaults: .standard)
+        let updatedItems = StatusItemsConfiguration.load()
+        guard updated != settings || updatedItems != statusItems else { return }
+        let previous = settings
+        let previousItems = statusItems
+        settings = updated
+        statusItems = updatedItems
+        let modulesChanged = updated.enabledModules != previous.enabledModules
+        if modulesChanged {
+            model.applyModules(updated.enabledModules)
+            updateViewMenu()
+        }
+        if updated.historyLength != previous.historyLength
+            || updated.samplingInterval != previous.samplingInterval
+        {
+            model.configureHistory(updated)
+        }
+        if modulesChanged
+            || updated.samplingInterval != previous.samplingInterval
+            || updated.referencedSMCKeys(includingFavorites: true)
+                != previous.referencedSMCKeys(includingFavorites: true)
+            || updatedItems.referencedSMCKeys != previousItems.referencedSMCKeys
+        {
+            restartSampling()
+        }
+        updateStatusItem()
+    }
+
+    func updateStatusItem() {
+        guard let button = statusItem?.button else { return }
+        let presentation = StatusItemsText.make(
+            state.snapshot, configuration: statusItems, unit: settings.temperatureUnit)
+        let controlling = state.status.isHalcyonControlling
+        if statusItemShowsControl != controlling {
+            statusItemShowsControl = controlling
+            button.toolTip =
+                controlling
+                ? String(localized: "清晏 · Halcyon — 正在控制风扇")
+                : String(localized: "清晏 · Halcyon")
+        }
+        if renderedStatusText != presentation.text || renderedStatusItems != statusItems {
+            button.image = StatusItemsRenderer.image(presentation, brandImage: Self.statusImage)
+            button.imagePosition = .imageOnly
+            button.title = ""
+            renderedStatusText = presentation.text
+            renderedStatusItems = statusItems
+        }
+        let spoken = presentation.accessibilityText
+        button.setAccessibilityLabel(
+            spoken.isEmpty
+                ? String(localized: "清晏 · Halcyon")
+                : String(localized: "清晏 · Halcyon, \(spoken)"))
+    }
+}

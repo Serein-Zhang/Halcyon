@@ -1,4 +1,4 @@
-// Issues Fanfold Pro licences. The private key never enters the repository; pass its path.
+// Issues Halcyon Pro licences. The private key never enters the repository; pass its path.
 //
 //   swift run LicenseTool keygen <dir>
 //   swift run LicenseTool issue --key <private-key-file> --name <name> --email <email>

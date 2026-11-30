@@ -4,8 +4,10 @@
 
 ## 验证
 
+- [ ] `sh Scripts/check/check-localization.sh`
+- [ ] `sh Scripts/check/run-csmc-tests.sh`
 - [ ] `swift test --configuration debug`
-- [ ] `sh Scripts/build-app.sh release`
+- [ ] `sh Scripts/build/build-app.sh release`
 - [ ] 已记录未运行的检查及原因（如有）
 
 ## 硬件与发布边界

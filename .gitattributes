@@ -2,4 +2,4 @@
 
 *.plist text eol=lf
 *.swift text diff=swift
-Scripts/*.sh text eol=lf
+Scripts/**/*.sh text eol=lf

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Who a Fanfold Pro licence was issued to.
+/// Who a Halcyon Pro licence was issued to.
 package struct LicensePayload: Codable, Equatable, Sendable {
     package let name: String
     package let email: String

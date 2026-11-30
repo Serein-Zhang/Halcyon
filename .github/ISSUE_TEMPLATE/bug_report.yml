@@ -59,7 +59,7 @@ body:
     id: diagnostics
     attributes:
       label: 只读诊断与日志
-      description: 可附 `swift run SereinFan --diagnostics` 的输出；不要为报告问题触发控制、sudo 或 SMC 写入。
+      description: 可附 `swift run Halcyon --diagnostics` 的输出；不要为报告问题触发控制、sudo 或 SMC 写入。
       render: shell
   - type: checkboxes
     id: safety

@@ -5,40 +5,40 @@
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:Halcyon-ui}",
-            "name": "Debug SereinFan",
-            "target": "SereinFan",
+            "name": "Debug Halcyon",
+            "target": "Halcyon",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug SereinFan"
+            "preLaunchTask": "swift: Build Debug Halcyon"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:Halcyon-ui}",
-            "name": "Release SereinFan",
-            "target": "SereinFan",
+            "name": "Release Halcyon",
+            "target": "Halcyon",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release SereinFan"
+            "preLaunchTask": "swift: Build Release Halcyon"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:Halcyon-ui}",
-            "name": "Debug SereinFanHelper",
-            "target": "SereinFanHelper",
+            "name": "Debug HalcyonHelper",
+            "target": "HalcyonHelper",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug SereinFanHelper"
+            "preLaunchTask": "swift: Build Debug HalcyonHelper"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:Halcyon-ui}",
-            "name": "Release SereinFanHelper",
-            "target": "SereinFanHelper",
+            "name": "Release HalcyonHelper",
+            "target": "HalcyonHelper",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release SereinFanHelper"
+            "preLaunchTask": "swift: Build Release HalcyonHelper"
         },
         {
             "type": "swift",
