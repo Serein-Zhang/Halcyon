@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let activateOnLaunch: Bool
     let state: PanelState
     let model: AppModel
-    private let spaceLensService: any SpaceLensService
+    private let sweepService: any SweepService
     private let dailyToolsService: any DailyToolsService
     let draft = FanControlDraft()
     private let launchAtLogin = LaunchAtLoginController()
@@ -65,11 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     init(
         activateOnLaunch: Bool = true,
-        spaceLensService: any SpaceLensService = UnavailableSpaceLensService(),
+        sweepService: any SweepService = LiveSweepService(),
         dailyToolsService: any DailyToolsService = UnavailableDailyToolsService()
     ) {
         self.activateOnLaunch = activateOnLaunch
-        self.spaceLensService = spaceLensService
+        self.sweepService = sweepService
         self.dailyToolsService = dailyToolsService
         state = PanelState(
             client: FanHelperClient(), installer: LiveHelperInstaller(),
@@ -191,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environmentObject(themeManager)
             .environment(\.halcyonTheme, themeManager.descriptor)
             .environment(\.appActions, actions)
-            .environment(\.spaceLensService, spaceLensService)
+            .environment(\.sweepService, sweepService)
             .environment(\.dailyToolsService, dailyToolsService)
         return base.environmentObject(updater)
     }

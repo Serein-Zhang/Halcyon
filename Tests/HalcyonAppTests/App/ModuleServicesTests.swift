@@ -7,8 +7,8 @@ import Testing
 @Suite
 struct ModuleServicesTests {
     @Test
-    func unavailableSpaceLensNeverReturnsAnEmptySuccess() async {
-        let service = UnavailableSpaceLensService()
+    func unavailableSweepNeverReturnsAnEmptySuccess() async {
+        let service = UnavailableSweepService()
         #expect(service.availability == .unavailable(reason: String(localized: "后端尚未接入")))
         do {
             for try await _ in service.scan(.startupVolume) {
@@ -48,81 +48,138 @@ struct ModuleServicesTests {
     }
 
     @Test
-    func sizeOrderingKeepsUnknownAfterZeroAndProtectionIntactAtEveryLevel() {
-        let small = SpaceLensNode(id: URL(fileURLWithPath: "/small"), name: "Small", size: 0)
-        let unknown = SpaceLensNode(
-            id: URL(fileURLWithPath: "/unknown"), name: "Unknown", size: nil)
-        let large = SpaceLensNode(
-            id: URL(fileURLWithPath: "/large"), name: "Large", size: 100,
-            children: [unknown, small], isProtected: true)
-        let root = SpaceLensNode(
-            id: URL(fileURLWithPath: "/"), name: "Root", size: nil,
-            children: [unknown, small, large]
-        ).sortedBySize()
-        #expect(root.children.map(\.id) == [large.id, small.id, unknown.id])
-        #expect(root.children[0].children.map(\.id) == [small.id, unknown.id])
-        #expect(root.children[0].isProtected)
-        #expect(root.size == nil)
+    func aggregateAndUnknownNodesRemainUnselectableAndUnknown() {
+        let root = URL(fileURLWithPath: "/fixture", isDirectory: true)
+        let unknown = SweepNode(
+            id: .item(root.appendingPathComponent("unknown")), name: "Unknown",
+            kind: .file, usage: nil, safety: .safe)
+        let aggregate = SweepNode(
+            id: .aggregate(parent: root), name: "", kind: .aggregate,
+            usage: SweepUsage(allocated: 20, logical: 40), isComplete: false,
+            itemCount: 2, safety: .protectedReadOnly)
+
+        #expect(unknown.usage == nil)
+        #expect(unknown.url != nil)
+        #expect(aggregate.url == nil)
+        #expect(!aggregate.canClean)
+        #expect(aggregate.usage?.allocated == 20)
     }
 
     @Test @MainActor
     func readyScanConsumesProgressAndRealResult() async {
-        let root = SpaceLensNode(id: URL(fileURLWithPath: "/fixture"), name: "Fixture", size: 120)
-        let denied = URL(fileURLWithPath: "/fixture/denied")
-        let service = ScriptedSpaceLensService(events: [
-            .progress(scannedBytes: 120, items: 3), .finished(root: root, unreadable: [denied]),
-        ])
-        let model = SpaceLensViewModel()
-        await model.start(.folder(root.id), service: service).value
-        #expect(model.phase == .finished(root: root, unreadable: [denied]))
+        let coverage = SweepScanCoverage(permissionDenied: 1, otherUnreadable: 2, skippedMounts: 3)
+        let result = sweepFixtureResult(coverage: coverage)
+        let progress = SweepScanProgress(
+            usage: SweepUsage(allocated: 120, logical: 240), items: 3)
+        let service = ScriptedSweepService(events: [.progress(progress), .finished(result)])
+        let model = SweepViewModel()
+        await model.start(
+            .folder(URL(fileURLWithPath: "/Snapshot Volume", isDirectory: true)),
+            service: service).value
+
+        guard case .finished(let actual) = model.phase else {
+            Issue.record("A completed scan did not produce a result")
+            return
+        }
+        #expect(actual.id == result.id)
+        #expect(actual.root == result.root)
+        #expect(actual.coverage == coverage)
+        #expect(model.scanProgress == progress)
         #expect(!model.isScanning)
     }
 
     @Test @MainActor
+    func dismissingDirectDeletionConfirmationLeavesTheSelectedFileUntouched() async throws {
+        let fixtureRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent(".build", isDirectory: true)
+            .appendingPathComponent("sweep-app-confirm-\(UUID().uuidString)", isDirectory: true)
+        let file = fixtureRoot.appendingPathComponent("fixture.bin")
+        try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        try Data(repeating: 0x5A, count: 4_096).write(to: file)
+
+        let service = ConfirmationOnlySweepService()
+        let model = SweepViewModel()
+        await model.start(.folder(fixtureRoot), service: service).value
+        guard case .finished(let result) = model.phase,
+            let node = result.root.children.first(where: { $0.url == file })
+        else {
+            Issue.record("The live scan did not expose its fixture file")
+            return
+        }
+        #expect(node.canClean)
+        model.setSelected(true, node: node)
+        await model.requestDirectDeletion(using: service)
+
+        guard let prompt = model.pendingDirectDeletion else {
+            Issue.record("Direct deletion did not request a second confirmation")
+            return
+        }
+        #expect(prompt.count == 1)
+        #expect(prompt.allocatedBytes >= 0)
+        model.dismissDirectDeletion()
+        #expect(model.pendingDirectDeletion?.count == nil)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test @MainActor
     func permissionRefusalAndIncompleteStreamsAreRealFailures() async {
-        let model = SpaceLensViewModel()
+        let model = SweepViewModel()
         await model.start(
             .startupVolume,
-            service: ScriptedSpaceLensService(
+            service: ScriptedSweepService(
                 availability: .needsPermission(detail: "Permission required"), events: [])
         ).value
-        #expect(model.phase == .failed("Permission required"))
-        await model.start(.startupVolume, service: ScriptedSpaceLensService(events: [])).value
-        #expect(
-            model.phase == .failed(ModuleServiceError.scanEndedWithoutResult.localizedDescription))
+        guard case .failed(let permissionMessage) = model.phase else {
+            Issue.record("Permission refusal was not surfaced")
+            return
+        }
+        #expect(permissionMessage == "Permission required")
+
+        await model.start(.startupVolume, service: ScriptedSweepService(events: [])).value
+        guard case .failed(let incompleteMessage) = model.phase else {
+            Issue.record("An incomplete stream was not surfaced")
+            return
+        }
+        #expect(incompleteMessage == SweepFailure.scanEndedWithoutResult.userMessage)
     }
 
     @Test @MainActor
     func cancellingScanTerminatesStreamAndRejectsLateResults() async {
-        let service = SuspendedSpaceLensService()
-        let model = SpaceLensViewModel()
+        let service = SuspendedSweepService()
+        let model = SweepViewModel()
         let work = model.start(.startupVolume, service: service)
         for await _ in service.started { break }
-        #expect(model.phase == .scanning(bytes: nil, items: nil))
-        service.continuation.yield(.progress(scannedBytes: 42, items: 2))
-        model.cancel()
+        #expect(model.isScanning)
+        model.cancelScan()
         await work.value
-        #expect(model.phase == .cancelled)
-        let result = service.continuation.yield(
-            .finished(
-                root: SpaceLensNode(id: URL(fileURLWithPath: "/late"), name: "Late", size: 42),
-                unreadable: []))
+        if case .cancelled = model.phase {
+        } else {
+            Issue.record("The cancelled scan did not enter the cancelled state")
+        }
+        let result = service.continuation.yield(.finished(sweepFixtureResult()))
         if case .terminated = result {
         } else {
             Issue.record("Cancelled stream still accepts events")
         }
-        #expect(model.phase == .cancelled)
+        if case .cancelled = model.phase {
+        } else {
+            Issue.record("A late result replaced the cancelled state")
+        }
     }
 
     @Test @MainActor
     func readyScanFailuresDoNotBecomeAnEmptyResult() async {
-        let model = SpaceLensViewModel()
+        let model = SweepViewModel()
         await model.start(
             .startupVolume,
-            service: ScriptedSpaceLensService(
-                events: [], failure: FixtureFailure.denied)
+            service: ScriptedSweepService(events: [], failure: FixtureFailure.denied)
         ).value
-        #expect(model.phase == .failed(FixtureFailure.denied.localizedDescription))
+        guard case .failed(let message) = model.phase else {
+            Issue.record("A scan failure became an empty result")
+            return
+        }
+        #expect(message == FixtureFailure.denied.localizedDescription)
     }
 
     @Test @MainActor
@@ -234,13 +291,13 @@ private enum FixtureFailure: LocalizedError, Sendable {
     var errorDescription: String? { "Fixture denied" }
 }
 
-private final class ScriptedSpaceLensService: SpaceLensService {
+private final class ScriptedSweepService: SweepService, @unchecked Sendable {
     let availability: ModuleBackendAvailability
-    let events: [SpaceLensEvent]
+    let events: [SweepScanEvent]
     let failure: FixtureFailure?
 
     init(
-        availability: ModuleBackendAvailability = .ready, events: [SpaceLensEvent],
+        availability: ModuleBackendAvailability = .ready, events: [SweepScanEvent],
         failure: FixtureFailure? = nil
     ) {
         self.availability = availability
@@ -248,34 +305,126 @@ private final class ScriptedSpaceLensService: SpaceLensService {
         self.failure = failure
     }
 
-    func scan(_ scope: SpaceLensScope) -> AsyncThrowingStream<SpaceLensEvent, Error> {
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
         AsyncThrowingStream { continuation in
             for event in events { continuation.yield(event) }
-            continuation.finish(throwing: failure)
+            if let failure {
+                continuation.finish(throwing: failure)
+            } else {
+                continuation.finish()
+            }
         }
+    }
+
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        preconditionFailure("Selection preparation was not expected in this scan fixture")
+    }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        preconditionFailure("Direct deletion was not expected in this scan fixture")
+    }
+
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
+        preconditionFailure("Cleanup was not expected in this scan fixture")
+    }
+
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        preconditionFailure("Undo was not expected in this scan fixture")
     }
 }
 
-private final class SuspendedSpaceLensService: SpaceLensService {
+private final class ConfirmationOnlySweepService: SweepService, @unchecked Sendable {
+    private let live = LiveSweepService()
+
+    var availability: ModuleBackendAvailability { live.availability }
+
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
+        live.scan(scope)
+    }
+
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        try await live.prepareSelection(scanID: scanID, paths: paths)
+    }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        try await live.prepareDirectDeletion(selection)
+    }
+
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
+        throw ModuleServiceError.unavailable
+    }
+
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        throw ModuleServiceError.unavailable
+    }
+}
+
+private final class SuspendedSweepService: SweepService, @unchecked Sendable {
     let availability: ModuleBackendAvailability = .ready
-    let stream: AsyncThrowingStream<SpaceLensEvent, Error>
-    let continuation: AsyncThrowingStream<SpaceLensEvent, Error>.Continuation
+    let stream: AsyncThrowingStream<SweepScanEvent, Error>
+    let continuation: AsyncThrowingStream<SweepScanEvent, Error>.Continuation
     let started: AsyncStream<Void>
     private let startedContinuation: AsyncStream<Void>.Continuation
 
     init() {
-        let (stream, continuation) =
-            AsyncThrowingStream<SpaceLensEvent, Error>.makeStream()
+        let (stream, continuation) = AsyncThrowingStream<SweepScanEvent, Error>.makeStream()
         self.stream = stream
         self.continuation = continuation
         continuation.onTermination = { _ in continuation.finish() }
         (started, startedContinuation) = AsyncStream.makeStream()
     }
 
-    func scan(_ scope: SpaceLensScope) -> AsyncThrowingStream<SpaceLensEvent, Error> {
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
         startedContinuation.yield(())
         return stream
     }
+
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        preconditionFailure("Selection preparation was not expected in this scan fixture")
+    }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        preconditionFailure("Direct deletion was not expected in this scan fixture")
+    }
+
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
+        preconditionFailure("Cleanup was not expected in this scan fixture")
+    }
+
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        preconditionFailure("Undo was not expected in this scan fixture")
+    }
+}
+
+private func sweepFixtureResult(
+    id: UUID = UUID(),
+    coverage: SweepScanCoverage = SweepScanCoverage()
+) -> SweepScanResult {
+    let rootURL = URL(fileURLWithPath: "/Snapshot Volume", isDirectory: true)
+    let cacheURL = rootURL.appendingPathComponent("Caches", isDirectory: true)
+    let cache = SweepNode(
+        id: .item(cacheURL), name: "Caches", kind: .folder,
+        usage: SweepUsage(allocated: 2_000_000_000, logical: 2_400_000_000),
+        itemCount: 2, safety: .safe)
+    let protectedURL = rootURL.appendingPathComponent("System", isDirectory: true)
+    let protected = SweepNode(
+        id: .item(protectedURL), name: "System", kind: .folder,
+        usage: SweepUsage(allocated: 4_800_000_000, logical: 5_000_000_000),
+        safety: .protectedReadOnly)
+    let unknownURL = rootURL.appendingPathComponent("Private", isDirectory: true)
+    let unknown = SweepNode(
+        id: .item(unknownURL), name: "Private", kind: .folder, usage: nil,
+        isComplete: false, safety: .protectedReadOnly)
+    let aggregate = SweepNode(
+        id: .aggregate(parent: rootURL), name: "", kind: .aggregate,
+        usage: SweepUsage(allocated: 1_000_000, logical: 1_200_000),
+        isComplete: false, itemCount: 2, safety: .protectedReadOnly)
+    let root = SweepNode(
+        id: .item(rootURL), name: "Snapshot Volume", kind: .folder,
+        usage: SweepUsage(allocated: 12_800_000_000, logical: 14_000_000_000),
+        isComplete: false, itemCount: 5, children: [cache, protected, unknown, aggregate],
+        safety: .protectedReadOnly)
+    return SweepScanResult(id: id, root: root, coverage: coverage)
 }
 
 private actor ScriptedDailyToolsService: DailyToolsService {
@@ -351,32 +500,19 @@ private actor SuspendedDailyToolsService: DailyToolsService {
 /// Test-only, deterministic ready backends for offscreen screenshots. No real file or setting IO.
 enum ModuleSnapshotFixtures {
     static let expiry = Date(timeIntervalSince1970: 1_800_003_600)
-    static let unreadable = [URL(fileURLWithPath: "/Snapshot Volume/Private")]
-    static let root = SpaceLensNode(
-        id: URL(fileURLWithPath: "/Snapshot Volume"), name: "Snapshot Volume", size: 12_800_000_000,
-        children: [
-            SpaceLensNode(
-                id: URL(fileURLWithPath: "/Snapshot Volume/Projects"), name: "Projects",
-                size: 8_000_000_000,
-                children: [
-                    SpaceLensNode(
-                        id: URL(fileURLWithPath: "/Snapshot Volume/Projects/Archive"),
-                        name: "Archive", size: 2_000_000_000)
-                ]),
-            SpaceLensNode(
-                id: URL(fileURLWithPath: "/Snapshot Volume/System"), name: "System",
-                size: 4_800_000_000, isProtected: true),
-            SpaceLensNode(
-                id: URL(fileURLWithPath: "/Snapshot Volume/Private"), name: "Private", size: nil),
-        ])
+    static let result = sweepFixtureResult(
+        coverage: SweepScanCoverage(
+            permissionDenied: 1, otherUnreadable: 1, skippedMounts: 1,
+            unreadableExamples: [URL(fileURLWithPath: "/Snapshot Volume/Private")]))
     static let toolStates: [DailyTool: DailyToolState] = [
         .keepAwake: .active(until: expiry),
         .hideDesktopIcons: .inactive,
         .showHiddenFiles: .failed("Backend could not confirm the setting."),
     ]
-    static let spaceLensService: any SpaceLensService = ScriptedSpaceLensService(events: [
-        .progress(scannedBytes: 12_800_000_000, items: 5),
-        .finished(root: root, unreadable: unreadable),
+    static let sweepService: any SweepService = ScriptedSweepService(events: [
+        .progress(SweepScanProgress(
+            usage: SweepUsage(allocated: 12_800_000_000, logical: 14_000_000_000), items: 5)),
+        .finished(result),
     ])
     static let dailyToolsService: any DailyToolsService = ScriptedDailyToolsService(
         snapshots: [toolStates], staysOpen: true)

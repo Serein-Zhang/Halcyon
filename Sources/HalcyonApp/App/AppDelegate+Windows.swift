@@ -68,7 +68,7 @@ extension AppDelegate {
         // Explicit numbering remains stable when a module is hidden.
         let shortcuts: [SidebarPage: String] = [
             .overview: "1", .performance: "2", .sensors: "3",
-            .batteryPower: "4", .fanControl: "5", .spaceLens: "6", .dailyTools: "7", .help: "8",
+            .batteryPower: "4", .fanControl: "5", .sweep: "6", .dailyTools: "7", .help: "8",
         ]
         for (index, page) in SidebarPage.allCases.enumerated() {
             guard let shortcut = shortcuts[page] else { continue }

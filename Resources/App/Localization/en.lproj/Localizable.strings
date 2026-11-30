@@ -648,7 +648,7 @@
 
 "性能" = "Performance";
 "电池与电源" = "Battery & Power";
-"空间透镜" = "Space Lens";
+"拂尘" = "Sweep";
 "日常工具" = "Everyday Tools";
 "监测" = "Monitoring";
 "开发中" = "In development";
@@ -981,3 +981,50 @@
 "为常用操作设置全局组合键；点击右侧按钮后按下组合即可录制。" = "Set global shortcuts for common actions. Click the button on the right, then press a key combination to record it.";
 "打开选项列表" = "Open the options list.";
 "许可证" = "License";
+
+/* 拂尘 */
+"所选位置无法扫描。" = "The selected location cannot be scanned.";
+"文件操作失败（错误代码：%lld）。" = "File operation failed (error code: %lld).";
+"没有权限访问此位置。" = "You don’t have permission to access this location.";
+"项目不在最近一次扫描结果中，请重新扫描。" = "This item is not in the latest scan results. Scan again.";
+"项目自扫描后已发生变化，请重新扫描。" = "This item has changed since the scan. Scan again.";
+"不能清理受保护的位置。" = "Protected locations cannot be cleaned.";
+"请先选择要清理的项目。" = "Select items to clean first.";
+"不能同时选择彼此包含的项目。" = "Items that contain one another cannot be selected together.";
+"一次最多可选择 1024 个项目。" = "You can select up to 1,024 items at a time.";
+"直接删除确认已失效，请重新确认。" = "Direct deletion confirmation expired. Confirm again.";
+"另一项扫描、清理或恢复操作正在进行。" = "Another scan, cleanup, or restore operation is in progress.";
+"此磁盘没有可用的废纸篓，无法移入废纸篓。" = "This disk has no available Trash, so items cannot be moved to it.";
+"原位置已被其他项目占用，无法恢复。" = "The original location is occupied by another item. It cannot be restored.";
+"恢复凭据已失效或已使用。" = "The restore receipt has expired or has already been used.";
+"清理只完成了一部分，剩余项目位于：%@" = "Cleanup was only partially completed. Remaining items are at: %@";
+"清理只完成了一部分，部分数据可能已无法恢复。" = "Cleanup was only partially completed. Some data may no longer be recoverable.";
+"无法完成恢复，剩余项目保留在：%@" = "Restore could not be completed. Remaining items are at: %@";
+"扫描结束但没有返回结果，请重新扫描。" = "The scan ended without returning a result. Scan again.";
+
+"扫描只会覆盖已授权可读的项目；系统保护目录只读。" = "Scans include only items you’re authorized to read. System-protected locations are read-only.";
+"启动卷" = "Startup volume";
+"直接删除（不可撤销）" = "Direct Deletion (Irreversible)";
+"永久删除" = "Delete Permanently";
+"将永久删除 %lld 项，分配大小 %@。此操作不可撤销。" = "Permanently delete %lld items with an allocated size of %@. This action cannot be undone.";
+"分配大小" = "Allocated Size";
+"未知大小显示 —；不完整计量为下界。" = "Unknown sizes appear as —; incomplete measurements are lower bounds.";
+"已选择 %lld 项" = "%lld items selected";
+"移至废纸篓" = "Move to Trash";
+"直接删除…" = "Delete Permanently…";
+"正在处理 %lld / %lld 项" = "Processing %lld of %lld items";
+"取消当前操作" = "Cancel Operation";
+"正在处理" = "Processing";
+"扫描覆盖完整" = "Scan coverage is complete.";
+"扫描覆盖不完整：权限拒绝 %lld 项、其他不可读 %lld 项、跳过挂载点 %lld 个。" = "Scan coverage is incomplete: access denied for %lld items, %lld other items unreadable, and %lld mount points skipped.";
+"已移至废纸篓" = "Moved to Trash.";
+"已直接删除" = "Permanently deleted.";
+"已恢复" = "Restored.";
+"未执行" = "Not started.";
+"其余项目" = "Other items";
+"未命名项目" = "Unnamed item";
+"至少 %@" = "At least %@";
+"选择 %@" = "Select %@";
+"汇总项目" = "Aggregate items";
+"不可清理" = "Not eligible for cleanup";
+"聚合项目没有可选路径" = "Aggregate items have no selectable path";

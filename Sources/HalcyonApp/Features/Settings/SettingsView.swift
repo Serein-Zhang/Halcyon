@@ -323,7 +323,7 @@ private struct ModuleRow: View {
                         .font(DesignTokens.TypeSize.bodyFont)
                         .foregroundStyle(on ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                     switch module {
-                    case .spaceLens: SpaceLensBackendBadge()
+                    case .sweep: SweepBackendBadge()
                     case .dailyTools: DailyToolsBackendBadge()
                     default: EmptyView()
                     }

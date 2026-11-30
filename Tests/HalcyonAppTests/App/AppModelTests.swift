@@ -37,29 +37,34 @@ struct AppModelTests {
     @Test
     func sidebarContainsAllModuleDestinationsInStableGroups() {
         #expect(SidebarSection.allCases.flatMap(\.pages) == [
-            .overview, .performance, .sensors, .batteryPower, .fanControl, .spaceLens, .dailyTools,
+            .overview, .performance, .sensors, .batteryPower, .fanControl, .sweep, .dailyTools,
         ])
         #expect(SidebarPage.allCases == [
-            .overview, .performance, .sensors, .batteryPower, .fanControl, .spaceLens, .dailyTools,
+            .overview, .performance, .sensors, .batteryPower, .fanControl, .sweep, .dailyTools,
             .settings, .help,
         ])
         #expect(SidebarSection.monitoring.title == String(localized: "监测"))
         #expect(SidebarSection.control.title == String(localized: "控制"))
         #expect(SidebarSection.tools.title == String(localized: "工具"))
-        #expect(SidebarSection.tools.pages == [.spaceLens, .dailyTools])
+        #expect(SidebarSection.tools.pages == [.sweep, .dailyTools])
     }
 
     @Test
     func everyModuleHasAMatchingNavigablePage() {
         for module in AppModule.allCases {
             #expect(module.page.module == module)
-            #expect(module.page.rawValue == module.rawValue)
+            if module == .sweep {
+                #expect(module.rawValue == "spaceLens")
+                #expect(module.page.rawValue == "sweep")
+            } else {
+                #expect(module.page.rawValue == module.rawValue)
+            }
         }
-        #expect(AppModule.spaceLens.title == String(localized: "空间透镜"))
+        #expect(AppModule.sweep.title == String(localized: "拂尘"))
         #expect(AppModule.dailyTools.symbol == "wrench.and.screwdriver")
     }
 
-    @Test(arguments: [AppModule.spaceLens, .dailyTools]) @MainActor
+    @Test(arguments: [AppModule.sweep, .dailyTools]) @MainActor
     func restoredModulesRespectVisibilityAndSelectionFallback(_ module: AppModule) throws {
         let suite = "halcyon.tests.restored-modules.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

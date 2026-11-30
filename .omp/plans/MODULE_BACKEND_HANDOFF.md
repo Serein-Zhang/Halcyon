@@ -1,40 +1,45 @@
-# 空间透镜与日常工具：后端接入契约
+# 拂尘与日常工具：后端接入契约
 
 ## 当前交付与边界
 
-两模块已恢复侧栏「工具」分组、设置开关与页面路由。视图菜单固定为空间透镜 ⌘6、日常工具 ⌘7、帮助 ⌘8；关闭当前模块仍回到概览，旧 `halcyon.module.<rawValue>` 偏好直接复用。概览不添加无数据卡片。
+两模块已恢复侧栏「工具」分组、设置开关与页面路由。视图菜单固定为拂尘 ⌘6、日常工具 ⌘7、帮助 ⌘8；关闭当前模块仍回到概览，`AppModule.sweep` 的 `rawValue` 继续使用 `spaceLens`，现有 `halcyon.settings.module.\(module.rawValue).enabled` 偏好保持兼容。概览不添加无数据卡片。
 
-生产默认是 `UnavailableSpaceLensService`、`UnavailableDailyToolsService`：明确报告未接入；扫描及工具启用/关闭均抛出 `ModuleServiceError.unavailable`。没有磁盘遍历、系统设置修改、本地假开关、假进度或演示数据。真实后端尚未实现，默认页面不可操作是准确的能力状态。
-
-本交付没有构建、运行测试、操作桌面或启动/退出 App。视觉、快捷键实机与最终构建验收由集成主会话执行。
+生产组合根应注入 `LiveSweepService()`；测试或 SwiftUI 环境未显式注入时可用 `UnavailableSweepService` 明确表示不可用。扫描、清理和日常工具均不得伪造成功、空结果、系统状态或演示数据。
 
 ## 代码与注入点
 
-- `Sources/HalcyonCore/App/ModuleServices.swift`：UI 无关的协议、状态、树节点与错误。
-- `Sources/HalcyonApp/App/ModuleServiceEnvironment.swift`：默认不可用实现、环境键与设置状态胶囊。
-- `Sources/HalcyonApp/Features/SpaceLens/SpaceLensView.swift`、`Sources/HalcyonApp/Features/DailyTools/DailyToolsView.swift`：页面与可测试的 `@MainActor` 状态消费模型。
-- `AppDelegate.init(activateOnLaunch:spaceLensService:dailyToolsService:)` 接受服务；`hosted(...)` 为窗口与面板注入同一实例。核心分支接入只需在组合根换对象，不改页面。
-- SwiftUI 环境键：`\.spaceLensService`、`\.dailyToolsService`。未显式注入时仍是不可用服务。
+- `Sources/HalcyonCore/App/ModuleServices.swift`：通用模块可用性与日常工具协议；拂尘服务契约位于 Core 的 `Sweep/`，对 UI 提供类型别名。
+- `Sources/HalcyonPlatform/Sweep/`：文件系统扫描、归属分类和安全清理实现；文件访问与 AppKit 细节留在 Platform。
+- `Sources/HalcyonApp/Features/Sweep/SweepView.swift`：页面与 `SweepViewModel`；页面消费服务事件，不自行推断安全性或清理资格。
+- `AppDelegate` 在组合根注入服务，SwiftUI 环境键为 `\.sweepService`；测试或未注入时的不可用实现应给出明确错误。
 
-## 空间透镜
+## 拂尘
 
 ```swift
-package protocol SpaceLensService: AnyObject, Sendable {
+package protocol SweepService: AnyObject, Sendable {
     var availability: ModuleBackendAvailability { get }
-    func scan(_ scope: SpaceLensScope) -> AsyncThrowingStream<SpaceLensEvent, Error>
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error>
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch
 }
 ```
 
-- `ModuleBackendAvailability` 为 `.unavailable(reason:)` / `.needsPermission(detail:)` / `.ready`，原因必须已本地化，不能以零或空结果表示不可用。
-- `SpaceLensScope` 为 `.startupVolume` / `.folder(URL)`；页面提供系统文件夹选择器，不在进入页面时自动扫描。
-- 状态卡允许「刷新状态」重读 capability。权限变更后由用户刷新或重新进入页面；契约没有隐式权限提示或后台轮询。
-- `.progress(scannedBytes:items:)` 只提交真实累计计数，没有预计百分比。未收到计数时页面只显示不定进度。
-- 成功必须发出一次 `.finished(root:unreadable:)` 并结束流。未返回结果便正常结束会呈现失败；抛出的真实错误会直接呈现。`finished` 是终态，后续事件不再消费。
-- `SpaceLensNode` 用 URL 为稳定标识，`size: Int64?` 未知为 nil、真实零值为 0，`children` 为子树，`isProtected` 为后端的保护判断。页面在完成时一次性递归按大小降序排序，未知排最后，同大小按 URL 稳定排序。
-- 大纲可展开，名称保留完整换行，显示大小、受保护/不可读标记；`unreadable` 列表包含未进入树的失败位置，并明确提示结果可能不完整。
-- 取消、离开页面、关闭模块会取消消费任务。使用请求身份隔离，旧任务迟到的结果/错误不能覆盖新请求。
-- **后端必须在 stream 的 `continuation.onTermination` 中终止底层遍历**；只停止推送而继续扫描不符合契约。正常完成也需释放遍历资源。不要持有形成循环引用的 continuation。
-- 对 `.folder(URL)` 由实现处理安全作用域访问生命周期，并在成功/失败/取消时配对释放；不得通过全盘扫描来替代用户选择。
+- 页面只在用户主动操作后开始扫描；`.folder(URL)` 使用系统目录选择器，不进入页面即扫描。`availability` 表示能力而不是全盘授权；权限不足须明确呈现，不能返回假空结果。
+- `.startupVolume` 优先使用 `/System/Volumes/Data`，不可用时回退 `/`；仅遍历同一 `st_dev`，不重复计入只读系统快照或其它卷。此范围不代表 APFS 物理去重后的占用或启动卷总容量。
+- `.progress(SweepScanProgress)` 提供真实 `usage.allocated`、`usage.logical` 与 `items`，不提供百分比；未知值保持未知，不显示为零。成功只发一次 `.finished(SweepScanResult(id:root:coverage:))` 后结束；消费者读到成功终态并正常结束迭代时，已完成扫描索引仍可用于选择。成功终态交付前取消或流提前终止会立即取消 worker、释放 fd 与安全作用域，且不留下可清理候选；失败通过流抛出真实错误。
+- `SweepScanCoverage` 必须如实记录权限拒绝、不可读位置与跳过的挂载点。`permissionDenied` 只计真实 `EACCES`/`EPERM`；`isPermissionLimited` 不等价于系统设置开关。
+- `SweepNode.ID` 为 `.item(URL)` 或 `.aggregate(parent: URL)`；聚合节点的 `url` 是 nil，不能选择或清理。`usage == nil` 表示未知，`isComplete == false` 时已知大小只是下界。`kind` 区分目录、普通文件、软链、包、聚合和不可用；包递归计量但作为整体展示。
+- 展示树按分配量降序；每目录显示前三层、每层最重 20 项，其余放在末尾聚合节点。`itemCount` 含节点自身；未知不显示为 0。超出深度的内容不能整棵删除，用户可主动选择具体目录重新扫描。
+- `canClean` 只能使用后端结果，不由 UI 推断。保护、不可读、不完整或不可见的节点不得提供清理操作。选择必须来自最新完成扫描；每次新扫描开始即撤销旧选择与令牌。最多选择 1024 个非重叠路径，空选择、祖先/后代重叠和保护项均拒绝。
+- 扫描结果提供 `SweepOwner.identifier/name/applicationURL`；应用名称与 URL 由后端按 owner ID 有界缓存解析，未注册项回退到名称或 ID，共享容器不虚构单一所属应用。图标由 `@MainActor SweepApplications.icon(for: SweepOwner) -> NSImage?` 提供；nil 时 UI 使用通用符号。
+- 新 scan 会取消并替换旧 scan；scan 替换 scan 不返回 `.busy`。扫描期间若与清理或撤销冲突，scan 的 `AsyncThrowingStream` 抛出 `.busy`；清理/撤销请求若与扫描或另一项清理/撤销冲突，则在创建批次前同步抛出 `.busy`。
+- 清理默认使用 `.trash`；所在卷没有废纸篓时抛出 `.trashUnavailable`，绝不自动降级为直接删除。直接删除必须先调用 `prepareDirectDeletion` 获取服务持有的一次性确认令牌；令牌有效期 60 秒、仅最新令牌有效，调用准备方法本身绝不删除。`clean` 收到失效令牌时在创建批次前抛出 `.invalidConfirmation`。界面每次都要明确写出「直接删除（不可撤销）」、项目数量和分配大小；没有「不再询问」。用户取消不得调用 `clean`。
+- `FileManager.trashItem(at:resultingItemURL:)` 是按路径操作。执行前要紧邻复核路径、身份、保护条件并刷新运行应用状态，但复核与系统搬移不是原子操作，仍存在无法完全消除的竞争；不得宣称无竞争，也不得绕开此 API。
+- `clean` 与 `undo` 的请求级错误在创建批次前同步抛出；只有成功返回 `SweepBatch` 后才有进度或按项结果。`SweepBatch.progress` 的 `completed/total` 表示已有终态的项目数/总数；批次按路径稳定排序并串行执行。开始后取消也必须 `await result()`，不能把进度流取消当作丢弃结果。`result() async throws` 返回最终结果或实际错误。
+- 最终结果的每项使用 `url/outcome`，可能为 `.trashed`、`.deleted`、`.restored`、`.failed(SweepFailure)` 或 `.notStarted`。部分清理须作为 `.failed(.partialRemoval(recoveryLocation:))` 或 `.failed(.recoveryRequired(location:))` 等真实结果呈现恢复位置/不可恢复说明，不得伪装成未执行或整体成功。
+- `SweepBatchResult.undoReceipt` 仅在当前进程有效，最多保留最近 8 个批次；超出额度、进程退出或回执失效/已使用时，`undo` 在创建批次前抛出 `.undoUnavailable`。撤销验证废纸篓项目身份、原位置仍为空且父路径安全，不覆盖后来出现的文件；位置冲突作为 `.failed(.destinationOccupied)` 呈现。失败项保留供重试，成功项不重复执行。
 
 ## 日常工具
 
@@ -47,7 +52,7 @@ package protocol DailyToolsService: AnyObject, Sendable {
 }
 ```
 
-`availability` 同空间透镜，用于准确区分平台不支持/后端未接入、权限不足、已就绪；这也是设置胶囊不从任意错误字符串猜测权限的依据。
+`availability` 与拂尘一致，用于准确区分平台不支持/后端未接入、权限不足、已就绪；这也是设置胶囊不从任意错误字符串猜测权限的依据。
 
 - 工具为 `.keepAwake` / `.hideDesktopIcons` / `.showHiddenFiles`。
 - 状态为 `.unavailable(reason:)` / `.inactive` / `.active(until: Date?)` / `.failed(String)`，文本由后端本地化。
@@ -63,50 +68,33 @@ package protocol DailyToolsService: AnyObject, Sendable {
 ## 产品和权限底线
 
 - 完全磁盘访问只扩展允许读取的范围，不是扫描全盘的自动授权；用户主动发起扫描。
-- 系统保护目录始终只读。本阶段没有删除接口、树图或删除按钮。以后任何产品删除只能使用 `FileManager.trashItem`，不能加绕过选项。
+- 系统保护目录始终只读。普通删除移入废纸篓；拂尘的直接删除是不可撤销的独立操作，只能由用户逐次明确确认，且不得对保护路径、正在使用的应用包或未扫描路径开放。没有废纸篓时不得自动改为直接删除。
 - 两模块均以普通权限运行，不使用风扇助手；不得连接 `com.serein.fanfold.helper`，不得写 SMC、改变风扇状态、调用 sudo 或触发助手安装/卸载。
-- 后端不得在 unavailable/needsPermission 时返回成功或虚构空数据；权限拒绝、取消、部分不可读、失败必须有不同语义。
+- unavailable、权限不足、取消、部分不可读和失败必须保留不同语义；不得返回虚构的空结果或成功状态。
 
-## 集成主会话：截图接线（不改 renderer 所有权）
+## App/UI 与截图接线
 
-`Tests/HalcyonAppTests/UISnapshotRenderer.swift` 当前第 63–76 行 `hosted` 增加两个环境键的默认不可用服务注入；第 82 行已有 `SidebarPage.allCases`，所以两页默认的浅/深/900 pt 截图会自动纳入，无需再添加 switch 分支。
-
-`Tests/HalcyonAppTests/ModuleServicesTests.swift` 提供共享的测试限定 `ModuleSnapshotFixtures`（固定小树、保护节点、未知大小、不可读 URL；固定到期、关闭与无期限启用三种工具状态），不在产品源码携带演示数据。补 ready 结果截图建议：
-
-1. 将 `renderPages()` 改为 `async throws`；在渲染前真正消费脚本化扫描：
-
-   ```swift
-   let lens = SpaceLensViewModel()
-   await lens.start(.startupVolume, service: ModuleSnapshotFixtures.spaceLensService).value
-   ```
-
-2. 用 `hosted` 渲染以下内容（服务键放在传给 `hosted` 的内容内部，以免被 helper 的默认键覆盖），分别按浅/深与内容宽度 900/660 pt 输出：
-
-   ```swift
-   SpaceLensView(model: lens)
-       .environment(\.spaceLensService, ModuleSnapshotFixtures.spaceLensService)
-   DailyToolsView(model: DailyToolsViewModel(states: ModuleSnapshotFixtures.toolStates))
-       .environment(\.dailyToolsService, ModuleSnapshotFixtures.dailyToolsService)
-   ```
-
-   日常工具脚本流持续打开，每个订阅立即发送同一固定回读，真实启用/到期状态不会被误标连接中断；初始模型取的也是同一回读快照。以上是**测试固定数据**，不可替换生产 unavailable 默认。
-
-3. 建议文件名 `spaceLens-ready-{light,dark}[-narrow].png`、`dailyTools-active-{light,dark}[-narrow].png`。保持 ready 服务只作用于专门场景，默认场景必须继续证明后端未接入时的禁用原因。
-
-本分支未修改 `UISnapshotRenderer.swift`，也未生成或复核截图。
+- 页面路由为 `SidebarPage.sweep` → `SweepView`，快捷键仍为 ⌘6。ViewModel 消费 `.progress(SweepScanProgress)`、`.finished(SweepScanResult)` 与真实错误；结果中的 `id/root/coverage` 是 UI 状态来源。
+- 页面应区分未扫描、扫描中、扫描完成、覆盖不完整、权限受限、无可展示项、忙碌与失败等状态。不要自动扫描；取消扫描后不能保留可清理结果。选择状态、按钮可用性和直接删除确认均由服务契约约束，不能用 UI 推断的状态绕过 `canClean` 或确认令牌。
+- 聚合节点没有 URL，不显示可打开/可清理操作；按节点 `kind` 显示本地化的「其余项目」或「其他小文件」。未知大小与不完整数据须明确保留未知/下界语义。保护节点可展示但只读。
+- `SweepApplications.resolve` 提供应用名称，图标 API 在 Platform；解析不到名称或图标时使用通用回退，不阻塞扫描树。
+- UI 保持现有设计系统，不新增视觉语言。截图 fixture 放测试支持代码，使用固定合成树覆盖未知大小、聚合、保护节点、覆盖受限与失败状态；不得把 fixture 注入生产默认服务或声称是真实扫描结果。
+- 快照 renderer 位于 `Tests/HalcyonAppTests/Support/UISnapshotRenderer.swift`。若渲染拂尘完成态，应通过测试服务完整消费扫描事件后再渲染；默认场景仍展示后端不可用时的真实禁用原因。
 
 ## 本地化与验收建议
 
-原目录不存在 `_pending` 先例；按任务指定新建 `Resources/App/Localization/_pending/ModulesRestore.strings`，提供新增键及英文，须由本地化所有者去重合并到正式英文表，pending 表本身不进入运行时资源。插值沿用 `%lld` / `%@` 约定。
+英文表已有用户可见模块名键改为 `"拂尘" = "Sweep"`。新增拂尘文案只在 Core/App 实际键确定后追加到 `Resources/App/Localization/en.lproj/Localizable.strings` 末尾 `/* 拂尘 */` 段；不要猜测键名或插值参数，也不要建立未接入运行时资源的 pending 文件。插值沿用 `%lld` / `%@` 约定。
 
-建议集成后最窄检查：
+建议集成后运行：
 
 ```sh
-swift test --filter AppModelTests
-swift test --filter ModuleServicesTests
-HALCYON_UI_SNAPSHOT_PAGES=spaceLens,dailyTools,settings \
+swift build
+swift test --filter '[Ss]weep|scanner|walkerHonorsInjected|noUnlinkFlags|ModuleServicesTests|AppModelTests|AppModulesTests'
+HALCYON_UI_SNAPSHOT_PAGES=sweep,dailyTools,settings \
   sh Scripts/dev/render-ui-snapshots.sh
 sh Scripts/check/check-localization.sh
 ```
 
-测试覆盖模块分组/映射/可见性/关闭回退、默认不可用及命令拒绝、每订阅完整状态、递归排序与未知大小、ready 事件消费、权限/错误/提前结束、取消后迟到结果防护、非乐观工具状态、真实到期/失败快照、连接中断、取消命令后错误隔离及确定性时长。没有真实硬件或系统设置调用；未执行上述命令。
+测试覆盖模块分组/映射/旧偏好键兼容、默认不可用、树排序与未知大小、覆盖状态、取消与迟到事件隔离、选择边界、令牌过期/重放/篡改、扫描代次、清理及撤销结果。真实文件动作仅使用工作树 `.build` 下的临时 fixture，禁止操作真实用户文件或系统废纸篓。
+
+日常工具测试覆盖模块分组/映射/可见性/关闭回退、默认不可用及命令拒绝、每订阅完整状态、ready 事件消费、取消后迟到结果防护、非乐观工具状态、真实到期/失败快照、连接中断、取消命令后错误隔离及确定性时长。

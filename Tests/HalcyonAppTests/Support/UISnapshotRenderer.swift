@@ -18,8 +18,8 @@ struct UISnapshotRenderer {
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Finish asynchronous fixture loading before AppKit's nested rendering run loops.
-        let lens = SpaceLensViewModel()
-        await lens.start(.startupVolume, service: ModuleSnapshotFixtures.spaceLensService).value
+        let sweep = SweepViewModel()
+        await sweep.start(.startupVolume, service: ModuleSnapshotFixtures.sweepService).value
         let tools = try await ModuleSnapshotFixtures.dailyToolsModel()
         let suite = "halcyon.snapshot.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -42,7 +42,7 @@ struct UISnapshotRenderer {
             now: { Date(timeIntervalSince1970: 1_800_000_000) })
         let updater = Updater()
         let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
-        let unavailableLens = UnavailableSpaceLensService()
+        let unavailableSweep = UnavailableSweepService()
         let unavailableTools = UnavailableDailyToolsService()
         let end = Date(timeIntervalSince1970: 1_800_000_000)
         let standardBattery = BatteryReadings.parse([
@@ -92,7 +92,7 @@ struct UISnapshotRenderer {
                 .environmentObject(themeManager)
                 .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
-                .environment(\.spaceLensService, unavailableLens)
+                .environment(\.sweepService, unavailableSweep)
                 .environment(\.dailyToolsService, unavailableTools)
                 .environment(\.chartRendersFinalSample, true)
                 .defaultAppStorage(defaults)
@@ -111,7 +111,7 @@ struct UISnapshotRenderer {
         let pages = SidebarPage.allCases.filter { page in
             requested(
                 page.rawValue,
-                alias: page == .spaceLens || page == .dailyTools ? "module-states" : nil)
+                alias: page == .sweep || page == .dailyTools ? "module-states" : nil)
         }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             for page in pages {
@@ -205,21 +205,19 @@ struct UISnapshotRenderer {
                             "settings-\(category.rawValue)-\(name)-narrow.png"))
                 }
             }
-            if requested("module-states", alias: "spaceLens") {
+            if requested("module-states", alias: "sweep") {
                 try render(
                     hosted(
-                        SpaceLensView(model: lens)
-                            .environment(
-                                \.spaceLensService, ModuleSnapshotFixtures.spaceLensService)),
+                        SweepView(model: sweep)
+                            .environment(\.sweepService, ModuleSnapshotFixtures.sweepService)),
                     size: NSSize(width: 900, height: 720), appearance: appearance,
-                    to: directory.appendingPathComponent("spaceLens-ready-\(name).png"))
+                    to: directory.appendingPathComponent("sweep-ready-\(name).png"))
                 try render(
                     hosted(
-                        SpaceLensView(model: lens)
-                            .environment(
-                                \.spaceLensService, ModuleSnapshotFixtures.spaceLensService)),
+                        SweepView(model: sweep)
+                            .environment(\.sweepService, ModuleSnapshotFixtures.sweepService)),
                     size: NSSize(width: 660, height: 720), appearance: appearance,
-                    to: directory.appendingPathComponent("spaceLens-ready-\(name)-narrow.png"))
+                    to: directory.appendingPathComponent("sweep-ready-\(name)-narrow.png"))
             }
             if requested("module-states", alias: "dailyTools") {
                 try render(

@@ -8,59 +8,6 @@ package enum ModuleBackendAvailability: Equatable, Sendable {
     case ready
 }
 
-package enum SpaceLensScope: Equatable, Sendable {
-    case startupVolume
-    case folder(URL)
-}
-
-package struct SpaceLensNode: Identifiable, Equatable, Sendable {
-    package let id: URL
-    package let name: String
-    /// Unknown/unreadable sizes stay nil. Zero means a genuinely empty item.
-    package let size: Int64?
-    package let children: [SpaceLensNode]
-    package let isProtected: Bool
-
-    package init(
-        id: URL, name: String, size: Int64?, children: [SpaceLensNode] = [],
-        isProtected: Bool = false
-    ) {
-        self.id = id
-        self.name = name
-        self.size = size
-        self.children = children
-        self.isProtected = isProtected
-    }
-
-    /// Stable, descending size order at every level, with unknown sizes last.
-    package func sortedBySize() -> SpaceLensNode {
-        SpaceLensNode(
-            id: id, name: name, size: size,
-            children: children.map { $0.sortedBySize() }.sorted {
-                switch ($0.size, $1.size) {
-                case let (lhs?, rhs?) where lhs != rhs: return lhs > rhs
-                case (_?, nil): return true
-                case (nil, _?): return false
-                default: return $0.id.absoluteString < $1.id.absoluteString
-                }
-            },
-            isProtected: isProtected)
-    }
-}
-
-package enum SpaceLensEvent: Equatable, Sendable {
-    case progress(scannedBytes: Int64, items: Int)
-    case finished(root: SpaceLensNode, unreadable: [URL])
-}
-
-package protocol SpaceLensService: AnyObject, Sendable {
-    var availability: ModuleBackendAvailability { get }
-    /// One stream per scan. Emit exactly one finished event on success, then finish.
-    /// Cancellation/stream termination MUST cancel the underlying traversal, not only delivery.
-    /// No scans, permission prompts or filesystem changes occur before this explicit request.
-    func scan(_ scope: SpaceLensScope) -> AsyncThrowingStream<SpaceLensEvent, Error>
-}
-
 package enum DailyTool: String, CaseIterable, Hashable, Sendable {
     case keepAwake, hideDesktopIcons, showHiddenFiles
 }
@@ -89,14 +36,10 @@ package protocol DailyToolsService: AnyObject, Sendable {
 
 package enum ModuleServiceError: LocalizedError, Equatable, Sendable {
     case unavailable
-    case permissionRequired
-    case scanEndedWithoutResult
 
     package var errorDescription: String? {
         switch self {
         case .unavailable: String(localized: "后端尚未接入")
-        case .permissionRequired: String(localized: "扫描需要权限，请先按后端说明完成授权。")
-        case .scanEndedWithoutResult: String(localized: "扫描已结束，但后端未返回结果。")
         }
     }
 }
