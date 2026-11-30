@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// Whether a sidebar row draws the focus ring: any focused row, except a selected one where
+/// selection follows focus (its selected ground already marks the focus).
+enum SidebarRowFocusRing {
+    static func isVisible(
+        isFocused: Bool, isSelected: Bool, selectionFollowsFocus: Bool
+    ) -> Bool {
+        isFocused && (!isSelected || !selectionFollowsFocus)
+    }
+}
+
 /// List-row behavior. Selected rows use a restrained 12% accent ground. Keyboard focus draws one
 /// restrained ring. Where selection follows focus (the main sidebar: clicks and arrow keys move
 /// both), the selected ground already marks the focus, so the ring is limited to unselected rows.
@@ -15,14 +25,14 @@ package struct SidebarRowButtonStyle: ButtonStyle {
     package func makeBody(configuration: Configuration) -> some View {
         SidebarRowButtonAppearance(
             label: configuration.label, selected: selected,
-            showsFocusOnSelection: !selectionFollowsFocus, pressed: configuration.isPressed)
+            selectionFollowsFocus: selectionFollowsFocus, pressed: configuration.isPressed)
     }
 }
 
 private struct SidebarRowButtonAppearance<Label: View>: View {
     let label: Label
     let selected: Bool
-    let showsFocusOnSelection: Bool
+    let selectionFollowsFocus: Bool
     let pressed: Bool
 
     @State private var hovering = false
@@ -58,7 +68,9 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
             }
             .overlay {
                 shape.strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
-                    .opacity(focused && (!selected || showsFocusOnSelection) ? 1 : 0)
+                    .opacity(SidebarRowFocusRing.isVisible(
+                        isFocused: focused, isSelected: selected,
+                        selectionFollowsFocus: selectionFollowsFocus) ? 1 : 0)
             }
             .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
             .onHover { hovering = $0 }

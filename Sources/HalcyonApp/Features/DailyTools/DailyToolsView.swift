@@ -203,10 +203,16 @@ struct DailyToolsContent: View {
                     .foregroundStyle(statusColor(tool))
                     .fixedSize(horizontal: false, vertical: true)
                 if tool == .keepAwake {
-                    Picker("唤醒时长", selection: $duration) {
-                        ForEach(KeepAwakeDuration.allCases) { duration in
-                            Text(duration.title).tag(duration)
-                        }
+                    HStack(spacing: 8) {
+                        Text("唤醒时长")
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .accessibilityHidden(true)
+                        SelectMenu(
+                            String(localized: "唤醒时长"),
+                            selection: $duration,
+                            options: KeepAwakeDuration.allCases.map { .init($0.title, value: $0) })
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxWidth: 260, alignment: .leading)
                     .disabled(isDisabled(tool) || isActive(tool))

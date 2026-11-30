@@ -8,8 +8,9 @@ import Testing
 @Suite(.serialized)
 struct ChartPolishTests {
     @Test func niceTicksStayBetweenThreeAndFourWithoutUnnecessaryFractions() {
+        let scale = LiveChartScale.automatic(minimumSpan: 1)
         for range in [0.0...100, 0...80, 50...62, 55...61, 3.1...96.9, -23...17, 0...0.08] {
-            let ticks = YAxisDomainCalculator.ticks(for: range)
+            let ticks = YAxisDomainCalculator.ticks(for: range, scale: scale)
             #expect((3...4).contains(ticks.count))
             #expect(ticks.allSatisfy(range.contains))
             if ticks.count > 2 {

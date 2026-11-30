@@ -182,7 +182,6 @@
 "实际转速" = "Actual speed";
 "实际输入" = "Actual input";
 "容量为启动卷；可用容量取系统报告的「重要用途」值。速率为可读取的磁盘设备合计。" = "Capacity refers to the startup volume; available space is the system’s value for important usage. Rates are totals across readable disk devices.";
-"导出 CSV…" = "Export CSV…";
 "导出失败" = "Export failed";
 "尚无预设。可在自定义中设定转速并存储。" = "No presets yet. Set and save fan speeds in Custom.";
 "展开或收起原始 SMC 温度键" = "Expand or collapse raw SMC temperature keys";

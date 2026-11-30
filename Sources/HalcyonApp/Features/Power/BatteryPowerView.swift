@@ -136,7 +136,7 @@ private struct BatteryChargeHero: View {
                         color: DesignTokens.Colors.power, points: chargeHistory)],
                     domain: domain,
                     format: { "\(DisplayFormat.number($0, fractionDigits: 0))%" },
-                    scale: .percentage, height: 68,
+                    scale: .percentage, height: 120,
                     startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
             }
         }

@@ -46,10 +46,7 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     @StateObject private var nativeFocus = SelectionControlFocus()
     @State private var optionFrames: [Int: CGRect] = [:]
     @State private var hovered: Value?
-    /// Focus that arrived with a click: arrow keys still work, but no ring until the keyboard
-    /// is actually used (the selection moves to a value the pointer did not pick).
-    @State private var pointerFocused = false
-    @State private var pointerSelection: Value?
+    @State private var focusRing = FocusRingState<Value>()
 
     private var height: CGFloat {
         contentWidth ? 32 : (controlSize == .small || controlSize == .mini ? 24 : 28)
@@ -61,8 +58,7 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                 let option = options[index]
                 Button {
                     guard isEnabled else { return }
-                    pointerFocused = true
-                    pointerSelection = option.id
+                    focusRing.pointerDidChoose(option.id)
                     nativeFocus.requestFocus()
                     if option.id != selection { selection = option.id }
                 } label: {
@@ -128,7 +124,8 @@ struct SlidingSelectionRail<Value: Hashable>: View {
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
-                .opacity(nativeFocus.isFocused && !pointerFocused && isEnabled ? 1 : 0)
+                .opacity(focusRing.showsRing(
+                    isFocused: nativeFocus.isFocused, isEnabled: isEnabled) ? 1 : 0)
                 .allowsHitTesting(false)
         }
         .opacity(isEnabled ? 1 : 0.4)
@@ -137,10 +134,10 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                 ? DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion) : nil,
             value: selection)
         .onChange(of: nativeFocus.isFocused) { focused in
-            if !focused { pointerFocused = false }
+            focusRing.focusDidChange(isFocused: focused)
         }
         .onChange(of: selection) { value in
-            if value != pointerSelection { pointerFocused = false }
+            focusRing.selectionDidChange(to: value)
         }
         // Only the native bridge is exposed. The visible buttons keep mouse/hover delivery.
         .accessibilityHidden(true)
@@ -156,7 +153,9 @@ struct SlidingSelectionRail<Value: Hashable>: View {
 
     private var selectedSurface: some View {
         RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(colorScheme == .dark ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface)
+            // Dark: one more hoverFill layer on the track, so the thumb reads lighter than the
+            // groove (a solid surfaceRaised thumb read darker than the 8% white track).
+            .fill(colorScheme == .dark ? DesignTokens.Colors.hoverFill : DesignTokens.Colors.surface)
             .overlay(alignment: .top) {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(DesignTokens.Colors.edgeHighlight, lineWidth: 1)
@@ -164,6 +163,31 @@ struct SlidingSelectionRail<Value: Hashable>: View {
             .shadow(
                 color: colorScheme == .light ? DesignTokens.Colors.lightShadow : .clear,
                 radius: 2, x: 0, y: 1)
+    }
+}
+
+/// Whether the rail draws its focus ring. Focus that arrives with a click keeps the arrow keys
+/// working but draws no ring; the ring appears on Tab focus, or once the keyboard moves the
+/// selection to a value the pointer did not pick. Losing focus forgets the click.
+struct FocusRingState<Value: Hashable> {
+    private var pointerSelection: Value?
+    private var pointerFocused = false
+
+    mutating func pointerDidChoose(_ value: Value) {
+        pointerFocused = true
+        pointerSelection = value
+    }
+
+    mutating func focusDidChange(isFocused: Bool) {
+        if !isFocused { pointerFocused = false }
+    }
+
+    mutating func selectionDidChange(to value: Value) {
+        if value != pointerSelection { pointerFocused = false }
+    }
+
+    func showsRing(isFocused: Bool, isEnabled: Bool) -> Bool {
+        isFocused && !pointerFocused && isEnabled
     }
 }
 

@@ -74,14 +74,20 @@ private struct TickDomainGenerator: RandomNumberGenerator {
     }
 }
 
-@Test func yAxisPercentageRangeIsFixedAndTickCountIsBounded() {
+@Test func yAxisPercentageAxisUsesFixedRangeAndThreeTicks() {
     let now = Date(timeIntervalSince1970: 1_000)
     let percentage = YAxisDomainCalculator.update(
         values: [-20, 40, 125], now: now,
         previous: YAxisDomainState(range: 10...70), scale: .percentage)
     #expect(percentage.range == 0...100)
-    #expect(YAxisDomainCalculator.ticks(for: percentage.range).count <= 4)
+    #expect(YAxisDomainCalculator.ticks(for: percentage.range, scale: .percentage) == [0, 50, 100])
     #expect(YAxisDomainCalculator.ticks(for: 5...17, maximumCount: 3).count <= 3)
+}
+
+@Test func yAxisAutomaticScaleTicksMatchDirectAlgorithm() {
+    let range = -9.9...17.1
+    let scale = LiveChartScale.automatic(minimumSpan: 1)
+    #expect(YAxisDomainCalculator.ticks(for: range, scale: scale) == YAxisDomainCalculator.ticks(for: range))
 }
 
 @Test func yAxisExpandsImmediatelyAndWaitsBeforeLargeShrink() {

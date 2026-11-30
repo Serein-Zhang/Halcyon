@@ -91,6 +91,15 @@ package enum YAxisDomainCalculator {
         return YAxisDomainState(range: pending)
     }
 
+    package static func ticks(for range: ClosedRange<Double>, scale: LiveChartScale) -> [Double] {
+        switch scale {
+        case .percentage:
+            return [0, 50, 100]
+        case .automatic(_, _):
+            return ticks(for: range)
+        }
+    }
+
     package static func ticks(
         for range: ClosedRange<Double>, maximumCount: Int = maximumTickCount
     ) -> [Double] {
