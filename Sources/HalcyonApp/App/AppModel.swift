@@ -9,7 +9,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case sensors
     case batteryPower
     case fanControl
-    case spaceLens
+    case sweep
     case dailyTools
     case settings
     case help
@@ -23,7 +23,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: String(localized: "散热")
         case .batteryPower: String(localized: "电源")
         case .fanControl: String(localized: "折扇")
-        case .spaceLens: String(localized: "空间透镜")
+        case .sweep: String(localized: "拂尘")
         case .dailyTools: String(localized: "日常工具")
         case .settings: String(localized: "设置")
         case .help: String(localized: "帮助")
@@ -37,7 +37,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: "thermometer.medium"
         case .batteryPower: "bolt.batteryblock"
         case .fanControl: "fanblades"
-        case .spaceLens: "internaldrive"
+        case .sweep: "internaldrive"
         case .dailyTools: "wrench.and.screwdriver"
         case .settings: "gearshape"
         case .help: "questionmark.circle"
@@ -51,7 +51,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: .sensors
         case .batteryPower: .batteryPower
         case .fanControl: .fanControl
-        case .spaceLens: .spaceLens
+        case .sweep: .sweep
         case .dailyTools: .dailyTools
         case .overview, .settings, .help: nil
         }
@@ -66,7 +66,7 @@ extension AppModule {
         case .sensors: .sensors
         case .batteryPower: .batteryPower
         case .fanControl: .fanControl
-        case .spaceLens: .spaceLens
+        case .sweep: .sweep
         case .dailyTools: .dailyTools
         }
     }
@@ -77,7 +77,7 @@ extension AppModule {
         case .sensors: SidebarPage.sensors.title
         case .batteryPower: SidebarPage.batteryPower.title
         case .fanControl: SidebarPage.fanControl.title
-        case .spaceLens: String(localized: "空间透镜")
+        case .sweep: String(localized: "拂尘")
         case .dailyTools: String(localized: "日常工具")
         }
     }
@@ -88,7 +88,7 @@ extension AppModule {
         case .sensors: SidebarPage.sensors.symbol
         case .batteryPower: SidebarPage.batteryPower.symbol
         case .fanControl: SidebarPage.fanControl.symbol
-        case .spaceLens: "internaldrive"
+        case .sweep: "internaldrive"
         case .dailyTools: "wrench.and.screwdriver"
         }
     }
@@ -114,7 +114,7 @@ enum SidebarSection: CaseIterable, Identifiable {
         case .home: [.overview]
         case .monitoring: [.performance, .sensors, .batteryPower]
         case .control: [.fanControl]
-        case .tools: [.spaceLens, .dailyTools]
+        case .tools: [.sweep, .dailyTools]
         }
     }
 }

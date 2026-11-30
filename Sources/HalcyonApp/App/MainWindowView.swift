@@ -160,7 +160,7 @@ private struct PageHost: View {
         case .sensors: SensorsView()
         case .batteryPower: BatteryPowerView()
         case .fanControl: FanControlView()
-        case .spaceLens: SpaceLensView()
+        case .sweep: SweepView()
         case .dailyTools: DailyToolsView()
         case .settings: SettingsView()
         case .help: HelpView()

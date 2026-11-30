@@ -1,0 +1,403 @@
+import Foundation
+import HalcyonPlatform
+import Testing
+
+@testable import HalcyonCore
+@testable import HalcyonPlatform
+
+@Test func sweepSelectionRejectsAliasesOverlapsAndOversizedRequests() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let service = makeSweepService(actions: fakeSweepActions())
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+
+    let first = try #require(findSweepNode(named: "a.txt", in: scan.root))
+    let second = try #require(findSweepNode(named: "b.txt", in: scan.root))
+    let selection = try await service.prepareSelection(
+        scanID: scan.id, paths: [try #require(first.url), try #require(second.url)])
+    #expect(selection.count == 2)
+    #expect(selection.usage.logical == 7)
+
+    var failure: SweepFailure?
+    let changedTotal = SweepSelection(
+        scanID: selection.scanID, paths: selection.paths,
+        usage: SweepUsage(allocated: selection.usage.allocated, logical: selection.usage.logical + 1))
+    do {
+        _ = try service.clean(changedTotal, using: .trash)
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .notScanned)
+
+    let canonicalURL = try #require(first.url)
+    let alias = URL(fileURLWithPath: canonicalURL.path, isDirectory: true)
+    #expect(alias.absoluteString != canonicalURL.absoluteString)
+    do {
+        _ = try await service.prepareSelection(scanID: scan.id, paths: [alias])
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .notScanned)
+
+    let nested = try #require(findSweepNode(named: "nested", in: scan.root))
+    let nestedItem = try #require(findSweepNode(named: "inside.txt", in: nested))
+    failure = nil
+    do {
+        _ = try await service.prepareSelection(
+            scanID: scan.id, paths: [try #require(nested.url), try #require(nestedItem.url)])
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .overlappingSelection)
+
+    let excessive = Set((0..<1_025).map { URL(fileURLWithPath: "/unindexed-\($0)") })
+    failure = nil
+    do {
+        _ = try await service.prepareSelection(scanID: scan.id, paths: excessive)
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .selectionTooLarge)
+}
+
+@Test func newerSweepScanKeepsItsInventoryWhenAnOlderWorkerFinishesLate() async throws {
+    let olderFixture = try makeSweepFixture()
+    let newerFixture = try makeSweepFixture()
+    defer {
+        olderFixture.remove()
+        newerFixture.remove()
+    }
+    let scanner = SweepScanner(runningBundlePaths: [])
+    let olderInventory = try scanner.scan(.folder(olderFixture.scope), progress: { _ in })
+    let newerInventory = try scanner.scan(.folder(newerFixture.scope), progress: { _ in })
+    let barrier = SweepTestBarrier()
+    let service = LiveSweepService(
+        scan: { scope, _ in
+            if scope == .folder(olderFixture.scope) {
+                await barrier.pause()
+                return olderInventory
+            }
+            return newerInventory
+        },
+        actions: fakeSweepActions(),
+        now: { ContinuousClock().now })
+
+    let olderTask = Task {
+        try await finishedScan(service.scan(.folder(olderFixture.scope)))
+    }
+    await barrier.waitUntilEntered()
+    let current = try await finishedScan(service, scope: .folder(newerFixture.scope))
+    await barrier.release()
+    let olderResult = try? await olderTask.value
+    #expect(olderResult == nil)
+
+    let oldURL = try #require(findSweepNode(named: "a.txt", in: olderInventory.root)?.url)
+    var failure: SweepFailure?
+    do {
+        _ = try await service.prepareSelection(scanID: current.id, paths: [oldURL])
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .notScanned)
+    let currentURL = try #require(findSweepNode(named: "a.txt", in: newerInventory.root)?.url)
+    let currentSelection = try await service.prepareSelection(scanID: current.id, paths: [currentURL])
+    #expect(currentSelection.paths == [currentURL])
+}
+
+@Test func sweepConfirmationBindsSelectionExpiresAndCannotBeReplayed() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let clock = SweepTestClock()
+    let service = makeSweepService(actions: fakeSweepActions(), now: { clock.now() })
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let first = try #require(findSweepNode(named: "a.txt", in: scan.root))
+    let second = try #require(findSweepNode(named: "b.txt", in: scan.root))
+    let selectionA = try await service.prepareSelection(scanID: scan.id, paths: [try #require(first.url)])
+    let selectionB = try await service.prepareSelection(scanID: scan.id, paths: [try #require(second.url)])
+
+    let superseded = try await service.prepareDirectDeletion(selectionB)
+    let confirmation = try await service.prepareDirectDeletion(selectionA)
+    var failure: SweepFailure?
+    do {
+        _ = try service.clean(selectionB, using: .direct(superseded))
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .invalidConfirmation)
+
+    failure = nil
+    do {
+        _ = try service.clean(selectionB, using: .direct(confirmation))
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .invalidConfirmation)
+
+    let batch = try service.clean(selectionA, using: .direct(confirmation))
+    let result = try await batch.result()
+    #expect(result.items == [SweepBatchItemResult(url: try #require(first.url), outcome: .deleted)])
+    failure = nil
+    do {
+        _ = try service.clean(selectionA, using: .direct(confirmation))
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .invalidConfirmation)
+
+    let expiring = try await service.prepareDirectDeletion(selectionA)
+    clock.advance(.seconds(61))
+    failure = nil
+    do {
+        _ = try service.clean(selectionA, using: .direct(expiring))
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .invalidConfirmation)
+}
+
+@Test func sweepTrashBatchRetainsOnlyItemsStillNeedingUndo() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let failurePlan = SweepUndoFailurePlan()
+    let actions = fakeSweepActions(undo: { _, checkCancellation in
+        try checkCancellation()
+        try await failurePlan.attempt()
+    })
+    let service = makeSweepService(actions: actions)
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let urls = [
+        try #require(findSweepNode(named: "a.txt", in: scan.root)?.url),
+        try #require(findSweepNode(named: "b.txt", in: scan.root)?.url),
+    ]
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: Set(urls))
+    let cleaned = try await service.clean(selection, using: .trash).result()
+    #expect(cleaned.items.map(\.outcome) == [.trashed, .trashed])
+    #expect(cleaned.items.map(\.url) == urls.sorted { $0.path < $1.path })
+    let receipt = try #require(cleaned.undoReceipt)
+
+    let firstUndo = try await service.undo(receipt).result()
+    #expect(firstUndo.items.map(\.outcome) == [.failed(.destinationOccupied), .restored])
+    let pendingReceipt = try #require(firstUndo.undoReceipt)
+    #expect(pendingReceipt == receipt)
+
+    let retry = try await service.undo(pendingReceipt).result()
+    #expect(retry.items.count == 1)
+    #expect(retry.items[0].url == cleaned.items[0].url)
+    #expect(retry.items[0].outcome == .restored)
+    #expect(retry.undoReceipt == nil)
+
+    var failure: SweepFailure?
+    do {
+        _ = try service.undo(receipt)
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .undoUnavailable)
+}
+
+@Test func cancellingSweepBatchRetainsCompletedItemsAndProgress() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let barrier = SweepTestBarrier()
+    let actions = SweepActionOperations(
+        trash: { candidate, checkCancellation in
+            try checkCancellation()
+            if candidate.url.lastPathComponent == "b.txt" {
+                await barrier.pause()
+                try checkCancellation()
+            }
+            return SweepTrashRecord(
+                originalURL: candidate.url,
+                trashURL: fixture.container.appendingPathComponent("fake-trash", isDirectory: true)
+                    .appendingPathComponent(candidate.url.lastPathComponent),
+                identity: candidate.identity, digest: candidate.digest)
+        },
+        deleteImmediately: { _, checkCancellation in
+            try checkCancellation()
+            return SweepDirectDeletionResult(deletedCount: 1, failure: nil)
+        },
+        undo: { _, checkCancellation in try checkCancellation() })
+    let service = makeSweepService(actions: actions)
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let urls = [
+        try #require(findSweepNode(named: "a.txt", in: scan.root)?.url),
+        try #require(findSweepNode(named: "b.txt", in: scan.root)?.url),
+    ]
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: Set(urls))
+    let batch = try service.clean(selection, using: .trash)
+    await barrier.waitUntilEntered()
+    batch.cancel()
+    await barrier.release()
+
+    let result = try await batch.result()
+    #expect(result.items.map(\.url) == urls.sorted { $0.path < $1.path })
+    #expect(result.items.map(\.outcome) == [.trashed, .notStarted])
+    let receipt = try #require(result.undoReceipt)
+    var progress: [SweepBatchProgress] = []
+    for await update in batch.progress { progress.append(update) }
+    #expect(progress.count <= 1)
+    #expect(progress.last?.completed == selection.count)
+    #expect(progress.last?.total == selection.count)
+
+    let undo = try await service.undo(receipt).result()
+    #expect(undo.items == [SweepBatchItemResult(url: result.items[0].url, outcome: .restored)])
+    #expect(undo.undoReceipt == nil)
+}
+
+@Test func rescanningInvalidatesOldSelectionAndFailureMessageKeepsRecoveryLocation() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let service = makeSweepService(actions: fakeSweepActions())
+    let firstScan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let first = try #require(findSweepNode(named: "a.txt", in: firstScan.root))
+    let selection = try await service.prepareSelection(scanID: firstScan.id, paths: [try #require(first.url)])
+    let secondScan = try await finishedScan(service, scope: .folder(fixture.scope))
+    #expect(firstScan.id != secondScan.id)
+
+    var failure: SweepFailure?
+    do {
+        _ = try service.clean(selection, using: .trash)
+    } catch {
+        failure = error as? SweepFailure
+    }
+    #expect(failure == .notScanned)
+
+    let recovery = fixture.container.appendingPathComponent("recovery", isDirectory: true)
+    #expect(SweepFailure.recoveryRequired(location: recovery).userMessage.contains(recovery.path))
+    #expect(SweepFailure.partialRemoval(recoveryLocation: recovery).userMessage.contains(recovery.path))
+}
+
+private struct SweepFixture: Sendable {
+    let container: URL
+    let scope: URL
+
+    func remove() {
+        try? FileManager.default.removeItem(at: container)
+    }
+}
+
+private func makeSweepFixture() throws -> SweepFixture {
+    let fileManager = FileManager.default
+    let container = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
+        .appendingPathComponent(".build", isDirectory: true)
+        .appendingPathComponent("sweep-core-tests", isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let scope = container.appendingPathComponent("scope", isDirectory: true)
+    try fileManager.createDirectory(at: scope, withIntermediateDirectories: true)
+    try Data("abc".utf8).write(to: scope.appendingPathComponent("a.txt"))
+    try Data("defg".utf8).write(to: scope.appendingPathComponent("b.txt"))
+    let nested = scope.appendingPathComponent("nested", isDirectory: true)
+    try fileManager.createDirectory(at: nested, withIntermediateDirectories: false)
+    try Data("nested".utf8).write(to: nested.appendingPathComponent("inside.txt"))
+    return SweepFixture(container: container, scope: scope)
+}
+
+private func makeSweepService(
+    actions: SweepActionOperations,
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock().now }
+) -> LiveSweepService {
+    let scanner = SweepScanner(runningBundlePaths: [])
+    return LiveSweepService(
+        scan: { scope, progress in try scanner.scan(scope, progress: progress) },
+        actions: actions,
+        now: now)
+}
+
+private func fakeSweepActions(
+    undo: @escaping @Sendable (SweepTrashRecord, SweepCancellationCheck) async throws -> Void = {
+        _, checkCancellation in
+        try checkCancellation()
+    }
+) -> SweepActionOperations {
+    SweepActionOperations(
+        trash: { candidate, checkCancellation in
+            try checkCancellation()
+            let trashURL = candidate.url.deletingLastPathComponent()
+                .appendingPathComponent(".fake-trash", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString)
+            return SweepTrashRecord(
+                originalURL: candidate.url, trashURL: trashURL,
+                identity: candidate.identity, digest: candidate.digest)
+        },
+        deleteImmediately: { _, checkCancellation in
+            try checkCancellation()
+            return SweepDirectDeletionResult(deletedCount: 1, failure: nil)
+        },
+        undo: undo)
+}
+
+private func finishedScan(_ service: LiveSweepService, scope: SweepScope) async throws -> SweepScanResult {
+    try await finishedScan(service.scan(scope))
+}
+
+private func finishedScan(
+    _ stream: AsyncThrowingStream<SweepScanEvent, Error>
+) async throws -> SweepScanResult {
+    var result: SweepScanResult?
+    for try await event in stream {
+        if case .finished(let finished) = event { result = finished }
+    }
+    guard let result else { throw SweepFailure.scanEndedWithoutResult }
+    return result
+}
+
+private func findSweepNode(named name: String, in node: SweepNode) -> SweepNode? {
+    if node.name == name { return node }
+    for child in node.children {
+        if let match = findSweepNode(named: name, in: child) { return match }
+    }
+    return nil
+}
+
+private final class SweepTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock().now
+
+    func now() -> ContinuousClock.Instant {
+        lock.lock()
+        defer { lock.unlock() }
+        return instant
+    }
+
+    func advance(_ duration: Duration) {
+        lock.lock()
+        instant = instant.advanced(by: duration)
+        lock.unlock()
+    }
+}
+
+private actor SweepTestBarrier {
+    private var isEntered = false
+    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseContinuation: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        await withCheckedContinuation { continuation in
+            releaseContinuation = continuation
+            isEntered = true
+            for waiter in entryWaiters { waiter.resume() }
+            entryWaiters.removeAll(keepingCapacity: false)
+        }
+    }
+
+    func waitUntilEntered() async {
+        if isEntered { return }
+        await withCheckedContinuation { entryWaiters.append($0) }
+    }
+
+    func release() {
+        releaseContinuation?.resume()
+        releaseContinuation = nil
+    }
+}
+
+private actor SweepUndoFailurePlan {
+    private var failuresRemaining = 1
+
+    func attempt() throws {
+        if failuresRemaining > 0 {
+            failuresRemaining -= 1
+            throw SweepFailure.destinationOccupied
+        }
+    }
+}

@@ -154,7 +154,7 @@ struct OverviewMetricTiles: View {
         case .sensors: .sensors
         case .fanControl: .fanControl
         case .batteryPower: .batteryPower
-        case .spaceLens: .spaceLens
+        case .sweep: .sweep
         case .dailyTools: .dailyTools
         }
     }

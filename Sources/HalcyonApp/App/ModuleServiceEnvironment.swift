@@ -2,14 +2,30 @@ import HalcyonCore
 import HalcyonUI
 import SwiftUI
 
-/// Deliberately performs no filesystem reads or system-setting changes.
-final class UnavailableSpaceLensService: SpaceLensService {
+/// A deliberate non-filesystem fallback for previews and tests.
+final class UnavailableSweepService: SweepService {
     var availability: ModuleBackendAvailability {
         .unavailable(reason: String(localized: "后端尚未接入"))
     }
 
-    func scan(_ scope: SpaceLensScope) -> AsyncThrowingStream<SpaceLensEvent, Error> {
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
         AsyncThrowingStream { $0.finish(throwing: ModuleServiceError.unavailable) }
+    }
+
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        throw ModuleServiceError.unavailable
+    }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        throw ModuleServiceError.unavailable
+    }
+
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
+        throw ModuleServiceError.unavailable
+    }
+
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        throw ModuleServiceError.unavailable
     }
 }
 
@@ -36,8 +52,8 @@ final class UnavailableDailyToolsService: DailyToolsService {
     }
 }
 
-private struct SpaceLensServiceKey: EnvironmentKey {
-    static let defaultValue: any SpaceLensService = UnavailableSpaceLensService()
+private struct SweepServiceKey: EnvironmentKey {
+    static let defaultValue: any SweepService = UnavailableSweepService()
 }
 
 private struct DailyToolsServiceKey: EnvironmentKey {
@@ -45,9 +61,9 @@ private struct DailyToolsServiceKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var spaceLensService: any SpaceLensService {
-        get { self[SpaceLensServiceKey.self] }
-        set { self[SpaceLensServiceKey.self] = newValue }
+    var sweepService: any SweepService {
+        get { self[SweepServiceKey.self] }
+        set { self[SweepServiceKey.self] = newValue }
     }
 
     var dailyToolsService: any DailyToolsService {
@@ -81,8 +97,8 @@ extension ModuleBackendAvailability {
     }
 }
 
-struct SpaceLensBackendBadge: View {
-    @Environment(\.spaceLensService) private var service
+struct SweepBackendBadge: View {
+    @Environment(\.sweepService) private var service
 
     var body: some View {
         StatusCapsule(title: service.availability.statusTitle, color: service.availability.statusColor)

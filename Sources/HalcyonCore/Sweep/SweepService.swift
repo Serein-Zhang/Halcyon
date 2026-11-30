@@ -1,0 +1,552 @@
+import Foundation
+import Darwin
+import HalcyonPlatform
+
+package protocol SweepService: AnyObject, Sendable {
+    var availability: ModuleBackendAvailability { get }
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error>
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch
+}
+
+package struct SweepBatch: Sendable {
+    package let progress: AsyncStream<SweepBatchProgress>
+    private let task: Task<SweepBatchResult, Never>
+
+    init(
+        total: Int,
+        operation: @escaping @Sendable (SweepBatchProgressReporter) async -> SweepBatchResult
+    ) {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: SweepBatchProgress.self, bufferingPolicy: .bufferingNewest(1))
+        progress = stream
+        task = Task.detached(priority: .userInitiated) {
+            _ = continuation.yield(SweepBatchProgress(completed: 0, total: total))
+            let result = await operation { completed in
+                _ = continuation.yield(SweepBatchProgress(completed: completed, total: total))
+            }
+            continuation.finish()
+            return result
+        }
+    }
+
+    package func cancel() {
+        task.cancel()
+    }
+
+    package func result() async throws -> SweepBatchResult {
+        await task.value
+    }
+}
+
+typealias SweepBatchProgressReporter = @Sendable (Int) -> Void
+typealias SweepCancellationCheck = @Sendable () throws -> Void
+typealias SweepScanOperation = @Sendable (
+    SweepScope, @escaping @Sendable (SweepScanProgress) -> Void
+) async throws -> SweepInventory
+
+struct SweepActionOperations: Sendable {
+    let trash: @Sendable (SweepCandidate, SweepCancellationCheck) async throws -> SweepTrashRecord
+    let deleteImmediately: @Sendable (SweepCandidate, SweepCancellationCheck) async throws -> SweepDirectDeletionResult
+    let undo: @Sendable (SweepTrashRecord, @escaping SweepCancellationCheck) async throws -> Void
+
+    static var live: Self {
+        Self(
+            trash: { candidate, checkCancellation in
+                let actions = await SweepFileActions.live()
+                return try actions.trash(candidate, checkCancellation: checkCancellation)
+            },
+            deleteImmediately: { candidate, checkCancellation in
+                let actions = await SweepFileActions.live()
+                return try actions.deleteImmediately(candidate, checkCancellation: checkCancellation)
+            },
+            undo: { record, checkCancellation in
+                let actions = await SweepFileActions.live()
+                try actions.undo(record, checkCancellation: checkCancellation)
+            })
+    }
+}
+
+private struct SweepConfirmationRecord: Sendable {
+    let id: UUID
+    let selection: SweepSelection
+    let expiresAt: ContinuousClock.Instant
+}
+
+private struct SweepUndoRecordSet: Sendable {
+    let scopedFolder: URL?
+    var records: [URL: SweepTrashRecord]
+}
+
+private struct SweepServiceState {
+    var scanID: UUID?
+    var isScanning = false
+    var scanHandle: SweepScanHandle?
+    var inventory: SweepInventory?
+    var scope: SweepScope?
+    var operationID: UUID?
+    var confirmation: SweepConfirmationRecord?
+    var undoRecords: [UUID: SweepUndoRecordSet] = [:]
+    var undoOrder: [UUID] = []
+}
+
+private final class SweepLockedState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = SweepServiceState()
+
+    func withLock<Result>(_ body: (inout SweepServiceState) throws -> Result) rethrows -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(&value)
+    }
+}
+
+private final class SweepScanHandle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+    private var isCancelled = false
+
+    func install(_ task: Task<Void, Never>) {
+        lock.lock()
+        let cancelImmediately = isCancelled
+        if !cancelImmediately { self.task = task }
+        lock.unlock()
+        if cancelImmediately { task.cancel() }
+    }
+
+    func cancel() {
+        lock.lock()
+        isCancelled = true
+        let task = self.task
+        self.task = nil
+        lock.unlock()
+        task?.cancel()
+    }
+}
+
+package final class LiveSweepService: SweepService, @unchecked Sendable {
+    private static let maximumSelectionCount = 1_024
+    private static let confirmationLifetime = Duration.seconds(60)
+    private static let maximumUndoReceipts = 8
+
+    package var availability: ModuleBackendAvailability { .ready }
+
+    private let state = SweepLockedState()
+    private let scanOperation: SweepScanOperation
+    private let actions: SweepActionOperations
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    package convenience init() {
+        self.init(
+            scan: { scope, progress in
+                let scanner = await SweepScanner.live()
+                return try await scanner.scanResolvingOwners(scope, progress: progress)
+            },
+            actions: .live,
+            now: { ContinuousClock().now })
+    }
+
+    init(
+        scan: @escaping SweepScanOperation,
+        actions: SweepActionOperations,
+        now: @escaping @Sendable () -> ContinuousClock.Instant
+    ) {
+        scanOperation = scan
+        self.actions = actions
+        self.now = now
+    }
+
+    deinit {
+        let handle = state.withLock { $0.scanHandle }
+        handle?.cancel()
+    }
+
+    package func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let id = UUID()
+            let handle = SweepScanHandle()
+            let reservation = state.withLock { current -> (accepted: Bool, previous: SweepScanHandle?) in
+                guard current.operationID == nil else { return (false, nil) }
+                let previous = current.scanHandle
+                current.scanID = id
+                current.isScanning = true
+                current.scanHandle = handle
+                current.inventory = nil
+                current.scope = scope
+                current.confirmation = nil
+                return (true, previous)
+            }
+            reservation.previous?.cancel()
+            guard reservation.accepted else {
+                continuation.finish(throwing: SweepFailure.busy)
+                return
+            }
+            continuation.onTermination = { [weak self] termination in
+                if case .cancelled = termination { self?.cancelScan(id: id) }
+            }
+
+            let scan = scanOperation
+            let isCurrent: @Sendable () -> Bool = { [weak self] in self?.isCurrentScan(id: id) ?? false }
+            let cancel: @Sendable () -> Void = { [weak self] in self?.cancelScan(id: id) }
+            let worker = Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    try Task<Never, Never>.checkCancellation()
+                    let inventory = try await scan(scope) { progress in
+                        guard !Task<Never, Never>.isCancelled, isCurrent() else { return }
+                        if case .terminated = continuation.yield(.progress(progress)) {
+                            cancel()
+                        }
+                    }
+                    try Task<Never, Never>.checkCancellation()
+                    guard let self, let result = self.install(inventory, id: id) else {
+                        throw CancellationError()
+                    }
+                    switch continuation.yield(.finished(result)) {
+                    case .enqueued, .dropped:
+                        self.finishScan(id: id)
+                        continuation.finish()
+                    case .terminated:
+                        self.failScan(id: id)
+                        continuation.finish(throwing: CancellationError())
+                    @unknown default:
+                        self.failScan(id: id)
+                        continuation.finish(throwing: CancellationError())
+                    }
+                } catch {
+                    self?.failScan(id: id)
+                    continuation.finish(throwing: error)
+                }
+            }
+            handle.install(worker)
+        }
+    }
+
+    package func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        try state.withLock { current in
+            let candidates = try Self.validatedCandidates(scanID: scanID, paths: paths, state: current)
+            return try Self.makeSelection(scanID: scanID, candidates: candidates)
+        }
+    }
+
+    package func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        let currentTime = now()
+        return try state.withLock { current in
+            let candidates = try Self.validatedCandidates(scanID: selection.scanID, paths: selection.paths, state: current)
+            let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
+            guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
+            let id = UUID()
+            current.confirmation = SweepConfirmationRecord(
+                id: id, selection: verified, expiresAt: currentTime.advanced(by: Self.confirmationLifetime))
+            return SweepConfirmation(id: id)
+        }
+    }
+
+    package func clean(
+        _ selection: SweepSelection, using method: SweepCleanupMethod
+    ) throws -> SweepBatch {
+        let operationID = UUID()
+        let begin = try state.withLock { current -> (candidates: [SweepCandidate], scope: SweepScope?) in
+            guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
+            let candidates = try Self.validatedCandidates(
+                scanID: selection.scanID, paths: selection.paths, state: current)
+            let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
+            guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
+
+            switch method {
+            case .trash:
+                break
+            case .direct(let confirmation):
+                guard let saved = current.confirmation,
+                      saved.id == confirmation.id,
+                      Self.currentTimeIsValid(saved, now: now()),
+                      Self.matches(saved.selection, verified)
+                else { throw SweepFailure.invalidConfirmation }
+            }
+
+            current.operationID = operationID
+            current.confirmation = nil
+            return (candidates, current.scope)
+        }
+        return SweepBatch(total: begin.candidates.count) { [self] report in
+            await runCleanup(
+                operationID: operationID, candidates: begin.candidates,
+                scope: begin.scope, method: method, report: report)
+        }
+    }
+
+    package func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        let operationID = UUID()
+        let (urls, undoSet) = try state.withLock { current -> ([URL], SweepUndoRecordSet) in
+            guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
+            guard let saved = current.undoRecords[receipt.id], !saved.records.isEmpty else {
+                throw SweepFailure.undoUnavailable
+            }
+            current.operationID = operationID
+            current.confirmation = nil
+            let urls = saved.records.keys.sorted(by: Self.urlOrder)
+            return (urls, saved)
+        }
+        return SweepBatch(total: urls.count) { [self] report in
+            await runUndo(operationID: operationID, receipt: receipt, urls: urls, undoSet: undoSet, report: report)
+        }
+    }
+
+    private func runCleanup(
+        operationID: UUID, candidates: [SweepCandidate],
+        scope: SweepScope?, method: SweepCleanupMethod, report: SweepBatchProgressReporter
+    ) async -> SweepBatchResult {
+        let scopedFolder = Self.folderURL(in: scope)
+        let startedScope = scopedFolder?.startAccessingSecurityScopedResource() ?? false
+        defer {
+            if startedScope { scopedFolder?.stopAccessingSecurityScopedResource() }
+            endOperation(operationID)
+        }
+
+        var outcomes: [SweepBatchItemResult] = []
+        outcomes.reserveCapacity(candidates.count)
+        var trashed: [URL: SweepTrashRecord] = [:]
+        var cancellationReached = false
+        for (index, candidate) in candidates.enumerated() {
+            let outcome: SweepItemOutcome
+            if cancellationReached || Task<Never, Never>.isCancelled {
+                cancellationReached = true
+                outcome = .notStarted
+            } else {
+                do {
+                    try Task<Never, Never>.checkCancellation()
+                    switch method {
+                    case .trash:
+                        let record = try await actions.trash(candidate, cancellationCheck)
+                        trashed[record.originalURL] = record
+                        outcome = .trashed
+                    case .direct:
+                        let result = try await actions.deleteImmediately(candidate, cancellationCheck)
+                        if let failure = result.failure {
+                            outcome = .failed(failure)
+                        } else {
+                            outcome = .deleted
+                        }
+                    }
+                } catch is CancellationError {
+                    cancellationReached = true
+                    outcome = .notStarted
+                } catch let failure as SweepFailure {
+                    outcome = .failed(failure)
+                } catch {
+                    outcome = .failed(Self.failure(for: error))
+                }
+            }
+            outcomes.append(SweepBatchItemResult(url: candidate.url, outcome: outcome))
+            report(index + 1)
+        }
+
+        let receipt = trashed.isEmpty ? nil : storeUndoRecords(trashed, scope: scope)
+        return SweepBatchResult(items: outcomes, undoReceipt: receipt)
+    }
+
+    private func runUndo(
+        operationID: UUID, receipt: SweepUndoReceipt, urls: [URL], undoSet: SweepUndoRecordSet,
+        report: SweepBatchProgressReporter
+    ) async -> SweepBatchResult {
+        let startedScope = undoSet.scopedFolder?.startAccessingSecurityScopedResource() ?? false
+        defer {
+            if startedScope { undoSet.scopedFolder?.stopAccessingSecurityScopedResource() }
+            endOperation(operationID)
+        }
+
+        var outcomes: [SweepBatchItemResult] = []
+        outcomes.reserveCapacity(urls.count)
+        var pending = undoSet.records
+        var cancellationReached = false
+        for (index, url) in urls.enumerated() {
+            let outcome: SweepItemOutcome
+            if cancellationReached || Task<Never, Never>.isCancelled {
+                cancellationReached = true
+                outcome = .notStarted
+            } else if let record = pending[url] {
+                do {
+                    try Task<Never, Never>.checkCancellation()
+                    try await actions.undo(record, cancellationCheck)
+                    pending.removeValue(forKey: url)
+                    outcome = .restored
+                } catch is CancellationError {
+                    cancellationReached = true
+                    outcome = .notStarted
+                } catch let failure as SweepFailure {
+                    outcome = .failed(failure)
+                } catch {
+                    outcome = .failed(Self.failure(for: error))
+                }
+            } else {
+                outcome = .notStarted
+            }
+            outcomes.append(SweepBatchItemResult(url: url, outcome: outcome))
+            report(index + 1)
+        }
+
+        let remainingReceipt = updateUndoRecords(id: receipt.id, pending: pending)
+        return SweepBatchResult(items: outcomes, undoReceipt: remainingReceipt)
+    }
+
+    private func storeUndoRecords(_ records: [URL: SweepTrashRecord], scope: SweepScope?) -> SweepUndoReceipt {
+        let id = UUID()
+        let saved = SweepUndoRecordSet(scopedFolder: Self.folderURL(in: scope), records: records)
+        state.withLock { current in
+            current.undoRecords[id] = saved
+            current.undoOrder.append(id)
+            while current.undoOrder.count > Self.maximumUndoReceipts {
+                let expired = current.undoOrder.removeFirst()
+                current.undoRecords.removeValue(forKey: expired)
+            }
+        }
+        return SweepUndoReceipt(id: id)
+    }
+
+    private func updateUndoRecords(id: UUID, pending: [URL: SweepTrashRecord]) -> SweepUndoReceipt? {
+        state.withLock { current in
+            guard !pending.isEmpty else {
+                current.undoRecords.removeValue(forKey: id)
+                current.undoOrder.removeAll { $0 == id }
+                return nil
+            }
+            guard let saved = current.undoRecords[id] else { return nil }
+            current.undoRecords[id] = SweepUndoRecordSet(scopedFolder: saved.scopedFolder, records: pending)
+            return SweepUndoReceipt(id: id)
+        }
+    }
+
+    private func endOperation(_ id: UUID) {
+        state.withLock { current in
+            if current.operationID == id { current.operationID = nil }
+        }
+    }
+
+    private func isCurrentScan(id: UUID) -> Bool {
+        state.withLock { $0.scanID == id && $0.isScanning }
+    }
+
+    private func install(_ inventory: SweepInventory, id: UUID) -> SweepScanResult? {
+        state.withLock { current in
+            guard current.scanID == id, current.isScanning, current.operationID == nil else { return nil }
+            current.inventory = inventory
+            current.isScanning = false
+            return SweepScanResult(id: id, root: inventory.root, coverage: inventory.coverage)
+        }
+    }
+
+    private func finishScan(id: UUID) {
+        state.withLock { current in
+            guard current.scanID == id else { return }
+            current.isScanning = false
+            current.scanHandle = nil
+        }
+    }
+
+    private func failScan(id: UUID) {
+        state.withLock { current in
+            guard current.scanID == id else { return }
+            current.scanID = nil
+            current.isScanning = false
+            current.scanHandle = nil
+            current.inventory = nil
+            current.scope = nil
+            current.confirmation = nil
+        }
+    }
+
+    private func cancelScan(id: UUID) {
+        let handle = state.withLock { current -> SweepScanHandle? in
+            guard current.scanID == id, current.isScanning else { return nil }
+            let handle = current.scanHandle
+            current.scanID = nil
+            current.isScanning = false
+            current.scanHandle = nil
+            current.inventory = nil
+            current.scope = nil
+            current.confirmation = nil
+            return handle
+        }
+        handle?.cancel()
+    }
+
+    private static func validatedCandidates(
+        scanID: UUID, paths: Set<URL>, state current: SweepServiceState
+    ) throws -> [SweepCandidate] {
+        guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
+        guard current.scanID == scanID, let inventory = current.inventory else { throw SweepFailure.notScanned }
+        guard !paths.isEmpty else { throw SweepFailure.emptySelection }
+        guard paths.count <= maximumSelectionCount else { throw SweepFailure.selectionTooLarge }
+
+        var candidates: [SweepCandidate] = []
+        candidates.reserveCapacity(paths.count)
+        for path in paths {
+            guard path.isFileURL, let candidate = inventory.candidates[path],
+                  path.absoluteString == candidate.url.absoluteString
+            else { throw SweepFailure.notScanned }
+            candidates.append(candidate)
+        }
+        candidates.sort { urlOrder($0.url, $1.url) }
+        try rejectOverlaps(candidates.map(\.url))
+        return candidates
+    }
+
+    private static func makeSelection(scanID: UUID, candidates: [SweepCandidate]) throws -> SweepSelection {
+        var allocated: Int64 = 0
+        var logical: Int64 = 0
+        for candidate in candidates {
+            let nextAllocated = allocated.addingReportingOverflow(candidate.usage.allocated)
+            let nextLogical = logical.addingReportingOverflow(candidate.usage.logical)
+            guard !nextAllocated.overflow, !nextLogical.overflow else {
+                throw SweepFailure.fileSystem(code: EOVERFLOW)
+            }
+            allocated = nextAllocated.partialValue
+            logical = nextLogical.partialValue
+        }
+        let usage = SweepUsage(allocated: allocated, logical: logical)
+        return SweepSelection(scanID: scanID, paths: Set(candidates.map(\.url)), usage: usage)
+    }
+
+    private static func matches(_ left: SweepSelection, _ right: SweepSelection) -> Bool {
+        left.scanID == right.scanID && left.paths == right.paths && left.usage == right.usage
+            && left.count == right.count
+    }
+
+    private static func rejectOverlaps(_ urls: [URL]) throws {
+        let paths = urls.map { $0.standardizedFileURL.pathComponents }.sorted {
+            for (left, right) in zip($0, $1) where left != right { return left < right }
+            return $0.count < $1.count
+        }
+        guard paths.count > 1 else { return }
+        for index in 0..<(paths.count - 1) {
+            let parent = paths[index]
+            let child = paths[index + 1]
+            if parent.count < child.count && child.starts(with: parent) {
+                throw SweepFailure.overlappingSelection
+            }
+        }
+    }
+
+    private static func urlOrder(_ left: URL, _ right: URL) -> Bool {
+        left.path == right.path ? left.absoluteString < right.absoluteString : left.path < right.path
+    }
+
+    private static func folderURL(in scope: SweepScope?) -> URL? {
+        guard case .folder(let url) = scope else { return nil }
+        return url
+    }
+
+    private static func currentTimeIsValid(_ confirmation: SweepConfirmationRecord, now: ContinuousClock.Instant) -> Bool {
+        now < confirmation.expiresAt
+    }
+
+    private static func failure(for error: any Error) -> SweepFailure {
+        let nsError = error as NSError
+        return .fileSystem(code: Int32(clamping: nsError.code))
+    }
+}
+
+private let cancellationCheck: SweepCancellationCheck = {
+    try Task<Never, Never>.checkCancellation()
+}

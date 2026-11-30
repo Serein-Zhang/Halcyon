@@ -17,6 +17,20 @@ import Testing
     #expect(AppSettings(defaults: defaults).enabledModules == all)
 }
 
+@Test func sweepModuleKeepsItsLegacySettingsKey() throws {
+    let suite = "halcyon.tests.sweep-module.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let legacyKey = "halcyon.settings.module.spaceLens.enabled"
+    #expect(AppModule.sweep.rawValue == "spaceLens")
+    #expect(SettingsKey.moduleEnabled(.sweep) == legacyKey)
+    defaults.set(false, forKey: legacyKey)
+    #expect(!AppSettings(defaults: defaults).enabledModules.contains(.sweep))
+    defaults.set(true, forKey: SettingsKey.moduleEnabled(.sweep))
+    #expect(AppSettings(defaults: defaults).enabledModules.contains(.sweep))
+}
+
 @Test func samplingPlanIncludesOnlyEnabledModulesAndActiveConsumers() {
     let none = StatusItemsConfiguration(items: [])
     let plain = AppSettings()
