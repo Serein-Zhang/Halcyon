@@ -1,210 +1,304 @@
 import HalcyonCore
+import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
+/// The current level as a squarified map. Drilling in zooms out of the chosen tile; going back
+/// zooms the parent out from the tile the user came from.
 struct SweepTreemapView: View {
-    let node: SweepNode
+    let root: SweepNode
     @ObservedObject var model: SweepViewModel
+    @Binding var hovered: SweepMapHover?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shownPath: [SweepNode.ID] = []
 
-    private var knownNodes: [SweepNode] {
-        node.children.filter { ($0.allocated ?? 0) > 0 }
-    }
+    private var node: SweepNode { model.currentNode ?? root }
 
     var body: some View {
+        let level = node
         Group {
-            if knownNodes.isEmpty {
+            if SweepMapOrder.bySize(level.children).isEmpty {
                 Text(String(localized: "没有可计量大小的项目；未知大小仍保留在下方列表。"))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        DesignTokens.Colors.hoverFill,
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
                     .accessibilityLabel(String(localized: "当前层没有可计量大小的项目"))
             } else {
                 GeometryReader { geometry in
-                    let children = knownNodes
-                    let rectangles = SweepTreemapLayout.squarify(
-                        children.map { Double($0.allocated ?? 0) },
-                        in: CGRect(origin: .zero, size: geometry.size))
+                    let bounds = CGRect(origin: .zero, size: geometry.size)
                     ZStack(alignment: .topLeading) {
-                        ForEach(Array(children.enumerated()), id: \.element.id) { entry in
-                            let rectangle = rectangles[entry.offset]
-                            SweepTreemapTile(node: entry.element, model: model)
-                                .frame(
-                                    width: max(0.5, rectangle.width - 2),
-                                    height: max(0.5, rectangle.height - 2))
-                                .position(x: rectangle.midX, y: rectangle.midY)
-                                .transition(tileTransition)
-                        }
+                        SweepTreemapLevel(
+                            node: level,
+                            hueOffset: SweepMapPalette.offset(root: root, path: model.path),
+                            size: geometry.size, model: model, hovered: $hovered)
+                            .id(level.id)
+                            .transition(transition(in: bounds))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .animation(
-                        DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
-                        value: node.id)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                    .clipped()
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(String(localized: "空间分布图"))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { shownPath = model.path.map(\.id) }
+        .onChange(of: model.path.map(\.id)) { shownPath = $0 }
     }
 
-    private var tileTransition: AnyTransition {
-        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98))
+    /// Body runs before `shownPath` catches up, so the difference says which way the user moved.
+    private func transition(in bounds: CGRect) -> AnyTransition {
+        guard !reduceMotion, bounds.width > 0, bounds.height > 0 else { return .opacity }
+        let depth = model.path.count
+        if depth > shownPath.count, let current = model.path.last {
+            let parent = model.path.dropLast().last ?? root
+            guard let tile = SweepTileGeometry.layout(parent.children, in: bounds)
+                .first(where: { $0.id == current.id })
+            else { return .opacity }
+            let scale = min(max(max(tile.rect.width / bounds.width, tile.rect.height / bounds.height), 0.3), 0.92)
+            return .asymmetric(
+                insertion: .scale(scale: scale, anchor: anchor(of: tile.rect, in: bounds)).combined(with: .opacity),
+                removal: .opacity.animation(.easeOut(duration: 0.12)))
+        }
+        if depth < shownPath.count {
+            let cameFrom = shownPath[depth]
+            guard let tile = SweepTileGeometry.layout(node.children, in: bounds)
+                .first(where: { $0.id == cameFrom })
+            else { return .opacity }
+            let scale = min(max(min(bounds.width / max(tile.rect.width, 1), bounds.height / max(tile.rect.height, 1)), 1.08), 2.4)
+            return .asymmetric(
+                insertion: .scale(scale: scale, anchor: anchor(of: tile.rect, in: bounds)).combined(with: .opacity),
+                removal: .opacity.animation(.easeOut(duration: 0.12)))
+        }
+        return .opacity
+    }
+
+    private func anchor(of rect: CGRect, in bounds: CGRect) -> UnitPoint {
+        UnitPoint(x: rect.midX / bounds.width, y: rect.midY / bounds.height)
+    }
+}
+
+private struct SweepTreemapLevel: View {
+    let node: SweepNode
+    let hueOffset: Int
+    let size: CGSize
+    @ObservedObject var model: SweepViewModel
+    @Binding var hovered: SweepMapHover?
+
+    var body: some View {
+        let hues = SweepMapPalette.hueIndices(for: node.children, startingAt: hueOffset)
+        let tiles = SweepTileGeometry.layout(node.children, in: CGRect(origin: .zero, size: size))
+        ZStack(alignment: .topLeading) {
+            ForEach(tiles) { tile in
+                SweepTreemapTile(node: tile.node, hue: hues[tile.id], model: model, hovered: $hovered)
+                    .frame(
+                        width: max(0.5, tile.rect.width - SweepTileGeometry.gap),
+                        height: max(0.5, tile.rect.height - SweepTileGeometry.gap))
+                    .position(x: tile.rect.midX, y: tile.rect.midY)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 }
 
 private struct SweepTreemapTile: View {
     let node: SweepNode
+    let hue: Int?
     @ObservedObject var model: SweepViewModel
+    @Binding var hovered: SweepMapHover?
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovering = false
 
     private var selectionState: SweepViewModel.NodeSelectionState { model.selectionState(for: node) }
     private var sizeLabel: SweepSizeLabel { SweepFormat.size(node.usage, isComplete: node.isComplete) }
+    private var isHovered: Bool { hovered?.node == node.id }
+    private var hoveredChild: SweepNode.ID? { isHovered ? hovered?.child : nil }
 
     var body: some View {
-        Button(action: activate) {
-            GeometryReader { geometry in
-                let size = geometry.size
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(fillColor)
-
-                    if node.isDrillable && size.width >= 140 && size.height >= 84 {
-                        SweepTreemapPreview(children: node.children)
-                            .padding(4)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-
-                    if size.width >= 72 && size.height >= 40 {
-                        tileLabels()
-                            .padding(8)
-                    } else if case .aggregate = node.kind, size.width >= 70, size.height >= 24 {
-                        Text(node.displayName)
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .padding(8)
-                    }
-
-                    if isRemoved {
-                        Text(String(localized: "已移除"))
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            .padding(8)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    }
-
-                    tileIndicator
-                        .padding(7)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        GeometryReader { geometry in
+            let size = geometry.size
+            let preview = node.isDrillable ? SweepTileGeometry.previewRect(in: size) : nil
+            let showsBadge = size.width >= 40 && size.height >= 28
+            let label = SweepTileLabel.layout(for: size, reservesBadge: showsBadge && reservesBadge)
+            ZStack(alignment: .topTrailing) {
+                Button(action: activate) {
+                    tileFace(size: size, preview: preview, label: label)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(
-                            DesignTokens.Colors.textSecondary.opacity(node.isComplete ? 0.16 : 0.78),
-                            style: StrokeStyle(lineWidth: 1, dash: node.isComplete ? [] : [4, 3]))
+                .buttonStyle(.plain)
+                .focusable()
+                .help(helpText)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel)
+                .accessibilityValue(sizeLabel.accessibilityText)
+                .accessibilityHint(accessibilityHint)
+
+                if showsBadge {
+                    // Status marks travel with a name; on tiles too small to say what they are, a lone
+                    // mark is noise, and the readout line and list still carry it.
+                    indicator(showsStatus: label.content == .nameAndSize || label.content == .name)
+                        .padding(5)
                 }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(DesignTokens.Colors.hoverFill.opacity(isHovering ? 0.22 : 0))
-                        .allowsHitTesting(false)
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-        }
-        .buttonStyle(.plain)
-        .focusable()
-        .help(helpText)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(sizeLabel.accessibilityText)
-        .accessibilityHint(accessibilityHint)
-        .onHover { hovering in
-            withAnimation(DesignTokens.Motion.animation(
-                for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
-                isHovering = hovering
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let location):
+                    let next = SweepMapHover(node: node.id, child: child(at: location, preview: preview))
+                    if hovered != next {
+                        withAnimation(DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: reduceMotion)) {
+                            hovered = next
+                        }
+                    }
+                case .ended:
+                    if isHovered {
+                        withAnimation(DesignTokens.Motion.animation(for: .hoverOut, reduceMotion: reduceMotion)) {
+                            hovered = nil
+                        }
+                    }
+                }
             }
         }
     }
 
-    @ViewBuilder
-    private func tileLabels() -> some View {
-        ViewThatFits(in: .vertical) {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text(node.displayName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(sizeLabel.text)
-                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: true, vertical: false)
+    private func tileFace(size: CGSize, preview: CGRect?, label: SweepTileLabel) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SweepTileGeometry.cornerRadius(for: size), style: .continuous)
+        return ZStack(alignment: .topLeading) {
+            shape.fill(fillColor(framing: preview != nil))
+            if node.safety == .protectedReadOnly, hue != nil {
+                SweepHatch().stroke(DesignTokens.Colors.textSecondary.opacity(0.16), lineWidth: 1)
             }
-            .fixedSize(horizontal: false, vertical: true)
 
-            Text(node.displayName)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let preview, let hue {
+                SweepTreemapPreview(
+                    children: node.children, hue: SweepMapPalette.hue(hue), hoveredChild: hoveredChild,
+                    size: preview.size, model: model)
+                    .offset(x: preview.minX, y: preview.minY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
 
-            Color.clear.frame(width: 0, height: 0)
+            let besideMark = size.width - SweepTileLabel.padding * 2
+                - (label.clearance == .trailing ? SweepTileLabel.badgeReserve : 0)
+            SweepTileLabels(
+                node: node, sizeText: sizeLabel.text, content: label.content,
+                isMuted: isRemoved || hue == nil, strikes: isRemoved, showsOwnerIcon: besideMark >= 64)
+                .padding(SweepTileLabel.padding)
+                .padding(.trailing, label.clearance == .trailing ? SweepTileLabel.badgeReserve : 0)
+                .padding(.top, label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            if isRemoved, size.width >= 56, size.height >= 44 {
+                Text(String(localized: "已移除"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .lineLimit(1)
+                    .padding(SweepTileLabel.padding)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .accessibilityHidden(true)
+        .clipShape(shape)
+        .overlay {
+            if !node.isComplete {
+                shape.strokeBorder(
+                    DesignTokens.Colors.textSecondary.opacity(0.7),
+                    style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+        }
+        .overlay {
+            if isSelected {
+                shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
+            } else if isHovered, hoveredChild == nil {
+                shape.strokeBorder(strokeColor, lineWidth: 1.5)
+            }
+        }
+        .contentShape(shape)
+    }
+
+    private var strokeColor: Color {
+        guard let hue, !isRemoved else { return DesignTokens.Colors.textTertiary }
+        return SweepMapPalette.hue(hue)
+    }
+
+    private func fillColor(framing: Bool) -> Color {
+        guard let hue else {
+            let base: Double = node.kind == .aggregate ? 0.09 : 0.15
+            return DesignTokens.Colors.textTertiary.opacity(isHovered ? base + 0.07 : base)
+        }
+        let color = SweepMapPalette.hue(hue)
+        if isRemoved { return color.opacity(SweepMapTone.removedFill(colorScheme)) }
+        if framing {
+            return color.opacity(SweepMapTone.frameFill(colorScheme) + (isHovered ? 0.08 : 0))
+        }
+        return color.opacity(isHovered ? SweepMapTone.hoverFill(colorScheme) : SweepMapTone.fill(colorScheme))
+    }
+
+    private func child(at location: CGPoint, preview: CGRect?) -> SweepNode.ID? {
+        guard let preview, preview.contains(location) else { return nil }
+        let local = CGPoint(x: location.x - preview.minX, y: location.y - preview.minY)
+        return SweepTileGeometry.layout(node.children, in: CGRect(origin: .zero, size: preview.size))
+            .first { $0.rect.contains(local) }?.id
+    }
+
+    /// Room for the corner mark is kept whenever one can appear, so hovering never re-truncates.
+    private var reservesBadge: Bool {
+        switch selectionState {
+        case .selectable, .selected, .coveredByAncestor, .unavailable(.protected), .unavailable(.incomplete): true
+        case .removed, .limitReached, .unavailable(.aggregate): false
+        }
     }
 
     @ViewBuilder
-    private var tileIndicator: some View {
+    private func indicator(showsStatus: Bool) -> some View {
         switch selectionState {
         case .selected:
-            selectionBadge(isSelected: true)
+            selectionButton(isSelected: true)
         case .coveredByAncestor:
-            selectionBadge(isSelected: true)
-                .opacity(0.56)
+            SweepSelectionMark(isSelected: true, isCovered: true)
                 .help(String(localized: "已包含在上级选择中"))
-        case .selectable where isHovering:
-            selectionBadge(isSelected: false)
-        case .selectable where node.safety == .resetsApplicationState:
+        case .selectable where isHovered:
+            selectionButton(isSelected: false)
+        case .selectable where showsStatus && node.safety == .resetsApplicationState:
             Image(systemName: node.safety.symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(node.safety.tint)
                 .frame(width: 18, height: 18)
-                .background(DesignTokens.Colors.surface.opacity(0.85), in: Circle())
+                .background(DesignTokens.Colors.surface.opacity(0.9), in: Circle())
                 .help(node.safety.title)
-        case .unavailable(.protected), .unavailable(.incomplete):
+                .accessibilityHidden(true)
+        case .unavailable(.protected) where showsStatus, .unavailable(.incomplete) where showsStatus:
             Image(systemName: "lock.fill")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
         default:
             EmptyView()
         }
     }
 
-    private func selectionBadge(isSelected: Bool) -> some View {
-        Circle()
-            .fill(isSelected ? DesignTokens.Colors.accentFill : DesignTokens.Colors.surface.opacity(0.78))
-            .overlay {
-                Circle()
-                    .strokeBorder(isSelected ? Color.clear : DesignTokens.Colors.textSecondary, lineWidth: 1)
+    /// The mark is its own control so folders, which open on click, can still be selected here.
+    private func selectionButton(isSelected: Bool) -> some View {
+        Button {
+            guard !model.isBusy else { return }
+            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                model.setSelected(!isSelected, node: node)
             }
-            .overlay {
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(DesignTokens.Colors.primaryButtonForeground)
-                }
-            }
-            .frame(width: 18, height: 18)
+        } label: {
+            SweepSelectionMark(isSelected: isSelected)
+                .background(
+                    isSelected ? Color.clear : DesignTokens.Colors.surface.opacity(0.9), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isBusy)
+        .help(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
+        .accessibilityLabel(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
     }
 
-    private var fillColor: Color {
-        if isRemoved { return node.category.color.opacity(0.24) }
-        if case .aggregate = node.kind { return DesignTokens.Colors.hoverFill }
-        if case .protectedReadOnly = node.safety { return DesignTokens.Colors.hoverFill }
-        return node.category.color.opacity(0.42)
+    private var isSelected: Bool {
+        if case .selected = selectionState { true } else { false }
     }
 
     private var isRemoved: Bool {
@@ -212,7 +306,7 @@ private struct SweepTreemapTile: View {
     }
 
     private var accessibilityLabel: String {
-        "\(node.displayName)，\(sizeLabel.accessibilityText)，\(node.safety.title)"
+        "\(node.displayName)，\(sizeLabel.accessibilityText)，\(node.safetyStyle.title)"
     }
 
     private var accessibilityHint: String {
@@ -243,14 +337,17 @@ private struct SweepTreemapTile: View {
             case .unavailable(.protected): action = String(localized: "受保护项目只读")
             }
         }
-        return String(localized: "\(node.displayName) · \(sizeLabel.accessibilityText) · \(node.safety.title) · \(action)")
+        return String(localized: "\(node.displayName) · \(sizeLabel.accessibilityText) · \(node.safetyStyle.title) · \(action)")
     }
 
     private func activate() {
         guard !model.isBusy else { return }
         let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
         if node.isDrillable {
-            withAnimation(animation) { model.drill(into: node) }
+            withAnimation(animation) {
+                hovered = nil
+                model.drill(into: node)
+            }
             return
         }
         withAnimation(animation) {
@@ -263,39 +360,196 @@ private struct SweepTreemapTile: View {
     }
 }
 
-private struct SweepTreemapPreview: View {
-    let children: [SweepNode]
-
-    private var knownChildren: [SweepNode] {
-        children.filter { ($0.allocated ?? 0) > 0 }
-    }
+/// One line per fact and never a wrap inside a word: folder names truncate at the end, file and
+/// bundle names in the middle so their extensions stay readable.
+private struct SweepTileLabels: View {
+    let node: SweepNode
+    let sizeText: String
+    let content: SweepTileLabel.Content
+    let isMuted: Bool
+    let strikes: Bool
+    /// The app icon costs 19 pt of the name line, so narrow tiles keep the name instead.
+    let showsOwnerIcon: Bool
 
     var body: some View {
-        GeometryReader { geometry in
-            let nodes = knownChildren
-            let rectangles = SweepTreemapLayout.squarify(
-                nodes.map { Double($0.allocated ?? 0) },
-                in: CGRect(origin: .zero, size: geometry.size))
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(nodes.enumerated()), id: \.element.id) { entry in
-                    let rectangle = rectangles[entry.offset]
-                    RoundedRectangle(cornerRadius: DesignTokens.Corner.chartBar, style: .continuous)
-                        .fill(previewColor(for: entry.element).opacity(0.20))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: DesignTokens.Corner.chartBar, style: .continuous)
-                                .strokeBorder(DesignTokens.Colors.surface.opacity(0.36), lineWidth: 0.5)
-                        }
-                        .frame(
-                            width: max(0, rectangle.width - 2),
-                            height: max(0, rectangle.height - 2))
-                        .position(x: rectangle.midX, y: rectangle.midY)
+        switch content {
+        case .nameAndSize:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 0) {
+                    if showsOwnerIcon, let owner = node.owner {
+                        SweepOwnerIcon(owner: owner, size: 14, showsPlaceholder: false, trailingGap: 5)
+                    }
+                    name(size: 12)
                 }
+                // A size is never truncated: the category glyph gives way first, then the line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        if node.category != .other {
+                            Image(systemName: node.category.symbol)
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        Text(sizeText)
+                            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    }
+                    .fixedSize()
+                    Text(sizeText)
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
+            .accessibilityHidden(true)
+        case .name:
+            name(size: 11)
+                .accessibilityHidden(true)
+        case .size:
+            // Too narrow for a truncated name, but a short name that fits whole still beats a bare size.
+            ViewThatFits(in: [.horizontal, .vertical]) {
+                VStack(alignment: .leading, spacing: 1) {
+                    name(size: 11).fixedSize()
+                    compactSize
+                }
+                name(size: 11).fixedSize()
+                compactSize
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .accessibilityHidden(true)
+        case .none:
+            EmptyView()
         }
     }
-    private func previewColor(for node: SweepNode) -> Color {
-        if case .aggregate = node.kind { return DesignTokens.Colors.hoverFill }
-        if case .protectedReadOnly = node.safety { return DesignTokens.Colors.hoverFill }
-        return node.category.color
+
+    private var compactSize: some View {
+        Text(sizeText)
+            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .fixedSize()
+    }
+
+    private func name(size: CGFloat) -> some View {
+        SweepNodeName(
+            node: node, fontSize: size,
+            color: isMuted ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary,
+            strikes: strikes)
+    }
+}
+
+/// The next level inside a folder tile, in the folder's hue at stepped tones, labelled where it fits.
+/// Removed and selected items keep the marks they carry on their own level.
+private struct SweepTreemapPreview: View {
+    let children: [SweepNode]
+    let hue: Color
+    let hoveredChild: SweepNode.ID?
+    let size: CGSize
+    @ObservedObject var model: SweepViewModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let tiles = SweepTileGeometry.layout(children, in: CGRect(origin: .zero, size: size))
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(tiles.enumerated()), id: \.element.id) { entry in
+                let tile = entry.element
+                let tileSize = CGSize(
+                    width: max(0, tile.rect.width - SweepTileGeometry.gap),
+                    height: max(0, tile.rect.height - SweepTileGeometry.gap))
+                let shape = RoundedRectangle(
+                    cornerRadius: min(4, SweepTileGeometry.cornerRadius(for: tileSize)), style: .continuous)
+                let selected = isSelected(tile.node)
+                ZStack(alignment: .topLeading) {
+                    shape.fill(fill(for: tile.node, index: entry.offset))
+                    if tile.node.safety == .protectedReadOnly, !SweepMapPalette.isNeutral(tile.node) {
+                        SweepHatch().stroke(DesignTokens.Colors.textSecondary.opacity(0.16), lineWidth: 1)
+                    }
+                    label(for: tile.node, size: tileSize)
+                        .padding(.trailing, selected ? 14 : 0)
+                    if selected, tileSize.width >= 34, tileSize.height >= 22 {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(DesignTokens.Colors.primaryButtonForeground, DesignTokens.Colors.accentFill)
+                            .padding(3)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
+                }
+                .overlay {
+                    if selected {
+                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 1.5)
+                    } else if hoveredChild == tile.id {
+                        shape.strokeBorder(hue, lineWidth: 1.5)
+                    }
+                }
+                .clipShape(shape)
+                .frame(width: tileSize.width, height: tileSize.height)
+                .position(x: tile.rect.midX, y: tile.rect.midY)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private func fill(for node: SweepNode, index: Int) -> Color {
+        let hovered = hoveredChild == node.id ? 0.14 : 0
+        if SweepMapPalette.isNeutral(node) {
+            return DesignTokens.Colors.textTertiary.opacity(0.14 + hovered)
+        }
+        if case .removed = model.selectionState(for: node) {
+            return hue.opacity(SweepMapTone.removedFill(colorScheme))
+        }
+        return hue.opacity(SweepMapTone.previewFill(index, colorScheme) + hovered)
+    }
+
+    private func isSelected(_ node: SweepNode) -> Bool {
+        if case .selected = model.selectionState(for: node) { true } else { false }
+    }
+
+    @ViewBuilder
+    private func label(for node: SweepNode, size: CGSize) -> some View {
+        let style = SweepTileLabel.previewContent(for: size)
+        let isRemoved = model.selectionState(for: node) == .removed
+        if style != .none {
+            VStack(alignment: .leading, spacing: 1) {
+                SweepNodeName(
+                    node: node, fontSize: 10,
+                    color: isRemoved ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary,
+                    strikes: isRemoved)
+                if style == .nameAndSize {
+                    Text(isRemoved ? String(localized: "已移除") : SweepFormat.size(node.usage, isComplete: node.isComplete).text)
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary.opacity(0.66))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
+        }
+    }
+}
+
+/// One-line item name. Aggregates never cut their count: they drop to a bare 「其余」 instead.
+struct SweepNodeName: View {
+    let node: SweepNode
+    let fontSize: CGFloat
+    let color: Color
+    var strikes = false
+
+    var body: some View {
+        if case .aggregate = node.kind {
+            ViewThatFits(in: .horizontal) {
+                text(node.displayName).fixedSize()
+                text(String(localized: "其余")).fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
+        } else {
+            text(node.displayName)
+                .lineLimit(1)
+                .truncationMode(node.nameTruncation)
+        }
+    }
+
+    private func text(_ value: String) -> Text {
+        Text(value)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundColor(color)
+            .strikethrough(strikes)
     }
 }

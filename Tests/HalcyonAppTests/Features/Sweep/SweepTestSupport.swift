@@ -6,6 +6,8 @@ import Testing
 @testable import HalcyonApp
 
 final class FakeSweepService: SweepService, @unchecked Sendable {
+    var root: SweepNode?
+
     var availability: ModuleBackendAvailability = .ready
     var scanEvents: [SweepScanEvent] = []
     var holdsScanOpen = false
@@ -45,10 +47,13 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
 
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
         lock.withLock { _prepareCalls.append(paths) }
-        let root = SweepFixtures.result().root
+        let roots = [root, SweepFixtures.result().root, SweepFixtures.realisticResult().root]
         var usage = SweepUsage.zero
         for path in paths {
-            if let node = SweepFixtures.node(path.path, in: root), let amount = node.usage { usage.add(amount) }
+            let node = roots.compactMap { $0 }.lazy.compactMap {
+                SweepFixtures.node(path.path, in: $0)
+            }.first
+            if let amount = node?.usage { usage.add(amount) }
         }
         return SweepSelection(scanID: scanID, paths: paths, usage: usage)
     }
@@ -156,6 +161,199 @@ enum SweepFixtures {
                              isComplete: false, itemCount: 500, children: [users, apps, system, unavailable, aggregate],
                              category: .other, safety: .protectedReadOnly)
         return SweepScanResult(id: UUID(), root: root, coverage: coverage)
+    }
+
+    static func realisticURL(_ relative: String) -> URL { url(relative) }
+
+    static func realisticResult() -> SweepScanResult {
+        func owner(_ identifier: String, _ name: String) -> SweepOwner {
+            SweepOwner(identifier: identifier, name: name)
+        }
+        let xcode = owner("com.apple.dt.Xcode", "Xcode")
+        let docker = owner("com.docker.docker", "Docker")
+        let chrome = owner("com.google.Chrome", "Google Chrome")
+        let spotify = owner("com.spotify.client", "Spotify")
+        let homebrew = owner("org.homebrew", "Homebrew")
+        let slack = owner("com.tinyspeck.slackmacgap", "Slack")
+        let code = owner("com.microsoft.VSCode", "Visual Studio Code")
+        let google = owner("com.google", "Google")
+        let adobe = owner("com.adobe", "Adobe")
+        let wechat = owner("com.tencent.xinWeChat", "微信")
+
+        func aggregate(_ parent: String, _ bytes: Int64, _ count: Int) -> SweepNode {
+            SweepNode(
+                id: .aggregate(parent: url(parent)), name: "", kind: .aggregate,
+                usage: SweepUsage(allocated: bytes, logical: bytes),
+                isComplete: false, itemCount: count, category: .other, safety: .protectedReadOnly)
+        }
+        func node(
+            _ path: String, _ name: String, _ kind: SweepNode.Kind = .folder,
+            _ bytes: Int64?, _ category: SweepCategory, _ safety: SweepSafety = .safe,
+            _ complete: Bool = true, _ owner: SweepOwner? = nil,
+            children: [SweepNode] = [], _ count: Int = 1
+        ) -> SweepNode {
+            let ordered = children.sorted {
+                if ($0.kind == .aggregate) != ($1.kind == .aggregate) { return $1.kind == .aggregate }
+                return ($0.usage?.allocated ?? -1) > ($1.usage?.allocated ?? -1)
+            }
+            return SweepNode(
+                id: .item(url(path)), name: name, kind: kind,
+                usage: bytes.map { SweepUsage(allocated: $0, logical: $0) },
+                isComplete: complete, itemCount: count, children: ordered,
+                owner: owner, category: category, safety: safety)
+        }
+
+        let derived = node("Users/serein/Library/Developer/Xcode/DerivedData", "DerivedData", .folder, 34_000_000_000, .developerArtifact, .safe, true, xcode)
+        let simulators = node("Users/serein/Library/Developer/CoreSimulator", "CoreSimulator", .folder, 19_000_000_000, .developerArtifact, .safe, true, xcode)
+        let archives = node("Users/serein/Library/Developer/Xcode/Archives", "Archives", .folder, 8_000_000_000, .developerArtifact, .safe, true, xcode)
+        let libraryDeveloper = node(
+            "Users/serein/Library/Developer", "Developer", .folder, 62_000_000_000,
+            .developerArtifact, .safe, true, xcode, children: [derived, simulators, archives, aggregate("Users/serein/Library/Developer", 1_000_000_000, 14)])
+        let dockerContainer = node("Users/serein/Library/Containers/com.docker.docker", "com.docker.docker", .folder, 40_000_000_000, .applicationData, .resetsApplicationState, true, docker)
+        let wechatContainer = node("Users/serein/Library/Containers/com.tencent.xinWeChat", "com.tencent.xinWeChat", .folder, 11_000_000_000, .applicationData, .resetsApplicationState, true, wechat)
+        let containers = node(
+            "Users/serein/Library/Containers", "Containers", .folder, 60_000_000_000,
+            .applicationData, .safe, true, nil, children: [
+                dockerContainer, wechatContainer,
+                node("Users/serein/Library/Containers/com.apple.mail", "com.apple.mail", .folder, 4_000_000_000, .applicationData, .protectedReadOnly),
+                node("Users/serein/Library/Containers/com.apple.Safari", "com.apple.Safari", .folder, 2_000_000_000, .applicationData, .resetsApplicationState),
+                node("Users/serein/Library/Containers/com.apple.Maps", "com.apple.Maps", .folder, 1_000_000_000, .applicationData),
+                node("Users/serein/Library/Containers/com.apple.Notes", "com.apple.Notes", .folder, 700_000_000, .applicationData),
+                node("Users/serein/Library/Containers/com.apple.findmy", "com.apple.findmy", .folder, 400_000_000, .applicationData),
+            ])
+        let caches = node(
+            "Users/serein/Library/Caches", "Caches", .folder, 18_000_000_000, .cache,
+            children: [
+                node("Users/serein/Library/Caches/Google", "Google / Chrome", .folder, 5_200_000_000, .cache, .safe, true, chrome),
+                node("Users/serein/Library/Caches/com.spotify.client", "com.spotify.client", .folder, 3_100_000_000, .cache, .safe, true, spotify),
+                node("Users/serein/Library/Caches/Homebrew", "Homebrew", .folder, 2_400_000_000, .developerArtifact, .safe, true, homebrew),
+                node("Users/serein/Library/Caches/pip", "pip", .folder, 1_600_000_000, .cache),
+                node("Users/serein/Library/Caches/Yarn", "Yarn", .folder, 1_200_000_000, .developerArtifact),
+                node("Users/serein/Library/Caches/com.apple.Safari", "Safari", .folder, 900_000_000, .cache),
+                node("Users/serein/Library/Caches/com.microsoft.VSCode", "Visual Studio Code", .folder, 700_000_000, .cache, .safe, true, code),
+                node("Users/serein/Library/Caches/Adobe", "Adobe", .folder, 500_000_000, .cache, .safe, true, adobe),
+                node("Users/serein/Library/Caches/Maps", "Maps", .folder, 100_000_000, .cache),
+                aggregate("Users/serein/Library/Caches", 2_300_000_000, 214),
+            ])
+        let support = node(
+            "Users/serein/Library/Application Support", "Application Support", .folder, 21_000_000_000,
+            .applicationData, children: [
+                node("Users/serein/Library/Application Support/Adobe", "Adobe", .folder, 7_000_000_000, .applicationData, .resetsApplicationState, true, adobe),
+                node("Users/serein/Library/Application Support/Google", "Google", .folder, 4_000_000_000, .applicationData, .resetsApplicationState, true, google),
+                node("Users/serein/Library/Application Support/Slack", "Slack", .folder, 3_200_000_000, .applicationData, .resetsApplicationState, true, slack),
+                node("Users/serein/Library/Application Support/Code", "Code", .folder, 2_800_000_000, .applicationData, .resetsApplicationState, true, code),
+                node("Users/serein/Library/Application Support/com.tencent.xinWeChat", "com.tencent.xinWeChat", .folder, 2_000_000_000, .applicationData, .resetsApplicationState, true, wechat),
+                node("Users/serein/Library/Application Support/Utilities", "Utilities", .folder, 800_000_000, .applicationData),
+                node("Users/serein/Library/Application Support/Sync", "Sync", .folder, 400_000_000, .applicationData),
+            ])
+        let userLibrary = node(
+            "Users/serein/Library", "Library", .folder, 182_000_000_000, .other,
+            children: [
+                libraryDeveloper, containers, caches, support,
+                node("Users/serein/Library/Group Containers", "Group Containers", .folder, 9_000_000_000, .applicationData, .resetsApplicationState),
+                node("Users/serein/Library/Mail", "Mail", .folder, 6_000_000_000, .other, .protectedReadOnly, false),
+                node("Users/serein/Library/Messages", "Messages", .folder, 3_000_000_000, .other, .protectedReadOnly),
+                node("Users/serein/Library/Logs", "Logs", .folder, 2_000_000_000, .log),
+                aggregate("Users/serein/Library", 1_000_000_000, 36),
+            ])
+
+        let finalCut = node("Users/serein/Movies/Final Cut Backups.fcpbundle", "Final Cut Backups.fcpbundle", .package, 42_000_000_000, .largeFile)
+        let movies = node(
+            "Users/serein/Movies", "Movies", .folder, 60_000_000_000, .other,
+            children: [finalCut,
+                       node("Users/serein/Movies/毕业设计素材", "毕业设计素材", .folder, 12_000_000_000, .other),
+                       node("Users/serein/Movies/Exports", "Exports", .folder, 4_000_000_000, .largeFile),
+                       node("Users/serein/Movies/Clips", "Clips", .folder, 1_000_000_000, .other),
+                       node("Users/serein/Movies/Projects", "Projects", .folder, 600_000_000, .other),
+                       node("Users/serein/Movies/Archive", "Archive", .folder, 300_000_000, .other)])
+        let pictures = node(
+            "Users/serein/Pictures", "Pictures", .folder, 38_000_000_000, .other,
+            children: [node("Users/serein/Pictures/Photos Library.photoslibrary", "Photos Library.photoslibrary", .package, 35_000_000_000, .largeFile, .resetsApplicationState),
+                       node("Users/serein/Pictures/Exports", "Exports", .folder, 1_000_000_000, .other),
+                       node("Users/serein/Pictures/Screenshots", "Screenshots", .folder, 800_000_000, .other),
+                       node("Users/serein/Pictures/Albums", "Albums", .folder, 500_000_000, .other),
+                       node("Users/serein/Pictures/Shared", "Shared", .folder, 300_000_000, .other),
+                       node("Users/serein/Pictures/Archive", "Archive", .folder, 200_000_000, .other)])
+        let developer = node(
+            "Users/serein/Developer", "Developer", .folder, 45_000_000_000, .other,
+            children: [
+                node("Users/serein/Developer/Halcyon", "Halcyon", .folder, 18_000_000_000, .other, children: [
+                    node("Users/serein/Developer/Halcyon/.build", ".build", .folder, 12_000_000_000, .developerArtifact),
+                    node("Users/serein/Developer/Halcyon/Sources", "Sources", .folder, 3_000_000_000, .other),
+                    node("Users/serein/Developer/Halcyon/Tests", "Tests", .folder, 1_000_000_000, .other),
+                ]),
+                node("Users/serein/Developer/WebApp", "WebApp", .folder, 12_000_000_000, .other, children: [
+                    node("Users/serein/Developer/WebApp/node_modules", "node_modules", .folder, 9_000_000_000, .developerArtifact),
+                    node("Users/serein/Developer/WebApp/src", "src", .folder, 2_000_000_000, .other),
+                    node("Users/serein/Developer/WebApp/package-lock.json", "package-lock.json", .file, 300_000_000, .other),
+                ]),
+                node("Users/serein/Developer/RustEngine", "RustEngine", .folder, 9_000_000_000, .other, children: [
+                    node("Users/serein/Developer/RustEngine/target", "target", .folder, 7_000_000_000, .developerArtifact),
+                    node("Users/serein/Developer/RustEngine/src", "src", .folder, 1_000_000_000, .other),
+                    node("Users/serein/Developer/RustEngine/Cargo.toml", "Cargo.toml", .file, 100_000_000, .other),
+                ]),
+                node("Users/serein/Developer/毕业设计", "毕业设计", .folder, 3_000_000_000, .other),
+                node("Users/serein/Developer/Archives", "Archives", .folder, 1_000_000_000, .other),
+                node("Users/serein/Developer/Tools", "Tools", .folder, 700_000_000, .other),
+            ])
+        let downloads = node(
+            "Users/serein/Downloads", "Downloads", .folder, 32_000_000_000, .download,
+            children: [
+                node("Users/serein/Downloads/macOS Tahoe Installer.dmg", "macOS Tahoe Installer.dmg", .file, 13_000_000_000, .largeFile),
+                node("Users/serein/Downloads/Final Cut 素材.zip", "Final Cut 素材.zip", .file, 8_000_000_000, .largeFile),
+                node("Users/serein/Downloads/毕业设计素材.zip", "毕业设计素材.zip", .file, 4_000_000_000, .largeFile),
+                node("Users/serein/Downloads/Project.tar.gz", "Project.tar.gz", .file, 3_000_000_000, .largeFile),
+                node("Users/serein/Downloads/Installer.pkg", "Installer.pkg", .package, 2_000_000_000, .largeFile),
+                node("Users/serein/Downloads/Notes", "Notes", .folder, 700_000_000, .download),
+            ])
+        let user = node(
+            "Users/serein", "serein", .folder, 400_000_000_000, .other,
+            children: [
+                userLibrary, movies, developer, pictures, downloads,
+                node("Users/serein/Documents", "Documents", .folder, 18_000_000_000, .other),
+                node("Users/serein/Music", "Music", .folder, 12_000_000_000, .other),
+                node("Users/serein/Desktop", "Desktop", .folder, 8_000_000_000, .other),
+                node("Users/serein/.Trash", ".Trash", .folder, 3_000_000_000, .other),
+                aggregate("Users/serein", 2_000_000_000, 120),
+            ])
+        let users = node("Users", "Users", .folder, 410_000_000_000, .other, children: [
+            user,
+            node("Users/Shared", "Shared", .folder, 8_000_000_000, .other),
+            node("Users/Guest", "Guest", .folder, 1_000_000_000, .other),
+            node("Users/Deleted Users", "Deleted Users", .folder, 500_000_000, .other),
+            node("Users/Relocated Items", "Relocated Items", .folder, 200_000_000, .other),
+            node("Users/Library", "Library", .folder, 100_000_000, .other),
+        ])
+        let applications = node(
+            "Applications", "Applications", .folder, 45_000_000_000, .application,
+            children: [
+                node("Applications/Xcode.app", "Xcode.app", .package, 18_000_000_000, .application, .protectedReadOnly, true, xcode),
+                node("Applications/Final Cut Pro.app", "Final Cut Pro.app", .package, 12_000_000_000, .application, .protectedReadOnly, true, owner("com.apple.FinalCut", "Final Cut Pro")),
+                node("Applications/Adobe Premiere Pro.app", "Adobe Premiere Pro.app", .package, 7_000_000_000, .application, .protectedReadOnly, true, adobe),
+                node("Applications/Visual Studio Code.app", "Visual Studio Code.app", .package, 3_000_000_000, .application, .protectedReadOnly, true, code),
+                node("Applications/Google Chrome.app", "Google Chrome.app", .package, 2_000_000_000, .application, .protectedReadOnly, true, chrome),
+                node("Applications/Slack.app", "Slack.app", .package, 1_000_000_000, .application, .protectedReadOnly, true, slack),
+                node("Applications/Spotify.app", "Spotify.app", .package, 800_000_000, .application, .protectedReadOnly, true, spotify),
+                node("Applications/Docker.app", "Docker.app", .package, 700_000_000, .application, .protectedReadOnly, true, docker),
+                node("Applications/Utilities", "Utilities", .folder, 500_000_000, .application, .protectedReadOnly),
+            ])
+        let root = SweepNode(
+            id: .item(url("")), name: "Macintosh HD", kind: .folder,
+            usage: SweepUsage(allocated: 530_000_000_000, logical: 580_000_000_000),
+            isComplete: false, itemCount: 24_000, children: [
+                users, applications,
+                node("Library", "Library", .folder, 18_000_000_000, .other, .protectedReadOnly),
+                node("System", "System", .folder, 16_000_000_000, .other, .protectedReadOnly),
+                node("opt", "opt", .folder, 8_000_000_000, .developerArtifact, .safe, true, homebrew),
+                node("usr", "usr", .folder, 7_000_000_000, .other, .protectedReadOnly),
+                node("private", "private", .unavailable, nil, .other, .protectedReadOnly, false),
+                aggregate("", 26_000_000_000, 18_000),
+            ], category: .other, safety: .protectedReadOnly)
+        return SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
+    }
+
+    static func realisticNode(_ relative: String) -> SweepNode? {
+        node(relative, in: realisticResult().root)
     }
 
     static let progress = SweepScanProgress(usage: SweepUsage(allocated: 210_000_000_000, logical: 250_000_000_000), items: 8_421)

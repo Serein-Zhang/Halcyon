@@ -135,8 +135,6 @@ struct SweepExplorer: View {
     @ObservedObject var model: SweepViewModel
     let root: SweepNode
 
-    private var currentNode: SweepNode { model.currentNode ?? root }
-
     var body: some View {
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "浏览"), symbol: "square.grid.2x2") {
@@ -149,7 +147,7 @@ struct SweepExplorer: View {
                 }
                 switch model.explorerMode {
                 case .space:
-                    SweepSpaceExplorer(node: currentNode, model: model)
+                    SweepSpaceExplorer(root: root, model: model)
                 case .owner:
                     SweepGroupingExplorer(root: root, model: model, byOwner: true)
                 case .category:
@@ -250,46 +248,53 @@ private struct SweepBreadcrumbs: View {
 }
 
 private struct SweepSpaceExplorer: View {
-    let node: SweepNode
+    let root: SweepNode
     @ObservedObject var model: SweepViewModel
     @State private var width: CGFloat = 0
+    @State private var hovered: SweepMapHover?
 
-    private var mapHeight: CGFloat { width >= 760 ? 360 : 280 }
+    private var node: SweepNode { model.currentNode ?? root }
+    private var mapHeight: CGFloat { width >= 760 ? 380 : 300 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-            SweepTreemapView(node: node, model: model)
+        let level = node
+        let hues = SweepMapPalette.hueIndices(
+            for: level.children, startingAt: SweepMapPalette.offset(root: root, path: model.path))
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            SweepTreemapView(root: root, model: model, hovered: $hovered)
                 .frame(height: mapHeight)
 
-            let breakdown = SweepGrouping.categoryBreakdown(of: node)
-            if !breakdown.isEmpty {
-                SweepFlowLayout(spacing: DesignTokens.Spacing.x4, lineSpacing: DesignTokens.Spacing.x2) {
-                    ForEach(breakdown.indices, id: \.self) { index in
-                        let item = breakdown[index]
-                        HStack(spacing: 6) {
-                            Circle().fill(item.category.color).frame(width: 7, height: 7)
-                            Text(item.category.title)
-                                .font(DesignTokens.TypeSize.metadataFont)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            Text(SweepFormat.bytes(item.allocated))
-                                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            SweepMapReadout(level: level, hovered: hovered, hues: hues) { model.selectionState(for: $0) == .removed }
+
+            SweepCategoryLegend(level: level)
+
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(String(localized: "当前层项目"))
+                        .font(DesignTokens.TypeSize.cardTitleFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Spacer(minLength: DesignTokens.Spacing.x2)
+                    Text(String(localized: "\(SweepFormat.count(level.children.count)) 项 · 按大小排列"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                }
+                .padding(.horizontal, DesignTokens.Spacing.x2)
+                .padding(.bottom, DesignTokens.Spacing.x1)
+                ForEach(level.children) { child in
+                    SweepNodeRow(
+                        node: child, model: model, referenceAllocated: level.allocated,
+                        tint: hues[child.id].map(SweepMapPalette.hue) ?? DesignTokens.Colors.textTertiary,
+                        isHighlighted: hovered?.node == child.id
+                    ) { hovering in
+                        if hovering {
+                            hovered = SweepMapHover(node: child.id)
+                        } else if hovered?.node == child.id {
+                            hovered = nil
                         }
-                        .fixedSize()
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
-
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text(String(localized: "当前层项目"))
-                    .font(DesignTokens.TypeSize.cardTitleFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .padding(.bottom, DesignTokens.Spacing.x1)
-                ForEach(node.children) { child in
-                    SweepNodeRow(node: child, model: model, referenceAllocated: node.allocated)
-                }
-            }
+            .padding(.top, DesignTokens.Spacing.x2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -302,16 +307,141 @@ private struct SweepSpaceExplorer: View {
     }
 }
 
+/// One fixed-height line under the map: what the pointer is over, or how to use the map. Small
+/// tiles show no text, so this is where their names and sizes are read.
+private struct SweepMapReadout: View {
+    let level: SweepNode
+    let hovered: SweepMapHover?
+    let hues: [SweepNode.ID: Int]
+    let isRemoved: (SweepNode) -> Bool
+
+    private var target: (node: SweepNode, parent: SweepNode?)? {
+        guard let hovered, let node = level.children.first(where: { $0.id == hovered.node }) else { return nil }
+        if let childID = hovered.child, let child = node.children.first(where: { $0.id == childID }) {
+            return (child, node)
+        }
+        return (node, nil)
+    }
+
+    var body: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            if let target {
+                let tileNode = target.parent ?? target.node
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(hues[tileNode.id].map(SweepMapPalette.hue) ?? DesignTokens.Colors.textTertiary)
+                    .frame(width: 8, height: 8)
+                HStack(spacing: DesignTokens.Spacing.x1) {
+                    if let parent = target.parent {
+                        Text(parent.displayName)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    }
+                    Text(target.node.displayName)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(target.node.nameTruncation)
+                        .layoutPriority(1)
+                }
+                Spacer(minLength: DesignTokens.Spacing.x2)
+                ViewThatFits(in: .horizontal) {
+                    facts(for: target.node, includingKind: true)
+                    facts(for: target.node, includingKind: false)
+                }
+            } else {
+                Text(String(localized: "指向方块查看名称与大小；点按文件夹进入，点按其他项目加入清理。"))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: DesignTokens.Spacing.x2)
+                Text(SweepFormat.size(level.usage, isComplete: level.isComplete).text)
+                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize()
+            }
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .frame(height: 18)
+        .accessibilityHidden(true)
+    }
+
+    private func facts(for node: SweepNode, includingKind: Bool) -> some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            if includingKind {
+                Text(kindText(for: node))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+            Text(SweepFormat.size(node.usage, isComplete: node.isComplete).text)
+                .monospacedDigit()
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            if let share = SweepFormat.share(node.allocated, of: level.allocated) {
+                Text(String(localized: "占本层 \(share)"))
+                    .monospacedDigit()
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+        }
+        .fixedSize()
+    }
+
+    private func kindText(for node: SweepNode) -> String {
+        var parts: [String] = []
+        if let owner = node.owner { parts.append(owner.name) }
+        if node.category != .other { parts.append(node.category.title) }
+        parts.append(isRemoved(node) ? String(localized: "已移除") : node.safetyStyle.title)
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Categories are named only where the scanner recognised one, with glyphs rather than colours so
+/// they never compete with the map hues.
+private struct SweepCategoryLegend: View {
+    let level: SweepNode
+
+    var body: some View {
+        let breakdown = SweepGrouping.categoryBreakdown(of: level).filter { $0.category != .other }
+        if !breakdown.isEmpty {
+            SweepFlowLayout(spacing: DesignTokens.Spacing.x3, lineSpacing: DesignTokens.Spacing.x1) {
+                Text(String(localized: "已识别"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .fixedSize()
+                ForEach(breakdown.indices, id: \.self) { index in
+                    let item = breakdown[index]
+                    HStack(spacing: DesignTokens.Spacing.x1) {
+                        Image(systemName: item.category.symbol)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        Text(item.category.title)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Text(SweepFormat.bytes(item.allocated))
+                            .monospacedDigit()
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    }
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+}
+
 private struct SweepGroupingExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
     let byOwner: Bool
+    @State private var expanded: Set<SweepGroup.Key> = []
+    @State private var hovered: SweepGroup.Key?
+    @State private var width: CGFloat = 0
 
     private var groups: [SweepGroup] {
         byOwner ? SweepGrouping.byOwner(root) : SweepGrouping.byCategory(root)
     }
 
     var body: some View {
+        let groups = groups
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             if groups.isEmpty {
                 Text((byOwner ? String(localized: "没有可归属的应用项目。") : String(localized: "没有可归类的项目。")))
@@ -319,8 +449,34 @@ private struct SweepGroupingExplorer: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ForEach(groups) { group in
-                    SweepGroupRow(group: group, model: model, referenceAllocated: root.allocated)
+                if groups.contains(where: { $0.allocated > 0 }) {
+                    SweepGroupMap(groups: groups, expanded: $expanded, hovered: $hovered)
+                        .frame(height: width >= 760 ? 240 : 200)
+                    SweepGroupReadout(groups: groups, hovered: hovered, total: root.allocated, byOwner: byOwner)
+                        .padding(.bottom, DesignTokens.Spacing.x2)
+                }
+                ForEach(Array(groups.enumerated()), id: \.element.id) { entry in
+                    let group = entry.element
+                    SweepGroupRow(
+                        group: group, model: model, referenceAllocated: root.allocated,
+                        isExpanded: Binding(
+                            get: { expanded.contains(group.id) },
+                            set: { isExpanded in
+                                if isExpanded {
+                                    expanded.insert(group.id)
+                                } else {
+                                    expanded.remove(group.id)
+                                }
+                            }),
+                        tint: SweepGroupMap.rowTint(in: groups, at: entry.offset),
+                        isHighlighted: hovered == group.id
+                    ) { hovering in
+                        if hovering {
+                            hovered = group.id
+                        } else if hovered == group.id {
+                            hovered = nil
+                        }
+                    }
                 }
             }
             Text(String(localized: "只汇总展示树中可见的最大归属节点；归入「其余项目」的部分不计入。"))
@@ -328,6 +484,14 @@ private struct SweepGroupingExplorer: View {
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, DesignTokens.Spacing.x2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { width = geometry.size.width }
+                    .onChange(of: geometry.size.width) { width = $0 }
+            }
         }
     }
 }
@@ -337,7 +501,10 @@ private struct SweepGroupRow: View {
     @ObservedObject var model: SweepViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let referenceAllocated: Int64?
-    @State private var isExpanded = false
+    @Binding var isExpanded: Bool
+    let tint: Color
+    let isHighlighted: Bool
+    let onHoverChange: (Bool) -> Void
     @State private var isHovering = false
 
     private var selectableNodes: [SweepNode] {
@@ -388,14 +555,17 @@ private struct SweepGroupRow: View {
                             SweepSafetyBadge(safety: groupSafety)
                         }
                         VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
-                            Text(groupSizeLabel)
-                                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                                .foregroundStyle(groupSizeLabel == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel(groupSizeAccessibility)
+                            HStack(spacing: 6) {
+                                SweepSwatch(color: tint)
+                                Text(groupSizeLabel)
+                                    .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                                    .foregroundStyle(groupSizeLabel == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel(groupSizeAccessibility)
+                            }
                             SweepAllocationBar(
                                 value: group.allocated, total: referenceAllocated,
-                                tint: group.category?.color ?? DesignTokens.Colors.textSecondary,
+                                tint: tint,
                                 height: 3, width: 72)
                         }
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -416,9 +586,10 @@ private struct SweepGroupRow: View {
                     for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
                     isHovering = hovering
                 }
+                onHoverChange(hovering)
             }
             .background(
-                isHovering ? DesignTokens.Colors.hoverFill : Color.clear,
+                isHovering || isHighlighted ? DesignTokens.Colors.hoverFill : Color.clear,
                 in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
 
             if isExpanded {
@@ -438,7 +609,9 @@ private struct SweepGroupRow: View {
         if let owner = group.owner {
             SweepOwnerIcon(owner: owner, size: 20)
         } else if let category = group.category {
-            Circle().fill(category.color).frame(width: 8, height: 8)
+            Image(systemName: category.symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .frame(width: 20, height: 20)
         } else {
             Image(systemName: "app.dashed")
@@ -477,6 +650,10 @@ private struct SweepNodeRow: View {
     let node: SweepNode
     @ObservedObject var model: SweepViewModel
     let referenceAllocated: Int64?
+    /// The colour this item wears on the map, so a row and its tile read as one thing.
+    var tint: Color?
+    var isHighlighted = false
+    var onHoverChange: ((Bool) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
@@ -528,14 +705,19 @@ private struct SweepNodeRow: View {
                     SweepSafetyBadge(safety: node.safetyStyle)
 
                     VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
-                        Text(sizeLabel.text)
-                            .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                            .foregroundStyle(sizeLabel.isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel(sizeLabel.accessibilityText)
+                        HStack(spacing: 6) {
+                            if let tint {
+                                SweepSwatch(color: tint)
+                            }
+                            Text(sizeLabel.text)
+                                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                                .foregroundStyle(sizeLabel.isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityLabel(sizeLabel.accessibilityText)
+                        }
                         SweepAllocationBar(
                             value: node.usage?.allocated, total: referenceAllocated,
-                            tint: node.category.color, height: 3, width: 72)
+                            tint: tint ?? node.category.color, height: 3, width: 72)
                     }
                     .frame(minWidth: 84, alignment: .trailing)
 
@@ -558,13 +740,14 @@ private struct SweepNodeRow: View {
         .padding(.horizontal, DesignTokens.Spacing.x2)
         .padding(.vertical, DesignTokens.Spacing.x2)
         .background(
-            isHovering ? DesignTokens.Colors.hoverFill : Color.clear,
+            isHovering || isHighlighted ? DesignTokens.Colors.hoverFill : Color.clear,
             in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
         .onHover { hovering in
             withAnimation(DesignTokens.Motion.animation(
                 for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
                 isHovering = hovering
             }
+            onHoverChange?(hovering)
         }
         .contextMenu {
             if node.isDrillable {
@@ -653,7 +836,7 @@ private struct SweepNodeRow: View {
         } else {
             Image(systemName: node.kindSymbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(node.category.color)
+                .foregroundStyle(tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
         }
     }
 
@@ -776,9 +959,13 @@ private struct SweepAllocationBar: View {
 }
 
 @MainActor
-private struct SweepOwnerIcon: View {
+struct SweepOwnerIcon: View {
     let owner: SweepOwner
     let size: CGFloat
+    /// Map tiles show only a resolved icon; a dashed placeholder there reads as a broken item.
+    var showsPlaceholder = true
+    /// Space after the icon, dropped with it when nothing is drawn.
+    var trailingGap: CGFloat = 0
     @State private var icon: NSImage?
 
     var body: some View {
@@ -787,14 +974,19 @@ private struct SweepOwnerIcon: View {
                 Image(nsImage: icon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-            } else {
+                    .frame(width: size, height: size)
+                    .padding(.trailing, trailingGap)
+            } else if showsPlaceholder {
                 Image(systemName: "app.dashed")
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .frame(width: size, height: size)
+                    .padding(.trailing, trailingGap)
+            } else {
+                Color.clear.frame(width: 0, height: size)
             }
         }
-        .frame(width: size, height: size)
         .onAppear {
             if icon == nil { icon = SweepApplications.icon(for: owner) }
         }
@@ -844,5 +1036,17 @@ private struct SweepFlowLayout: Layout {
             }
         }
         return rows
+    }
+}
+
+/// The map colour an item wears, repeated beside its size so a row and its tile read as one.
+private struct SweepSwatch: View {
+    let color: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(color)
+            .frame(width: 8, height: 8)
+            .accessibilityHidden(true)
     }
 }

@@ -25,6 +25,13 @@ enum SweepFormat {
             ? SweepSizeLabel(text: value, accessibilityText: value, isUnknown: false, isLowerBound: false)
             : SweepSizeLabel(text: "≥ \(value)", accessibilityText: String(localized: "至少 \(value)"), isUnknown: false, isLowerBound: true)
     }
+    /// Share of a whole, with one decimal under 10 % so small items do not all read as 0 %.
+    static func share(_ value: Int64?, of total: Int64?) -> String? {
+        guard let value, let total, total > 0, value > 0 else { return nil }
+        let fraction = Double(value) / Double(total)
+        guard fraction >= 0.001 else { return "<0.1%" }
+        return fraction.formatted(.percent.precision(.fractionLength(fraction < 0.1 ? 1 : 0)))
+    }
     static func count(_ value: Int) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -50,7 +57,7 @@ extension SweepCategory {
         switch self {
         case .cache: "archivebox"
         case .log: "doc.text"
-        case .application: "app"
+        case .application: "macwindow"
         case .applicationData: "tray.full"
         case .developerArtifact: "hammer"
         case .download: "arrow.down.circle"
@@ -114,6 +121,13 @@ extension SweepNode {
         }
     }
     var isDrillable: Bool { url != nil && !children.isEmpty && kind == .folder }
+    /// Folder names read best from the start; file and bundle names keep their extension.
+    var nameTruncation: Text.TruncationMode {
+        switch kind {
+        case .file, .package, .symbolicLink: .middle
+        case .folder, .aggregate, .unavailable: .tail
+        }
+    }
     var allocated: Int64? { usage?.allocated }
 
     /// Aggregates carry the protected flag only because they have no path; say what they are.

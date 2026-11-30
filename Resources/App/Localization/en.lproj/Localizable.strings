@@ -1145,3 +1145,18 @@
 "缓存文件" = "Caches";
 "下载项" = "Downloads";
 "汇总项 · 不可选" = "Grouped · Not Selectable";
+
+/* 拂尘方块图 */
+"%@ 项 · 按大小排列" = "%@ items · by size";
+"指向方块查看名称与大小；点按文件夹进入，点按其他项目加入清理。" = "Point at a tile to see its name and size. Click a folder to open it, or any other item to select it for cleanup.";
+"占本层 %@" = "%@ of this level";
+"已识别" = "Recognized";
+"%@ · %@ · %@ 处位置" = "%@ · %@ · %@ locations";
+"%@，%@ 处位置" = "%@, %@ locations";
+"其余 %@ 个应用" = "%@ more apps";
+"其余 %@ 类" = "%@ more categories";
+"%@ · %@；见下方列表" = "%@ · %@ — see the list below";
+"占扫描 %@" = "%@ of scan";
+"指向方块查看应用占用；点按方块展开它在磁盘上的位置。" = "Point at a tile to see how much an app holds. Click it to list its locations on disk.";
+"指向方块查看类别占用；点按方块展开它在磁盘上的位置。" = "Point at a tile to see how much a category holds. Click it to list its locations on disk.";
+"其余" = "Others";
