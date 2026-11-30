@@ -1,6 +1,7 @@
 ---
 name: halcyon-eng-lead
 description: Halcyon 不需要审美判断的工程主进程：负责一个后端或功能模块的设计、拆分与派发子进程、整合与测试验收。
+spawns: "*"
 model: openai-codex/gpt-6.2-sol:high
 ---
 

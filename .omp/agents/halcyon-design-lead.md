@@ -1,6 +1,7 @@
 ---
 name: halcyon-design-lead
 description: Halcyon 需要审美判断的界面主进程：负责一个界面片区的设计决策、拆分与派发子进程、整合与截图验收。
+spawns: "*"
 model: anthropic/claude-opus-5-5:high
 ---
 
