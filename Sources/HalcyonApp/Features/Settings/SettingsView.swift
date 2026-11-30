@@ -40,7 +40,6 @@ struct SettingsView: View {
     /// Why Fan Control stayed on: the fans could not be confirmed back under System Auto.
     @State private var moduleError: String?
     @State private var category: SettingsCategory
-    @State private var wideLayout = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(category: SettingsCategory = .general) {
@@ -78,15 +77,7 @@ struct SettingsView: View {
                     }
                     .id(category)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.settingsWideLayout, wideLayout)
                     .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
-                }
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear
-                            .onAppear { updateLayout(geometry.size.width) }
-                            .onChange(of: geometry.size.width) { updateLayout($0) }
-                    }
                 }
                 .animation(
                     DesignTokens.Motion.animation(for: .page, reduceMotion: reduceMotion),
@@ -98,10 +89,6 @@ struct SettingsView: View {
         .onAppear { launchAtLogin.refresh() }
     }
 
-    private func updateLayout(_ width: CGFloat) {
-        let wide = width >= SettingsLayout.wideThreshold
-        if wide != wideLayout { wideLayout = wide }
-    }
 
     /// Segmented choices share a width, so their edges and segments line up from row to row.
     static let choiceWidth: CGFloat = 220
@@ -137,7 +124,7 @@ struct SettingsView: View {
                     selection: $unit
                 )
                 .controlSize(.small)
-                .frame(width: Self.choiceWidth)
+                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
             }
         }
     }
@@ -272,7 +259,7 @@ struct SettingsView: View {
                     selection: $samplingInterval
                 )
                 .controlSize(.small)
-                .frame(width: Self.choiceWidth)
+                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
             }
             SettingsDivider()
             SettingsRow(String(localized: "历史长度")) {
@@ -282,7 +269,7 @@ struct SettingsView: View {
                     selection: $historyLength
                 )
                 .controlSize(.small)
-                .frame(width: Self.choiceWidth)
+                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
             }
         }
     }
@@ -331,17 +318,19 @@ private struct ModuleRow: View {
                 .frame(width: Self.tileSize, height: Self.tileSize)
                 .opacity(on ? 1 : 0.5)
             VStack(alignment: .leading, spacing: 2) {
-                Text(module.title)
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(on ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                HStack(spacing: 8) {
+                    Text(module.title)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(on ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                    switch module {
+                    case .spaceLens: SpaceLensBackendBadge()
+                    case .dailyTools: DailyToolsBackendBadge()
+                    default: EmptyView()
+                    }
+                }
                 Text(module.settingsDetail)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                switch module {
-                case .spaceLens: SpaceLensBackendBadge()
-                case .dailyTools: DailyToolsBackendBadge()
-                default: EmptyView()
-                }
             }
             .opacity(isEnabled ? 1 : 0.5)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,8 +373,9 @@ private struct SensorAlertRow: View {
                 .truncationMode(.middle)
             Spacer(minLength: 8)
             Text(threshold)
-                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .font(.system(size: 13).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .frame(minWidth: 72, alignment: .trailing)
             RemoveButton(label: Text("删除 \(name)"), visible: isHovered, action: remove)
         }
         .padding(.leading, 10)

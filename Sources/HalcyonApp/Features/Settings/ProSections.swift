@@ -23,17 +23,22 @@ struct ProSection: View {
         ) {
             ProStatePill(state: state)
         } content: {
-            HStack(spacing: 10) {
-                enterLicenseButton(prominent: !licensed)
-                Link("购买…", destination: proPurchaseURL)
-                    .buttonStyle(QuietButtonStyle(isLink: true))
-                Spacer(minLength: 8)
-                if licensed {
+            SettingsRow(String(localized: "许可证")) {
+                HStack(spacing: 10) {
+                    Button("输入许可证…") { showingLicense = true }
+                        .buttonStyle(PrimaryButtonStyle())
+                    Link("购买…", destination: proPurchaseURL)
+                        .buttonStyle(QuietButtonStyle(isLink: true))
+                }
+                .controlSize(.small)
+            }
+            if licensed {
+                SettingsDivider()
+                SettingsRow(String(localized: "许可证")) {
                     Button("停用许可证", role: .destructive) { confirmingDeactivation = true }
                         .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                 }
             }
-            .padding(.vertical, 14)
             if let errorMessage {
                 SettingsMessage(errorMessage)
             }
@@ -53,18 +58,8 @@ struct ProSection: View {
             Text("停用后将恢复剩余试用状态；如试用已结束，风扇控制将不可用。")
         }
     }
-
-    /// Entering a license is what the card is for until there is one.
-    @ViewBuilder
-    private func enterLicenseButton(prominent: Bool) -> some View {
-        let button = Button("输入许可证…") { showingLicense = true }
-        if prominent {
-            button.buttonStyle(PrimaryButtonStyle())
-        } else {
-            button.buttonStyle(SoftButtonStyle())
-        }
-    }
 }
+
 
 struct UpdateSection: View {
     @EnvironmentObject private var updater: Updater
@@ -85,15 +80,21 @@ struct UpdateSection: View {
             }
             SettingsDivider()
             SettingsRow(String(localized: "立即检查")) {
-                Button("现在检查") { updater.checkForUpdates() }
-                    .buttonStyle(SoftButtonStyle())
-                    .controlSize(.small)
-                    .disabled(!updater.canCheckForUpdates)
+                HStack(spacing: 8) {
+                    if updater.isCheckingForUpdates {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                    }
+                    Button("现在检查") { updater.checkForUpdates() }
+                        .buttonStyle(SoftButtonStyle())
+                        .controlSize(.small)
+                        .disabled(!updater.canCheckForUpdates || updater.isCheckingForUpdates)
+                }
             }
         }
     }
 }
-
 /// Shows the remaining trial as well as the blocked state, without starting the trial: one calm
 /// line on the fan page, with the way to a license at its end.
 struct ProControlNotice: View {
@@ -162,9 +163,6 @@ struct ProControlNotice: View {
         .sheet(isPresented: $showingLicense) { ProLicenseSheet() }
     }
 }
-
-/// The license state in a word or two: green once licensed, the accent during the trial, amber
-/// after it has ended.
 private struct ProStatePill: View {
     let state: ProState
 
@@ -196,7 +194,6 @@ private struct ProStatePill: View {
         }
     }
 }
-
 private struct ProLicenseSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var access: ProAccess

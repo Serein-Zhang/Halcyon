@@ -962,3 +962,23 @@
 "%@，已收藏" = "%@, favorite";
 "导出 CSV" = "Export CSV";
 "导出历史样本或当前传感器表" = "Export history samples or the current sensor table";
+
+/* 设置页 */
+"清晏在菜单栏里的样子，读数实时更新。" = "See Halcyon in the menu bar with live readings.";
+"拖动项目调整顺序；指针移到项目上时可以删除。" = "Drag items to reorder them. Hover over an item to remove it.";
+"添加到菜单栏" = "Add to Menu Bar";
+"访达" = "Finder";
+"周四 09:41" = "Thu 9:41 AM";
+"改用 SMC 原始键…" = "Use Raw SMC Key…";
+"已在菜单栏" = "Already in Menu Bar";
+"添加%@" = "Add %@";
+"版本、读数来源与隐私说明。" = "Version, reading sources, and privacy details.";
+"读数来源" = "Reading Sources";
+"立即检查" = "Check Now";
+"清晏何时启动，以及温度用哪种单位显示。" = "Choose when Halcyon starts and which temperature unit to use.";
+"只打开需要的功能；关闭的模块不再显示，也不再为它读取数据。" = "Turn on only the features you need. Disabled modules are hidden and no longer collect data.";
+"温度过高或风扇异常时提醒你；提醒不会改变风扇行为。" = "Get alerts for high temperatures or fan issues. Alerts don’t change fan behavior.";
+"间隔越短，读数越及时，后台开销也越大。" = "Shorter intervals provide fresher readings but increase background activity.";
+"为常用操作设置全局组合键；点击右侧按钮后按下组合即可录制。" = "Set global shortcuts for common actions. Click the button on the right, then press a key combination to record it.";
+"打开选项列表" = "Open the options list.";
+"许可证" = "License";

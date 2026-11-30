@@ -14,15 +14,64 @@ enum SettingsLayout {
     static let iconTile: CGFloat = 28
 }
 
-private struct SettingsWideLayoutKey: EnvironmentKey {
-    static let defaultValue = true
-}
+private struct SettingsSectionLayout: Layout {
+    typealias Cache = ()
 
-extension EnvironmentValues {
-    /// Whether settings sections lay out in two columns: name and explanation, then the card.
-    var settingsWideLayout: Bool {
-        get { self[SettingsWideLayoutKey.self] }
-        set { self[SettingsWideLayoutKey.self] = newValue }
+    func sizeThatFits(
+        proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache
+    ) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+
+        if let width = proposal.width, width < SettingsLayout.wideThreshold {
+            let headerSize = subviews[0].sizeThatFits(
+                ProposedViewSize(width: width, height: nil))
+            let cardSize = subviews[1].sizeThatFits(
+                ProposedViewSize(width: width, height: nil))
+            return CGSize(width: width, height: headerSize.height + 10 + cardSize.height)
+        }
+
+        let cardWidth = proposal.width.map {
+            max(0, $0 - SettingsLayout.headerWidth - SettingsLayout.columnGap)
+        }
+        let headerSize = subviews[0].sizeThatFits(
+            ProposedViewSize(width: SettingsLayout.headerWidth, height: nil))
+        let cardSize = subviews[1].sizeThatFits(
+            ProposedViewSize(width: cardWidth, height: nil))
+        let naturalWidth = SettingsLayout.headerWidth + SettingsLayout.columnGap + cardSize.width
+        return CGSize(
+            width: proposal.width.map { min($0, naturalWidth) } ?? naturalWidth,
+            height: max(headerSize.height + 14, cardSize.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache
+    ) {
+        guard subviews.count == 2 else { return }
+
+        if proposal.width.map({ $0 >= SettingsLayout.wideThreshold }) ?? true {
+            let headerSize = subviews[0].sizeThatFits(
+                ProposedViewSize(width: SettingsLayout.headerWidth, height: nil))
+            let cardWidth = max(
+                0, bounds.width - SettingsLayout.headerWidth - SettingsLayout.columnGap)
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + 14),
+                proposal: ProposedViewSize(
+                    width: SettingsLayout.headerWidth, height: headerSize.height))
+            subviews[1].place(
+                at: CGPoint(
+                    x: bounds.minX + SettingsLayout.headerWidth + SettingsLayout.columnGap,
+                    y: bounds.minY),
+                proposal: ProposedViewSize(width: cardWidth, height: nil))
+        } else {
+            let headerSize = subviews[0].sizeThatFits(
+                ProposedViewSize(width: bounds.width, height: nil))
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                proposal: ProposedViewSize(width: bounds.width, height: headerSize.height))
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + headerSize.height + 10),
+                proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
     }
 }
 
@@ -38,8 +87,6 @@ struct SettingsCard<Trailing: View, Content: View>: View {
     let trailing: Trailing
     let content: Content
 
-    @Environment(\.settingsWideLayout) private var wide
-
     init(
         _ title: String, symbol: String, note: String? = nil, details: String? = nil,
         @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content
@@ -53,31 +100,22 @@ struct SettingsCard<Trailing: View, Content: View>: View {
     }
 
     var body: some View {
-        Group {
-            if wide {
-                HStack(alignment: .top, spacing: SettingsLayout.columnGap) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        heading
-                        noteText
-                        trailing.padding(.top, 2)
-                    }
-                    .frame(width: SettingsLayout.headerWidth, alignment: .leading)
-                    .padding(.top, 14)
-                    card
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 12) {
-                        heading
-                        Spacer(minLength: 8)
-                        trailing
-                    }
-                    noteText
-                    card
-                }
-            }
+        SettingsSectionLayout {
+            header
+            card
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading
+            noteText
+            trailing
+                .padding(.top, 2)
+                .padding(.leading, 24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var heading: some View {
@@ -101,7 +139,7 @@ struct SettingsCard<Trailing: View, Content: View>: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, wide ? 0 : 24)
+                .padding(.leading, 24)
         }
     }
 
@@ -112,17 +150,19 @@ struct SettingsCard<Trailing: View, Content: View>: View {
                 if let details {
                     HairlineDivider()
                         .padding(.top, 4)
-                    Label {
-                        Text(details)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "info.circle")
+                            .font(.system(size: 12))
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .accessibilityHidden(true)
+                        Text(details)
+                            .font(.system(size: 12))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .padding(.top, 12)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 10)
                 }
             }
             // The rows carry their own vertical padding; trim the card's so the first and last

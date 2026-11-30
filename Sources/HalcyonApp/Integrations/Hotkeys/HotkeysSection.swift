@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import Combine
 import HalcyonUI
+import QuartzCore
 import SwiftUI
 
 /// The global shortcuts card on the Settings page; reads the same store as HotkeysManager.
@@ -93,17 +94,9 @@ struct HotkeysSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if shortcut != nil {
-                Button {
+                RemoveButton(label: Text("删除\(action.title)快捷键")) {
                     save(nil, for: action)
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(PressScaleButtonStyle())
-                .help("删除")
-                .accessibilityLabel(Text("删除\(action.title)快捷键"))
             }
             HotkeyRecorder(
                 action: action, shortcut: shortcut,
@@ -117,7 +110,7 @@ struct HotkeysSection: View {
                 capture: { save($0, for: action) },
                 invalid: { message = String(localized: "请按至少包含 Command、Option 或 Control 的组合键。") }
             )
-            .frame(width: 155, height: 28)
+            .frame(width: 132, height: 24)
         }
         .padding(.vertical, 9)
         .frame(minHeight: 46)
@@ -264,6 +257,7 @@ private final class HotkeyRecorderButton: NSButton {
     private var recording = false
     private var eventMonitor: Any?
     private var resignObserver: NSObjectProtocol?
+    private let emptyOutlineLayer = CAShapeLayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -274,13 +268,29 @@ private final class HotkeyRecorderButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = DesignTokens.Corner.control
         layer?.borderWidth = 1
-        font = .systemFont(ofSize: DesignTokens.TypeSize.body, weight: .medium)
+        emptyOutlineLayer.fillColor = NSColor.clear.cgColor
+        emptyOutlineLayer.lineDashPattern = [3, 2]
+        emptyOutlineLayer.lineWidth = 1
+        layer?.addSublayer(emptyOutlineLayer)
+        font = .systemFont(ofSize: 12, weight: .medium)
         target = self
         action = #selector(toggleRecording(_:))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    override func layout() {
+        super.layout()
+        guard let layer else { return }
+        let outlineBounds = CGRect(origin: .zero, size: layer.bounds.size)
+        emptyOutlineLayer.frame = outlineBounds
+        emptyOutlineLayer.path = CGPath(
+            roundedRect: outlineBounds.insetBy(dx: 0.5, dy: 0.5),
+            cornerWidth: DesignTokens.Corner.control,
+            cornerHeight: DesignTokens.Corner.control,
+            transform: nil)
+    }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -341,29 +351,43 @@ private final class HotkeyRecorderButton: NSButton {
         refreshAppearance()
     }
 
-    /// A set combination reads in primary ink, the prompt in secondary; recording or keyboard
-    /// focus draws the accent border.
+    /// Set bindings keep a quiet surface; empty slots stay transparent until hovered. Focus
+    /// remains visible in both states without using AppKit's system focus ring.
     private func refreshAppearance() {
         let focused = recording || window?.firstResponder === self
+        let usesDashedBorder = !isSet && !focused
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor =
-                (isHovered || recording
-                    ? DesignTokens.Colors.pressFillNSColor : DesignTokens.Colors.hoverFillNSColor)
-                .cgColor
-            layer?.borderColor =
-                (focused ? DesignTokens.Colors.accentFillNSColor : DesignTokens.Colors.hairlineNSColor)
-                .cgColor
+            let backgroundColor =
+                isSet || isHovered
+                ? DesignTokens.Colors.hoverFillNSColor : NSColor.clear
+            let borderColor: NSColor
+            if focused {
+                borderColor = DesignTokens.Colors.accentFillNSColor
+            } else if !isSet {
+                borderColor = DesignTokens.Colors.textSecondaryNSColor.withAlphaComponent(0.6)
+            } else if isHovered {
+                borderColor = DesignTokens.Colors.textTertiaryNSColor.withAlphaComponent(0.24)
+            } else {
+                borderColor = DesignTokens.Colors.hairlineNSColor
+            }
+            layer?.backgroundColor = backgroundColor.cgColor
+            layer?.borderColor = borderColor.cgColor
+            layer?.borderWidth = focused ? DesignTokens.Focus.ringWidth : (usesDashedBorder ? 0 : 1)
+            emptyOutlineLayer.strokeColor = borderColor.cgColor
+            emptyOutlineLayer.isHidden = !usesDashedBorder
         }
         let color =
-            recording
+            focused
             ? DesignTokens.Colors.accentTextNSColor
             : (isSet ? DesignTokens.Colors.textPrimaryNSColor : DesignTokens.Colors.textSecondaryNSColor)
+        let fontSize: CGFloat = isSet ? 13 : 12
+        let buttonFont = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         attributedTitle = NSAttributedString(
             string: title,
             attributes: [
-                .font: font ?? .systemFont(ofSize: DesignTokens.TypeSize.body),
+                .font: buttonFont,
                 .foregroundColor: color, .paragraphStyle: paragraph,
             ])
     }

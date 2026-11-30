@@ -25,7 +25,13 @@ struct HelperSection: View {
                             .controlSize(.small)
                             .accessibilityHidden(true)
                     }
-                    StatusCapsule(title: statusText(helper), color: statusColor(helper))
+                    if helper == .checking {
+                        Text(statusText(helper))
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    } else {
+                        StatusCapsule(title: statusText(helper), color: statusColor(helper))
+                    }
                 }
                 .animation(DesignTokens.Motion.standard, value: helper)
                 .accessibilityElement(children: .ignore)
