@@ -1,6 +1,6 @@
 # 清晏 · Halcyon
 
-清晏是常驻菜单栏的 Mac 工具箱，产品构想见 [docs/PRODUCT.md](docs/PRODUCT.md)。本仓库由「折扇 · Fanfold」（SereinFan，已归档）迁移而来；当前功能仍是折扇的功能集，风扇控制模块沿用「折扇」之名。`Halcyon` 是仓库与 Swift package 名，可执行文件和 target 仍沿用 `SereinFan` 等历史名。
+清晏是常驻菜单栏的 Mac 工具箱，产品构想见 [docs/product/PRODUCT.md](docs/product/PRODUCT.md)。本仓库由「折扇 · Fanfold」（SereinFan，已归档）迁移而来；当前功能仍是折扇的功能集，风扇控制模块沿用「折扇」之名。`Halcyon` 是仓库与 Swift package 名，应用 target 为 `HalcyonApp`，可执行文件名为 `Halcyon`。
 
 主窗口按**概览**、**性能**、**散热**、**电源**和**折扇**组织；设置与帮助固定在侧栏底部，未实现模块不会显示。菜单栏提供紧凑视图与快捷档位。未读到数值不显示为 0；没有可用的 SMC 接口、读数不可用、确认无风扇和实测 0 RPM 是不同状态。
 
@@ -11,21 +11,27 @@
 ## 本地构建与运行
 
 需要 macOS 13+ 与 Swift 6+，不依赖第三方应用或 helper。构建和普通监测无需管理员权限或开发者证书；风扇控制需要安装随应用提供的后台助手。
+应用可执行文件改名后，已安装的后台助手会在设置中显示「需要更新」；需由用户在现场授权更新一次，Agent 不得触发此操作。
 
 ```sh
-sh Scripts/build-app.sh
+make build
+make test
+make check
+make app
 open .build/Halcyon.app
 ```
+
+`make build` 等价于 `swift build`，`make test` 等价于 `swift test`，`make app` 等价于 `sh Scripts/build/build-app.sh`。`make check` 依次运行编译、测试、本地化和 C++ 采样器检查；也可分别运行 `swift build`、`swift test`、`sh Scripts/check/check-localization.sh` 与 `sh Scripts/check/run-csmc-tests.sh`。
 
 构建脚本产出 `.build/Halcyon.app`。重新生成应用图标可运行：
 
 ```sh
-swift run IconRenderer Resources/AppIcon.icns
+swift run IconRenderer Resources/App/AppIcon.icns
 ```
 
-本机快速诊断用 `swift run SereinFan --diagnostics`；`swift run SereinFan --smc-diagnostics` 可在后台只读检查 `Mac17,9` 的风扇模式、目标值及 SMC 元数据，不打开窗口、不写入硬件。`swift test` 运行传感器解码和控制事务测试，不写入真实硬件。也可用 Xcode 打开 `Package.swift`。
+本机快速诊断用 `swift run Halcyon --diagnostics`；`swift run Halcyon --smc-diagnostics` 可在后台只读检查 `Mac17,9` 的风扇模式、目标值及 SMC 元数据，不打开窗口、不写入硬件。也可用 Xcode 打开 `Package.swift`。
 
-应用、小组件和快捷指令支持简体中文与英语，跟随 macOS 的应用语言设置；简体中文是开发语言。构建前可运行 `sh Scripts/check-localization.sh` 检查英文翻译覆盖。
+应用、小组件和快捷指令支持简体中文与英语，跟随 macOS 的应用语言设置；简体中文是开发语言。构建前可运行 `sh Scripts/check/check-localization.sh` 检查英文翻译覆盖。
 
 启动会显示主窗口和 Dock 图标；菜单栏弹出面板中的「打开主窗口」可随时返回。关闭窗口不退出监测；退出应用时会尝试将风扇交回系统。两个界面共用硬件状态和控制连接。
 
@@ -47,7 +53,7 @@ swift run IconRenderer Resources/AppIcon.icns
 
 - 本机如果还装着折扇时期的旧助手 `com.serein.fanfold.helper`，清晏不会使用它；可用同样的命令（把 `halcyon` 换成 `fanfold`）手动移除。
 
-- 本地构建优先使用显式指定的签名身份，否则默认查找 Developer ID Application 身份；未找到时才尝试可选的本地自签名身份，最后回退至 ad-hoc。ad-hoc 重建可能改变 cdhash，需更新助手并再次输入管理员密码。签名选择、限制和安全风险见[发布说明](docs/RELEASING.md#本地签名)。
+- 本地构建优先使用显式指定的签名身份，否则默认查找 Developer ID Application 身份；未找到时才尝试可选的本地自签名身份，最后回退至 ad-hoc。ad-hoc 重建可能改变 cdhash，需更新助手并再次输入管理员密码。签名选择、限制和安全风险见[发布说明](docs/release/RELEASING.md#本地签名)。
 - 退出应用、控制连接断开或睡眠时会尝试交回系统；唤醒后若控制连接仍在，助手会在 5 秒后尝试恢复目标。控制期间若系统热压力为 serious、critical 或 unknown，或芯片温度连续 5 秒达到 95 °C，助手会尝试交回；所有目标均不低于各自最高转速的 95% 时，这两项热保护不触发交回。温度无法从 HID 读取时，不以零代替，热保护仅依赖系统热压力。
 - 超过 20 秒未达到目标容差、持续失速、风扇状态连续读取失败，或系统／其他软件改动风扇后一分钟内再次改动时，助手也会尝试交回。第一次发现改动会重新设定一次。强制终止助手、系统或驱动卡死、写入被拒绝等情况不能保证复位；如提示无法确认系统已接管，请重启 Mac，不要继续增加负载。软件保护不应替代系统散热保护。
 
@@ -62,34 +68,17 @@ AppleSMC 与 IOHID 温度事件均不是 Apple 对外稳定接口。ABI 和机�
 
 另有 [AutoFansMac `d4d2ae6`](https://github.com/garyhooi/AutoFansMac/blob/d4d2ae6232e0837f577ed80b915ac230b9d16d65/Docs/COMPATIBILITY.md) 在 macOS 27.0 上的 Mac17,9 风扇响应报告，以及 [fan-control `a34c450`](https://github.com/adilkairolla/fan-control/blob/a34c450065fea6ba7a60cf4988637ff89cc99a1a/README.md) 在另一机型 Mac17,7 上关于 `F0Tg` 立即回读滞后的报告（均为 MIT 项目，仅引用公开观察，未复制代码）。两者不能证明本机 macOS 27.3 的写入结果。
 
-## 工程文档
+## 仓库结构
 
-```text
-Sources/
-  SereinFan/          应用外壳：菜单栏、主窗口与各模块页面
-  HalcyonCore/        不依赖界面框架的应用逻辑与设置
-  HalcyonUI/          共享 SwiftUI / AppKit 组件与样式
-  MistCore/           硬件快照、诊断、助手协议与控制策略
-  SereinFanHelper/    常驻后台助手与 XPC 服务
-  Brand/              折扇标志几何
-  IconRenderer/       应用图标生成工具
-  CSMC/               C / IOKit 桥接及公开头文件
-Tests/                无硬件写入的 Swift Testing 测试
-Resources/            app bundle 元数据
-Scripts/              本地打包入口
-docs/                 产品构想、架构和发布说明
-  PRODUCT.md          产品构想与路线图
-.github/              CI、依赖更新和协作模板
-```
+仓库按 SwiftPM target 和功能域组织。完整目录布局、target 职责、依赖方向与工程约定见[仓库结构与工程约定](docs/architecture/REPOSITORY.md)，可视化概览见 [XMind 仓库逻辑导图](https://app.xmind.com/share/JOI1sE8Q)。
 
-- [产品构想与路线图](docs/PRODUCT.md)
-- [架构与信任边界](docs/ARCHITECTURE.md)
-- [开发、测试与贡献](CONTRIBUTING.md)
-- [安全边界与问题报告](SECURITY.md)
-- [构建与发布](docs/RELEASING.md) · [变更记录](CHANGELOG.md)
+- [产品构想与路线图](docs/product/PRODUCT.md) · [设计系统](docs/product/DESIGN.md)
+- [架构与信任边界](docs/architecture/ARCHITECTURE.md)
+- [开发、测试与贡献](CONTRIBUTING.md) · [安全边界与问题报告](SECURITY.md)
+- [采样性能](docs/development/SAMPLING-PERFORMANCE.md) · [构建与发布](docs/release/RELEASING.md) · [变更记录](CHANGELOG.md)
 
 本仓库目前没有选择开源许可证。自动化测试与本地打包不代表菜单栏交互或真实硬件控制已通过验收。
 
 ## 在 OMP 中开发
 
-在仓库根目录运行 `omp`。项目规则在 `.omp/AGENTS.md` 与 `.omp/RULES.md`，产品构想与路线图在 `docs/PRODUCT.md`；模型与路由跟随全局 OMP 配置，本项目不另设。
+在仓库根目录运行 `omp`。项目规则在 `.omp/AGENTS.md` 与 `.omp/RULES.md`，产品构想与路线图在 `docs/product/PRODUCT.md`；模型与路由跟随全局 OMP 配置，本项目不另设。

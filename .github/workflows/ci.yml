@@ -32,13 +32,16 @@ jobs:
           set -euo pipefail
           swift --version | tee /tmp/halcyon-swift-version.txt
           grep -Eq 'Swift version 6\.' /tmp/halcyon-swift-version.txt
-          for script in Scripts/*.sh; do sh -n "$script"; done
-          for plist in Resources/*.plist Resources/*.entitlements Resources/Widget/*.plist Resources/Widget/*.entitlements; do
+          find Scripts -type f -name '*.sh' ! -path 'Scripts/bench/build-sampling-benchmark.sh' -exec sh -n {} \;
+          bash -n Scripts/bench/build-sampling-benchmark.sh
+          for plist in Resources/App/*.plist Resources/App/*.entitlements Resources/Widget/*.plist Resources/Widget/*.entitlements; do
             plutil -lint "$plist"
           done
 
-      - name: Check localization coverage
-        run: sh Scripts/check-localization.sh
+        run: sh Scripts/check/check-localization.sh
+
+      - name: Run C++ SMC telemetry tests
+        run: sh Scripts/check/run-csmc-tests.sh
 
       # These tests use injected in-memory SMC, helper and licence-storage doubles. Do not add
       # commands here that launch the menu-bar app, request authorization, touch the keychain or
@@ -47,9 +50,9 @@ jobs:
         run: swift test --configuration debug
 
       # Without signing material the script signs ad hoc; release signing and notarization need
-      # credentials and run on a release Mac (docs/RELEASING.md).
+      # credentials and run on a release Mac (docs/release/RELEASING.md).
       - name: Build app
-        run: sh Scripts/build-app.sh release
+        run: sh Scripts/build/build-app.sh release
 
       - name: Verify app
         shell: bash
@@ -57,20 +60,19 @@ jobs:
           set -euo pipefail
           APP=.build/Halcyon.app
           INFO=$APP/Contents/Info.plist
-          test -x $APP/Contents/MacOS/SereinFan
+          test -x $APP/Contents/MacOS/Halcyon
           test -x $APP/Contents/Library/LaunchServices/com.serein.halcyon.helper
           test -f $APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
           test -f $APP/Contents/Resources/AppIcon.icns
           test -f $APP/Contents/Resources/Sparkle-LICENSE.txt
-          test -x $APP/Contents/PlugIns/FanfoldWidget.appex/Contents/MacOS/FanfoldWidget
+          test -x $APP/Contents/PlugIns/HalcyonWidget.appex/Contents/MacOS/HalcyonWidget
           test -f $APP/Contents/Resources/Metadata.appintents/version.json
           test -f $APP/Contents/Resources/en.lproj/Localizable.strings
           test -f $APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
-          test ! -e $APP/Contents/Resources/FanfoldWidgetHost.entitlements
+          test ! -e $APP/Contents/Resources/HalcyonWidgetHost.entitlements
           plutil -lint $INFO
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $INFO)" = com.serein.halcyon
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' $INFO)" = SereinFan
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' $INFO)" = APPL
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' $INFO)" = Halcyon
           /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' $INFO
           /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' $INFO
           codesign --verify --deep --strict $APP

@@ -1,0 +1,199 @@
+import AppKit
+import Brand
+import Combine
+import HalcyonCore
+import HalcyonUI
+import HalcyonPlatform
+import SwiftUI
+
+actor Sampler {
+    private let monitor = HardwareMonitor()
+
+    func read(groups: SamplingGroups, includeSMCSensors: Bool, smcSensorKeys: Set<String>)
+        -> HardwareSnapshot
+    {
+        monitor.snapshot(
+            groups: groups, includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+    private static let windowFrameName = "HalcyonMainWindow"
+    static let statusImage: NSImage = {
+        let image = NSImage(size: NSSize(width: 22, height: 14), flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(BrandMark.glyphPath(fitting: rect.insetBy(dx: 0, dy: 0.5)))
+            context.fillPath()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+
+    private let activateOnLaunch: Bool
+    let state: PanelState
+    let model: AppModel
+    private let spaceLensService: any SpaceLensService
+    private let dailyToolsService: any DailyToolsService
+    let draft = FanControlDraft()
+    private let launchAtLogin = LaunchAtLoginController()
+    let alerts = TemperatureAlertController()
+    private let sensorPreferences = SensorPreferences()
+    let access = ProAccess.shared
+    let automationRules = AutomationRulesController()
+    let widgetBridge = WidgetBridge()
+    let updater = Updater()
+    let themeManager = ThemeManager()
+    private lazy var hotkeys = HotkeysManager { [weak self] action in
+        self?.performHotkey(action)
+    }
+    let sampler = Sampler()
+    let popover = NSPopover()
+    var settings: AppSettings
+    var statusItems = StatusItemsConfiguration.load()
+    var renderedStatusItems: StatusItemsConfiguration?
+    var renderedStatusText: String?
+    var mainWindow: NSWindow?
+    var statusItem: NSStatusItem?
+    var statusItemShowsControl: Bool?
+    /// View-menu items by page; a turned-off module's item is hidden.
+    var viewMenuItems: [SidebarPage: NSMenuItem] = [:]
+    var themeModeMenuItems: [AppAppearanceMode: NSMenuItem] = [:]
+    var samples: Task<Void, Never>?
+    private var observers: Set<AnyCancellable> = []
+
+    init(
+        activateOnLaunch: Bool = true,
+        spaceLensService: any SpaceLensService = UnavailableSpaceLensService(),
+        dailyToolsService: any DailyToolsService = UnavailableDailyToolsService()
+    ) {
+        self.activateOnLaunch = activateOnLaunch
+        self.spaceLensService = spaceLensService
+        self.dailyToolsService = dailyToolsService
+        state = PanelState(
+            client: FanHelperClient(), installer: LiveHelperInstaller(),
+            controlAllowed: { ProAccess.shared.fanControlRefusal() })
+        let settings = AppSettings(defaults: .standard)
+        self.settings = settings
+        model = AppModel(settings: settings)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        IntentBridgeRegistry.bridge = self
+        themeManager.applyCurrent()
+        _ = hotkeys
+        let actions = AppActions(
+            showMainWindow: { [weak self] page in self?.showMainWindow(page) },
+            quit: { NSApp.terminate(nil) }
+        )
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        item.button?.target = self
+        item.button?.action = #selector(togglePanel)
+        statusItem = item
+        updateStatusItem()
+
+        popover.behavior = .transient
+        popover.animates = false
+        popover.delegate = self
+        let panel = NSHostingController(
+            rootView: hosted(MenuBarPanel(), actions: actions))
+        panel.sizingOptions = .preferredContentSize
+        popover.contentViewController = panel
+
+        let hostingController = NSHostingController(
+            rootView: hosted(MainWindowView(), actions: actions))
+        hostingController.sizingOptions = []
+        if #available(macOS 14.0, *) {
+            hostingController.sceneBridgingOptions = [.toolbars]
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        MainWindowView.configureWindow(window)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = hostingController
+        window.contentMinSize = NSSize(width: 900, height: 600)
+        window.setContentSize(NSSize(width: 1180, height: 760))
+        window.center()
+        window.setFrameUsingName(Self.windowFrameName)
+        window.setFrameAutosaveName(Self.windowFrameName)
+        window.delegate = self
+        mainWindow = window
+        installMainMenu()
+        syncThemeSurfaces()
+
+        themeManager.$mode.combineLatest(themeManager.$themeID)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.syncThemeSurfaces() }
+            }
+            .store(in: &observers)
+
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.settingsDidChange() }
+            }
+            .store(in: &observers)
+        // Showing the sensors page should not wait a whole interval for raw SMC keys.
+        model.$selection.combineLatest(model.$mainWindowVisible)
+            .map { $0 == .sensors && $1 }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] wanted in
+                MainActor.assumeIsolated {
+                    if wanted { self?.restartSampling() }
+                }
+            }
+            .store(in: &observers)
+
+        // Recheck after a request finishes as well as when the licence changes: expiry can occur
+        // while a helper reply is in flight. Failure remains visible in PanelState.
+        access.$state.combineLatest(state.$status, state.$isBusy)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, status, busy in
+                MainActor.assumeIsolated {
+                    guard let self, !busy, status.isHalcyonControlling, !self.access.canControlFans
+                    else { return }
+                    Task { await self.enforceAccess() }
+                }
+            }
+            .store(in: &observers)
+        Task { await state.checkHelper() }
+        restartSampling()
+        if activateOnLaunch {
+            showMainWindow(nil)
+        } else {
+            model.mainWindowIsOpen = true
+            mainWindow?.orderFront(nil)
+            updateMainWindowVisibility()
+        }
+    }
+
+    private func hosted<Content: View>(_ content: Content, actions: AppActions) -> some View {
+        let base =
+            content
+            .font(.app(.body))
+            .environmentObject(state)
+            .environmentObject(model)
+            .environmentObject(draft)
+            .environmentObject(launchAtLogin)
+            .environmentObject(alerts)
+            .environmentObject(sensorPreferences)
+            .environmentObject(automationRules)
+            .environmentObject(access)
+            .environmentObject(themeManager)
+            .environment(\.halcyonTheme, themeManager.descriptor)
+            .environment(\.appActions, actions)
+            .environment(\.spaceLensService, spaceLensService)
+            .environment(\.dailyToolsService, dailyToolsService)
+        return base.environmentObject(updater)
+    }
+}
+

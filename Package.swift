@@ -7,13 +7,13 @@ let package = Package(
     name: "Halcyon",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "SereinFan", targets: ["SereinFan"]),
-        .executable(name: "SereinFanHelper", targets: ["SereinFanHelper"]),
+        .executable(name: "Halcyon", targets: ["HalcyonApp"]),
+        .executable(name: "HalcyonHelper", targets: ["HalcyonHelper"]),
         .executable(name: "IconRenderer", targets: ["IconRenderer"]),
         .executable(name: "LicenseTool", targets: ["LicenseTool"]),
     ],
     dependencies: [
-        // Website updates. Pinned exactly; source and licence: docs/RELEASING.md.
+        // Website updates. Pinned exactly; source and licence: docs/release/RELEASING.md.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")
     ],
     targets: [
@@ -25,19 +25,19 @@ let package = Package(
                 .linkedFramework("Security"),
             ]
         ),
-        .target(name: "MistCore", dependencies: ["CSMC"]),
+        .target(name: "HalcyonPlatform", dependencies: ["CSMC"]),
         .target(name: "Brand"),
-        // Offline Pro licence format, shared by the app (verify) and LicenseTool (sign).
+        // Offline Pro licence format, shared by the app (verify), LicenseTool (sign), and tests.
         .target(name: "LicenseCore"),
         // App logic without SwiftUI or AppKit: control state, curves, rules, settings, history and
         // formatting. HalcyonUI and the app use it; it imports neither.
-        .target(name: "HalcyonCore", dependencies: ["MistCore", "LicenseCore"]),
+        .target(name: "HalcyonCore", dependencies: ["HalcyonPlatform", "LicenseCore"]),
         // Shared SwiftUI and AppKit components and styles; depends on HalcyonCore, never on the app.
-        .target(name: "HalcyonUI", dependencies: ["HalcyonCore", "MistCore", "Brand"]),
+        .target(name: "HalcyonUI", dependencies: ["HalcyonCore", "HalcyonPlatform", "Brand"]),
         .executableTarget(
-            name: "SereinFan",
+            name: "HalcyonApp",
             dependencies: [
-                "HalcyonCore", "HalcyonUI", "MistCore", "Brand",
+                "HalcyonCore", "HalcyonUI", "HalcyonPlatform", "Brand",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             // Sparkle.framework is embedded in Halcyon.app/Contents/Frameworks.
@@ -45,16 +45,18 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
-        .executableTarget(name: "SereinFanHelper", dependencies: ["MistCore"]),
+        .executableTarget(name: "HalcyonHelper", dependencies: ["HalcyonPlatform"]),
         .executableTarget(name: "IconRenderer", dependencies: ["Brand"]),
         .executableTarget(name: "LicenseTool", dependencies: ["LicenseCore"]),
-        .testTarget(name: "MistCoreTests", dependencies: ["MistCore"]),
+        .testTarget(name: "HalcyonPlatformTests", dependencies: ["HalcyonPlatform"]),
         .testTarget(
-            name: "HalcyonCoreTests", dependencies: ["HalcyonCore", "MistCore", "LicenseCore"]),
-        .testTarget(name: "HalcyonUITests", dependencies: ["HalcyonUI", "MistCore"]),
+            name: "HalcyonCoreTests",
+            dependencies: ["HalcyonCore", "HalcyonPlatform", "LicenseCore"]),
+        .testTarget(name: "HalcyonUITests", dependencies: ["HalcyonUI", "HalcyonPlatform"]),
         .testTarget(
-            name: "SereinFanTests",
-            dependencies: ["SereinFan", "HalcyonCore", "MistCore", "LicenseCore"]),
+            name: "HalcyonAppTests",
+            dependencies: ["HalcyonApp", "HalcyonCore", "HalcyonPlatform"]),
+        .testTarget(name: "LicenseCoreTests", dependencies: ["LicenseCore"]),
     ],
     cxxLanguageStandard: .cxx14
 )

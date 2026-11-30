@@ -1,28 +1,36 @@
 # 清晏 · Halcyon
 
 工程标识为 Halcyon（仓库与 Swift package），产品名为「清晏 · Halcyon」，风扇模块沿用「折扇」之名。本仓库由 SereinFan（「折扇 · Fanfold」）迁移而来并保留其全部 git 历史；SereinFan 已归档（本机 `~/Developer/SereinFan_archive`，GitHub `Serein-Zhang/SereinFan` 只读）。此仓库独立于 REA_FULL_ACCESS。
+仓库目录布局、target 职责、命名与分支约定以 [docs/architecture/REPOSITORY.md](docs/architecture/REPOSITORY.md) 为准。
 
 ## 产品目标
 
-常驻菜单栏的原生 macOS 工具箱，把 macOS 原生缺少或做得不好用的几件事补齐，并做得准确、直观、可撤销：总览与状态词（清晏／微澜／风起）、性能（整机 0–100% CPU 与进程列表）、散热与风扇（「折扇」模块）、空间透镜、日常工具、电池、网络诊断。完整构想、模块分期（M0–M3）、状态词规则、自身资源预算与待决问题见 `docs/PRODUCT.md`（转写自用户的《清晏》产品构想 PDF）；与 PDF 不同之处以该文件开头的「本仓库的当前决定」为准。
+常驻菜单栏的原生 macOS 工具箱，把 macOS 原生缺少或做得不好用的几件事补齐，并做得准确、直观、可撤销：总览与状态词（清晏／微澜／风起）、性能（整机 0–100% CPU 与进程列表）、散热与风扇（「折扇」模块）、空间透镜、日常工具、电池、网络诊断。完整构想、模块分期（M0–M3）、状态词规则、自身资源预算与待决问题见 `docs/product/PRODUCT.md`（转写自用户的《清晏》产品构想 PDF）；与 PDF 不同之处以该文件开头的「本仓库的当前决定」为准。
 
 ## 当前能力
 
-代码仍是折扇的功能集，只完成了改名与标识迁移：菜单栏与主窗口监测（温度、风扇 RPM、系统负载、功耗与电池、传感器历史与提醒）、风扇控制（系统自动、档位、预设、曲线、自动规则，异常时交回系统）、小组件、快捷指令、全局快捷键、Pro 离线许可证与 14 天试用、Sparkle 更新、中英双语。状态词、模块协议、自适应采样、进程列表、空间透镜和日常工具都还没有实现，按 `docs/PRODUCT.md` 的路线图推进。控制对原生 Apple 芯片、1 至 4 台风扇的 Mac 开放，`Mac17,9` 经实机验证；真实写入与恢复以实机验证为准。`swift run SereinFan --diagnostics` 是非 GUI 的只读诊断。
+代码仍是折扇的功能集，只完成了改名与标识迁移：菜单栏与主窗口监测（温度、风扇 RPM、系统负载、功耗与电池、传感器历史与提醒）、风扇控制（系统自动、档位、预设、曲线、自动规则，异常时交回系统）、小组件、快捷指令、全局快捷键、Pro 离线许可证与 14 天试用、Sparkle 更新、中英双语。状态词、模块协议、自适应采样、进程列表、空间透镜和日常工具都还没有实现，按 `docs/product/PRODUCT.md` 的路线图推进。控制对原生 Apple 芯片、1 至 4 台风扇的 Mac 开放，`Mac17,9` 经实机验证；真实写入与恢复以实机验证为准。`swift run Halcyon --diagnostics` 是非 GUI 的只读诊断。
 
 ## 标识与后台助手
 
 - 应用 `com.serein.halcyon`，小组件 `com.serein.halcyon.widget`，后台助手 `com.serein.halcyon.helper`（`/Library/PrivilegedHelperTools/`、`/Library/LaunchDaemons/`），钥匙串服务 `com.serein.halcyon.license`，app group `<TEAMID>.com.serein.halcyon`，设置键前缀 `halcyon.`，许可证前缀 `HALCYON1-`。厂牌名尚未确定，前缀暂用 `com.serein`；以后换厂牌名需再做一次标识迁移并重装助手。
 - 助手首次安装需要一次管理员授权，之后切换风扇模式不再要求密码；它只接受由 Team 5NVURXBRZM 签名、标识为 `com.serein.halcyon` 的客户端。本机另有折扇时期安装的旧助手 `com.serein.fanfold.helper`：它只接受旧 bundle ID，清晏连不上也不使用它，只会在自身启动时发现风扇处于手动模式、或收到终止信号时把风扇交回系统自动。按用户要求保留，不卸载、不替换；需要移除时由用户在终端运行 `sudo launchctl bootout system/com.serein.fanfold.helper`，再删除 `/Library/LaunchDaemons/com.serein.fanfold.helper.plist` 与 `/Library/PrivilegedHelperTools/com.serein.fanfold.helper`。
-- Swift target 沿用历史名（`SereinFan`、`MistCore`、`SereinFanHelper`、`FanfoldWidget` 等），1.0 之后再整理；可执行文件仍是 `SereinFan`。
-- 本地构建默认用钥匙串里的 Developer ID Application 身份签名；同一证书重建不改变代码身份，已装助手继续接受。ad-hoc 构建会让设置页显示「需要更新」，不要为此重装助手。
+- SwiftPM targets 为 `HalcyonApp`、`HalcyonPlatform`、`HalcyonHelper`；小组件可执行文件为 `HalcyonWidget`，应用可执行文件为 `Halcyon`。
+- 应用可执行文件从 `SereinFan` 改名为 `Halcyon` 后，已装助手会在设置中显示「需要更新」；更新需由用户在现场通过设置授权一次，Agent 不得触发。ad-hoc 构建或签名身份改变也可能要求更新助手。
 
 ## 分发
 
 不上架 Mac App Store，只通过官网与 GitHub（`Serein-Zhang/Halcyon`）直接分发（Developer ID 签名、公证、Sparkle 更新），仓库只保留单一版本；新功能不必兼顾 App Store 沙盒，也不要重新引入版本分支。Sparkle 私钥沿用登录钥匙串 account `fanfold` 的那把，维护者签名材料在 `~/Library/Application Support/Halcyon/`。
 
+## 分支与提交
+
+- `main` 是唯一主干，始终保持可构建且自动化测试通过。
+- `ui/library` 是设计系统的长期分支，定期与 `main` 双向同步。
+- 其他工作使用短期 `<类型>/<模块>-<主题>` 分支，类型为 `feat`、`fix`、`refactor`、`docs`、`chore`、`test` 或 `perf`；PR 合入 `main` 后删除。不再使用 `module/*` 长期分支。
+- 提交信息采用 Conventional Commits 前缀加中文摘要，例如 `refactor: 按功能域整理 HalcyonApp 目录`。
+
 - `Package.swift` 声明平台和 targets；在 Xcode 中直接打开此文件。
-- `Sources/SereinFan/Fanfold.swift` 区分菜单栏应用、诊断与受授权的一次性安装进程。`sh Scripts/build-app.sh` 生成 `.build/Halcyon.app`，`swift test` 不写硬件。
+- `Sources/HalcyonApp/App/HalcyonEntry.swift` 区分菜单栏应用、诊断与受授权的一次性安装进程。`sh Scripts/build/build-app.sh` 生成 `.build/Halcyon.app`，`swift test` 不写硬件。
 - 项目硬性边界见同目录 `RULES.md`。
 
 ## 工作方法
@@ -31,13 +39,13 @@
 
 分批并行推进互相独立、可各自验收的工作；共享文件与状态由单一写者处理，主会话负责集成和整体验收。任何阶段都不得越过 `RULES.md` 的授权门槛；到了菜单栏界面、交互设计与视觉验收等合适阶段，再使用适用的 UI skill。
 
-改动界面（`Sources/HalcyonUI`、`Sources/SereinFan` 的视图）前先读 `docs/DESIGN.md` 与 `.omp/plans/UI_HANDOFF.md`：后者列出未完成项、硬性的审美规则，以及每次界面改动必须做的截图验收流程。
+改动界面（`Sources/HalcyonUI`、`Sources/HalcyonApp` 的视图）前先读 `docs/product/DESIGN.md` 与 `.omp/plans/archive/UI_HANDOFF.md`：后者保留当前 UI 交付的验收证据与未测边界。
 
 ### 本项目的成本与并行调度
 
 - 本节仅适用于 Halcyon，不修改其他工程或 OMP 全局设置。主会话承担计划、关键裁决与集成；可独立交付的实现、调查和整理优先委派，避免昂贵主会话反复读取与复述源码。
 - 本项目子代理默认用 GPT-6 Luna max 并开启 Fast（priority 服务档位）；视觉与界面相关代理（`automation`、`desktop-reader`、`halcyon-ui`、`halcyon-visual`，以及看截图、界面验收的任务）用 GPT-6.1 Terra max，不开 Fast。配置在 `.omp/config.yml` 的 `task.agentModelOverrides` 与 `task.agentServiceTierOverrides`；未在其中列出的代理名新增时须补上。主会话模型和后备路由仍跟随全局 `~/.omp/agent/config.yml`。遵守宿主实际可用的模型、effort 与计费边界。
-- 同一串行阶段内，依赖已满足、文件所有权不重叠的任务尽量在同一批并行。并发按真实独立工作量决定，不设置人为的小上限，也不因项目允许高并发而凑代理数；共享文件和桌面保持单一写者。
+- 并发上限与 `.omp/config.yml` 一致，为 128；实际并发仍按独立工作量决定，不为填满上限而凑代理。
 - 只向子进程传递目标、范围、契约、来源与验收条件；返回简短结果、证据及未知项，长内容放 artifact。主会话不逐个轮询、不重复审查已可程序核实的结果。
 - 以最少工作完成可用行为；不对每个子任务追加 review、全面测试或重复验证。子进程实现期间不跑构建、测试或格式化；整合后由一个验收者运行一次覆盖改动的最窄检查，修复失败后仅重验受影响路径。界面和硬件能力仍须各自真实证据，不能用单元测试冒充实机成功。
 

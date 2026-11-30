@@ -1,0 +1,401 @@
+import AppKit
+import Brand
+import HalcyonCore
+import HalcyonUI
+import HalcyonPlatform
+import SwiftUI
+
+struct MainWindowView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
+    @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
+    @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var focusedPage: SidebarPage?
+    @AppStorage("halcyon.onboarding.completed.v1") private var onboardingCompleted = false
+    @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
+        .samplingInterval
+
+    @MainActor
+    static func configureWindow(_ window: NSWindow) {
+        window.styleMask.insert(.fullSizeContentView)
+        window.title = String(localized: "清晏 · Halcyon")
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .unifiedCompact
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = DesignTokens.Colors.canvasNSColor
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            VStack(spacing: 0) {
+                SidebarBrand()
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                            ForEach(SidebarSection.allCases) { section in
+                                let pages = section.pages.filter { model.isVisible($0) }
+                                if !pages.isEmpty {
+                                    if let title = section.title {
+                                        VStack(
+                                            alignment: .leading,
+                                            spacing: DesignTokens.Spacing.x1
+                                        ) {
+                                            Text(title)
+                                                .font(DesignTokens.TypeSize.metadataFont)
+                                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                                .padding(.horizontal, DesignTokens.Spacing.x6)
+                                                .padding(.top, DesignTokens.Spacing.x1)
+                                            SidebarRows(
+                                                pages: pages, focusedPage: $focusedPage)
+                                        }
+                                    } else {
+                                        SidebarRows(pages: pages, focusedPage: $focusedPage)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, DesignTokens.Spacing.x1)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+                    .onAppear {
+                        let scrollToSelection: @MainActor @Sendable () -> Void = {
+                            proxy.scrollTo(model.selection, anchor: .center)
+                        }
+                        RunLoop.main.perform {
+                            MainActor.assumeIsolated { scrollToSelection() }
+                        }
+                    }
+                    .onChange(of: model.selection) { page in
+                        proxy.scrollTo(page, anchor: .center)
+                    }
+                }
+                .layoutPriority(-1)
+                SidebarFooter(focusedPage: $focusedPage)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(minHeight: 0, maxHeight: .infinity)
+            .background {
+                SidebarMaterialBackground()
+                    .ignoresSafeArea(edges: .top)
+            }
+            .navigationSplitViewColumnWidth(220)
+            .onMoveCommand { direction in
+                let pages = SidebarPage.allCases.filter { model.isVisible($0) }
+                guard let index = pages.firstIndex(of: model.selection) else { return }
+                let next: Int
+                switch direction {
+                case .up: next = max(pages.startIndex, index - 1)
+                case .down: next = min(pages.endIndex - 1, index + 1)
+                default: return
+                }
+                model.selection = pages[next]
+                focusedPage = pages[next]
+            }
+        } detail: {
+            Group {
+                // 关闭的窗口不保留详情页：页面会订阅每次采样，图表与读数仍会重算和布局。
+                if model.mainWindowIsOpen {
+                    PageHost(selection: model.selection)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(minWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .toolbarColorScheme(colorScheme, for: .windowToolbar)
+        .frame(minWidth: 900, minHeight: 600)
+        .tint(DesignTokens.Colors.accent)
+        .environment(\.surfaceIsActive, model.mainWindowVisible)
+        .environment(\.readingInterval, samplingInterval.seconds)
+        .sheet(item: $state.installRequest) { _ in
+            HelperInstallSheet()
+                .environmentObject(state)
+                .environmentObject(draft)
+                .environmentObject(launchAtLogin)
+        }
+        .sheet(isPresented: $model.showOnboarding) {
+            OnboardingView {
+                onboardingCompleted = true
+                model.showOnboarding = false
+            }
+            .environmentObject(launchAtLogin)
+            .interactiveDismissDisabled()
+        }
+        .onAppear {
+            if !onboardingCompleted { model.showOnboarding = true }
+        }
+    }
+}
+
+/// The detail column. The ZStack keeps one stable identity while its page changes, so the
+/// switch animates inside the split view: the new page rises in as the old one fades out.
+private struct PageHost: View {
+    let selection: SidebarPage
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            page
+                .id(selection)
+                .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(DesignTokens.Colors.canvas.ignoresSafeArea(edges: .top))
+        .animation(
+            DesignTokens.Motion.animation(for: .page, reduceMotion: reduceMotion),
+            value: selection)
+    }
+
+    @ViewBuilder private var page: some View {
+        switch selection {
+        case .overview: DashboardView()
+        case .performance: PerformanceView()
+        case .sensors: SensorsView()
+        case .batteryPower: BatteryPowerView()
+        case .fanControl: FanControlView()
+        case .spaceLens: SpaceLensView()
+        case .dailyTools: DailyToolsView()
+        case .settings: SettingsView()
+        case .help: HelpView()
+        }
+    }
+}
+
+private struct SidebarRows: View {
+    let pages: [SidebarPage]
+    @EnvironmentObject private var model: AppModel
+    @FocusState.Binding var focusedPage: SidebarPage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(pages) { page in
+                Button {
+                    model.selection = page
+                    focusedPage = page
+                } label: {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        Image(systemName: page.symbol)
+                            .symbolRenderingMode(.monochrome)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text(page.title)
+                    }
+                    .font(DesignTokens.TypeSize.bodyFont)
+                }
+                .id(page)
+                .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
+                .padding(.horizontal, DesignTokens.Spacing.x3)
+                .focused($focusedPage, equals: page)
+                .accessibilityAddTraits(model.selection == page ? .isSelected : [])
+                .accessibilityLabel(page.title)
+            }
+        }
+    }
+}
+
+private struct SidebarBrand: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var statusColor: Color {
+        switch model.statusAssessment?.level {
+        case .clear: DesignTokens.Colors.accent
+        case .attention: DesignTokens.Colors.statusAttention
+        case .elevated: DesignTokens.Colors.statusElevated
+        case .critical: DesignTokens.Colors.statusCritical
+        case nil: DesignTokens.Colors.textTertiary
+        }
+    }
+
+    var body: some View {
+        let statusLabel = String(
+            localized: "状态：\(model.statusAssessment?.title ?? String(localized: "等待采样"))")
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
+                Text("清晏")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Spacer(minLength: 0)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    if model.statusAssessment?.level != .clear {
+                        Text(model.statusAssessment?.title ?? String(localized: "等待采样"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(statusColor)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(statusLabel)
+                .help(
+                    statusLabel + "\n"
+                        + (model.statusAssessment?.reason ?? String(localized: "等待首次有效采样")))
+            }
+            Text(verbatim: "HALCYON")
+                .font(.system(size: 10, weight: .medium))
+                .tracking(1.6)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x6)
+        .padding(.top, DesignTokens.Spacing.pagePadding)
+        .padding(.bottom, DesignTokens.Spacing.x3)
+        .animation(
+            DesignTokens.Motion.animation(for: .ambient, reduceMotion: reduceMotion),
+            value: model.statusAssessment?.level
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("清晏 · Halcyon"))
+    }
+}
+
+/// Shared brand artwork used by onboarding, help and settings.
+struct BrandPaperTile: View {
+    var size: CGFloat = 34
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.265, style: .continuous)
+        BrandGlyph()
+            .foregroundStyle(Color(cgColor: BrandMark.ink))
+            .frame(width: size * 0.65, height: size * 0.41)
+            .frame(width: size, height: size)
+            .background(
+                shape.fill(Color(cgColor: BrandMark.paper))
+                    .shadow(color: .black.opacity(0.12), radius: size * 0.045, y: size * 0.015)
+            )
+            .overlay(shape.strokeBorder(Color(cgColor: BrandMark.edge), lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
+/// App destinations are anchored above the control status, independent of the scrollable navigation.
+private struct SidebarFooter: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
+    @EnvironmentObject private var themeManager: ThemeManager
+    @Environment(\.appActions) private var actions
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState.Binding var focusedPage: SidebarPage?
+
+    var body: some View {
+        let status = state.status
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            VStack(spacing: DesignTokens.Spacing.x1) {
+                ForEach([SidebarPage.settings, .help]) { page in
+                    Button {
+                        model.selection = page
+                        focusedPage = page
+                    } label: {
+                        HStack(spacing: DesignTokens.Spacing.x2) {
+                            Image(systemName: page.symbol)
+                                .symbolRenderingMode(.monochrome)
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
+                            Text(page.title)
+                        }
+                        .font(DesignTokens.TypeSize.bodyFont)
+                    }
+                    .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
+                    .padding(.horizontal, DesignTokens.Spacing.x3)
+                    .focused($focusedPage, equals: page)
+                    .accessibilityAddTraits(model.selection == page ? .isSelected : [])
+                    .accessibilityLabel(page.title)
+                }
+            }
+            HairlineDivider()
+                .padding(.horizontal, DesignTokens.Spacing.x4)
+                .padding(.vertical, 6)
+            if model.isEnabled(.fanControl) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    Label {
+                        Text(status.title(presets: draft.presets, curves: state.curves))
+                            .font(DesignTokens.TypeSize.cardTitleFont)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    } icon: {
+                        Image(systemName: "fanblades")
+                            .foregroundStyle(
+                                status.isHalcyonControlling
+                                    ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Text(status.detail(presets: draft.presets, curves: state.curves))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if status.isHalcyonControlling {
+                        Button("切回自动") {
+                            Task { await state.select(.automatic, presets: draft.presets) }
+                        }
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.accent)
+                        .buttonStyle(QuietButtonStyle(isLink: true))
+                        .disabled(state.isBusy)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Spacing.x6)
+                .padding(.vertical, DesignTokens.Spacing.x1)
+                .animation(
+                    DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                    value: status
+                )
+                .accessibilityElement(children: .contain)
+            }
+            HStack(spacing: DesignTokens.Spacing.x1) {
+                Button {
+                    actions.quit()
+                } label: {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        Image(systemName: "power")
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+                        Text("退出清晏")
+                    }
+                    .font(DesignTokens.TypeSize.metadataFont)
+                }
+                .buttonStyle(SidebarRowButtonStyle())
+                Button {
+                    themeManager.toggleDayNight(currentIsDark: colorScheme == .dark)
+                } label: {
+                    Image(systemName: colorScheme == .dark ? "sun.max" : "moon.stars")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(QuietButtonStyle())
+                .help(
+                    colorScheme == .dark
+                        ? String(localized: "切换到日间主题 (⇧⌘D)")
+                        : String(localized: "切换到夜间主题 (⇧⌘D)")
+                )
+                .accessibilityLabel(String(localized: "切换日间或夜间主题"))
+                .accessibilityValue(
+                    colorScheme == .dark
+                        ? String(localized: "夜间")
+                        : String(localized: "日间"))
+            }
+            .padding(.horizontal, DesignTokens.Spacing.x3)
+        }
+        .padding(.bottom, DesignTokens.Spacing.x4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+private struct SidebarMaterialBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}

@@ -3,6 +3,7 @@
 DerivedData/
 xcuserdata/
 .DS_Store
+*.xcuserstate
 ._*
 
 # Local configuration, credentials and distribution outputs

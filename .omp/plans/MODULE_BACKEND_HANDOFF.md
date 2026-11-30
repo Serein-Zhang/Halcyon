@@ -10,9 +10,9 @@
 
 ## 代码与注入点
 
-- `Sources/HalcyonCore/ModuleServices.swift`：UI 无关的协议、状态、树节点与错误。
-- `Sources/SereinFan/ModuleServiceEnvironment.swift`：默认不可用实现、环境键与设置状态胶囊。
-- `Sources/SereinFan/SpaceLensView.swift`、`DailyToolsView.swift`：页面与可测试的 `@MainActor` 状态消费模型。
+- `Sources/HalcyonCore/App/ModuleServices.swift`：UI 无关的协议、状态、树节点与错误。
+- `Sources/HalcyonApp/App/ModuleServiceEnvironment.swift`：默认不可用实现、环境键与设置状态胶囊。
+- `Sources/HalcyonApp/Features/SpaceLens/SpaceLensView.swift`、`Sources/HalcyonApp/Features/DailyTools/DailyToolsView.swift`：页面与可测试的 `@MainActor` 状态消费模型。
 - `AppDelegate.init(activateOnLaunch:spaceLensService:dailyToolsService:)` 接受服务；`hosted(...)` 为窗口与面板注入同一实例。核心分支接入只需在组合根换对象，不改页面。
 - SwiftUI 环境键：`\.spaceLensService`、`\.dailyToolsService`。未显式注入时仍是不可用服务。
 
@@ -69,9 +69,9 @@ package protocol DailyToolsService: AnyObject, Sendable {
 
 ## 集成主会话：截图接线（不改 renderer 所有权）
 
-`Tests/SereinFanTests/UISnapshotRenderer.swift` 当前第 63–76 行 `hosted` 增加两个环境键的默认不可用服务注入；第 82 行已有 `SidebarPage.allCases`，所以两页默认的浅/深/900 pt 截图会自动纳入，无需再添加 switch 分支。
+`Tests/HalcyonAppTests/UISnapshotRenderer.swift` 当前第 63–76 行 `hosted` 增加两个环境键的默认不可用服务注入；第 82 行已有 `SidebarPage.allCases`，所以两页默认的浅/深/900 pt 截图会自动纳入，无需再添加 switch 分支。
 
-`Tests/SereinFanTests/ModuleServicesTests.swift` 提供共享的测试限定 `ModuleSnapshotFixtures`（固定小树、保护节点、未知大小、不可读 URL；固定到期、关闭与无期限启用三种工具状态），不在产品源码携带演示数据。补 ready 结果截图建议：
+`Tests/HalcyonAppTests/ModuleServicesTests.swift` 提供共享的测试限定 `ModuleSnapshotFixtures`（固定小树、保护节点、未知大小、不可读 URL；固定到期、关闭与无期限启用三种工具状态），不在产品源码携带演示数据。补 ready 结果截图建议：
 
 1. 将 `renderPages()` 改为 `async throws`；在渲染前真正消费脚本化扫描：
 
@@ -97,7 +97,7 @@ package protocol DailyToolsService: AnyObject, Sendable {
 
 ## 本地化与验收建议
 
-原目录不存在 `_pending` 先例；按任务指定新建 `Resources/Localization/_pending/ModulesRestore.strings`，提供新增键及英文，须由本地化所有者去重合并到正式英文表，pending 表本身不进入运行时资源。插值沿用 `%lld` / `%@` 约定。
+原目录不存在 `_pending` 先例；按任务指定新建 `Resources/App/Localization/_pending/ModulesRestore.strings`，提供新增键及英文，须由本地化所有者去重合并到正式英文表，pending 表本身不进入运行时资源。插值沿用 `%lld` / `%@` 约定。
 
 建议集成后最窄检查：
 
@@ -105,8 +105,8 @@ package protocol DailyToolsService: AnyObject, Sendable {
 swift test --filter AppModelTests
 swift test --filter ModuleServicesTests
 HALCYON_UI_SNAPSHOT_PAGES=spaceLens,dailyTools,settings \
-  sh Scripts/render-ui-snapshots.sh
-sh Scripts/check-localization.sh
+  sh Scripts/dev/render-ui-snapshots.sh
+sh Scripts/check/check-localization.sh
 ```
 
 测试覆盖模块分组/映射/可见性/关闭回退、默认不可用及命令拒绝、每订阅完整状态、递归排序与未知大小、ready 事件消费、权限/错误/提前结束、取消后迟到结果防护、非乐观工具状态、真实到期/失败快照、连接中断、取消命令后错误隔离及确定性时长。没有真实硬件或系统设置调用；未执行上述命令。

@@ -4,7 +4,7 @@
 
 ## 现象
 
-`docs/PRODUCT.md` 预算：主窗口 < 2%，仅菜单栏 < 0.5%。重构后版本（`.build/Halcyon.app`，Mac17,9，macOS 27.3，采样间隔默认 2 秒）实测：
+`docs/product/PRODUCT.md` 预算：主窗口 < 2%，仅菜单栏 < 0.5%。重构后版本（`.build/Halcyon.app`，Mac17,9，macOS 27.3，采样间隔默认 2 秒）实测：
 
 | 状态 | 有效读数（%，去首值） | 均值 | 峰值 |
 |---|---|---:|---:|

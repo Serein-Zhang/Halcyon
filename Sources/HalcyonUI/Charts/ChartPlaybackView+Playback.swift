@@ -1,0 +1,196 @@
+import AppKit
+import QuartzCore
+import SwiftUI
+
+extension ChartPlaybackView {
+
+    func rebuild(animate: Bool, reanchor: Bool, axisChanged: Bool = false) {
+        guard bounds.width > 12, bounds.height > 12 else { return }
+        let resized = drawnWidth != nil && drawnWidth != bounds.width
+        if isSurfaceVisible { wasPresented = true }
+        let now = Date.timeIntervalSinceReferenceDate
+        let oldTime = reanchor ? nil : presentationTime() ?? scheduler.displayedTime(at: now)
+        guard lines.contains(where: { !$0.samples.isEmpty }) else { stop(); return }
+        let newest = domain.upperBound.timeIntervalSinceReferenceDate
+        let span = max(1e-6, domain.upperBound.timeIntervalSince(domain.lowerBound))
+        let pps = Double(bounds.width - 12) / span
+        var rebased = false
+        if epoch == nil || abs((newest - epoch!) * baseScale) > 100_000 {
+            epoch = domain.lowerBound.timeIntervalSinceReferenceDate
+            baseScale = pps
+            rebased = true
+        }
+        let previousTransform = scroll.presentation()?.transform ?? scroll.transform
+        let singleSample = lines.allSatisfy { $0.samples.count < 2 }
+        if reanchor { scheduler.suspend() }
+        let sampleEvent = newest != lastSubmittedSample || reanchor
+        let plan: ChartPlaybackPlan
+        if sampleEvent || scheduler.plan == nil || !animate {
+            guard let next = scheduler.submit(now: now, lastSample: newest, interval: interval,
+                                               presented: reanchor ? nil : oldTime,
+                                               reduceMotion: !animate || singleSample,
+                                               finalSample: finalSample) else { return }
+            plan = next
+        } else if let current = scheduler.plan {
+            let end = current.end
+            let start = oldTime ?? current.start
+            plan = ChartPlaybackPlan(start: start, end: max(start, end),
+                                     duration: max(0, (end - start) / max(1, current.speed)),
+                                     speed: current.speed, delay: current.delay,
+                                     reanchors: false, lastSample: newest)
+        } else { return }
+        lastSubmittedSample = newest
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        viewport.frame = bounds
+        plotClip.frame = bounds
+        scroll.bounds = bounds
+        scroll.position = .zero
+        clip.path = CGPath(rect: bounds.insetBy(dx: 6, dy: 0), transform: nil)
+        drawnWidth = bounds.width
+        let ids = Set(lines.map(\.id))
+        let removed = traces.keys.filter { !ids.contains($0) }
+        for id in removed {
+            guard let trace = traces.removeValue(forKey: id) else { continue }
+            if animate {
+                retiring.append(trace)
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = trace.root.presentation()?.opacity ?? 1
+                fade.toValue = 0
+                fade.duration = 0.2
+                trace.root.opacity = 0
+                trace.endpoint.opacity = 0
+                trace.root.add(fade, forKey: "seriesFade")
+                trace.endpoint.add(fade, forKey: "seriesFade")
+            } else { trace.root.removeFromSuperlayer(); trace.endpoint.removeFromSuperlayer() }
+        }
+        for line in lines {
+            let inserted = traces[line.id] == nil
+            let trace = traces[line.id] ?? Trace()
+            if inserted {
+                traces[line.id] = trace
+                scroll.addSublayer(trace.root)
+                viewport.insertSublayer(trace.endpoint, below: scan)
+            }
+            let changed = trace.input != line.samples
+            if changed { trace.geometry.update(line.samples); trace.input = line.samples }
+            let segments = trace.geometry.segments
+            let history = Array(segments.dropLast(2))
+            let settling = segments.count >= 2 ? [segments[segments.count - 2]] : []
+            let reveal = segments.last.map { [$0] } ?? []
+            setBand(trace.history, segments: history, color: line.color, dashed: line.dashed,
+                    morphFrom: animate && axisChanged ? drawnRange : nil)
+            setBand(trace.settling, segments: settling, color: line.color, dashed: line.dashed,
+                    morphFrom: animate && axisChanged ? drawnRange : nil)
+            setBand(trace.reveal, segments: reveal, color: line.color, dashed: line.dashed,
+                    morphFrom: animate && axisChanged ? drawnRange : nil)
+            if animate, changed, let reshaped = trace.geometry.reshaped, !settling.isEmpty,
+               !axisChanged, oldTime != nil {
+                let before = [ChartPlaybackSegment(segment: settling[0].segment, curve: reshaped.before)]
+                morphBand(trace.settling, from: before, to: settling, duration: 0.35)
+            }
+            if inserted && animate {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.2
+                trace.root.add(fade, forKey: "seriesFade")
+            }
+            setEndpoint(trace, plan: plan, animate: animate)
+        }
+        updatePalette()
+        let from = transform(right: plan.start, pixelsPerSecond: pps)
+        let targetScale: Double
+        if fitsDataSpan && animate {
+            let first = domain.lowerBound.timeIntervalSinceReferenceDate
+            targetScale = Double(bounds.width - 12) / max(span, plan.end - first)
+        } else { targetScale = pps }
+        let to = transform(right: plan.end, pixelsPerSecond: targetScale)
+        scroll.transform = to
+        scroll.removeAnimation(forKey: "timePlayback")
+        if animate && plan.animates {
+            let motion = CABasicAnimation(keyPath: "transform")
+            motion.fromValue = NSValue(caTransform3D: rebased || reanchor || resized ? from : previousTransform)
+            motion.toValue = NSValue(caTransform3D: to)
+            motion.duration = plan.duration
+            motion.timingFunction = CAMediaTimingFunction(name: .linear)
+            scroll.add(motion, forKey: "timePlayback")
+        }
+        CATransaction.commit()
+        drawnRange = range
+        if !retiring.isEmpty { retireAfterFade() }
+        updateScan()
+        if sampleEvent { notifyHover() }
+    }
+
+    private func retireAfterFade() {
+        pendingRetirement?.cancel()
+        // One finite cleanup per series switch, never a repeating/frame callback.
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for trace in self.retiring { trace.root.removeFromSuperlayer(); trace.endpoint.removeFromSuperlayer() }
+                self.retiring = []
+            }
+        }
+        pendingRetirement = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.21, execute: work)
+    }
+
+    private func transform(right: Double, pixelsPerSecond: Double) -> CATransform3D {
+        var value = CATransform3DIdentity
+        value.m11 = pixelsPerSecond / baseScale
+        value.m41 = bounds.width - 6 - (right - (epoch ?? right)) * pixelsPerSecond
+        return value
+    }
+
+    func presentationTime() -> Double? {
+        guard let epoch, bounds.width > 12 else { return nil }
+        if scroll.presentation() == nil, scheduler.plan?.animates == true {
+            return scheduler.displayedTime(at: Date.timeIntervalSinceReferenceDate)
+        }
+        let transform = scroll.presentation()?.transform ?? scroll.transform
+        let scale = baseScale * transform.m11
+        guard scale > 0 else { return nil }
+        return epoch + ((drawnWidth ?? bounds.width) - 6 - transform.m41) / scale
+    }
+
+    func point(time: Double, value: Double, in axis: ClosedRange<Double>? = nil) -> CGPoint {
+        let range = axis ?? self.range
+        let ySpan = max(1e-12, range.upperBound - range.lowerBound)
+        return CGPoint(x: (time - (epoch ?? time)) * baseScale,
+                       y: 6 + (range.upperBound - value) / ySpan * (bounds.height - 12))
+    }
+
+    func path(_ segments: [ChartPlaybackSegment], area: Bool, in axis: ClosedRange<Double>? = nil) -> CGPath {
+        let path = CGMutablePath()
+        var previous: ChartPlaybackSegment?
+        var areaStart: CGPoint?
+        var areaEnd: CGPoint?
+        func closeArea() {
+            if area, let start = areaStart, let end = areaEnd {
+                path.addLine(to: CGPoint(x: end.x, y: bounds.height - 6))
+                path.addLine(to: CGPoint(x: start.x, y: bounds.height - 6))
+                path.closeSubpath()
+            }
+        }
+        for segment in segments {
+            let curve = segment.curve
+            let start = point(time: curve.start, value: curve.y0, in: axis)
+            let end = point(time: curve.end, value: curve.y1, in: axis)
+            if previous?.segment != segment.segment || previous?.curve.end != curve.start {
+                closeArea()
+                path.move(to: start)
+                areaStart = start
+            }
+            path.addCurve(to: end,
+                          control1: point(time: curve.start + curve.duration / 3,
+                                          value: curve.y0 + curve.left * curve.duration / 3, in: axis),
+                          control2: point(time: curve.end - curve.duration / 3,
+                                          value: curve.y1 - curve.right * curve.duration / 3, in: axis))
+            areaEnd = end
+            previous = segment
+        }
+        closeArea()
+        return path
+    }
+
+}
