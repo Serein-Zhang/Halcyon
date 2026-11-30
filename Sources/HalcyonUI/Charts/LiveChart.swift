@@ -172,7 +172,7 @@ package struct LiveChart: View {
     }
 
     private func chart(_ displayed: ChartSnapshot) -> some View {
-        let ticks = YAxisDomainCalculator.ticks(for: displayed.axis.range)
+        let ticks = YAxisDomainCalculator.ticks(for: displayed.axis.range, scale: displayed.scale)
         let yLower = min(displayed.axis.range.lowerBound, ticks.first ?? displayed.axis.range.lowerBound)
         let yUpper = max(displayed.axis.range.upperBound, ticks.last ?? displayed.axis.range.upperBound)
         let range = yLower...yUpper

@@ -77,7 +77,7 @@ struct AutomationRuleRow: View {
                     .disabled(!canEdit || index == count - 1)
                 iconButton("pencil", label: String(localized: "编辑规则"), action: edit)
                     .disabled(!canEdit)
-                iconButton("trash", label: String(localized: "删除规则"), action: delete)
+                RemoveButton(label: Text("删除规则"), visible: hovered, action: delete)
                     .disabled(!canEdit)
             }
             .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -94,13 +94,28 @@ struct AutomationRuleRow: View {
                     .opacity(!holding && hovered ? 1 : 0)
             }
         }
+        .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .animation(
             DesignTokens.Motion.animation(
                 for: hovered ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
             value: hovered)
+        .contextMenu {
+            Button("编辑规则", action: edit)
+                .disabled(!canEdit)
+            Button("上移（提高优先级）", action: moveUp)
+                .disabled(!canEdit || index == 0)
+            Button("下移（降低优先级）", action: moveDown)
+                .disabled(!canEdit || index == count - 1)
+            Divider()
+            Button("删除规则", role: .destructive, action: delete)
+                .disabled(!canEdit)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "规则 \(String(index + 1))：\(summary)"))
+        .accessibilityAction(named: Text("删除规则")) {
+            if canEdit { delete() }
+        }
     }
 
     private func conditionSymbol(_ condition: AutomationCondition) -> String {

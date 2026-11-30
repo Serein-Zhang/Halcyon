@@ -148,8 +148,14 @@ struct AutomationRuleEditor: View {
             VStack(alignment: .leading, spacing: 10) {
                 conditionFields
             }
-            Picker("动作", selection: $form.action) {
-                actionChoices
+            HStack(spacing: 10) {
+                Text("动作")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityHidden(true)
+                SelectMenu(
+                    String(localized: "动作"), selection: $form.action, sections: actionSections)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if customTargets == nil {
@@ -196,10 +202,15 @@ struct AutomationRuleEditor: View {
                 note(String(localized: "低于 \(release) 并持续 30 秒后结束；读不到负载时不会触发。"))
             }
         case .temperature:
-            Picker("选择传感器", selection: $form.sensorID) {
-                ForEach(sensors) { choice in
-                    Text(choice.title).tag(choice.id)
-                }
+            HStack(spacing: 10) {
+                Text("选择传感器")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityHidden(true)
+                SelectMenu(
+                    String(localized: "选择传感器"), selection: $form.sensorID,
+                    options: sensors.map { .init($0.title, value: $0.id) })
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Stepper(value: $form.celsius, in: AutomationRuleEditing.temperatureRange, step: 1) {
@@ -224,40 +235,56 @@ struct AutomationRuleEditor: View {
         }
     }
 
-    @ViewBuilder private var actionChoices: some View {
-        Text(FanMode.automatic.title(presets: presets, curves: curves)).tag(FanMode.automatic)
-        ForEach(BoostLevel.allCases, id: \.self) { level in
-            Text(level.title).tag(FanMode.boost(level))
-        }
+    private var actionSections: [SelectMenu<FanMode>.Section] {
+        var sections: [SelectMenu<FanMode>.Section] = [
+            .init(
+                id: 0,
+                options: [
+                    .init(
+                        FanMode.automatic.title(presets: presets, curves: curves),
+                        value: .automatic)
+                ] + BoostLevel.allCases.map { level in
+                    .init(level.title, value: .boost(level))
+                })
+        ]
         if !presets.isEmpty {
-            Divider()
-            ForEach(presets) { preset in
-                Text(preset.name).tag(FanMode.preset(preset.id))
-            }
+            sections.append(
+                .init(
+                    String(localized: "预设"), id: 1,
+                    options: presets.map { .init($0.name, value: .preset($0.id)) }))
         }
         if !curves.isEmpty {
-            Divider()
-            ForEach(curves) { curve in
-                Text(curve.name).tag(FanMode.curve(curve.id))
-            }
+            sections.append(
+                .init(
+                    String(localized: "曲线"), id: 2,
+                    options: curves.map { .init($0.name, value: .curve($0.id)) }))
         }
+
+        var additionalOptions: [SelectMenu<FanMode>.Option] = []
         if case .custom(let targets) = original.action {
-            Divider()
-            Text("已保存的自定义转速 · \(DisplayFormat.targets(targets))")
-                .tag(original.action)
+            additionalOptions.append(
+                .init(
+                    String(localized: "已保存的自定义转速 · \(DisplayFormat.targets(targets))"),
+                    value: original.action))
         }
         if let customTargets, original.action != .custom(customTargets) {
-            Divider()
-            Text("当前自定义转速 · \(DisplayFormat.targets(customTargets))")
-                .tag(FanMode.custom(customTargets))
+            additionalOptions.append(
+                .init(
+                    String(localized: "当前自定义转速 · \(DisplayFormat.targets(customTargets))"),
+                    value: .custom(customTargets)))
         }
         if !AutomationRuleEditing.exists(
             original.action, presetIDs: Set(presets.map(\.id)), curveIDs: Set(curves.map(\.id)))
         {
-            Divider()
-            Text("\(original.action.title(presets: presets, curves: curves))（已删除）")
-                .tag(original.action)
+            additionalOptions.append(
+                .init(
+                    String(localized: "\(original.action.title(presets: presets, curves: curves))（已删除）"),
+                    value: original.action))
         }
+        if !additionalOptions.isEmpty {
+            sections.append(.init(id: 3, options: additionalOptions))
+        }
+        return sections
     }
 
     private func note(_ text: String) -> some View {

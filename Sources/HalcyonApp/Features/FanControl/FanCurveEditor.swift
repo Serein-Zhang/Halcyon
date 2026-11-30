@@ -192,25 +192,47 @@ private struct SensorPicker: View {
     @Binding var sensorID: String
     let snapshot: HardwareSnapshot?
 
-    var body: some View {
+    private var sensorSections: [SelectMenu<String>.Section] {
         let sensors = snapshot?.sensors ?? []
         let listed = sensorID == FanCurve.primarySensorID || sensors.contains { $0.id == sensorID }
-        Picker("选择传感器", selection: $sensorID) {
-            Text("芯片最高温度").tag(FanCurve.primarySensorID)
-            ForEach(TemperatureSensorGroup.allCases, id: \.self) { group in
-                let members = sensors.filter { $0.group == group }
-                if !members.isEmpty {
-                    Section(group.title) {
-                        ForEach(members) { sensor in
-                            Text(sensor.name).tag(sensor.id)
-                        }
-                    }
-                }
-            }
-            // A sensor missing from this sample stays selectable, marked as unread.
-            if !listed {
-                Text("\(FanCurve.sensorName(sensorID, in: snapshot))（读不到）").tag(sensorID)
-            }
+        var sections: [SelectMenu<String>.Section] = [
+            .init(
+                id: 0,
+                options: [.init(String(localized: "芯片最高温度"), value: FanCurve.primarySensorID)])
+        ]
+        for (index, group) in TemperatureSensorGroup.allCases.enumerated() {
+            let members = sensors.filter { $0.group == group }
+            guard !members.isEmpty else { continue }
+            sections.append(
+                .init(
+                    group.title, id: index + 1,
+                    options: members.map { .init($0.name, value: $0.id) }))
+        }
+        // A sensor missing from this sample stays selectable, marked as unread.
+        if !listed {
+            sections.append(
+                .init(
+                    id: TemperatureSensorGroup.allCases.count + 1,
+                    options: [
+                        .init(
+                            String(
+                                localized:
+                                    "\(FanCurve.sensorName(sensorID, in: snapshot))（读不到）"),
+                            value: sensorID)
+                    ]))
+        }
+        return sections
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("选择传感器")
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+            SelectMenu(
+                String(localized: "选择传感器"), selection: $sensorID, sections: sensorSections)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: 360, alignment: .leading)
     }
