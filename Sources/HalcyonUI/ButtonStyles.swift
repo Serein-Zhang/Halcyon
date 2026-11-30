@@ -1,40 +1,6 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Tokens
-
-/// Shared motion for page changes, pointer feedback and status changes.
-/// Per-sample readings animate in Core Animation; Reduce Motion suppresses movement.
-package enum Motion {
-    /// The incoming page in the main window.
-    package static let page = Animation.spring(response: 0.34, dampingFraction: 0.88)
-    /// The outgoing page leaves quickly so two pages never read as one.
-    static let pageExit = Animation.easeOut(duration: 0.12)
-    /// Reduce Motion: pages crossfade in place.
-    package static let fade = Animation.easeInOut(duration: 0.18)
-    static let pageOffset: CGFloat = 8
-
-
-    /// Pointer entering or leaving a control.
-    static let hover = Animation.easeOut(duration: 0.15)
-    /// Mouse down sinks at once; mouse up springs back.
-    static let pressIn = Animation.easeOut(duration: 0.08)
-    static let pressOut = Animation.spring(response: 0.3, dampingFraction: 0.65)
-
-    /// Status colors and labels crossfading.
-    package static let status = Animation.easeInOut(duration: 0.3)
-    /// Disclosure chevrons and the rows they reveal.
-    package static let disclosure = Animation.easeInOut(duration: 0.2)
-
-
-    package static func pageTransition(reduceMotion: Bool) -> AnyTransition {
-        if reduceMotion { return .opacity }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: pageOffset)),
-            removal: .opacity.animation(pageExit))
-    }
-}
-
 // MARK: - Interaction state
 
 /// Pointer, press and enabled state of one control. Styles draw from this alone, so tests and
@@ -74,10 +40,16 @@ private struct InteractiveButton<Appearance: View>: View {
             allowsMotion: !reduceMotion)
         appearance(state)
             .onHover { inside in
-                withAnimation(Motion.hover) { isHovered = inside }
+                withAnimation(
+                    DesignTokens.Motion.animation(
+                        for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+                ) { isHovered = inside }
             }
             .onChange(of: isPressed) { pressed in
-                withAnimation(pressed ? Motion.pressIn : Motion.pressOut) { showsPressed = pressed }
+                withAnimation(
+                    DesignTokens.Motion.animation(
+                        for: .standard, reduceMotion: reduceMotion)
+                ) { showsPressed = pressed }
             }
             .modifier(LinkCursor(active: showsLinkCursor && state.hovered))
     }
@@ -154,14 +126,20 @@ struct QuietButtonAppearance<Label: View>: View {
     private static var verticalBleed: CGFloat { 3 }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        return tinted
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+        return
+            tinted
             .modifier(ControlSizeFont())
             .padding(.horizontal, Self.horizontalBleed)
             .padding(.vertical, Self.verticalBleed)
-            .background(shape.fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0)))
+            .background {
+                ZStack {
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill).opacity(state.pressed ? 1 : 0)
+                }
+            }
             .contentShape(shape)
-            .scaleEffect(state.scale(pressed: 0.96))
+            .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.4)
             .padding(.horizontal, -Self.horizontalBleed)
             .padding(.vertical, -Self.verticalBleed)
@@ -169,14 +147,16 @@ struct QuietButtonAppearance<Label: View>: View {
 
     @ViewBuilder private var tinted: some View {
         if isLink {
-            label.foregroundStyle(Color.primary)
+            label.foregroundStyle(
+                state.hovered || state.pressed ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.accentText)
         } else {
             label
         }
     }
 }
 
-/// Compact controls with neutral pointer feedback.
+/// Secondary actions: a filled lozenge that reads as a button at rest. With a tint the fill and
+/// label take that color (for example the accent for "back to automatic").
 package struct SoftButtonStyle: ButtonStyle {
     var tint: Color?
 
@@ -199,46 +179,91 @@ struct SoftButtonAppearance<Label: View>: View {
     @Environment(\.controlSize) private var controlSize
 
     var body: some View {
-        let metrics = metrics
-        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        return label
+        let metrics = ButtonMetrics(controlSize)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        return
+            label
             .modifier(ControlSizeFont())
+            .fontWeight(.medium)
             .lineLimit(1)
-            .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
+            .foregroundStyle(
+                state.hovered || state.pressed ? DesignTokens.Colors.textPrimary : tint ?? DesignTokens.Colors.textPrimary)
             .padding(.horizontal, metrics.horizontal)
             .padding(.vertical, metrics.vertical)
-            .background(shape.fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0)))
+            .background {
+                ZStack {
+                    shape.fill(tint?.opacity(0.12) ?? DesignTokens.Colors.hoverFill)
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill).opacity(state.pressed ? 1 : 0)
+                }
+            }
             .contentShape(shape)
-            .scaleEffect(state.scale(pressed: 0.97))
+            .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.45)
     }
 
-    private var metrics: (horizontal: CGFloat, vertical: CGFloat, radius: CGFloat) {
-        switch controlSize {
-        case .mini, .small: (9, 3, 6)
-        case .large: (14, 7, 8)
-        default: (12, 5, 7)
-        }
-    }
 }
 
-/// A selectable card responds to pointer and press with fill only, never elevation.
-package struct CardButtonStyle: ButtonStyle {
-    var selected = false
+/// The primary action: AA white-on-text-accent in light, dark-on-fill-accent in dark.
+package struct PrimaryButtonStyle: ButtonStyle {
+    var tint: Color
 
-    package init(selected: Bool = false) {
-        self.selected = selected
+    package init(tint: Color = DesignTokens.Colors.primaryButtonFill) {
+        self.tint = tint
     }
 
     package func makeBody(configuration: Configuration) -> some View {
         InteractiveButton(isPressed: configuration.isPressed) { state in
-            configuration.label
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
-                        .fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.055 : 0)))
-                .instrumentCard(selected: selected)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous))
-                .opacity(state.isEnabled ? 1 : 0.5)
+            PrimaryButtonAppearance(label: configuration.label, state: state, tint: tint)
+        }
+    }
+}
+
+struct PrimaryButtonAppearance<Label: View>: View {
+    let label: Label
+    let state: InteractionState
+    var tint: Color
+
+    @Environment(\.controlSize) private var controlSize
+
+    var body: some View {
+        let metrics = ButtonMetrics(controlSize)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        return
+            label
+            .modifier(ControlSizeFont())
+            .fontWeight(.semibold)
+            .lineLimit(1)
+            .foregroundStyle(DesignTokens.Colors.primaryButtonForeground)
+            .padding(.horizontal, metrics.horizontal + 2)
+            .padding(.vertical, metrics.vertical)
+            .background {
+                ZStack {
+                    shape.fill(tint)
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(state.hovered && !state.pressed ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.pressFill).opacity(state.pressed ? 1 : 0)
+                }
+            }
+            .contentShape(shape)
+            .scaleEffect(state.scale(pressed: 0.985))
+            .opacity(state.isEnabled ? 1 : 0.4)
+    }
+}
+
+/// Padding and corner radius shared by filled buttons.
+private struct ButtonMetrics {
+    let horizontal: CGFloat
+    let vertical: CGFloat
+    let radius: CGFloat
+
+    init(_ controlSize: ControlSize) {
+        switch controlSize {
+        case .mini, .small:
+            (horizontal, vertical, radius) = (10, 4, DesignTokens.Corner.control)
+        case .large:
+            (horizontal, vertical, radius) = (16, 8, DesignTokens.Corner.control)
+        default:
+            (horizontal, vertical, radius) = (13, 6, DesignTokens.Corner.control)
         }
     }
 }
@@ -271,11 +296,19 @@ struct RowButtonAppearance<Label: View>: View {
 
     var body: some View {
         label
-            .background(
-                RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-                    .fill(Color.primary.opacity(state.pressed ? 0.10 : state.hovered ? 0.06 : 0))
-                    .padding(highlightInsets))
-            .scaleEffect(state.scale(pressed: 0.99))
+            .foregroundStyle(tint)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                ZStack {
+                    shape.fill(DesignTokens.Colors.hoverFill)
+                        .opacity(state.hovered && !state.pressed ? 1 : 0)
+                        .padding(highlightInsets)
+                    shape.fill(DesignTokens.Colors.pressFill)
+                        .opacity(state.pressed ? 1 : 0)
+                        .padding(highlightInsets)
+                }
+            }
+            .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.5)
     }
 }
@@ -293,14 +326,20 @@ extension EdgeInsets {
 private struct HoverHighlight: ViewModifier {
     var horizontalBleed: CGFloat
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(isHovered ? 0.055 : 0))
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .fill(DesignTokens.Colors.hoverFill)
+                    .opacity(isHovered ? 1 : 0)
                     .padding(.horizontal, -horizontalBleed)
-                    .animation(Motion.hover, value: isHovered))
+                    .animation(
+                        DesignTokens.Motion.animation(
+                            for: isHovered ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+                        value: isHovered)
+            )
             .onHover { isHovered = $0 }
     }
 }
@@ -308,34 +347,6 @@ private struct HoverHighlight: ViewModifier {
 extension View {
     package func hoverHighlight(horizontalBleed: CGFloat = 8) -> some View {
         modifier(HoverHighlight(horizontalBleed: horizontalBleed))
-    }
-}
-
-// MARK: - State changes
-
-/// Animates what changes with `value`, only while the surface is on screen. Meant for state
-/// changes such as the control mode or thermal pressure; per-sample readings animate in Core
-/// Animation instead (see `ValueLayers.swift`). Movement stops under Reduce Motion; color and
-/// opacity fades (`moves: false`) still run.
-private struct ValueMotion<Value: Equatable>: ViewModifier {
-    let animation: Animation
-    let value: Value
-    let moves: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.surfaceIsActive) private var surfaceIsActive
-
-    func body(content: Content) -> some View {
-        content.animation(
-            surfaceIsActive && !(moves && reduceMotion) ? animation : nil, value: value)
-    }
-}
-
-extension View {
-    package func motion<Value: Equatable>(_ animation: Animation, value: Value, moves: Bool = true)
-        -> some View
-    {
-        modifier(ValueMotion(animation: animation, value: value, moves: moves))
     }
 }
 

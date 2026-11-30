@@ -1,4 +1,5 @@
 import HalcyonCore
+import HalcyonUI
 import MistCore
 import SwiftUI
 
@@ -17,11 +18,11 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .overview: String(localized: "总览")
+        case .overview: String(localized: "概览")
         case .performance: String(localized: "性能")
-        case .sensors: String(localized: "传感器")
-        case .batteryPower: String(localized: "电池与电源")
-        case .fanControl: String(localized: "风扇控制")
+        case .sensors: String(localized: "散热")
+        case .batteryPower: String(localized: "电源")
+        case .fanControl: String(localized: "折扇")
         case .spaceLens: String(localized: "空间透镜")
         case .dailyTools: String(localized: "日常工具")
         case .settings: String(localized: "设置")
@@ -34,7 +35,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .overview: "gauge.with.dots.needle.67percent"
         case .performance: "cpu"
         case .sensors: "thermometer.medium"
-        case .batteryPower: "battery.100percent"
+        case .batteryPower: "bolt.batteryblock"
         case .fanControl: "fanblades"
         case .spaceLens: "internaldrive"
         case .dailyTools: "wrench.and.screwdriver"
@@ -58,6 +59,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 extension AppModule {
+    /// Every registered module has a destination, even when its backend is unavailable.
     var page: SidebarPage {
         switch self {
         case .performance: .performance
@@ -69,21 +71,41 @@ extension AppModule {
         }
     }
 
-    var title: String { page.title }
-    var symbol: String { page.symbol }
+    var title: String {
+        switch self {
+        case .performance: SidebarPage.performance.title
+        case .sensors: SidebarPage.sensors.title
+        case .batteryPower: SidebarPage.batteryPower.title
+        case .fanControl: SidebarPage.fanControl.title
+        case .spaceLens: String(localized: "空间透镜")
+        case .dailyTools: String(localized: "日常工具")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .performance: SidebarPage.performance.symbol
+        case .sensors: SidebarPage.sensors.symbol
+        case .batteryPower: SidebarPage.batteryPower.symbol
+        case .fanControl: SidebarPage.fanControl.symbol
+        case .spaceLens: "internaldrive"
+        case .dailyTools: "wrench.and.screwdriver"
+        }
+    }
 }
 
-/// Sidebar groups in display order. The overview and the app's own pages have no heading.
+/// Main navigation only. Settings and help remain fixed in the sidebar footer.
 enum SidebarSection: CaseIterable, Identifiable {
-    case home, monitoring, tools, app
+    case home, monitoring, control, tools
 
     var id: Self { self }
 
     var title: String? {
         switch self {
         case .monitoring: String(localized: "监测")
+        case .control: String(localized: "控制")
         case .tools: String(localized: "工具")
-        case .home, .app: nil
+        case .home: nil
         }
     }
 
@@ -91,8 +113,8 @@ enum SidebarSection: CaseIterable, Identifiable {
         switch self {
         case .home: [.overview]
         case .monitoring: [.performance, .sensors, .batteryPower]
-        case .tools: [.fanControl, .spaceLens, .dailyTools]
-        case .app: [.settings, .help]
+        case .control: [.fanControl]
+        case .tools: [.spaceLens, .dailyTools]
         }
     }
 }
@@ -103,6 +125,8 @@ enum SidebarSection: CaseIterable, Identifiable {
 final class AppModel: ObservableObject {
     @Published var selection: SidebarPage = .overview
     private(set) var history: TelemetryHistory
+    /// Overview and menu-bar status word (清晏／微澜／风起), re-evaluated on every recorded sample.
+    private(set) var statusAssessment: StatusWordAssessment?
     @Published private(set) var enabledModules: Set<AppModule>
     @Published var mainWindowVisible = false
     /// 主窗口已打开（可能被遮挡或最小化）。关闭时卸载详情页，否则每次采样都会继续重算并布局
@@ -138,7 +162,8 @@ final class AppModel: ObservableObject {
 
     /// Saves one module's switch and applies it at once. Turning Fan Control off must first go
     /// through `PanelState.prepareForModuleOff`.
-    func setModuleEnabled(_ module: AppModule, _ enabled: Bool, defaults: UserDefaults = .standard) {
+    func setModuleEnabled(_ module: AppModule, _ enabled: Bool, defaults: UserDefaults = .standard)
+    {
         defaults.set(enabled, forKey: SettingsKey.moduleEnabled(module))
         var modules = enabledModules
         if enabled {
@@ -153,6 +178,8 @@ final class AppModel: ObservableObject {
         // Publish before the in-place write so observers can safely read the old history.
         objectWillChange.send()
         history.record(snapshot)
+        statusAssessment = StatusWordCalculator.evaluate(
+            snapshot: snapshot, history: history, previous: statusAssessment)
     }
 
     func configureHistory(_ settings: AppSettings) {

@@ -1,288 +1,5 @@
 import HalcyonCore
-import MistCore
 import SwiftUI
-
-/// Shared, flat instrument surface. Callers choose their own content padding.
-private struct InstrumentCard: ViewModifier {
-    var selected = false
-    @Environment(\.displayScale) private var displayScale
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
-        content
-            .background(shape.fill(Theme.cardFill))
-            .overlay {
-                shape.strokeBorder(
-                    selected ? Color.accentColor : Theme.cardStroke,
-                    lineWidth: selected ? 1.5 : 1 / displayScale)
-            }
-    }
-}
-
-extension View {
-    package func instrumentCard(selected: Bool = false) -> some View {
-        modifier(InstrumentCard(selected: selected))
-    }
-}
-
-package struct CardHeader<Trailing: View>: View {
-    let title: String
-    let symbol: String
-    let tint: Color
-    let trailing: Trailing
-
-    package init(_ title: String, symbol: String, tint: Color = .secondary, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title
-        self.symbol = symbol
-        self.tint = tint
-        self.trailing = trailing()
-    }
-
-    package var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.app(.subheadline).weight(.semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            trailing
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-extension CardHeader where Trailing == EmptyView {
-    package init(_ title: String, symbol: String, tint: Color = .secondary) {
-        self.init(title, symbol: symbol, tint: tint) { EmptyView() }
-    }
-}
-
-package struct StatusPill: View {
-    let title: String
-    let color: Color
-
-    package init(title: String, color: Color) {
-        self.title = title
-        self.color = color
-    }
-
-    package var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(title).font(.app(.caption).weight(.medium))
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06), in: Capsule())
-    }
-}
-
-/// A 270-degree temperature scale. Unknown values leave the track empty.
-package struct RingGauge<Content: View>: View {
-    let fraction: Double?
-    @ViewBuilder var content: () -> Content
-
-    package init(fraction: Double?, @ViewBuilder content: @escaping () -> Content) {
-        self.fraction = fraction
-        self.content = content
-    }
-
-    package var body: some View {
-        ZStack {
-            Circle()
-                .trim(from: 0, to: 0.75)
-                .stroke(Theme.track, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                .rotationEffect(.degrees(135))
-            if let fraction, fraction.isFinite {
-                Circle()
-                    .trim(from: 0, to: min(max(fraction, 0), 1) * 0.75)
-                    .stroke(TemperatureScale.ringGradient, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                    .rotationEffect(.degrees(135))
-            }
-            content()
-        }
-        .padding(8)
-        .aspectRatio(1, contentMode: .fit)
-    }
-}
-
-/// Actual RPM fills the fan-colored track; the separate target remains visible as a tick.
-package struct FanProgressBar: View {
-    let fraction: Double?
-    let target: Double?
-    var controlling = false
-    var tint: Color = Theme.fanColor(0)
-
-    package init(
-        fraction: Double?, target: Double?, controlling: Bool = false,
-        tint: Color = Theme.fanColor(0)
-    ) {
-        self.fraction = fraction
-        self.target = target
-        self.controlling = controlling
-        self.tint = tint
-    }
-
-    package var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.track).frame(height: 7)
-                if let fraction, fraction.isFinite {
-                    Capsule().fill(tint)
-                        .frame(width: width * CGFloat(min(max(fraction, 0), 1)), height: 7)
-                }
-                if let target, target.isFinite {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(controlling ? Color.accentColor : Color.secondary)
-                        .frame(width: 2, height: 14)
-                        .offset(x: max(0, min(width - 2, width * CGFloat(target) - 1)))
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-        .frame(height: 14)
-        .accessibilityHidden(true)
-    }
-}
-
-package struct SectionHeader<Trailing: View>: View {
-    let title: String
-    let trailing: Trailing
-
-    package init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title
-        self.trailing = trailing()
-    }
-
-    package var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-                .font(.system(size: 13 + Theme.fontIncrease, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            trailing
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-extension SectionHeader where Trailing == EmptyView {
-    package init(_ title: String) {
-        self.init(title) { EmptyView() }
-    }
-}
-
-package struct PageHeader<Trailing: View>: View {
-    let title: String
-    let subtitle: String?
-    let trailing: Trailing
-
-    package init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title
-        self.subtitle = subtitle
-        self.trailing = trailing()
-    }
-
-    package var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 22 + Theme.fontIncrease, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.app(.callout))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
-            Spacer(minLength: 12)
-            trailing
-        }
-    }
-}
-
-extension PageHeader where Trailing == EmptyView {
-    package init(_ title: String, subtitle: String? = nil) {
-        self.init(title, subtitle: subtitle) { EmptyView() }
-    }
-}
-
-// MARK: - Indicators
-
-package struct PressureLabel: View {
-    let pressure: ThermalPressure?
-
-    private var color: Color {
-        switch pressure {
-        case .nominal: Theme.normalTemperature
-        case .fair: Theme.power
-        case .serious, .critical: Theme.alarm
-        case .unknown, nil: Theme.faint
-        }
-    }
-
-    package init(pressure: ThermalPressure?) {
-        self.pressure = pressure
-    }
-
-    package var body: some View {
-        let title = pressure?.title ?? String(localized: "等待读取")
-        StatusPill(title: String(localized: "系统热压力 \(title)"), color: color)
-        .motion(Motion.status, value: pressure, moves: false)
-        .help("macOS 报告的系统热压力（thermalState），与温度、风扇转速是不同的量。")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("系统热压力")
-        .accessibilityValue(title)
-    }
-}
-
-package struct Readout: View {
-    let label: String
-    let value: String
-    var unit: String? = nil
-    var size: CGFloat = 22
-    var color: Color = .primary
-    var help: String? = nil
-
-    package init(
-        label: String, value: String, unit: String? = nil, size: CGFloat = 22,
-        color: Color = .primary, help: String? = nil
-    ) {
-        self.label = label
-        self.value = value
-        self.unit = unit
-        self.size = size
-        self.color = color
-        self.help = help
-    }
-
-    package var body: some View {
-        let weight: NSFont.Weight = size >= 30 ? .light : .regular
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-            RollingReadout(
-                text: value,
-                font: .instrumentDigits(size: size, weight: weight),
-                color: NSColor(color),
-                unit: value == DisplayFormat.unavailable ? nil : unit,
-                unitFont: .instrumentDigits(size: max(11, size * 0.45), weight: weight))
-        }
-        .help(help ?? "")
-        .accessibilityElement(children: .combine)
-    }
-}
 
 package struct InfoPopoverButton<Content: View>: View {
     let label: String
@@ -312,13 +29,12 @@ package struct InfoPopoverButton<Content: View>: View {
     }
 }
 
-
 /// A fan symbol turning at a speed that tracks RPM. Purely decorative: the rotation runs as a
 /// Core Animation animation, so it costs no per-frame layout, and it stops while the surface is
 /// hidden or Reduce Motion is on.
 package struct FanGlyph: View {
     let rpm: Double?
-    var tint: Color = Theme.fanColor(0)
+    var tint: Color = DesignTokens.Colors.fan1
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surfaceIsActive) private var surfaceIsActive
@@ -327,10 +43,10 @@ package struct FanGlyph: View {
     static func degreesPerSecond(_ rpm: Double?) -> Double {
         guard let rpm, rpm.isFinite, rpm > 0 else { return 0 }
         // Coarse steps keep small RPM jitter from restarting the animation every sample.
-        return (min(rpm, 12_000) * 0.1 / 10).rounded() * 10
+        return min(360, (min(rpm, 12_000) * 0.1 / 10).rounded() * 10)
     }
 
-    package init(rpm: Double?, tint: Color = Theme.fanColor(0)) {
+    package init(rpm: Double?, tint: Color = DesignTokens.Colors.fan1) {
         self.rpm = rpm
         self.tint = tint
     }
@@ -395,7 +111,9 @@ private final class SpinningSymbolView: NSView {
     }
 
     func configure(symbol: String, pointSize: CGFloat, tint: NSColor) {
-        guard symbol != self.symbol || pointSize != self.pointSize || tint != self.tint else { return }
+        guard symbol != self.symbol || pointSize != self.pointSize || tint != self.tint else {
+            return
+        }
         self.symbol = symbol
         self.pointSize = pointSize
         self.tint = tint
@@ -441,185 +159,114 @@ private final class SpinningSymbolView: NSView {
     }
 }
 
-/// A track with a moving value marker and optional range and target markers.
-package struct ScaleBar: View {
-    package enum Ticks {
-        case none
-        case temperature(TemperatureUnit)
-        case endpoints(String, String)
-    }
 
-    let fraction: Double?
-    let color: Color
-    var range: ClosedRange<Double>? = nil
-    var secondary: Double? = nil
-    var target: Double? = nil
-    var ticks: Ticks = .none
-    var height: CGFloat = 4
-
-    package nonisolated static func fanRange(_ fan: FanReading) -> ClosedRange<Double>? {
-        guard let minimum = fan.minimumRPM, let maximum = fan.maximumRPM, minimum.isFinite,
-            maximum.isFinite, minimum >= 0, maximum > minimum
-        else { return nil }
-        return minimum...maximum
-    }
-
-    package nonisolated static func fraction(_ value: Double?, in range: ClosedRange<Double>?) -> Double? {
-        guard let value, value.isFinite, value >= 0, let range else { return nil }
-        return min(max((value - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1)
-    }
-
-    package init(
-        fraction: Double?, color: Color, range: ClosedRange<Double>? = nil,
-        secondary: Double? = nil, target: Double? = nil, ticks: Ticks = .none,
-        height: CGFloat = 4
-    ) {
-        self.fraction = fraction
-        self.color = color
-        self.range = range
-        self.secondary = secondary
-        self.target = target
-        self.ticks = ticks
-        self.height = height
-    }
-
-    package var body: some View {
-        VStack(spacing: 0) {
-            GaugeBar(
-                fraction: fraction, range: range, secondary: secondary, target: target,
-                tint: NSColor(color), barHeight: height)
-                .frame(height: 12)
-            switch ticks {
-            case .none:
-                EmptyView()
-            case .temperature(let unit):
-                GeometryReader { geometry in
-                    ForEach(Array(stride(from: 20, through: 110, by: 10)), id: \.self) { celsius in
-                        let x = geometry.size.width * TemperatureScale.gaugeFraction(Double(celsius))
-                        Rectangle()
-                            .fill(Theme.faint)
-                            .frame(width: 1, height: 4)
-                            .position(x: x, y: 2)
-                        if [40, 60, 80, 100].contains(celsius) {
-                            Text(DisplayFormat.number(unit.value(fromCelsius: Double(celsius)), fractionDigits: 0))
-                                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                                .foregroundStyle(Theme.faint)
-                                .position(x: x, y: 14)
-                        }
-                    }
-                }
-                .frame(height: 22)
-            case .endpoints(let minimum, let maximum):
-                HStack {
-                    Text(minimum)
-                    Spacer()
-                    Text(maximum)
-                }
-                .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                .foregroundStyle(Theme.faint)
-                .padding(.top, 3)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Sparkline
-
-struct SparklinePoint: Sendable {
-    let x: Double
-    let y: Double
-    let segment: Int
-}
-
-struct SparklineShape: Shape {
-    let points: [SparklinePoint]
-    var filled = false
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        var start = 0
-        while start < points.count {
-            let segment = points[start].segment
-            var end = start
-            while end < points.count, points[end].segment == segment { end += 1 }
-            guard end - start > 1 else {
-                start = end
-                continue
-            }
-            let first = points[start]
-            path.move(to: CGPoint(
-                x: rect.minX + first.x * rect.width,
-                y: rect.maxY - (0.08 + first.y * 0.84) * rect.height))
-            for point in points[(start + 1)..<end] {
-                path.addLine(to: CGPoint(
-                    x: rect.minX + point.x * rect.width,
-                    y: rect.maxY - (0.08 + point.y * 0.84) * rect.height))
-            }
-            if filled {
-                let last = points[end - 1]
-                path.addLine(to: CGPoint(x: rect.minX + last.x * rect.width, y: rect.maxY))
-                path.addLine(to: CGPoint(x: rect.minX + first.x * rect.width, y: rect.maxY))
-                path.closeSubpath()
-            }
-            start = end
-        }
-        return path
-    }
-}
-
-/// A tiny trend line. It starts at the oldest point inside `domain`, so a short history still
-/// fills the width, and it never magnifies changes smaller than `minimumSpan` into a full swing.
+/// A gap-aware monotone mini chart. Hidden surfaces retain their last rendered sample.
 package struct Sparkline: View {
     let points: [SeriesPoint]
     let domain: ClosedRange<Date>
     var tint: Color
     var minimumSpan: Double = 0
     var lineWidth: CGFloat = 1.5
+    var fitsDataSpan: Bool = false
+    var scale: LiveChartScale?
 
-    static func normalize(
-        _ points: [SeriesPoint], domain: ClosedRange<Date>, minimumSpan: Double = 0
-    ) -> [SparklinePoint] {
-        let visible = points.filter { domain.contains($0.date) }
-        guard let first = visible.first, var low = visible.map(\.value).min(),
-            var high = visible.map(\.value).max()
-        else { return [] }
-        if high - low < minimumSpan {
-            let middle = (high + low) / 2
-            low = middle - minimumSpan / 2
-            high = middle + minimumSpan / 2
-        }
-        let start = first.date
-        let span = domain.upperBound.timeIntervalSince(start)
-        return visible.map { point in
-            let x = span > 0 ? point.date.timeIntervalSince(start) / span : 1
-            let y = high > low ? (point.value - low) / (high - low) : 0.5
-            return SparklinePoint(x: min(max(x, 0), 1), y: y, segment: point.segment)
-        }
-    }
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.readingInterval) private var readingInterval
+    @Environment(\.chartRendersFinalSample) private var rendersFinalSample
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.halcyonTheme) private var halcyonTheme
+    @State private var snapshot: SparklineSnapshot?
 
     package init(
         points: [SeriesPoint], domain: ClosedRange<Date>, tint: Color,
-        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5
+        minimumSpan: Double = 0, lineWidth: CGFloat = 1.5, fitsDataSpan: Bool = false,
+        scale: LiveChartScale? = nil
     ) {
         self.points = points
         self.domain = domain
         self.tint = tint
         self.minimumSpan = minimumSpan
         self.lineWidth = lineWidth
+        self.fitsDataSpan = fitsDataSpan
+        self.scale = scale
     }
 
     package var body: some View {
-        let normalized = Self.normalize(points, domain: domain, minimumSpan: minimumSpan)
-        ZStack {
-            SparklineShape(points: normalized, filled: true)
-                .fill(LinearGradient(
-                    colors: [tint.opacity(0.18), tint.opacity(0)],
-                    startPoint: .top, endPoint: .bottom))
-            SparklineShape(points: normalized)
-                .stroke(
-                    tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-        }
+        let displayed = snapshot ?? makeSnapshot()
+        let input = SparklineInput(
+            points: points, domain: domain, minimumSpan: minimumSpan,
+            fitsDataSpan: fitsDataSpan, scale: scale)
+        ChartPlaybackSurface(
+            lines: [ChartPlaybackLine(
+                id: "sparkline", samples: displayed.points.map {
+                    .init(time: $0.date.timeIntervalSinceReferenceDate,
+                          value: $0.value, segment: $0.segmentKey)
+                }, color: resolvedTint, dashed: false)],
+            domain: displayed.domain, range: displayed.range,
+            interval: readingInterval, active: surfaceIsActive,
+            reduceMotion: reduceMotion, finalSample: rendersFinalSample,
+            fitsDataSpan: fitsDataSpan, lineWidth: lineWidth)
         .accessibilityHidden(true)
+        .onAppear { if snapshot == nil { snapshot = displayed } }
+        .onChange(of: input) { _ in refresh() }
+        .onChange(of: colorScheme) { _ in snapshot = makeSnapshot() }
+        .onChange(of: halcyonTheme.id) { _ in snapshot = makeSnapshot() }
+        .onChange(of: surfaceIsActive) { active in if active { refresh() } }
     }
+
+    private func makeSnapshot() -> SparklineSnapshot {
+        let line = RenderedChartSeries.prepare(
+            [.init(id: "sparkline", name: "", color: tint, points: points)],
+            domain: domain)[0]
+        var low = Double.infinity
+        var high = -Double.infinity
+        for point in line.points {
+            low = min(low, point.value)
+            high = max(high, point.value)
+        }
+        if !low.isFinite { low = 0; high = 1 } // Empty domain only; never emitted as a data value.
+        let span = max(minimumSpan.isFinite ? minimumSpan : 0, high - low, 1e-9)
+        let middle = low / 2 + high / 2
+        let axis = scale.map {
+            YAxisDomainCalculator.update(
+                values: [low, high], now: domain.upperBound,
+                previous: snapshot?.scale == scale ? snapshot?.axis : nil, scale: $0)
+        }
+        return SparklineSnapshot(
+            points: line.points,
+            domain: ChartTimeDomain.fitted(domain, firstSample: line.points.first?.date, enabled: fitsDataSpan),
+            range: axis?.range ?? ((middle - span / 2)...(middle + span / 2)),
+            scale: scale, axis: axis)
+    }
+
+    private func refresh() {
+        guard surfaceIsActive else { return }
+        snapshot = makeSnapshot()
+    }
+    private var resolvedTint: NSColor {
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)!
+        var resolved = NSColor(tint)
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = resolved.usingColorSpace(.sRGB) ?? resolved
+        }
+        return resolved
+    }
+}
+
+
+private struct SparklineInput: Equatable {
+    let points: [SeriesPoint]
+    let domain: ClosedRange<Date>
+    let minimumSpan: Double
+    let fitsDataSpan: Bool
+    let scale: LiveChartScale?
+}
+
+private struct SparklineSnapshot {
+    let points: [RenderedChartPoint]
+    let domain: ClosedRange<Date>
+    let range: ClosedRange<Double>
+    let scale: LiveChartScale?
+    let axis: YAxisDomainState?
 }

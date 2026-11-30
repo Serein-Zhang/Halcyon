@@ -16,3 +16,8 @@ xcuserdata/
 dist/
 coverage/
 *.xcresult/
+
+# Local review captures and Python bytecode
+artifacts/
+__pycache__/
+*.py[cod]

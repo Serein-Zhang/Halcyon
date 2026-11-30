@@ -660,7 +660,8 @@ package final class PanelState: ObservableObject {
     }
 
     private func absorb(_ reply: HelperReply) {
-        status = Self.status(for: reply, mode: mode)
+        let newStatus = Self.status(for: reply, mode: mode)
+        if status != newStatus { status = newStatus }
         if reply.protocolVersion != FanHelper.protocolVersion { helper = .outdated }
     }
 

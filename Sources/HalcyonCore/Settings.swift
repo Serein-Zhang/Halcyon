@@ -6,6 +6,8 @@ import UserNotifications
 /// UserDefaults keys shared by `@AppStorage` views and the app delegate.
 package enum SettingsKey {
     package static let temperatureUnit = "halcyon.settings.temperatureUnit"
+    package static let themeID = "halcyon.theme.id"
+    package static let appearanceMode = "halcyon.appearance.mode"
     static let menuBarDisplay = "halcyon.settings.menuBarDisplay"
     package static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
     package static let historyLength = "halcyon.settings.historyMinutes"
@@ -18,10 +20,58 @@ package enum SettingsKey {
     package static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
     package static let lastMode = "halcyon.control.lastMode"
     package static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
+    package static func settingsDisclosureExpanded(_ sectionID: String) -> String {
+        "halcyon.settings.disclosure.\(sectionID).expanded"
+    }
 
     /// Missing means on: every module starts enabled.
     package static func moduleEnabled(_ module: AppModule) -> String {
         "halcyon.settings.module.\(module.rawValue).enabled"
+    }
+}
+
+package enum AppAppearanceMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    package var id: Self { self }
+
+    package var title: String {
+        switch self {
+        case .system: String(localized: "跟随系统")
+        case .light: String(localized: "日间")
+        case .dark: String(localized: "夜间")
+        }
+    }
+
+    package var subtitle: String {
+        switch self {
+        case .system: String(localized: "随 macOS 外观自动切换")
+        case .light: String(localized: "明亮纸感底色，适合日间环境")
+        case .dark: String(localized: "低眩光深色仪表，适合夜间环境")
+        }
+    }
+
+    package var symbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon.stars"
+        }
+    }
+
+    package func resolvedAppearance(systemIsDark: Bool) -> ResolvedThemeAppearance {
+        switch self {
+        case .system: systemIsDark ? .night : .day
+        case .light: .day
+        case .dark: .night
+        }
+    }
+
+    /// Flips directly between explicit day and night modes based on the currently rendered appearance.
+    package func toggledDayNight(currentIsDark: Bool) -> Self {
+        currentIsDark ? .light : .dark
     }
 }
 

@@ -5,12 +5,17 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
     echo "Usage: sh Scripts/build-intents-metadata.sh <app-path> [swiftpm-scratch-path]" >&2
     exit 2
 fi
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 APP=$1
 SCRATCH=${2:-$ROOT/.build}
+# SwiftPM derives the root package identity from the checkout directory, not Package.name.
+# Match its C99 module spelling (for example Halcyon-ui -> halcyon_ui).
+PACKAGE_NAME=$(printf '%s' "$(basename "$ROOT")" | LC_ALL=C tr '[:upper:]' '[:lower:]' \
+    | LC_ALL=C tr -c '[:alnum:]_' '_')
+case "$PACKAGE_NAME" in [0-9]*) PACKAGE_NAME="_$PACKAGE_NAME" ;; esac
 CONFIG=${HALCYON_BUILD_CONFIGURATION:-release}
 [ -f "$APP/Contents/Info.plist" ] || { echo "Not an app bundle: $APP" >&2; exit 1; }
-APP=$(CDPATH= cd -- "$APP" && pwd)
+APP=$(CDPATH='' cd -- "$APP" && pwd)
 # HALCYON_ARCHS (as in build-app.sh) selects the same products directory as the app's build.
 ARCH_ARGS=
 for arch in ${HALCYON_ARCHS:-}; do ARCH_ARGS="$ARCH_ARGS --arch $arch"; done
@@ -43,7 +48,7 @@ printf '%s\n' "$WORK/intents.swiftconstvalues" > "$WORK/const-values.txt"
 # Compile only the primary intent file; other app sources are supplied for type checking.
 # SwiftPM has already built MistCore and Brand in this scratch directory.
 set -- -frontend -c -primary-file "$PRIMARY" -filelist "$WORK/secondary.txt" \
-    -parse-as-library -module-name SereinFan -package-name halcyon -swift-version 6 \
+    -parse-as-library -module-name SereinFan -package-name "$PACKAGE_NAME" -swift-version 6 \
     -target "$ARCH-apple-macosx13.0" -sdk "$SDK" -I "$MODULE_DIR" \
     -Xcc "-fmodule-map-file=$ROOT/Sources/CSMC/include/module.modulemap" \
     -Xcc "-I$ROOT/Sources/CSMC/include" -F "$BIN_DIR" -D SWIFT_PACKAGE \
