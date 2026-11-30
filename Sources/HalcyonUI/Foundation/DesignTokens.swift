@@ -8,6 +8,11 @@ package enum DesignTokens {
         package static let canvasNSColor = paletteColor(\.canvas)
         package static let surfaceNSColor = paletteColor(\.surface)
         package static let surfaceRaisedNSColor = paletteColor(\.surfaceRaised)
+        package static let sidebarNSColor = paletteColor(\.sidebar)
+        package static let floatingSurfaceNSColor = paletteColor(\.floatingSurface)
+        package static let floatingShadowNSColor = dynamic {
+            NSColor.black.withAlphaComponent($0.floatingShadowAlpha)
+        }
         package static let hairlineNSColor = dynamic { $0.hairlineNSColor }
         package static let edgeHighlightNSColor = dynamic { $0.edgeHighlightNSColor }
         package static let textPrimaryNSColor = paletteColor(\.textPrimary)
@@ -28,6 +33,9 @@ package enum DesignTokens {
         package static let canvas = Color(nsColor: canvasNSColor)
         package static let surface = Color(nsColor: surfaceNSColor)
         package static let surfaceRaised = Color(nsColor: surfaceRaisedNSColor)
+        package static let sidebar = Color(nsColor: sidebarNSColor)
+        package static let floatingSurface = Color(nsColor: floatingSurfaceNSColor)
+        package static let floatingShadow = Color(nsColor: floatingShadowNSColor)
         package static let hairline = Color(nsColor: hairlineNSColor)
         package static let edgeHighlight = Color(nsColor: edgeHighlightNSColor)
         package static let textPrimary = Color(nsColor: textPrimaryNSColor)
@@ -103,6 +111,12 @@ package enum DesignTokens {
         package static let control: CGFloat = 8
         package static let capsule: CGFloat = 6
         package static let chartBar: CGFloat = 3
+    }
+
+    /// Keyboard focus only: pointer clicks never draw a ring. One restrained accent stroke.
+    package enum Focus {
+        package static let ringWidth: CGFloat = 1.5
+        package static let ring = Colors.accentFill
     }
 
     package enum TypeSize {

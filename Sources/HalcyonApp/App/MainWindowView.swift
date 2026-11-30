@@ -80,8 +80,9 @@ struct MainWindowView: View {
             }
             .frame(minHeight: 0, maxHeight: .infinity)
             .background {
-                SidebarMaterialBackground()
-                    .ignoresSafeArea(edges: .top)
+                // An opaque panel in the canvas hue family; no system grey material.
+                DesignTokens.Colors.sidebar
+                    .ignoresSafeArea()
             }
             .navigationSplitViewColumnWidth(220)
             .onMoveCommand { direction in
@@ -189,7 +190,9 @@ private struct SidebarRows: View {
                     .font(DesignTokens.TypeSize.bodyFont)
                 }
                 .id(page)
-                .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
+                .buttonStyle(
+                    SidebarRowButtonStyle(
+                        selected: model.selection == page, selectionFollowsFocus: true))
                 .padding(.horizontal, DesignTokens.Spacing.x3)
                 .focused($focusedPage, equals: page)
                 .accessibilityAddTraits(model.selection == page ? .isSelected : [])
@@ -304,7 +307,9 @@ private struct SidebarFooter: View {
                         }
                         .font(DesignTokens.TypeSize.bodyFont)
                     }
-                    .buttonStyle(SidebarRowButtonStyle(selected: model.selection == page))
+                    .buttonStyle(
+                        SidebarRowButtonStyle(
+                            selected: model.selection == page, selectionFollowsFocus: true))
                     .padding(.horizontal, DesignTokens.Spacing.x3)
                     .focused($focusedPage, equals: page)
                     .accessibilityAddTraits(model.selection == page ? .isSelected : [])
@@ -312,37 +317,42 @@ private struct SidebarFooter: View {
                 }
             }
             HairlineDivider()
-                .padding(.horizontal, DesignTokens.Spacing.x4)
-                .padding(.vertical, 6)
+                .padding(.horizontal, DesignTokens.Spacing.x6)
+                .padding(.vertical, DesignTokens.Spacing.x2)
             if model.isEnabled(.fanControl) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                    Label {
+                // Same icon column and text edge as the navigation rows above.
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                    Image(systemName: "fanblades")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            status.isHalcyonControlling
+                                ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary
+                        )
+                        .frame(width: 20)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(status.title(presets: draft.presets, curves: state.curves))
                             .font(DesignTokens.TypeSize.cardTitleFont)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    } icon: {
-                        Image(systemName: "fanblades")
-                            .foregroundStyle(
-                                status.isHalcyonControlling
-                                    ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    Text(status.detail(presets: draft.presets, curves: state.curves))
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if status.isHalcyonControlling {
-                        Button("切回自动") {
-                            Task { await state.select(.automatic, presets: draft.presets) }
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(status.detail(presets: draft.presets, curves: state.curves))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if status.isHalcyonControlling {
+                            Button("切回自动") {
+                                Task { await state.select(.automatic, presets: draft.presets) }
+                            }
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.accent)
+                            .buttonStyle(QuietButtonStyle(isLink: true))
+                            .disabled(state.isBusy)
+                            .padding(.top, 2)
                         }
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.accent)
-                        .buttonStyle(QuietButtonStyle(isLink: true))
-                        .disabled(state.isBusy)
                     }
                 }
                 .padding(.horizontal, DesignTokens.Spacing.x6)
-                .padding(.vertical, DesignTokens.Spacing.x1)
+                .padding(.bottom, DesignTokens.Spacing.x2)
                 .animation(
                     DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
                     value: status
@@ -384,18 +394,7 @@ private struct SidebarFooter: View {
             }
             .padding(.horizontal, DesignTokens.Spacing.x3)
         }
-        .padding(.bottom, DesignTokens.Spacing.x4)
+        .padding(.bottom, DesignTokens.Spacing.x3)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-}
-private struct SidebarMaterialBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

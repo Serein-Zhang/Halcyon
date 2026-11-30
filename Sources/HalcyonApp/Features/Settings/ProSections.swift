@@ -33,8 +33,7 @@ struct ProSection: View {
                         .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                 }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 2)
+            .padding(.vertical, 14)
             if let errorMessage {
                 SettingsMessage(errorMessage)
             }
@@ -72,17 +71,10 @@ struct UpdateSection: View {
 
     var body: some View {
         SettingsCard(
-            String(localized: "更新"), symbol: "arrow.triangle.2.circlepath"
+            String(localized: "更新"), symbol: "arrow.triangle.2.circlepath",
+            note: String(localized: "检查更新时会访问 GitHub 发布地址。")
         ) {
-            Button("现在检查") { updater.checkForUpdates() }
-                .buttonStyle(SoftButtonStyle())
-                .controlSize(.small)
-                .disabled(!updater.canCheckForUpdates)
-        } content: {
-            SettingsRow(
-                String(localized: "自动检查更新"),
-                detail: String(localized: "检查更新时会访问 GitHub 发布地址。")
-            ) {
+            SettingsRow(String(localized: "自动检查更新")) {
                 Toggle(
                     "自动检查更新",
                     isOn: Binding(
@@ -90,6 +82,13 @@ struct UpdateSection: View {
                         set: { updater.automaticallyChecksForUpdates = $0 })
                 )
                 .settingsSwitch()
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "立即检查")) {
+                Button("现在检查") { updater.checkForUpdates() }
+                    .buttonStyle(SoftButtonStyle())
+                    .controlSize(.small)
+                    .disabled(!updater.canCheckForUpdates)
             }
         }
     }

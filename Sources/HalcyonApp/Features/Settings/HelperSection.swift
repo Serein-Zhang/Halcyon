@@ -15,26 +15,23 @@ struct HelperSection: View {
         let primaryTitle = installTitle(helper)
         let uninstallable = helper == .outdated || helper == .unreachable || helper == .ready
         SettingsCard(
-            String(localized: "后台助手"), symbol: "lock.shield"
+            String(localized: "后台助手"), symbol: "lock.shield",
+            note: String(localized: "后台助手以管理员身份运行，只负责切换风扇模式。")
         ) {
-            HStack(spacing: 8) {
-                if helper == .checking || helper == .installing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
+            SettingsRow(String(localized: "状态")) {
+                HStack(spacing: 8) {
+                    if helper == .checking || helper == .installing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                    }
+                    StatusCapsule(title: statusText(helper), color: statusColor(helper))
                 }
-                StatusCapsule(title: statusText(helper), color: statusColor(helper))
+                .animation(DesignTokens.Motion.standard, value: helper)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("状态")
+                .accessibilityValue(statusText(helper))
             }
-            .animation(DesignTokens.Motion.standard, value: helper)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("状态")
-            .accessibilityValue(statusText(helper))
-        } content: {
-            Text("后台助手以管理员身份运行，只负责切换风扇模式。")
-                .font(DesignTokens.TypeSize.bodyFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
             if primaryTitle != nil || uninstallable {
                 HStack(spacing: 8) {
                     if let primaryTitle {
@@ -52,7 +49,8 @@ struct HelperSection: View {
                             .disabled(busy)
                     }
                 }
-                .padding(.top, 14)
+                .padding(.top, 4)
+                .padding(.bottom, 14)
             }
             if let message = state.message {
                 SettingsMessage(message, tint: DesignTokens.Colors.textSecondary)

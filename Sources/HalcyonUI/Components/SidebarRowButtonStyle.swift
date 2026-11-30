@@ -1,20 +1,28 @@
 import SwiftUI
 
-/// Focus-visible sidebar row behavior. Selected rows use a restrained 12% accent ground.
+/// List-row behavior. Selected rows use a restrained 12% accent ground. Keyboard focus draws one
+/// restrained ring. Where selection follows focus (the main sidebar: clicks and arrow keys move
+/// both), the selected ground already marks the focus, so the ring is limited to unselected rows.
 package struct SidebarRowButtonStyle: ButtonStyle {
     let selected: Bool
+    let selectionFollowsFocus: Bool
 
-    package init(selected: Bool = false) { self.selected = selected }
+    package init(selected: Bool = false, selectionFollowsFocus: Bool = false) {
+        self.selected = selected
+        self.selectionFollowsFocus = selectionFollowsFocus
+    }
 
     package func makeBody(configuration: Configuration) -> some View {
         SidebarRowButtonAppearance(
-            label: configuration.label, selected: selected, pressed: configuration.isPressed)
+            label: configuration.label, selected: selected,
+            showsFocusOnSelection: !selectionFollowsFocus, pressed: configuration.isPressed)
     }
 }
 
 private struct SidebarRowButtonAppearance<Label: View>: View {
     let label: Label
     let selected: Bool
+    let showsFocusOnSelection: Bool
     let pressed: Bool
 
     @State private var hovering = false
@@ -49,9 +57,8 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
                 }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                    .strokeBorder(
-                        DesignTokens.Colors.accentFill.opacity(focused ? 1 : 0), lineWidth: 2)
+                shape.strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
+                    .opacity(focused && (!selected || showsFocusOnSelection) ? 1 : 0)
             }
             .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
             .onHover { hovering = $0 }

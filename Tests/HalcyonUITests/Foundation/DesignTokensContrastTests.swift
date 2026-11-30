@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 
+@testable import HalcyonCore
 @testable import HalcyonUI
 
 @Test func temperatureTextMeetsContrastAtEveryDegreeInBothSchemes() throws {
@@ -43,8 +44,9 @@ import Testing
 
 @Test @MainActor func interactionRolesMeetContrastInLightAndDarkAppearances() throws {
     for (name, surfaces) in [
-        (NSAppearance.Name.aqua, [UInt32(0xFFFFFF), 0xF4F5F7, 0xF8F9FB]),
-        (NSAppearance.Name.darkAqua, [UInt32(0x15181D), 0x0E1014, 0x1C2027]),
+        // Surface, canvas, raised, sidebar and (dark only, light is white) floating surface.
+        (NSAppearance.Name.aqua, [UInt32(0xFFFFFF), 0xF4F5F7, 0xF8F9FB, 0xF9FAFB]),
+        (NSAppearance.Name.darkAqua, [UInt32(0x15181D), 0x0E1014, 0x1C2027, 0x121519, 0x20242B]),
     ] {
         let appearance = try #require(NSAppearance(named: name))
         appearance.performAsCurrentDrawingAppearance {
@@ -124,7 +126,8 @@ private func foundationContrast(_ first: NSColor, _ second: NSColor) throws -> D
         (DesignTokens.Colors.textTertiaryNSColor, 3),
     ]
     let backgrounds = [DesignTokens.Colors.canvasNSColor, DesignTokens.Colors.surfaceNSColor,
-                       DesignTokens.Colors.surfaceRaisedNSColor]
+                       DesignTokens.Colors.surfaceRaisedNSColor, DesignTokens.Colors.sidebarNSColor,
+                       DesignTokens.Colors.floatingSurfaceNSColor]
     let data: [Color] = [
         DesignTokens.Colors.cpu, DesignTokens.Colors.memory, DesignTokens.Colors.gpu,
         DesignTokens.Colors.disk, DesignTokens.Colors.networkDownload, DesignTokens.Colors.networkUpload,
@@ -178,4 +181,36 @@ private func contrast(_ foreground: NSColor, _ background: NSColor) throws -> Do
     let first = try luminance(foreground)
     let second = try luminance(background)
     return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+}
+
+/// The navigation column and floating layers stay in the canvas hue family: the sidebar sits one
+/// lightness step from the canvas toward the card surface, floating layers above everything.
+@Test func surfaceHierarchyStaysInOneHueFamily() throws {
+    for variant in [ResolvedThemeAppearance.day, .night] {
+        let palette = ThemeRegistry.halcyon.palette(for: variant)
+        let canvas = foundationColor(palette.canvas)
+        let sidebar = foundationColor(palette.sidebar)
+        let surface = foundationColor(palette.surface)
+        let canvasToSidebar = try foundationContrast(canvas, sidebar)
+        #expect(canvasToSidebar > 1.03 && canvasToSidebar < 1.25, "\(variant) sidebar step")
+        #expect(try foundationLuminance(sidebar) > foundationLuminance(canvas))
+        #expect(try foundationLuminance(sidebar) < foundationLuminance(surface))
+        // Chroma stays low and the hue matches the canvas: no grey material next to blue-black.
+        let hue = { (color: NSColor) -> CGFloat in
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.usingColorSpace(.sRGB)?.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            return h * 360
+        }
+        #expect(abs(hue(canvas) - hue(sidebar)) < 12, "\(variant) sidebar hue")
+        if variant == .night {
+            let floating = try foundationLuminance(foundationColor(palette.floatingSurface))
+            for surface in [palette.canvas, palette.surface, palette.surfaceRaised] {
+                #expect(try floating > foundationLuminance(foundationColor(surface)))
+            }
+        }
+    }
+}
+
+private func foundationLuminance(_ color: NSColor) throws -> Double {
+    try foundationContrast(color, .black) * 0.05 - 0.05
 }

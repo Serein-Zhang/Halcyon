@@ -8,6 +8,11 @@ package struct ThemeColorPalette: Equatable, Sendable {
     package let canvas: UInt32
     package let surface: UInt32
     package let surfaceRaised: UInt32
+    /// Navigation column: the canvas hue one step toward `surface`, never a system material.
+    package let sidebar: UInt32
+    /// Menus, popovers and other layers that float above the window.
+    package let floatingSurface: UInt32
+    package let floatingShadowAlpha: CGFloat
     package let hairlineAlpha: CGFloat
     package let hairlineUsesWhite: Bool
     package let edgeHighlightAlpha: CGFloat
@@ -100,6 +105,9 @@ package enum ThemeRegistry {
             canvas: 0xF4F5F7,
             surface: 0xFFFFFF,
             surfaceRaised: 0xF8F9FB,
+            sidebar: 0xF9FAFB,
+            floatingSurface: 0xFFFFFF,
+            floatingShadowAlpha: 0.14,
             hairlineAlpha: 0.07,
             hairlineUsesWhite: false,
             edgeHighlightAlpha: 0,
@@ -132,6 +140,9 @@ package enum ThemeRegistry {
             canvas: 0x0E1014,
             surface: 0x15181D,
             surfaceRaised: 0x1C2027,
+            sidebar: 0x121519,
+            floatingSurface: 0x20242B,
+            floatingShadowAlpha: 0.45,
             hairlineAlpha: 0.07,
             hairlineUsesWhite: true,
             edgeHighlightAlpha: 0.06,
