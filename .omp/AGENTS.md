@@ -31,10 +31,12 @@
 
 分批并行推进互相独立、可各自验收的工作；共享文件与状态由单一写者处理，主会话负责集成和整体验收。任何阶段都不得越过 `RULES.md` 的授权门槛；到了菜单栏界面、交互设计与视觉验收等合适阶段，再使用适用的 UI skill。
 
+改动界面（`Sources/HalcyonUI`、`Sources/SereinFan` 的视图）前先读 `docs/DESIGN.md` 与 `.omp/plans/UI_HANDOFF.md`：后者列出未完成项、硬性的审美规则，以及每次界面改动必须做的截图验收流程。
+
 ### 本项目的成本与并行调度
 
 - 本节仅适用于 Halcyon，不修改其他工程或 OMP 全局设置。主会话承担计划、关键裁决与集成；可独立交付的实现、调查和整理优先委派，避免昂贵主会话反复读取与复述源码。
-- 本项目子代理默认用 GPT-6 Luna max 并开启 Fast（priority 服务档位）；需要视觉的子代理（`automation`、`desktop-reader`，以及看截图、界面验收的任务）用 GPT-6.1 Terra max，不开 Fast。配置在 `.omp/config.yml` 的 `task.agentModelOverrides` 与 `task.agentServiceTierOverrides`；未在其中列出的代理名新增时须补上。主会话模型和后备路由仍跟随全局 `~/.omp/agent/config.yml`。遵守宿主实际可用的模型、effort 与计费边界。
+- 本项目子代理默认用 GPT-6 Luna max 并开启 Fast（priority 服务档位）；视觉与界面相关代理（`automation`、`desktop-reader`、`halcyon-ui`、`halcyon-visual`，以及看截图、界面验收的任务）用 GPT-6.1 Terra max，不开 Fast。配置在 `.omp/config.yml` 的 `task.agentModelOverrides` 与 `task.agentServiceTierOverrides`；未在其中列出的代理名新增时须补上。主会话模型和后备路由仍跟随全局 `~/.omp/agent/config.yml`。遵守宿主实际可用的模型、effort 与计费边界。
 - 同一串行阶段内，依赖已满足、文件所有权不重叠的任务尽量在同一批并行。并发按真实独立工作量决定，不设置人为的小上限，也不因项目允许高并发而凑代理数；共享文件和桌面保持单一写者。
 - 只向子进程传递目标、范围、契约、来源与验收条件；返回简短结果、证据及未知项，长内容放 artifact。主会话不逐个轮询、不重复审查已可程序核实的结果。
 - 以最少工作完成可用行为；不对每个子任务追加 review、全面测试或重复验证。子进程实现期间不跑构建、测试或格式化；整合后由一个验收者运行一次覆盖改动的最窄检查，修复失败后仅重验受影响路径。界面和硬件能力仍须各自真实证据，不能用单元测试冒充实机成功。

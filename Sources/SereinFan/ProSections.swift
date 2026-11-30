@@ -6,29 +6,38 @@ import SwiftUI
 private let proPurchaseURL = URL(string: "https://github.com/Serein-Zhang/Halcyon/releases/latest")!
 
 struct ProSection: View {
-    @ObservedObject private var access = ProAccess.shared
+    @EnvironmentObject private var access: ProAccess
     @State private var showingLicense = false
     @State private var confirmingDeactivation = false
     @State private var errorMessage: String?
 
     var body: some View {
-        Section {
-            LabeledContent("状态") { ProStateText(state: access.state) }
-            HStack {
-                Button("输入许可证…") { showingLicense = true }
+        let state = access.state
+        let licensed: Bool = {
+            if case .licensed = state { return true }
+            return false
+        }()
+        SettingsCard(
+            String(localized: "清晏 Pro"), symbol: "key",
+            note: String(localized: "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
+        ) {
+            ProStatePill(state: state)
+        } content: {
+            HStack(spacing: 10) {
+                enterLicenseButton(prominent: !licensed)
                 Link("购买…", destination: proPurchaseURL)
-                if case .licensed = access.state {
+                    .buttonStyle(QuietButtonStyle(isLink: true))
+                Spacer(minLength: 8)
+                if licensed {
                     Button("停用许可证", role: .destructive) { confirmingDeactivation = true }
+                        .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                 }
             }
+            .padding(.top, 8)
+            .padding(.bottom, 2)
             if let errorMessage {
-                Text(errorMessage).font(.app(.caption)).foregroundStyle(Theme.alarm)
+                SettingsMessage(errorMessage)
             }
-        } header: {
-            Text("清晏 Pro")
-        } footer: {
-            Text("监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
-                .font(.app(.caption)).foregroundStyle(.secondary)
         }
         .onAppear { access.refresh() }
         .sheet(isPresented: $showingLicense) { ProLicenseSheet() }
@@ -45,44 +54,64 @@ struct ProSection: View {
             Text("停用后将恢复剩余试用状态；如试用已结束，风扇控制将不可用。")
         }
     }
+
+    /// Entering a license is what the card is for until there is one.
+    @ViewBuilder
+    private func enterLicenseButton(prominent: Bool) -> some View {
+        let button = Button("输入许可证…") { showingLicense = true }
+        if prominent {
+            button.buttonStyle(PrimaryButtonStyle())
+        } else {
+            button.buttonStyle(SoftButtonStyle())
+        }
+    }
 }
 
 struct UpdateSection: View {
     @EnvironmentObject private var updater: Updater
 
     var body: some View {
-        Section {
-            Toggle(
-                "自动检查更新",
-                isOn: Binding(
-                    get: { updater.automaticallyChecksForUpdates },
-                    set: { updater.automaticallyChecksForUpdates = $0 }))
+        SettingsCard(
+            String(localized: "更新"), symbol: "arrow.triangle.2.circlepath"
+        ) {
             Button("现在检查") { updater.checkForUpdates() }
+                .buttonStyle(SoftButtonStyle())
+                .controlSize(.small)
                 .disabled(!updater.canCheckForUpdates)
-        } header: {
-            Text("更新")
-        } footer: {
-            Text("检查更新时会访问 GitHub 发布地址。")
-                .font(.app(.caption)).foregroundStyle(.secondary)
+        } content: {
+            SettingsRow(
+                String(localized: "自动检查更新"),
+                detail: String(localized: "检查更新时会访问 GitHub 发布地址。")
+            ) {
+                Toggle(
+                    "自动检查更新",
+                    isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.automaticallyChecksForUpdates = $0 })
+                )
+                .settingsSwitch()
+            }
         }
     }
 }
 
-/// Shows the remaining trial as well as the blocked state, without starting the trial.
+/// Shows the remaining trial as well as the blocked state, without starting the trial: one calm
+/// line on the fan page, with the way to a license at its end.
 struct ProControlNotice: View {
-    @ObservedObject private var access = ProAccess.shared
+    @EnvironmentObject private var access: ProAccess
     @State private var showingLicense = false
 
     var body: some View {
         switch access.state {
         case .trial(let daysLeft):
-            notice {
-                Text(daysLeft == 1
-                    ? String(localized: "试用可用：剩余 1 天。首次使用风扇控制时开始计时。")
-                    : String(localized: "试用可用：剩余 \(String(daysLeft)) 天。首次使用风扇控制时开始计时。"))
+            notice(tint: DesignTokens.Colors.accent) {
+                Text(
+                    daysLeft == 1
+                        ? String(localized: "试用可用：剩余 1 天。首次使用风扇控制时开始计时。")
+                        : String(localized: "试用可用：剩余 \(String(daysLeft)) 天。首次使用风扇控制时开始计时。"))
             }
         case .expired:
-            notice {
+            notice(tint: DesignTokens.Colors.statusAttention) {
                 Text("试用已结束。监测仍然免费；风扇控制需要清晏 Pro。")
             }
         case .licensed:
@@ -90,59 +119,150 @@ struct ProControlNotice: View {
         }
     }
 
-    private func notice<Message: View>(@ViewBuilder message: () -> Message) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CardHeader(String(localized: "清晏 Pro"), symbol: "key")
-            message().foregroundStyle(.secondary)
-            HStack {
-                Button("输入许可证…") { showingLicense = true }
-                Link("购买…", destination: proPurchaseURL)
+    private func notice<Message: View>(tint: Color, @ViewBuilder message: () -> Message)
+        -> some View
+    {
+        let text = message()
+        let summary = HStack(spacing: 12) {
+            Image(systemName: "key")
+                .font(.system(size: 15))
+                .foregroundStyle(tint)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("清晏 Pro")
+                    .font(DesignTokens.TypeSize.cardTitleFont)
+                text
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
+        let actions = HStack(spacing: 10) {
+            Link("购买…", destination: proPurchaseURL)
+                .buttonStyle(QuietButtonStyle(isLink: true))
+            Button("输入许可证…") { showingLicense = true }
+                .buttonStyle(SoftButtonStyle())
+        }
+        .controlSize(.small)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                summary
+                Spacer(minLength: 8)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                summary
+                actions.padding(.leading, 40)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .instrumentCard()
+        .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
+        .accessibilityElement(children: .contain)
         .sheet(isPresented: $showingLicense) { ProLicenseSheet() }
     }
 }
 
-private struct ProStateText: View {
+/// The license state in a word or two: green once licensed, the accent during the trial, amber
+/// after it has ended.
+private struct ProStatePill: View {
     let state: ProState
 
     var body: some View {
+        let text = title
+        StatusCapsule(title: text, color: color)
+            .animation(DesignTokens.Motion.standard, value: state)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("状态")
+            .accessibilityValue(text)
+    }
+
+    private var title: String {
         switch state {
-        case .licensed(let owner): Text("已授权给 \(owner)")
+        case .licensed(let owner): String(localized: "已授权给 \(owner)")
         case .trial(let daysLeft):
-            Text(daysLeft == 1
+            daysLeft == 1
                 ? String(localized: "试用剩余 1 天")
-                : String(localized: "试用剩余 \(String(daysLeft)) 天"))
-        case .expired: Text("试用已结束")
+                : String(localized: "试用剩余 \(String(daysLeft)) 天")
+        case .expired: String(localized: "试用已结束")
+        }
+    }
+
+    private var color: Color {
+        switch state {
+        case .licensed: DesignTokens.Colors.textSecondary
+        case .trial: DesignTokens.Colors.accent
+        case .expired: DesignTokens.Colors.statusAttention
         }
     }
 }
 
 private struct ProLicenseSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var access = ProAccess.shared
+    @EnvironmentObject private var access: ProAccess
     @State private var licenseText = ""
     @State private var errorMessage: String?
+    @FocusState private var editorFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("输入许可证").font(.app(.title2).weight(.semibold))
-            Text("粘贴完整的清晏 Pro 许可证。验证在本机完成，不会上传许可证。")
-                .foregroundStyle(.secondary)
-            TextEditor(text: $licenseText)
-                .font(.app(.body).monospaced())
-                .frame(minHeight: 120)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.rule))
-                .accessibilityLabel("许可证文本")
-            if let errorMessage {
-                Text(errorMessage).font(.app(.caption)).foregroundStyle(Theme.alarm)
+        let empty = licenseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let field = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: "key")
+                    .font(.system(size: 24))
+                    .foregroundStyle(DesignTokens.Colors.accent)
+                    .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("输入许可证").font(DesignTokens.TypeSize.pageTitleFont)
+                    Text("粘贴完整的清晏 Pro 许可证。验证在本机完成，不会上传许可证。")
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            HStack {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $licenseText)
+                    .font(DesignTokens.TypeSize.bodyFont.monospaced())
+                    .scrollContentBackground(.hidden)
+                    .focused($editorFocused)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .accessibilityLabel("许可证文本")
+                if licenseText.isEmpty {
+                    // The licence format, as a hint; it is never read or submitted.
+                    Text(verbatim: "HALCYON1-…")
+                        .font(DesignTokens.TypeSize.bodyFont.monospaced())
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 136)
+            .background(field.fill(DesignTokens.Colors.surface))
+            .overlay(
+                field.strokeBorder(
+                    editorFocused ? DesignTokens.Colors.accent.opacity(0.7) : DesignTokens.Colors.hairline,
+                    lineWidth: editorFocused ? 2 : 1)
+            )
+            .animation(DesignTokens.Motion.quick, value: editorFocused)
+            if let errorMessage {
+                Label {
+                    Text(errorMessage).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.statusCritical)
+            }
+            HStack(spacing: 10) {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(SoftButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button("激活") {
                     do {
                         try access.activate(licenseText: licenseText)
@@ -151,11 +271,13 @@ private struct ProLicenseSheet: View {
                         errorMessage = error.localizedDescription
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(licenseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(empty)
             }
         }
         .padding(24)
-        .frame(width: 500)
+        .background(DesignTokens.Colors.canvas)
+        .frame(width: 520)
+        .onAppear { editorFocused = true }
     }
 }

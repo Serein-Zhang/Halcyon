@@ -3,6 +3,24 @@ import HalcyonUI
 import MistCore
 import SwiftUI
 
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case general, appearance, modules, menuBar, hotkeys, notifications, system, about
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .general: String(localized: "通用")
+        case .appearance: String(localized: "外观")
+        case .modules: String(localized: "模块")
+        case .menuBar: String(localized: "菜单栏")
+        case .hotkeys: String(localized: "快捷键")
+        case .notifications: String(localized: "通知")
+        case .system: String(localized: "助手")
+        case .about: String(localized: "关于")
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var state: PanelState
@@ -22,103 +40,119 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.fanAnomalyEnabled) private var fanAnomalyEnabled = false
     /// Why Fan Control stayed on: the fans could not be confirmed back under System Auto.
     @State private var moduleError: String?
+    @State private var category: SettingsCategory
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(category: SettingsCategory = .general) {
+        _category = State(initialValue: category)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PageHeader(String(localized: "设置"), subtitle: String(localized: "显示、采样、登录项、通知与后台助手"))
-                .padding(.horizontal, Theme.pagePadding)
-                .padding(.top, Theme.pagePadding)
-            form
+        ScrollView {
+            PageScaffold(
+                title: String(localized: "设置"),
+                subtitle: String(localized: "为这台 Mac 调整清晏的工作方式")
+            ) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.sectionGap) {
+                    CategoryTabs(
+                        String(localized: "设置分类"),
+                        options: SettingsCategory.allCases.map { .init($0.title, value: $0) },
+                        selection: $category
+                    )
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                        switch category {
+                        case .general:
+                            general
+                            sampling
+                        case .appearance: AppearanceSection()
+                        case .modules: modules
+                        case .menuBar: MenuBarItemsSection()
+                        case .hotkeys: HotkeysSection()
+                        case .notifications: notifications
+                        case .system: HelperSection()
+                        case .about:
+                            ProSection()
+                            UpdateSection()
+                            AboutCard()
+                        }
+                    }
+                    .id(category)
+                    .frame(maxWidth: DesignTokens.Layout.formMaxWidth, alignment: .leading)
+                    .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
+                }
+                .animation(
+                    DesignTokens.Motion.animation(for: .page, reduceMotion: reduceMotion),
+                    value: category)
+            }
         }
+        .tint(DesignTokens.Colors.accent)
+        .background(DesignTokens.Colors.canvas)
         .onAppear { launchAtLogin.refresh() }
     }
 
-    private var form: some View {
-        Form {
-            Section {
-                ForEach(AppModule.allCases) { module in
-                    Toggle(isOn: moduleBinding(module)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label(module.title, systemImage: module.symbol)
-                            Text(module.settingsDetail)
-                                .font(.app(.caption))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .disabled(module == .fanControl && state.isBusy)
-                }
-                if let moduleError {
-                    Label(moduleError, systemImage: "exclamationmark.triangle.fill")
-                        .font(.app(.caption))
-                        .foregroundStyle(Theme.alarm)
-                }
-            } header: {
-                Text("模块")
-            } footer: {
-                Text("关闭的模块会从侧栏、总览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭风扇控制前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
-                Picker("温度单位", selection: $unit) {
-                    ForEach(TemperatureUnit.allCases) { unit in
-                        Text(unit.title).tag(unit)
-                    }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("显示")
-            }
-
-            MenuBarItemsSection()
-            HotkeysSection()
-
-            Section {
-                Picker("采样间隔", selection: $samplingInterval) {
-                    ForEach(SamplingInterval.allCases) { interval in
-                        Text(interval.title).tag(interval)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Picker("历史长度", selection: $historyLength) {
-                    ForEach(HistoryLength.allCases) { length in
-                        Text(length.title).tag(length)
-                    }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("采样与历史")
-            } footer: {
-                Text("应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「传感器」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及传感器模块开启时收藏的键会持续读取。")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
+    private var general: some View {
+        SettingsCard(
+            String(localized: "通用"), symbol: "slider.horizontal.3"
+        ) {
+            SettingsRow(String(localized: "登录时启动"), detail: launchAtLogin.statusText) {
                 Toggle(
                     "登录时启动",
                     isOn: Binding(
                         get: { launchAtLogin.isEnabled },
-                        set: { launchAtLogin.setEnabled($0) }))
-                Text(launchAtLogin.statusText)
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                if launchAtLogin.status == .requiresApproval {
-                    Button("打开登录项设置…") { launchAtLogin.openLoginItemsSettings() }
-                }
-                if let error = launchAtLogin.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.app(.caption))
-                        .foregroundStyle(Theme.alarm)
-                }
-            } header: {
-                Text("通用")
+                        set: { launchAtLogin.setEnabled($0) })
+                )
+                .settingsSwitch()
             }
+            if launchAtLogin.status == .requiresApproval {
+                Button("打开登录项设置…") { launchAtLogin.openLoginItemsSettings() }
+                    .buttonStyle(SoftButtonStyle())
+                    .controlSize(.small)
+                    .padding(.bottom, 12)
+            }
+            if let error = launchAtLogin.errorMessage {
+                SettingsMessage(error)
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "温度单位")) {
+                Picker("温度单位", selection: $unit) {
+                    ForEach(TemperatureUnit.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 160)
+            }
+        }
+    }
 
-            Section {
+    private var modules: some View {
+        SettingsCard(
+            String(localized: "模块"), symbol: "square.grid.2x2",
+            note: String(
+                localized:
+                    "关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
+            )
+        ) {
+            ForEach(Array(AppModule.allCases.enumerated()), id: \.element) { index, module in
+                if index > 0 {
+                    SettingsDivider(inset: ModuleRow.textInset)
+                }
+                ModuleRow(module: module, isOn: moduleBinding(module))
+                    .disabled(module == .fanControl && state.isBusy)
+            }
+            if let moduleError {
+                SettingsMessage(moduleError)
+            }
+        }
+    }
+
+    private var notifications: some View {
+        SettingsCard(
+            String(localized: "通知"), symbol: "bell.badge",
+            note: String(
+                localized:
+                    "高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。"
+            )
+        ) {
+            SettingsRow(String(localized: "高温提醒")) {
                 Toggle(
                     "高温提醒",
                     isOn: Binding(
@@ -131,19 +165,27 @@ struct SettingsView: View {
                             }
                         })
                 )
+                .settingsSwitch()
                 .disabled(alerts.isRequestingAuthorization)
-                LabeledContent("提醒阈值") {
-                    HStack(spacing: 6) {
-                        Text(DisplayFormat.temperature(threshold, unit: unit, fractionDigits: 0))
-                            .monospacedDigit()
-                        Stepper(
-                            "提醒阈值", value: $threshold, in: TemperatureAlertPolicy.thresholdRange,
-                            step: 1
-                        )
-                        .labelsHidden()
-                    }
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "提醒阈值")) {
+                HStack(spacing: 8) {
+                    Text(DisplayFormat.temperature(threshold, unit: unit, fractionDigits: 0))
+                        .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Stepper(
+                        "提醒阈值", value: $threshold, in: TemperatureAlertPolicy.thresholdRange,
+                        step: 1
+                    )
+                    .labelsHidden()
+                    .accessibilityValue(
+                        DisplayFormat.temperature(threshold, unit: unit, fractionDigits: 0))
                 }
-                .disabled(!alertEnabled)
+            }
+            .disabled(!alertEnabled)
+            SettingsDivider()
+            SettingsRow(String(localized: "风扇异常提醒")) {
                 Toggle(
                     "风扇异常提醒",
                     isOn: Binding(
@@ -158,48 +200,79 @@ struct SettingsView: View {
                             }
                         })
                 )
+                .settingsSwitch()
                 .disabled(alerts.isRequestingAuthorization)
-                if !sensorPreferences.sensorThresholds.isEmpty {
-                    Text("已设置的传感器提醒")
-                        .font(.app(.subheadline).weight(.medium))
-                    ForEach(sensorPreferences.sensorThresholds.keys.sorted(), id: \.self) { id in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(state.snapshot?.sensors.first { $0.id == id }?.name ?? id)
-                                Text(DisplayFormat.temperature(sensorPreferences.sensorThresholds[id], unit: unit))
-                                    .font(.app(.caption))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("删除") { sensorPreferences.setThreshold(nil, for: id) }
-                        }
-                    }
-                }
-                if let message = alerts.message {
-                    Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(.app(.caption))
-                        .foregroundStyle(Theme.heat)
-                }
-            } header: {
-                Text("通知")
-            } footer: {
-                Text("高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            HelperSection()
-            ProSection()
-            UpdateSection()
-
-            Section {
-                AboutView()
-            } header: {
-                Text("关于")
+            if !sensorPreferences.sensorThresholds.isEmpty {
+                SettingsDivider()
+                sensorAlerts
+            }
+            if let message = alerts.message {
+                SettingsMessage(message, tint: DesignTokens.Colors.statusAttention)
             }
         }
-        .formStyle(.grouped)
+    }
+
+    /// Per-sensor thresholds set on the Sensors page, each removable here.
+    private var sensorAlerts: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("已设置的传感器提醒")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .padding(.bottom, 2)
+            ForEach(sensorPreferences.sensorThresholds.keys.sorted(), id: \.self) { id in
+                let name = state.snapshot?.sensors.first { $0.id == id }?.name ?? id
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(name)
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(
+                            DisplayFormat.temperature(
+                                sensorPreferences.sensorThresholds[id], unit: unit)
+                        )
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    RemoveButton(label: Text("删除 \(name)")) {
+                        sensorPreferences.setThreshold(nil, for: id)
+                    }
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .padding(.vertical, 7)
+                .background(DesignTokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    private var sampling: some View {
+        SettingsCard(
+            String(localized: "采样与历史"), symbol: "clock.arrow.circlepath",
+            note: String(
+                localized:
+                    "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及散热模块开启时收藏的键会持续读取。"
+            )
+        ) {
+            SettingsRow(String(localized: "采样间隔")) {
+                Picker("采样间隔", selection: $samplingInterval) {
+                    ForEach(SamplingInterval.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 160)
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "历史长度")) {
+                Picker("历史长度", selection: $historyLength) {
+                    ForEach(HistoryLength.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 160)
+            }
+        }
     }
 
     /// Turning Fan Control off first hands the fans back to System Auto; while that is not
@@ -225,6 +298,215 @@ struct SettingsView: View {
     }
 }
 
+// MARK: - Settings layout
+
+/// A single settings group; categories, rather than persistent disclosures, keep the page short.
+struct SettingsCard<Trailing: View, Content: View>: View {
+    let title: String
+    let symbol: String
+    let note: String?
+    let trailing: Trailing
+    let content: Content
+
+    init(
+        _ title: String, symbol: String, note: String? = nil,
+        @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.symbol = symbol
+        self.note = note
+        self.trailing = trailing()
+        self.content = content()
+    }
+
+    var body: some View {
+        DesignCard(hoverable: false) {
+            CardHeaderRow(title, symbol: symbol) { trailing }
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                content
+                if let note {
+                    HairlineDivider()
+                        .padding(.top, 8)
+                    Text(note)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
+                }
+            }
+        }
+    }
+}
+
+extension SettingsCard where Trailing == EmptyView {
+    init(
+        _ title: String, symbol: String, note: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(title, symbol: symbol, note: note, trailing: { EmptyView() }, content: content)
+    }
+}
+
+/// One setting: its name, and an explanation beneath when there is one, on the left; its control
+/// on the right. The control carries the same name for assistive technologies (its label is only
+/// hidden from view), so the visible name is not read a second time.
+struct SettingsRow<Control: View>: View {
+    let title: String
+    var detail: String?
+    let control: Control
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ title: String, detail: String? = nil, @ViewBuilder control: () -> Control) {
+        self.title = title
+        self.detail = detail
+        self.control = control()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .accessibilityHidden(true)
+                if let detail {
+                    Text(detail)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control
+        }
+        .padding(.vertical, 10)
+        .frame(minHeight: 46)
+    }
+}
+
+/// The hairline between rows of a card; `inset` lines it up with text that follows an icon.
+struct SettingsDivider: View {
+    var inset: CGFloat = 0
+
+    var body: some View {
+        HairlineDivider()
+            .padding(.leading, inset)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A problem or notice about the card it sits in: a warning mark in the tint on a trace of it.
+struct SettingsMessage: View {
+    let text: String
+    var tint: Color
+
+    init(_ text: String, tint: Color = DesignTokens.Colors.statusCritical) {
+        self.text = text
+        self.tint = tint
+    }
+
+    var body: some View {
+        Label {
+            Text(text)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(tint)
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.09))
+        )
+        .padding(.vertical, 8)
+    }
+}
+
+/// Removes one entry of a list: the white minus on red that macOS uses for removal, with the
+/// quiet highlight under the pointer.
+struct RemoveButton: View {
+    let label: Text
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "minus.circle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.Colors.statusCritical.opacity(isEnabled ? 1 : 0.4))
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .help("删除")
+        .accessibilityLabel(label)
+    }
+}
+
+extension View {
+    /// A switch at the trailing edge of a settings row; its label still names it for assistive
+    /// technologies.
+    func settingsSwitch() -> some View {
+        labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+    }
+}
+
+/// A module with its tile, name and scope, and its switch. The tile turns to ink while the
+/// module is off, so the list shows at a glance what is on.
+private struct ModuleRow: View {
+    static let tileSize: CGFloat = 28
+    static let textInset: CGFloat = tileSize + 12
+
+    let module: AppModule
+    let isOn: Binding<Bool>
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let on = isOn.wrappedValue
+        HStack(spacing: 12) {
+            Image(systemName: module.symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .frame(width: Self.tileSize, height: Self.tileSize)
+                .opacity(on ? 1 : 0.5)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(module.title)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(on ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                Text(module.settingsDetail)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                switch module {
+                case .spaceLens: SpaceLensBackendBadge()
+                case .dailyTools: DailyToolsBackendBadge()
+                default: EmptyView()
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The switch keeps the name and scope as its label for assistive technologies.
+            .accessibilityHidden(true)
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(module.title, systemImage: module.symbol)
+                    Text(module.settingsDetail)
+                }
+            }
+            .settingsSwitch()
+        }
+        .padding(.vertical, 9)
+        .animation(DesignTokens.Motion.quick, value: on)
+    }
+}
+
 /// Install state of the resident helper, with install, update and uninstall.
 private struct HelperSection: View {
     @EnvironmentObject private var state: PanelState
@@ -236,38 +518,49 @@ private struct HelperSection: View {
         let busy = state.isBusy || helper == .installing
         let primaryTitle = installTitle(helper)
         let uninstallable = helper == .outdated || helper == .unreachable || helper == .ready
-        Section {
-            LabeledContent("状态") {
-                Text(statusText(helper))
+        SettingsCard(
+            String(localized: "后台助手"), symbol: "lock.shield"
+        ) {
+            HStack(spacing: 8) {
+                if helper == .checking || helper == .installing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                }
+                StatusCapsule(title: statusText(helper), color: statusColor(helper))
             }
+            .animation(DesignTokens.Motion.standard, value: helper)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("状态")
+            .accessibilityValue(statusText(helper))
+        } content: {
+            Text("后台助手以管理员身份运行，只负责切换风扇模式。")
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
             if primaryTitle != nil || uninstallable {
                 HStack(spacing: 8) {
                     if let primaryTitle {
-                        Button(primaryTitle) { state.installRequest = InstallRequest(mode: state.mode) }
+                        installButton(primaryTitle, prominent: helper != .ready)
                             .disabled(busy)
                     }
                     if helper == .unreachable {
                         Button("打开登录项设置") { launchAtLogin.openLoginItemsSettings() }
+                            .buttonStyle(SoftButtonStyle())
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     if uninstallable {
                         Button("卸载…", role: .destructive) { confirmingUninstall = true }
+                            .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                             .disabled(busy)
                     }
                 }
+                .padding(.top, 14)
             }
             if let message = state.message {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
+                SettingsMessage(message, tint: DesignTokens.Colors.textSecondary)
             }
-        } header: {
-            Text("后台助手")
-        } footer: {
-            Text("后台助手以管理员身份运行，只负责切换风扇模式。")
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .confirmationDialog("卸载后台助手？", isPresented: $confirmingUninstall) {
             Button("卸载…", role: .destructive) {
@@ -275,6 +568,18 @@ private struct HelperSection: View {
             }
         } message: {
             Text("风扇会交回系统自动；之后切换到非自动模式需要重新安装并输入密码。")
+        }
+    }
+
+    /// Installing, updating or repairing is what the card is for; reinstalling a working helper
+    /// is not, so it stays secondary.
+    @ViewBuilder
+    private func installButton(_ title: String, prominent: Bool) -> some View {
+        let button = Button(title) { state.installRequest = InstallRequest(mode: state.mode) }
+        if prominent {
+            button.buttonStyle(PrimaryButtonStyle())
+        } else {
+            button.buttonStyle(SoftButtonStyle())
         }
     }
 
@@ -289,6 +594,16 @@ private struct HelperSection: View {
         }
     }
 
+    private func statusColor(_ helper: HelperAvailability) -> Color {
+        switch helper {
+        case .checking, .notInstalled: DesignTokens.Colors.textTertiary
+        case .outdated: DesignTokens.Colors.statusAttention
+        case .unreachable: DesignTokens.Colors.statusCritical
+        case .ready: DesignTokens.Colors.textSecondary
+        case .installing: DesignTokens.Colors.accent
+        }
+    }
+
     private func installTitle(_ helper: HelperAvailability) -> String? {
         switch helper {
         case .notInstalled: String(localized: "安装…")
@@ -299,48 +614,59 @@ private struct HelperSection: View {
     }
 }
 
-
-private struct AboutView: View {
+/// The app's name and version on its brand tile, where the readings come from, and the privacy
+/// details.
+private struct AboutCard: View {
     @State private var showingPrivacy = false
 
     var body: some View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "—"
         let build = info?["CFBundleVersion"] as? String ?? "—"
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                BrandGlyph()
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 25)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("清晏 · Halcyon").font(.app(.headline))
-                    Text("版本 \(version)（\(build)）")
-                        .font(.app(.caption))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                note("温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。")
-                note("风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。")
-                note("系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。")
-                note("读不到或不可信的值显示为「—」，不会以 0 代替。")
-                note("风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。")
-            }
-            .font(.app(.caption))
-            .foregroundStyle(.secondary)
+        SettingsCard(String(localized: "清晏 · Halcyon"), symbol: "info.circle") {
             Button("隐私说明…") { showingPrivacy = true }
+                .buttonStyle(SoftButtonStyle())
+                .controlSize(.small)
+        } content: {
+            SettingsRow(String(localized: "版本")) {
+                Text(verbatim: "\(version) (\(build))")
+                    .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+            SettingsDivider()
+            VStack(alignment: .leading, spacing: 12) {
+                note(
+                    "温度：IOHID 温度传感器（芯片 die、NAND、电池等，按自身名称归类）；SMC T*** 原始键按原名显示，不推断含义。",
+                    symbol: "thermometer.medium")
+                note(
+                    "风扇：SMC 实际转速、最低/最高与控制器目标（F#Ac/F#Mn/F#Mx/F#Tg）。功耗：SMC PSTR 与 PDTR。CPU：主机处理器负载统计。",
+                    symbol: "fanblades")
+                note(
+                    "系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。",
+                    symbol: "gauge.with.dots.needle.33percent")
+                note("读不到或不可信的值显示为「—」，不会以 0 代替。", symbol: "minus.circle")
+                note(
+                    "风扇控制由后台助手执行；支持的 Apple 芯片 Mac 中，仅 Mac17,9 经验证，其他机型为测试版。Intel Mac 只提供监测。",
+                    symbol: "lock.shield")
+            }
+            .padding(.top, 12)
         }
-        .padding(.vertical, 4)
         .sheet(isPresented: $showingPrivacy) {
             PrivacyDetailsView()
         }
     }
 
-    private func note(_ text: LocalizedStringKey) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("•")
-            Text(text).fixedSize(horizontal: false, vertical: true)
+    private func note(_ text: LocalizedStringKey, symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

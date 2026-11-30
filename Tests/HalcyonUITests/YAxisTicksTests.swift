@@ -1,0 +1,75 @@
+import Foundation
+import Testing
+
+@testable import HalcyonUI
+
+@Test func yAxisTicksCoverShiftedRangesThatPreviouslyLostAllLabels() {
+    for range in [-9.9...17.1, 0.9...5.1, 93.3...106.1, 0...80, -0.0099...0.0171] {
+        let ticks = YAxisDomainCalculator.ticks(for: range)
+        #expect((3...4).contains(ticks.count))
+        #expect(ticks.allSatisfy(range.contains))
+    }
+}
+
+@Test func yAxisTicksRemainFiniteOrderedBoundedAndEvenAcrossRandomUnits() {
+    var generator = TickDomainGenerator()
+    // Celsius, Fahrenheit, RPM, watts and byte rates exercise different offsets and magnitudes.
+    let units: [(scale: Double, offset: Double)] = [(1, 0), (1.8, 32), (100, 0), (0.1, 0), (1_024, 0)]
+    var denseAxes = 0
+    var totalAxes = 0
+    for _ in 0..<2_000 {
+        let magnitude = pow(10, Double(Int.random(in: -9...12, using: &generator)))
+        let lower = Double.random(in: -100...100, using: &generator) * magnitude
+        let width = Double.random(in: 0.01...100, using: &generator) * magnitude
+        for unit in units {
+            let range = (lower * unit.scale + unit.offset)...((lower + width) * unit.scale + unit.offset)
+            for maximum in [2, 3, 4, 6] {
+                let ticks = YAxisDomainCalculator.ticks(for: range, maximumCount: maximum)
+                #expect((2...maximum).contains(ticks.count))
+                #expect(ticks.allSatisfy { $0.isFinite && range.contains($0) })
+                #expect(zip(ticks, ticks.dropFirst()).allSatisfy { $0 < $1 })
+                if ticks.count >= 3 {
+                    let step = ticks[1] - ticks[0]
+                    let tolerance = max(abs(range.lowerBound), abs(range.upperBound)) * 1e-12
+                    #expect(zip(ticks, ticks.dropFirst()).allSatisfy { abs(($1 - $0) - step) <= tolerance })
+                }
+                if maximum == 4 {
+                    totalAxes += 1
+                    if ticks.count >= 3 { denseAxes += 1 }
+                }
+            }
+        }
+    }
+    #expect(denseAxes > totalAxes * 95 / 100, "Ordinary telemetry domains should usually have 3–4 ticks")
+}
+
+@Test func yAxisTicksHandleRepresentableLimitsAndCollapsedDomains() {
+    let limit = Double.greatestFiniteMagnitude
+    let tiny = Double.leastNonzeroMagnitude
+    for range in [-limit...limit, limit.nextDown...limit, -limit...(-limit).nextUp,
+                  0...tiny, -tiny...tiny, 1...1.nextUp, -1...(-1).nextUp] {
+        let ticks = YAxisDomainCalculator.ticks(for: range)
+        #expect((2...4).contains(ticks.count))
+        #expect(ticks.allSatisfy { $0.isFinite && range.contains($0) })
+        #expect(zip(ticks, ticks.dropFirst()).allSatisfy { $0 < $1 })
+    }
+    for value in [-limit, -1, 0, 1, limit] {
+        let ticks = YAxisDomainCalculator.ticks(for: value...value)
+        #expect(ticks.count == 2)
+        #expect(ticks.allSatisfy { $0.isFinite })
+        #expect(ticks[0] < ticks[1])
+        #expect(ticks.contains(value))
+    }
+    #expect(YAxisDomainCalculator.ticks(for: 0...1, maximumCount: 0).isEmpty)
+    #expect(YAxisDomainCalculator.ticks(for: 0...1, maximumCount: 1) == [0])
+    #expect(YAxisDomainCalculator.ticks(for: 0...Double.infinity).isEmpty)
+}
+
+private struct TickDomainGenerator: RandomNumberGenerator {
+    private var state: UInt64 = 0x4841_4C43_594F_4E
+
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state
+    }
+}

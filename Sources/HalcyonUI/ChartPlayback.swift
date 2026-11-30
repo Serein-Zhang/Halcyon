@@ -1,0 +1,205 @@
+import Foundation
+
+/// Cubic Hermite geometry in sample coordinates (seconds and the original, unscaled value).
+/// Only a segment's right tangent is provisional. Its left tangent never changes again.
+struct MonotoneHermite: Equatable, Sendable {
+    let start: Double
+    let end: Double
+    let y0: Double
+    let y1: Double
+    let left: Double
+    let right: Double
+
+    var duration: Double { end - start }
+    var secant: Double { (y1 - y0) / duration }
+
+    static func tangent(incoming: Double, outgoing: Double, before: Double, after: Double) -> Double {
+        guard incoming != 0, outgoing != 0, incoming.sign == outgoing.sign else { return 0 }
+        let w1 = 2 * after + before
+        let w2 = after + 2 * before
+        return (w1 + w2) / (w1 / incoming + w2 / outgoing)
+    }
+
+    /// Fritsch–Carlson circle, preserving the already committed left tangent.
+    static func boundedRight(_ proposed: Double, left: Double, secant: Double) -> Double {
+        guard secant != 0, proposed.sign == secant.sign else { return 0 }
+        let alpha = left / secant
+        let maximum = sqrt(max(0, 9 - alpha * alpha)) * abs(secant)
+        return secant.sign == .minus ? -min(abs(proposed), maximum) : min(abs(proposed), maximum)
+    }
+
+    func finalized(outgoing: Double, nextDuration: Double) -> Self {
+        let proposed = Self.tangent(incoming: secant, outgoing: outgoing,
+                                    before: duration, after: nextDuration)
+        return Self(start: start, end: end, y0: y0, y1: y1, left: left,
+                    right: Self.boundedRight(proposed, left: left, secant: secant))
+    }
+
+    func value(at time: Double) -> Double {
+        let u = min(1, max(0, (time - start) / duration))
+        let u2 = u * u
+        let u3 = u2 * u
+        return (2 * u3 - 3 * u2 + 1) * y0 + (u3 - 2 * u2 + u) * duration * left
+            + (-2 * u3 + 3 * u2) * y1 + (u3 - u2) * duration * right
+    }
+
+    func displacementBound(to final: Self) -> Double {
+        (4.0 / 27.0) * abs(final.right - right) * duration
+    }
+}
+
+struct ChartPlaybackSample: Equatable, Sendable {
+    let time: Double
+    let value: Double
+    let segment: String
+}
+
+struct ChartPlaybackSegment: Equatable, Sendable {
+    let segment: String
+    var curve: MonotoneHermite
+}
+
+/// Incremental geometry. Appending a sample can finalize only the last segment; earlier cubics
+/// retain bit-identical coefficients. Pruning a time window does not recompute its first tangent.
+struct ChartPlaybackGeometry {
+    private(set) var samples: [ChartPlaybackSample] = []
+    private(set) var segments: [ChartPlaybackSegment] = []
+    private(set) var reshaped: (before: MonotoneHermite, after: MonotoneHermite)?
+
+    mutating func update(_ input: [ChartPlaybackSample]) {
+        reshaped = nil
+        guard !input.isEmpty else { samples = []; segments = []; return }
+        // A changed historical sample means a new data projection (unit/bucket/series switch),
+        // not another opportunity to reshape previously committed telemetry.
+        let overlap = samples.drop(while: { $0.time < input[0].time })
+        let incomingOverlap = input.prefix(while: { $0.time <= (samples.last?.time ?? -.infinity) })
+        if !overlap.elementsEqual(incomingOverlap) {
+            samples = []
+            segments = []
+        }
+        for sample in input where sample.time > (samples.last?.time ?? -.infinity) {
+            append(sample)
+        }
+        let first = input[0].time
+        samples.removeAll { $0.time < first }
+        segments.removeAll { $0.curve.end < first }
+    }
+
+    private mutating func append(_ sample: ChartPlaybackSample) {
+        defer { samples.append(sample) }
+        guard let previous = samples.last, sample.time > previous.time,
+              sample.segment == previous.segment else { return }
+        let duration = sample.time - previous.time
+        let delta = (sample.value - previous.value) / duration
+        var left = delta
+        if let last = segments.last, last.curve.end == previous.time,
+           last.segment == sample.segment {
+            let final = last.curve.finalized(outgoing: delta, nextDuration: duration)
+            reshaped = (last.curve, final)
+            segments[segments.count - 1].curve = final
+            left = final.right
+        }
+        let right = MonotoneHermite.boundedRight(delta, left: left, secant: delta)
+        segments.append(.init(segment: sample.segment,
+                              curve: .init(start: previous.time, end: sample.time,
+                                           y0: previous.value, y1: sample.value, left: left, right: right)))
+    }
+
+    func value(at time: Double) -> Double? {
+        if let curve = segments.first(where: { $0.curve.start <= time && time <= $0.curve.end })?.curve {
+            return curve.value(at: time)
+        }
+        return samples.first(where: { $0.time == time })?.value
+    }
+}
+
+struct ChartPlaybackPlan: Equatable, Sendable {
+    let start: Double
+    let end: Double
+    let duration: Double
+    let speed: Double
+    let delay: Double
+    let reanchors: Bool
+    let lastSample: Double
+    var animates: Bool { duration > 0 && end > start }
+
+    func time(at elapsed: Double) -> Double {
+        guard animates else { return end }
+        return start + (end - start) * min(1, max(0, elapsed / duration))
+    }
+
+    func revealedTime(at elapsed: Double) -> Double { min(lastSample, time(at: elapsed)) }
+}
+
+/// No timer or accumulated frame clock. Each event produces a finite absolute-time CA plan.
+struct ChartPlaybackScheduler {
+    private(set) var estimatedInterval: Double = 2
+    private(set) var jitterMargin: Double = 0.2
+    private var seed: Double?
+    private var intervals: [Double] = []
+    private var jitter: [Double] = []
+    private var previousSample: Double?
+    private var previousArrival: Double?
+    private var submittedAt: Double?
+    private(set) var plan: ChartPlaybackPlan?
+    var delay: Double { estimatedInterval + jitterMargin }
+
+    mutating func suspend() { plan = nil; submittedAt = nil; previousArrival = nil }
+
+    func displayedTime(at now: Double) -> Double? {
+        guard let plan, let submittedAt else { return nil }
+        return plan.time(at: now - submittedAt)
+    }
+
+    mutating func submit(now: Double, lastSample: Double, interval: Double,
+                         presented: Double? = nil, active: Bool = true,
+                         reduceMotion: Bool = false, finalSample: Bool = false) -> ChartPlaybackPlan? {
+        guard active else { suspend(); return nil }
+        let configured = interval.isFinite && interval > 0 ? interval : 2
+        let changedInterval = seed != configured
+        if changedInterval {
+            seed = configured
+            estimatedInterval = configured
+            intervals = []
+            jitter = []
+            jitterMargin = min(0.6, max(0.15, configured * 0.1))
+        }
+        if !changedInterval, let previousSample, let previousArrival, lastSample > previousSample {
+            let spacing = lastSample - previousSample
+            if spacing <= configured * 2.5 {
+                intervals.append(spacing)
+                if intervals.count > 12 { intervals.removeFirst() }
+                estimatedInterval = intervals.reduce(0, +) / Double(intervals.count)
+                let arrivalSpacing = now - previousArrival
+                jitter.append(max(abs(arrivalSpacing - estimatedInterval), abs(arrivalSpacing - spacing)))
+                if jitter.count > 12 { jitter.removeFirst() }
+                let sorted = jitter.sorted()
+                let index = min(sorted.count - 1, Int(ceil(Double(sorted.count) * 0.9)) - 1)
+                jitterMargin = min(0.6, max(0.15, sorted[index]))
+            }
+        }
+        let current = presented ?? displayedTime(at: now)
+        let desired = now - delay
+        let longPause = previousArrival.map { now - $0 > estimatedInterval * 2 + jitterMargin } ?? false
+        let debt = current.map { desired - $0 } ?? 0
+        let reanchor = current == nil || longPause || debt > estimatedInterval || changedInterval
+        let start = reanchor ? desired : max(current ?? desired, desired - estimatedInterval)
+        let speed = min(1.25, max(1, 1 + max(0, desired - start) / estimatedInterval))
+        let end = max(start, now)
+        // Commit a full buffer horizon, including jitter, so a final received sample can finish
+        // revealing even if sampling stops. The next event interrupts this finite CA plan.
+        // The viewport may pass a late sample; revealedTime never extrapolates telemetry.
+        let duration = (end - start) / speed
+        let atomic = reduceMotion || finalSample
+        let result = ChartPlaybackPlan(start: atomic ? lastSample : start,
+                                       end: atomic ? lastSample : end,
+                                       duration: atomic ? 0 : duration,
+                                       speed: atomic ? 0 : speed, delay: delay,
+                                       reanchors: reanchor || atomic, lastSample: lastSample)
+        previousSample = lastSample
+        previousArrival = now
+        submittedAt = now
+        plan = result
+        return result
+    }
+}

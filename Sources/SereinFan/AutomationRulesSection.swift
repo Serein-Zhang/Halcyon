@@ -33,15 +33,19 @@ struct AutomationRulesSection: View {
     @EnvironmentObject private var rules: AutomationRulesController
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
-    @ObservedObject private var access = ProAccess.shared
+    @EnvironmentObject private var access: ProAccess
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     /// The rule open in the editor, new or saved; nil while the editor is closed.
     @State private var editing: EditingRule?
     @State private var deleting: AutomationRule?
+    @State private var hoveredRule: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CardHeader(String(localized: "自动规则"), symbol: "wand.and.stars") {
+        DesignCard(selected: isApplied, tint: DesignTokens.Colors.accent) {
+            CardHeaderRow(
+                String(localized: "自动规则"), symbol: "wand.and.stars"
+            ) {
                 Toggle(
                     "启用自动规则",
                     isOn: Binding(
@@ -49,15 +53,19 @@ struct AutomationRulesSection: View {
                         set: { _ = rules.setEnabled($0) })
                 )
                 .toggleStyle(.switch)
+                .tint(DesignTokens.Colors.accentFill)
                 .controlSize(.small)
                 .labelsHidden()
                 .disabled(!canEdit)
             }
-            details
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                details
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .instrumentCard(selected: isApplied)
+        .font(DesignTokens.TypeSize.bodyFont)
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .tint(DesignTokens.Colors.accentFill)
         .onAppear { rules.load() }
         .confirmationDialog(
             "删除这条规则？",
@@ -82,9 +90,13 @@ struct AutomationRulesSection: View {
 
     @ViewBuilder private var details: some View {
         if !access.canControlFans {
-            Text("试用已结束，自动规则需要清晏 Pro。")
-                .font(.app(.callout))
-                .foregroundStyle(Theme.heat)
+            Label {
+                Text("试用已结束，自动规则需要清晏 Pro。")
+            } icon: {
+                Image(systemName: "lock.fill")
+            }
+            .font(DesignTokens.TypeSize.bodyFont)
+            .foregroundStyle(DesignTokens.Colors.statusAttention)
         }
         statusLines
         if rules.readFailed {
@@ -93,9 +105,13 @@ struct AutomationRulesSection: View {
             problem(String(localized: "无法更新已保存的规则。"))
         }
         if !rules.configuration.rules.isEmpty {
-            VStack(spacing: 2) {
+            // Rule priority is a single list, not a stack of inset cards.
+            VStack(spacing: 0) {
                 ForEach(Array(rules.configuration.rules.enumerated()), id: \.element.id) {
                     index, rule in
+                    if index > 0 {
+                        HairlineDivider().padding(.leading, 36)
+                    }
                     row(rule, index: index)
                 }
             }
@@ -132,24 +148,50 @@ struct AutomationRulesSection: View {
 
     // MARK: Status
 
-    @ViewBuilder private var statusLines: some View {
+    /// Execution state is text-first; signal color is reserved for an active rule or failure.
+    private var statusLines: some View {
         let line = statusLine
-        Text(line.text)
-            .font(.app(.callout))
-            .foregroundStyle(line.color)
-            .fixedSize(horizontal: false, vertical: true)
-            .motion(Motion.status, value: rules.status, moves: false)
-        if showsBlockedReason, let reason = rules.blockedReason {
-            Text(reason)
-                .font(.app(.caption))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: statusSymbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(line.color)
+                .frame(width: 18)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.text)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(line.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if showsBlockedReason, let reason = rules.blockedReason {
+                    Text(reason)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let failure = rules.failure {
+                    Label(failure, systemImage: "exclamationmark.triangle.fill")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.statusCritical)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
         }
-        if let failure = rules.failure {
-            Label(failure, systemImage: "exclamationmark.triangle.fill")
-                .font(.app(.caption))
-                .foregroundStyle(Theme.alarm)
-                .fixedSize(horizontal: false, vertical: true)
+        .animation(
+            DesignTokens.Motion.animation(
+                for: .standard, reduceMotion: reduceMotion),
+            value: rules.status)
+    }
+
+    private var statusSymbol: String {
+        switch rules.status {
+        case .off: "pause.circle"
+        case .watching: rules.configuration.activeRules.isEmpty ? "tray" : "eye"
+        case .applied: "bolt.circle.fill"
+        case .pending: "hourglass"
+        case .paused: "hand.raised"
+        case .restoring: "arrow.uturn.backward.circle"
         }
     }
 
@@ -165,25 +207,31 @@ struct AutomationRulesSection: View {
     private var statusLine: (text: String, color: Color) {
         switch rules.status {
         case .off:
-            return (String(localized: "自动规则已关闭，风扇保持你选择的模式。"), .secondary)
+            return (
+                String(localized: "自动规则已关闭，风扇保持你选择的模式。"),
+                DesignTokens.Colors.textSecondary)
         case .watching:
             if rules.configuration.activeRules.isEmpty {
-                return (String(localized: "还没有启用的规则。"), .secondary)
+                return (String(localized: "还没有启用的规则。"), DesignTokens.Colors.textSecondary)
             }
-            return (String(localized: "正在监视，暂无规则满足条件。"), .secondary)
+            return (String(localized: "正在监视，暂无规则满足条件。"), DesignTokens.Colors.textSecondary)
         case .applied(let id, let baseline):
             return (
                 String(
                     localized:
                         "正在执行「\(summary(id))」，条件结束后恢复「\(restoredTitle(baseline))」。"),
-                Color.accentColor
+                DesignTokens.Colors.accent
             )
         case .pending(let id):
-            return (String(localized: "「\(summary(id))」已满足，尚未生效。"), .primary)
+            return (String(localized: "「\(summary(id))」已满足，尚未生效。"), DesignTokens.Colors.textPrimary)
         case .paused:
-            return (String(localized: "你手动选择了模式，满足中的规则已暂停，条件结束后再生效。"), .primary)
+            return (
+                String(localized: "你手动选择了模式，满足中的规则已暂停，条件结束后再生效。"),
+                DesignTokens.Colors.textPrimary)
         case .restoring(let mode):
-            return (String(localized: "规则已结束，正在恢复「\(restoredTitle(mode))」。"), .primary)
+            return (
+                String(localized: "规则已结束，正在恢复「\(restoredTitle(mode))」。"),
+                DesignTokens.Colors.textPrimary)
         }
     }
 
@@ -192,11 +240,16 @@ struct AutomationRulesSection: View {
     private func row(_ rule: AutomationRule, index: Int) -> some View {
         let count = rules.configuration.rules.count
         let badge = badge(for: rule)
-        return HStack(alignment: .center, spacing: 10) {
+        let holding: Bool = {
+            if case .applied(let id, _) = rules.status { return id == rule.id }
+            return false
+        }()
+        return HStack(alignment: .top, spacing: 12) {
             Text(verbatim: "\(index + 1)")
-                .font(.system(size: 11 + Theme.fontIncrease, weight: .medium, design: .monospaced))
-                .foregroundStyle(Theme.faint)
+                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(width: 16, alignment: .trailing)
+                .padding(.top, 4)
                 .accessibilityHidden(true)
             Toggle(
                 "启用",
@@ -205,26 +258,43 @@ struct AutomationRulesSection: View {
                     set: { _ = rules.setRuleEnabled(id: rule.id, $0) })
             )
             .toggleStyle(.switch)
+            .tint(DesignTokens.Colors.accentFill)
             .controlSize(.mini)
             .labelsHidden()
             .disabled(!canEdit)
+            .padding(.top, 2)
             .accessibilityLabel(String(localized: "启用规则 \(String(index + 1))"))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(conditionTitle(rule.condition))
-                    .font(.app(.body))
-                    .foregroundStyle(rule.isEnabled ? .primary : .secondary)
-                    .lineLimit(1)
-                Text(detail(rule))
-                    .font(.system(size: 11 + Theme.fontIncrease, design: .monospaced))
-                    .foregroundStyle(Theme.faint)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: conditionSymbol(rule.condition))
+                        .foregroundStyle(
+                            holding ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
+                        .accessibilityHidden(true)
+                    Text(conditionTitle(rule.condition))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(
+                            rule.isEnabled
+                                ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Label(actionTitle(rule.action), systemImage: "arrow.turn.down.right")
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(
+                        rule.isEnabled
+                            ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if rule.isEnabled, rules.configuration.isEnabled {
+                    Text(detail(rule))
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let badge {
+                    StatusCapsule(title: badge.title, color: badge.color)
+                }
             }
-            Spacer(minLength: 8)
-            if let badge {
-                StatusPill(title: badge.title, color: badge.color)
-                    .motion(Motion.status, value: badge.title, moves: false)
-            }
-            HStack(spacing: 0) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 2) {
                 iconButton("chevron.up", label: String(localized: "上移（提高优先级）")) {
                     _ = rules.move(id: rule.id, by: -1)
                 }
@@ -240,12 +310,36 @@ struct AutomationRulesSection: View {
                 iconButton("trash", label: String(localized: "删除规则")) { deleting = rule }
                     .disabled(!canEdit)
             }
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .hoverHighlight(horizontalBleed: 0)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 14)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
+                    .fill(DesignTokens.Colors.accentSurface)
+                    .opacity(holding ? 1 : 0)
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
+                    .fill(DesignTokens.Colors.hoverFill)
+                    .opacity(!holding && hoveredRule == rule.id ? 1 : 0)
+            }
+        }
+        .onHover { hoveredRule = $0 ? rule.id : nil }
+        .animation(
+            DesignTokens.Motion.animation(
+                for: hoveredRule == rule.id ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+            value: hoveredRule)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "规则 \(String(index + 1))：\(summary(rule))"))
+    }
+
+    private func conditionSymbol(_ condition: AutomationCondition) -> String {
+        switch condition {
+        case .externalPower: "powerplug"
+        case .battery: "battery.50percent"
+        case .cpu: "cpu"
+        case .temperature: "thermometer.medium"
+        }
     }
 
     private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void)
@@ -253,9 +347,10 @@ struct AutomationRulesSection: View {
     {
         Button(action: action) {
             Image(systemName: symbol)
-                .frame(width: 20, height: 20)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 22)
         }
-        .buttonStyle(QuietButtonStyle())
+        .buttonStyle(PressScaleButtonStyle())
         .help(label)
         .accessibilityLabel(label)
     }
@@ -263,19 +358,21 @@ struct AutomationRulesSection: View {
     private func badge(for rule: AutomationRule) -> (title: String, color: Color)? {
         switch rules.status {
         case .applied(let id, _) where id == rule.id:
-            return (String(localized: "生效中"), Color.accentColor)
+            return (String(localized: "生效中"), DesignTokens.Colors.accent)
         case .pending(let id) where id == rule.id:
-            return (String(localized: "等待生效"), Theme.faint)
+            return (String(localized: "等待生效"), DesignTokens.Colors.textTertiary)
         default:
             break
         }
-        if rules.pausedRules.contains(rule.id) { return (String(localized: "已暂停"), Theme.faint) }
+        if rules.pausedRules.contains(rule.id) {
+            return (String(localized: "已暂停"), DesignTokens.Colors.textTertiary)
+        }
         return nil
     }
 
-    /// The action, then the live reading and any count in progress.
+    /// Live values and timing are subordinate to the separate condition and action lines.
     private func detail(_ rule: AutomationRule) -> String {
-        var parts = ["→ " + actionTitle(rule.action)]
+        var parts: [String] = []
         if rule.isEnabled, rules.configuration.isEnabled {
             parts.append(reading(rule.condition))
             if let progress = progress(rule) { parts.append(progress) }
@@ -403,21 +500,28 @@ struct AutomationRulesSection: View {
     }
 
     private func problem(_ text: String) -> some View {
-        Text(text)
-            .font(.app(.caption))
-            .foregroundStyle(Theme.alarm)
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.statusCritical)
     }
 
+    /// How rules start, end and yield; kept to a readable measure.
     private var footnote: some View {
         let margin = AutomationRuleTracker.temperatureReleaseMargin
         let delta = DisplayFormat.number(
             unit == .fahrenheit ? margin * 9 / 5 : margin, fractionDigits: 0)
-        return Text(
-            "排在前面的规则优先。CPU 低于阈值 10 个百分点、温度低于阈值 \(delta) \(unit.symbol)，并持续 30 秒后规则才结束；电源规则随电源切换立即开始或结束；读不到的数值既不会触发，也不会结束规则。规则结束后恢复你自己选择的模式；你手动切换后，满足中的规则暂停到条件结束。规则只在清晏运行、Pro 有效且后台助手就绪时生效，不会改变下次启动时恢复的模式。"
-        )
-        .font(.app(.caption))
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            Text(
+                "排在前面的规则优先。CPU 低于阈值 10 个百分点、温度低于阈值 \(delta) \(unit.symbol)，并持续 30 秒后规则才结束；电源规则随电源切换立即开始或结束；读不到的数值既不会触发，也不会结束规则。规则结束后恢复你自己选择的模式；你手动切换后，满足中的规则暂停到条件结束。规则只在清晏运行、Pro 有效且后台助手就绪时生效，不会改变下次启动时恢复的模式。"
+            )
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .frame(maxWidth: 720, alignment: .leading)
     }
 }
 
@@ -527,43 +631,51 @@ private struct AutomationRuleEditor: View {
 
     var body: some View {
         let edited = form.rule
-        VStack(alignment: .leading, spacing: 12) {
-            Text(isNew ? String(localized: "新建规则") : String(localized: "编辑规则"))
-                .font(.app(.subheadline).weight(.semibold))
-            Picker("条件", selection: $form.kind) {
-                ForEach(RuleForm.Kind.allCases) { kind in
-                    Text(kind.title).tag(kind)
-                }
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+            HairlineDivider()
+            Label {
+                Text(isNew ? String(localized: "新建规则") : String(localized: "编辑规则"))
+            } icon: {
+                Image(systemName: isNew ? "plus.circle.fill" : "pencil.circle.fill")
+                    .foregroundStyle(DesignTokens.Colors.accent)
             }
-            .pickerStyle(.segmented)
-            conditionFields
+            .font(DesignTokens.TypeSize.cardTitleFont)
+            SegmentedControl(
+                String(localized: "条件"),
+                options: RuleForm.Kind.allCases.map {
+                    SegmentedControl<RuleForm.Kind>.Option($0.title, value: $0)
+                },
+                selection: $form.kind)
+            VStack(alignment: .leading, spacing: 10) {
+                conditionFields
+            }
             Picker("动作", selection: $form.action) {
                 actionChoices
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if customTargets == nil {
                 Text("可先在自定义区域设置每台风扇的转速，再选为规则动作。")
-                    .font(.app(.caption))
-                    .foregroundStyle(.secondary)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             if saveFailed {
-                Text("无法保存规则。")
-                    .font(.app(.caption))
-                    .foregroundStyle(Theme.alarm)
+                Label("无法保存规则。", systemImage: "exclamationmark.circle.fill")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.statusCritical)
             }
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: cancel)
+                    .buttonStyle(SoftButtonStyle())
                 Button(isNew ? String(localized: "添加") : String(localized: "保存")) {
                     saveFailed = !save(edited)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(!AutomationRuleEditing.isValid(edited))
             }
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-                .fill(Theme.panel))
+        .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+        .tint(DesignTokens.Colors.accentFill)
     }
 
     @ViewBuilder private var conditionFields: some View {
@@ -590,6 +702,7 @@ private struct AutomationRuleEditor: View {
                     Text(choice.title).tag(choice.id)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Stepper(value: $form.celsius, in: AutomationRuleEditing.temperatureRange, step: 1) {
                 Text("温度 ≥ \(DisplayFormat.temperature(form.celsius, unit: unit, fractionDigits: 0))")
             }
@@ -650,8 +763,8 @@ private struct AutomationRuleEditor: View {
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.app(.caption))
-            .foregroundStyle(.secondary)
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

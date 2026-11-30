@@ -9,6 +9,8 @@ task:
     # 视觉与桌面
     automation: openai-codex/gpt-6.1-terra:max
     desktop-reader: openai-codex/gpt-6.1-terra:max
+    halcyon-ui: openai-codex/gpt-6.1-terra:max
+    halcyon-visual: openai-codex/gpt-6.1-terra:max
     # 其余全部
     task: openai-codex/gpt-6-luna:max
     scout: openai-codex/gpt-6-luna:max
@@ -26,6 +28,8 @@ task:
   agentServiceTierOverrides:
     automation: none
     desktop-reader: none
+    halcyon-ui: none
+    halcyon-visual: none
     task: priority
     scout: priority
     sonic: priority
