@@ -1,0 +1,277 @@
+import AppKit
+import HalcyonCore
+import HalcyonUI
+import SwiftUI
+
+struct SweepBasketBar: View {
+    @ObservedObject var model: SweepViewModel
+    let service: any SweepService
+
+    @State private var isExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if model.selectedItems.isEmpty && !model.isOperating && model.actionError == nil {
+                EmptyView()
+            } else {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                    if model.isOperating {
+                        operationProgress
+                    } else if !model.selectedItems.isEmpty {
+                        selectionContent
+                    }
+                    if let actionError = model.actionError {
+                        errorMessage(actionError)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Spacing.pagePadding)
+                .padding(.vertical, DesignTokens.Spacing.x3)
+                .frame(maxWidth: DesignTokens.Layout.pageMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .background {
+                    DesignTokens.Colors.floatingSurface
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(DesignTokens.Colors.hairline).frame(height: 1)
+                        }
+                        .shadow(color: DesignTokens.Colors.floatingShadow, radius: 14, x: 0, y: -4)
+                        .ignoresSafeArea(edges: .bottom)
+                }
+            }
+        }
+    }
+
+    private var selectionContent: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            HStack(spacing: DesignTokens.Spacing.x3) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        Text("已选 \(SweepFormat.count(model.selectionSummary.count)) 项")
+                            .font(DesignTokens.TypeSize.cardTitleFont)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        Text(selectionSizeLabel)
+                            .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    if model.selectionSummary.resetsStateCount > 0 {
+                        Label {
+                            Text("其中 \(SweepFormat.count(model.selectionSummary.resetsStateCount)) 项会重置应用状态")
+                        } icon: {
+                            Image(systemName: "exclamationmark.circle.fill")
+                        }
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    }
+                }
+                Spacer(minLength: DesignTokens.Spacing.x2)
+                Button {
+                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Label(isExpanded ? String(localized: "收起") : String(localized: "查看"), systemImage: isExpanded ? "chevron.up" : "chevron.down")
+                }
+                .buttonStyle(QuietButtonStyle())
+                .accessibilityHint(isExpanded ? String(localized: "收起已选项目列表") : String(localized: "展开已选项目列表"))
+
+                Button("清空") {
+                    model.clearSelection()
+                    isExpanded = false
+                }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(!model.canCleanSelection)
+
+                Button("直接删除…") {
+                    Task { await model.requestDirectDeletion(using: service) }
+                }
+                .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
+                .disabled(!model.canCleanSelection)
+
+                Button("移入废纸篓") {
+                    Task { await model.moveSelectionToTrash(using: service) }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(!model.canCleanSelection)
+            }
+
+            if isExpanded {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(model.selectedItems) { item in
+                            SweepBasketItemRow(item: item) {
+                                model.deselect(item.id)
+                            }
+                            if item.id != model.selectedItems.last?.id {
+                                Rectangle()
+                                    .fill(DesignTokens.Colors.hairline)
+                                    .frame(height: 1)
+                                    .padding(.leading, DesignTokens.Spacing.x3)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
+                        .stroke(DesignTokens.Colors.hairline, lineWidth: 1)
+                }
+                .accessibilityLabel("已选项目")
+            }
+        }
+    }
+
+    private var selectionSizeLabel: String {
+        guard model.selectedItems.contains(where: { $0.usage != nil }) else {
+            return String(localized: "共 —")
+        }
+        let lowerBound = model.selectionSummary.isLowerBound ? "≥ " : ""
+        return String(localized: "共 \(lowerBound)\(SweepFormat.bytes(model.selectionSummary.allocated))")
+    }
+
+    @ViewBuilder
+    private var operationProgress: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            HStack(spacing: DesignTokens.Spacing.x2) {
+                Text(operationTitle)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Spacer()
+                Button("停止后续项目") {
+                    model.cancelBatch()
+                }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(!model.canCancelBatch)
+                .help("当前项目会完成；只停止后续项目。")
+            }
+            if let progress = model.batchProgress, progress.total > 0 {
+                GeometryReader { geometry in
+                    let fraction = min(max(CGFloat(progress.completed) / CGFloat(progress.total), 0), 1)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(DesignTokens.Colors.hoverFill)
+                        Capsule().fill(DesignTokens.Colors.accentFill)
+                            .frame(width: geometry.size.width * fraction)
+                    }
+                }
+                .frame(height: 4)
+                .accessibilityElement()
+                .accessibilityLabel("操作进度")
+                .accessibilityValue("\(progress.completed) / \(progress.total)")
+            } else {
+                SweepIndeterminateBar()
+                    .frame(height: 4)
+                    .accessibilityLabel("操作进行中")
+            }
+        }
+    }
+
+    private var operationTitle: String {
+        let label: String
+        switch model.lastBatchKind {
+        case .some(.trash): label = String(localized: "正在移入废纸篓")
+        case .some(.direct): label = String(localized: "正在直接删除")
+        case .some(.undo): label = String(localized: "正在恢复")
+        case .none: label = String(localized: "正在处理")
+        }
+        guard let progress = model.batchProgress, progress.total > 0 else {
+            return String(localized: "\(label)…")
+        }
+        return String(localized: "\(label) \(SweepFormat.count(progress.completed)) / \(SweepFormat.count(progress.total))")
+    }
+
+    private func errorMessage(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                Text(message)
+                if message == SweepFailure.trashUnavailable.userMessage {
+                    Text("不会自动改为直接删除。")
+                }
+            }
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.statusAttention)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SweepBasketItemRow: View {
+    let item: SweepViewModel.SelectedItem
+    let onRemove: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Circle()
+                .fill(item.category.color)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(item.name)
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(SweepFormat.size(item.usage, isComplete: item.isComplete).text)
+                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineLimit(1)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHovering ? DesignTokens.Colors.statusCritical : DesignTokens.Colors.textTertiary)
+                    .frame(width: 24, height: 24)
+                    .background {
+                        Circle()
+                            .fill(isHovering ? DesignTokens.Colors.statusCritical.opacity(0.12) : .clear)
+                    }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .opacity(isHovering ? 1 : 0)
+            .accessibilityLabel("从选择中移除 \(item.name)")
+            .accessibilityHint("只从选择中移除，不会删除项目。")
+            .accessibilityHidden(false)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x2)
+        .padding(.vertical, DesignTokens.Spacing.x1)
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .contextMenu {
+            Button("从选择中移除") { onRemove() }
+        }
+        .accessibilityAction(named: Text("从选择中移除")) {
+            onRemove()
+        }
+    }
+}
+
+private struct SweepIndeterminateBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                let phase = context.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: 1.2) / 1.2
+                if reduceMotion {
+                    let breathing = 0.55 + 0.45 * (phase < 0.5 ? phase * 2 : (1 - phase) * 2)
+                    Capsule()
+                        .fill(DesignTokens.Colors.accentFill)
+                        .opacity(breathing)
+                } else {
+                    let segmentWidth = max(geometry.size.width * 0.26, 24)
+                    Capsule()
+                        .fill(DesignTokens.Colors.accentFill)
+                        .frame(width: segmentWidth)
+                        .offset(x: (geometry.size.width + segmentWidth) * phase - segmentWidth)
+                }
+            }
+        }
+        .background(Capsule().fill(DesignTokens.Colors.hoverFill))
+        .clipShape(Capsule())
+    }
+}
