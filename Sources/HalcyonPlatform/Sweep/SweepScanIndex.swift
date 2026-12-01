@@ -2,7 +2,8 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// One local preview file and, separately, one process-local set of enumerated names.
+/// One private, atomically replaced slot. The journal cursor precedes the walk;
+/// neither a classification, a candidate identity nor a cleanup digest is serialized.
 package final class SweepScanIndexStore: @unchecked Sendable {
     package static let live = SweepScanIndexStore(directory: URL.applicationSupportDirectory
         .appendingPathComponent("com.serein.halcyon", isDirectory: true)
@@ -10,45 +11,67 @@ package final class SweepScanIndexStore: @unchecked Sendable {
 
     private static let filename = "recent"
     private static let temporary = "recent.new"
-    private static let format: UInt8 = 1
+    private static let format: UInt8 = 3
     private static let headerSize = 1 + SHA256Digest.byteCount
-    private static let maxFileSize = 8 * 1_024 * 1_024
+    private static let maxFileSize = 24 * 1_024 * 1_024
 
     private let directory: URL
-    // All mutable store state and commit ordering are protected by this lock. A scan only
-    // touches its own listings after begin returns, with no lock or disk I/O per directory.
+    private let journal: any SweepEventJournal
+    private let volumeToken: @Sendable (UUID) -> UUID
     private let lock = NSLock()
+    private let writer: DispatchQueue
     private var revision: UInt64 = 0
-    private var memory: (seal: SHA256Digest, listings: SweepIndexListings)?
 
-    package init(directory: URL) {
-        self.directory = directory
+    package convenience init(directory: URL) {
+        self.init(directory: directory, journal: SweepSystemJournal(indexDirectory: directory))
     }
 
-    func begin(path: String, root: SweepIdentity, fd: Int32) -> SweepIndexSession {
-        lock.withLock {
+    init(directory: URL, journal: any SweepEventJournal,
+         volumeToken: @escaping @Sendable (UUID) -> UUID = { $0 },
+         writer: DispatchQueue = DispatchQueue(label: "com.serein.halcyon.sweep-index", qos: .utility)) {
+        self.directory = directory
+        self.journal = journal
+        self.volumeToken = volumeToken
+        self.writer = writer
+    }
+
+    /// For a benchmark or a caller deliberately closing the process; never on the UI result path.
+    func waitForPendingWrites() { writer.sync {} }
+
+    func begin(path: String, root: SweepIdentity, fd: Int32, allowingReuse: Bool,
+               preview: (SweepNode, Date) -> Void) -> SweepIndexSession {
+        let current = lock.withLock {
             revision &+= 1
-            let current = revision
-            guard let (scope, allowsListings) = Scope.read(path: path, root: root, fd: fd) else {
-                memory = nil
-                return SweepIndexSession(preview: nil)
-            }
-            let loaded = load(scope: scope)
-            if memory?.seal != loaded?.seal { memory = nil }
-            return SweepIndexSession(
-                preview: loaded.map { ($0.root, $0.date) },
-                previous: allowsListings ? memory?.listings : nil, cachesListings: allowsListings,
-                save: { [self] listings, root in
-                    commit(root: root, scope: scope, listings: allowsListings ? listings : nil, revision: current)
-                })
+            return revision
         }
+        guard let (scope, eligible) = Scope.read(path: path, root: root, fd: fd, token: volumeToken),
+              let device = Int32(exactly: scope.device) else { return SweepIndexSession() }
+        let loaded = allowingReuse ? load(scope: scope) : nil
+        if let loaded { preview(loaded.root, loaded.envelope.date) }
+        let baseline = eligible ? journal.checkpoint(device: device) : nil
+        return SweepIndexSession(
+            root: path, device: device, fsid: (scope.fsid0, scope.fsid1),
+            journal: eligible ? journal : nil, baseline: baseline, previous: loaded?.envelope.cursor,
+            shards: loaded?.shards ?? [:], checkScope: { [volumeToken] in
+                let check = open(path, sweepAbsoluteDirectoryFlags)
+                guard check >= 0 else { return false }
+                defer { close(check) }
+                guard let actual = try? SweepIdentity.read(check), root.sameObject(as: actual),
+                      let (now, local) = Scope.read(path: path, root: actual, fd: check, token: volumeToken)
+                else { return false }
+                return local && scope.matches(now)
+            }, save: { [self] result, shards, cursor in
+                guard !Task.isCancelled else { return }
+                writer.async { [self] in
+                    commit(root: result, scope: scope, cursor: cursor, shards: shards, revision: current)
+                }
+            })
     }
 
     /// Deletes only the two fixed slots owned by this index, never their targets or contents.
     package func clear() throws {
         try lock.withLock {
             revision &+= 1
-            memory = nil
             guard let parent = try openDirectory(create: false) else { return }
             defer { close(parent) }
             guard flock(parent, LOCK_EX | LOCK_NB) == 0 else { throw sweepErrno(errno) }
@@ -58,7 +81,7 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         }
     }
 
-    private func load(scope: Scope) -> (seal: SHA256Digest, root: SweepNode, date: Date)? {
+    private func load(scope: Scope) -> (envelope: Envelope, root: SweepNode, shards: SweepIndexSession.Shards)? {
         guard let parent = try? openDirectory(create: false) else { return nil }
         defer { close(parent) }
         var original = stat()
@@ -79,30 +102,23 @@ package final class SweepScanIndexStore: @unchecked Sendable {
               fstatat(parent, Self.filename, &opened, AT_SYMLINK_NOFOLLOW) == 0,
               Self.isPrivateFile(opened), SweepIdentity(opened) == identity else { return nil }
 
-        let seal = SHA256.hash(data: payload)
-        guard seal.elementsEqual(header.dropFirst()),
-              let envelope = try? JSONDecoder().decode(Envelope.self, from: payload),
-              envelope.scope.matches(scope), let root = Self.previewTree(envelope.root, scope: scope) else { return nil }
-        return (seal, root, envelope.date)
+        guard SHA256.hash(data: payload).elementsEqual(header.dropFirst()),
+              let envelope = try? PropertyListDecoder().decode(Envelope.self, from: payload),
+              envelope.scope.matches(scope), let root = envelope.preview.restore(path: scope.path),
+              let shards = SweepShardTable.decode(envelope.table) else { return nil }
+        return (envelope, root, shards)
     }
 
-    private func commit(root: SweepNode, scope: Scope, listings: SweepIndexListings?, revision: UInt64) {
-        guard !Task.isCancelled, lock.withLock({ self.revision == revision }) else { return }
-        let encoded: Data?
-        if let preview = Self.previewTree(root, scope: scope, compact: true) {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .withoutEscapingSlashes
-            encoded = try? encoder.encode(Envelope(scope: scope, date: Date(), root: preview))
-        } else {
-            encoded = nil
-        }
-        let payload = encoded.flatMap { $0.count <= Self.maxFileSize - Self.headerSize ? $0 : nil }
-        let seal = payload.map { SHA256.hash(data: $0) }
+    private func commit(root: SweepNode, scope: Scope, cursor: SweepJournalCursor?, shards: SweepIndexSession.Shards, revision: UInt64) {
+        guard lock.withLock({ self.revision == revision }),
+              let preview = Preview.capture(root), let table = SweepShardTable.encode(shards) else { return }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let payload = try? encoder.encode(Envelope(scope: scope, date: Date(), preview: preview, cursor: cursor, table: table)),
+              payload.count <= Self.maxFileSize - Self.headerSize else { return }
+        let seal = SHA256.hash(data: payload)
         lock.withLock {
-            guard self.revision == revision, !Task.isCancelled else { return }
-            memory = nil
-            guard let payload, let seal, write(payload, seal: seal) else { return }
-            if let listings { memory = (seal, listings) }
+            if self.revision == revision { _ = write(payload, seal: seal) }
         }
     }
 
@@ -138,6 +154,10 @@ package final class SweepScanIndexStore: @unchecked Sendable {
     /// Walk from `/` with an fd per component, including during creation. Never normalize
     /// symlinks or trust a checked string path for subsequent operations.
     private func openDirectory(create: Bool) throws -> Int32? {
+        try Self.openDirectory(directory, create: create)
+    }
+
+    static func openDirectory(_ directory: URL, create: Bool) throws -> Int32? {
         let path = directory.path
         let components = path.utf8.split(separator: 47)
         guard directory.isFileURL, path.hasPrefix("/"), !components.isEmpty,
@@ -200,16 +220,20 @@ package final class SweepScanIndexStore: @unchecked Sendable {
     private struct Envelope: Codable {
         let scope: Scope
         let date: Date
-        let root: SweepNode
+        let preview: Preview
+        let cursor: SweepJournalCursor?
+        let table: Data
     }
 
-    private struct Scope: Codable {
+    private struct Scope: Codable, Sendable {
         let path: String
         let uuid: UUID
+        let fsid0, fsid1: Int32
         let device, inode, generation, birthSeconds, birthNanos: Int64
 
         func matches(_ other: Self) -> Bool {
-            uuid == other.uuid && device == other.device && inode == other.inode && generation == other.generation
+            uuid == other.uuid && fsid0 == other.fsid0 && fsid1 == other.fsid1
+                && device == other.device && inode == other.inode && generation == other.generation
                 && birthSeconds == other.birthSeconds && birthNanos == other.birthNanos
                 && path.utf8.elementsEqual(other.path.utf8)
         }
@@ -219,19 +243,19 @@ package final class SweepScanIndexStore: @unchecked Sendable {
             var value: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         }
 
-        static func read(path: String, root: SweepIdentity, fd: Int32) -> (scope: Self, allowsListings: Bool)? {
+        static func read(path: String, root: SweepIdentity, fd: Int32, token: (UUID) -> UUID) -> (scope: Self, eligible: Bool)? {
             guard root.isDirectory, root.device != 0, root.inode != 0, root.birthSeconds > 0,
                   let actual = try? SweepIdentity.read(fd), root.sameObject(as: actual) else { return nil }
             var fileSystem = statfs()
             guard fstatfs(fd, &fileSystem) == 0, fileSystem.f_flags & UInt32(MNT_LOCAL) != 0,
                   let uuid = volumeUUID(fd, fileSystem: &fileSystem, device: root.device) else { return nil }
-            let scope = Self(path: path, uuid: uuid, device: root.device, inode: root.inode,
+            let scope = Self(path: path, uuid: token(uuid), fsid0: fileSystem.f_fsid.val.0, fsid1: fileSystem.f_fsid.val.1,
+                             device: root.device, inode: root.inode,
                              generation: root.generation, birthSeconds: root.birthSeconds, birthNanos: root.birthNanos)
-            // Other local filesystems can display a preview, but may have coarse directory timestamps.
             let isAPFS = withUnsafeBytes(of: &fileSystem.f_fstypename) { name in
                 strncmp(name.baseAddress!.assumingMemoryBound(to: CChar.self), "apfs", 5) == 0
             }
-            return (scope, isAPFS)
+            return (scope, isAPFS && fileSystem.f_flags & UInt32(MNT_RDONLY) == 0)
         }
 
         private static func volumeUUID(_ fd: Int32, fileSystem: inout statfs, device: Int64) -> UUID? {
@@ -265,146 +289,69 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         }
     }
 
-    /// This file format contains no cleanup inventory. Even a forged but well-formed
-    /// preview is marked read-only, and cannot refer to a location outside this scope.
-    private static func previewTree(_ root: SweepNode, scope: Scope, compact: Bool = false) -> SweepNode? {
-        let path = scope.path.utf8
-        let prefix = (scope.path == "/" ? "/" : scope.path + "/").utf8
-        guard root.url?.path.utf8.elementsEqual(path) == true else { return nil }
-        var nodesRemaining = 16_384
-        var bytesRemaining = maxFileSize
-        func visit(_ node: SweepNode, depth: Int) -> SweepNode? {
-            guard !Task.isCancelled else { return nil }
-            guard depth <= 16, nodesRemaining > 0, (compact || node.children.count < nodesRemaining),
-                  node.itemCount >= 0, (node.usage?.allocated ?? 0) >= 0, (node.usage?.logical ?? 0) >= 0 else { return nil }
-            nodesRemaining -= 1
-            let url: URL
-            switch node.id {
-            case .item(let value), .aggregate(parent: let value): url = value
-            }
-            let nodePath = url.path.utf8
-            guard url.isFileURL, url.host?.isEmpty != false, !nodePath.contains(0),
-                  nodePath.elementsEqual(path) || nodePath.starts(with: prefix),
-                  !nodePath.split(separator: 47).contains(where: {
-                      $0.elementsEqual(".".utf8) || $0.elementsEqual("..".utf8)
-                  }) else { return nil }
-            bytesRemaining -= url.absoluteString.utf8.count + node.name.utf8.count + 128
-            let owner = node.owner.map { SweepOwner(identifier: $0.identifier, name: $0.name) }
-            if let owner { bytesRemaining -= owner.identifier.utf8.count + owner.name.utf8.count }
-            guard bytesRemaining >= 0 else { return nil }
-            var children: [SweepNode] = []
-            // Huge Library owner tables should not prevent a useful startup preview. Totals
-            // remain those of the completed walk; trimmed rows form one explicit aggregate.
-            let shown = compact ? (depth < 3 ? min(node.children.count, 16) : 0) : node.children.count
-            children.reserveCapacity(shown + (node.children.count > shown ? 1 : 0))
-            for child in node.children.prefix(shown) {
-                guard let child = visit(child, depth: depth + 1) else { return nil }
-                children.append(child)
-            }
-            if shown < node.children.count {
-                var usage = SweepUsage.zero
-                var hasSize = false
-                var complete = true
-                var count = 0
-                for child in node.children.dropFirst(shown) {
-                    if let size = child.usage { usage.add(size); hasSize = true }
-                    complete = complete && child.isComplete
-                    count += min(Int.max - count, child.itemCount)
+    /// Presentation geometry only. Even the dated preview derives its URLs from
+    /// the live scope and has no owner, category decision or cleanup authority.
+    private struct Preview: Codable {
+        let name: String
+        let kind: SweepNode.Kind
+        let usage: SweepUsage?
+        let items: Int
+        let complete: Bool
+        let children: [Preview]
+
+        static func capture(_ root: SweepNode) -> Self? {
+            var budget = 8 * 1_024 * 1_024
+            func convert(_ node: SweepNode, depth: Int) -> Self? {
+                budget -= node.name.utf8.count + 128
+                guard budget >= 0 else { return nil }
+                let limit = depth < 3 ? min(16, node.children.count) : 0
+                var children: [Self] = []
+                for child in node.children.prefix(limit) {
+                    guard let child = convert(child, depth: depth + 1) else { return nil }
+                    children.append(child)
                 }
-                children.append(SweepNode(id: .aggregate(parent: url), name: "", kind: .aggregate,
-                    usage: hasSize ? usage : nil, isComplete: complete, itemCount: count))
+                if limit < node.children.count {
+                    var count = 0, total = SweepUsage.zero, complete = true, known = false
+                    for child in node.children.dropFirst(limit) {
+                        count += min(Int.max - count, child.itemCount)
+                        if let usage = child.usage { total.add(usage); known = true }
+                        complete = complete && child.isComplete
+                    }
+                    children.append(Self(name: "", kind: .aggregate, usage: known ? total : nil,
+                                         items: count, complete: complete, children: []))
+                }
+                return Self(name: node.name, kind: node.kind, usage: node.usage, items: node.itemCount,
+                            complete: node.isComplete, children: children)
             }
-            return SweepNode(id: node.id, name: node.name, kind: node.kind, usage: node.usage,
-                             isComplete: node.isComplete, itemCount: node.itemCount, children: children,
-                             owner: owner, category: node.category, safety: .protectedReadOnly)
+            return convert(root, depth: 0)
         }
-        return visit(root, depth: 0)
-    }
-}
 
-/// Scan-owned, never shared with another thread. The caller records names only upon
-/// real EOF and after confirming that the opened directory's signature stayed stable.
-final class SweepIndexSession {
-    let preview: (root: SweepNode, date: Date)?
-    private var previous: SweepIndexListings?
-    let cachesListings: Bool
-    private var collected = SweepIndexListings()
-    private var save: ((SweepIndexListings, SweepNode) -> Void)?
-
-    fileprivate init(
-        preview: (root: SweepNode, date: Date)?, previous: SweepIndexListings? = nil,
-        cachesListings: Bool = false, save: ((SweepIndexListings, SweepNode) -> Void)? = nil
-    ) {
-        self.preview = preview
-        self.previous = previous
-        self.cachesListings = cachesListings
-        self.save = save
-    }
-
-    func names(for identity: SweepIdentity) -> [String]? {
-        guard save != nil, let listing = previous?.entries[identity.key], listing.identity == identity else { return nil }
-        // A hit retains the original, authenticated enumeration for the next session.
-        collected.insert(listing)
-        return listing.names
-    }
-
-    func record(names: [String], for identity: SweepIdentity) {
-        guard save != nil, cachesListings, identity.isDirectory else { return }
-        // Replace a restored entry if the walker instead had to enumerate this directory.
-        collected.discard(identity.key)
-        guard names.count <= 16_384, collected.canInsert(identity.key, names: names.count) else { return }
-        var bytes = 0
-        for name in names {
-            let raw = name.utf8
-            guard !raw.isEmpty, name != ".", name != "..", !raw.contains(where: { $0 == 0 || $0 == 47 }) else { return }
-            bytes += raw.count
-            guard bytes <= 1_024 * 1_024 else { return }
+        func restore(path: String) -> SweepNode? {
+            guard kind == .folder || kind == .package else { return nil }
+            var remaining = 16_384
+            func visit(_ entry: Self, url: URL, depth: Int) -> SweepNode? {
+                remaining -= 1
+                guard remaining >= 0, depth <= 4, entry.children.count <= 17,
+                      entry.items >= 0, (entry.usage?.logical ?? 0) >= 0, (entry.usage?.allocated ?? 0) >= 0
+                else { return nil }
+                var children: [SweepNode] = []
+                for child in entry.children {
+                    if child.kind == .aggregate {
+                        guard child.name.isEmpty, child.children.isEmpty else { return nil }
+                    } else {
+                        guard !child.name.isEmpty, child.name != ".", child.name != "..", child.name.utf8.count <= Int(NAME_MAX) * 3,
+                              !child.name.utf8.contains(where: { $0 == 0 || $0 == 47 }) else { return nil }
+                    }
+                    let next = child.kind == .aggregate ? url : url.appendingPathComponent(
+                        child.name, isDirectory: child.kind == .folder || child.kind == .package)
+                    guard let restored = visit(child, url: next, depth: depth + 1) else { return nil }
+                    children.append(restored)
+                }
+                return SweepNode(id: entry.kind == .aggregate ? .aggregate(parent: url) : .item(url),
+                                 name: entry.name, kind: entry.kind, usage: entry.usage, isComplete: entry.complete,
+                                 itemCount: entry.items, children: children, safety: .protectedReadOnly)
+            }
+            return visit(self, url: URL(fileURLWithPath: path, isDirectory: true), depth: 0)
         }
-        // Keep raw ordering and do not deduplicate with Swift String's Unicode equality.
-        collected.insert(.init(identity: identity, names: names, bytes: bytes))
-    }
-
-    func finish(root: SweepNode) {
-        guard let save else { return }
-        self.save = nil
-        previous = nil
-        let listings = collected
-        collected = SweepIndexListings()
-        save(listings, root)
-    }
-}
-
-fileprivate struct SweepIndexListings {
-    struct Listing {
-        let identity: SweepIdentity
-        let names: [String]
-        let bytes: Int
-
-        var cost: Int { bytes + names.count * (MemoryLayout<String>.stride + 32) + 256 }
-    }
-
-    private(set) var entries: [SweepFileKey: Listing] = [:]
-    private var count = 0
-    private var chargedBytes = 0
-
-    func canInsert(_ key: SweepFileKey, names: Int) -> Bool {
-        entries.count < 16_384 && names <= 262_144 - count && entries[key] == nil
-    }
-
-    mutating func discard(_ key: SweepFileKey) {
-        guard let listing = entries.removeValue(forKey: key) else { return }
-        count -= listing.names.count
-        chargedBytes -= listing.cost
-    }
-
-    mutating func insert(_ listing: Listing) {
-        let key = listing.identity.key
-        let names = listing.names.count
-        guard canInsert(key, names: names) else { return }
-        // Charge storage overhead in addition to the UTF-8 payload.
-        guard listing.cost <= 16 * 1_024 * 1_024 - chargedBytes else { return }
-        entries[key] = listing
-        count += names
-        chargedBytes += listing.cost
     }
 }

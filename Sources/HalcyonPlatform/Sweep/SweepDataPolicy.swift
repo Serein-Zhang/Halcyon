@@ -101,7 +101,7 @@ struct SweepRunningApplications: Sendable {
 
 /// Distinguishes a protected item from a protected *subtree*. Library area roots are the
 /// former; treating them as inherited protection would hide otherwise recoverable app data.
-struct SweepPathPolicy {
+struct SweepPathPolicy: Sendable {
     var blocked = false
     var blocksDescendants = false
     var inspectChildren = false

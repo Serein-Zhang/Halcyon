@@ -62,6 +62,7 @@ private final class SweepIndexFixture {
             updates.append(update)
             onProgress?(update)
         }
+        (indexStore ?? store).waitForPendingWrites()
         return (inventory, updates)
     }
 
@@ -94,12 +95,6 @@ private final class SweepIndexFixture {
         return SweepIdentity(info)
     }
 
-    func session(using store: SweepScanIndexStore) throws -> SweepIndexSession {
-        let fd = open(root.path, sweepAbsoluteDirectoryFlags)
-        try #require(fd >= 0)
-        defer { close(fd) }
-        return try store.begin(path: root.path, root: SweepIdentity.read(fd), fd: fd)
-    }
 }
 
 private func expectReadOnlyPreview(_ updates: [SweepScanProgress], of previous: SweepInventory) throws {
@@ -236,30 +231,16 @@ private func expectReadOnlyPreview(_ updates: [SweepScanProgress], of previous: 
         }
     }
 
-    @Test func warmScanShowsDatedReadOnlyPreviewAndCanReuseCompletedNames() throws {
+    @Test func warmScanShowsDatedReadOnlyPreviewFromPrivateIndex() throws {
         let fixture = try SweepIndexFixture()
-        let rootIdentity = try fixture.identity(at: fixture.root)
-        let payloadIdentity = try fixture.identity(at: fixture.payload)
-        let emptySession = try fixture.session(using: fixture.store)
-        #expect(emptySession.names(for: rootIdentity) == nil)
         let cold = try fixture.scan()
         #expect(!cold.updates.contains { $0.cachedAt != nil })
         try fixture.expectFreshMatch(cold.inventory)
 
-        let session = try fixture.session(using: fixture.store)
-        var volume = statfs()
-        let status = statfs(fixture.root.path, &volume)
-        try #require(status == 0)
-        let isAPFS = withUnsafeBytes(of: &volume.f_fstypename) { $0.starts(with: [97, 112, 102, 115, 0]) }
-        if isAPFS {
-            let rootNames = try #require(session.names(for: rootIdentity))
-            let payloadNames = try #require(session.names(for: payloadIdentity))
-            #expect(rootNames.sorted() == ["keep.txt", "payload"])
-            #expect(payloadNames.sorted() == ["body.txt", "nested"])
-        } else {
-            #expect(session.names(for: rootIdentity) == nil)
-            #expect(session.names(for: payloadIdentity) == nil)
-        }
+        var info = stat()
+        try #require(lstat(fixture.indexFile.path, &info) == 0)
+        #expect(info.st_mode & 0o7777 == 0o600)
+        #expect(info.st_uid == geteuid() && info.st_nlink == 1)
         let warm = try fixture.scan()
         try expectReadOnlyPreview(warm.updates, of: cold.inventory)
         try fixture.expectFreshMatch(warm.inventory)
@@ -326,9 +307,6 @@ private func expectReadOnlyPreview(_ updates: [SweepScanProgress], of previous: 
         let old = try fixture.scan().inventory
         try #require(old.candidates[fixture.body] != nil)
         let restarted = SweepScanIndexStore(directory: fixture.index)
-        let payloadIdentity = try fixture.identity(at: fixture.payload)
-        let session = try fixture.session(using: restarted)
-        #expect(session.names(for: payloadIdentity) == nil)
         try FileManager.default.removeItem(at: fixture.body)
 
         let live = try fixture.scan(using: restarted)
@@ -348,9 +326,6 @@ private func expectReadOnlyPreview(_ updates: [SweepScanProgress], of previous: 
         try expectReadOnlyPreview(inFlight.updates, of: initial)
         try fixture.expectFreshMatch(inFlight.inventory)
         #expect(!FileManager.default.fileExists(atPath: fixture.indexFile.path))
-        let session = try fixture.session(using: fixture.store)
-        let payloadIdentity = try fixture.identity(at: fixture.payload)
-        #expect(session.names(for: payloadIdentity) == nil)
 
         let next = try fixture.scan()
         #expect(!next.updates.contains { $0.cachedAt != nil })
