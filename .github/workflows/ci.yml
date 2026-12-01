@@ -38,6 +38,7 @@ jobs:
             plutil -lint "$plist"
           done
 
+      - name: Check localization
         run: sh Scripts/check/check-localization.sh
 
       - name: Run C++ SMC telemetry tests
@@ -73,9 +74,12 @@ jobs:
           plutil -lint $INFO
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $INFO)" = com.serein.halcyon
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' $INFO)" = Halcyon
-          /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' $INFO
+          if /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$INFO" >/dev/null 2>&1; then
+            echo "Unconfigured CI build unexpectedly contains an update feed" >&2
+            exit 1
+          fi
           /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' $INFO
           codesign --verify --deep --strict $APP
           codesign -dv $APP 2>&1 | grep -q 'flags=.*runtime'
-          codesign -dv $APP/Contents/PlugIns/FanfoldWidget.appex 2>&1 | grep -q 'flags=.*runtime'
+          codesign -dv $APP/Contents/PlugIns/HalcyonWidget.appex 2>&1 | grep -q 'flags=.*runtime'
 

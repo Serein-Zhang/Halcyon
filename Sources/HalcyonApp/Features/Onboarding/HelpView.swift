@@ -296,7 +296,7 @@ struct PrivacyDetailsView: View {
                         }
                         .font(DesignTokens.TypeSize.cardTitleFont)
                         .accessibilityAddTraits(.isHeader)
-                        Text("清晏仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。")
+                        Text("清晏仅在当前应用包配置有效 HTTPS 更新源时通过 Sparkle 检查更新；更新源及其重定向的下载地址会收到连接所需的信息，例如 IP 地址和请求头。未配置更新源时不会启动 Sparkle 或发出更新请求。自动检查可在设置中关闭；若启用自动下载，发现更新后还会下载安装包。点击官网或反馈链接会在浏览器中打开相应网站。")
                             .font(DesignTokens.TypeSize.bodyFont)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }

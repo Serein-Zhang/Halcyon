@@ -3,7 +3,7 @@
 #
 #   sh Scripts/build/build-app.sh [debug|release]     (default: release)
 #
-# Environment (all optional):
+# Environment:
 #   HALCYON_SIGN_IDENTITY        codesign identity, e.g. "Developer ID Application: … (TEAMID)";
 #                                adds a secure timestamp. Unset: use an available Developer ID,
 #                                local "Halcyon Local Signing" identity, or ad-hoc, in that order.
@@ -13,6 +13,8 @@
 #   HALCYON_APP_GROUP_ID, HALCYON_LOCAL_WIDGET_GROUP, HALCYON_WIDGET_PROVISIONING_PROFILE
 #                                passed to Scripts/build/build-widget.sh. A locally signed build without
 #                                a Team ID defaults to HALCYON_LOCAL_WIDGET_GROUP=1.
+#   HALCYON_UPDATE_FEED_URL      optional HTTPS Sparkle feed; unset disables updates in the bundle.
+#   HALCYON_UPDATE_CHANNEL       stable|beta (default: stable).
 # Key material never lives in the repository (docs/release/RELEASING.md).
 set -eu
 
@@ -33,6 +35,8 @@ fail() {
 case "$CONFIG" in debug|release) ;; *) usage ;; esac
 [ -z "${HALCYON_PROVISIONING_PROFILE:-}" ] \
     || fail "HALCYON_PROVISIONING_PROFILE is not supported for this build"
+UPDATE_CONFIG="$SCRIPT_DIR/update-config.py"
+python3 "$UPDATE_CONFIG" validate-build
 APP_NAME=Halcyon
 BUNDLE_ID=com.serein.halcyon
 SCRATCH="$ROOT/.build"
@@ -88,6 +92,7 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 install_binary Halcyon "$CONTENTS/MacOS/Halcyon"
 
 cp "$ROOT/Resources/App/Info.plist" "$CONTENTS/Info.plist"
+python3 "$UPDATE_CONFIG" configure-plist "$CONTENTS/Info.plist"
 [ "$("$PLIST" -c 'Print :CFBundleIdentifier' "$CONTENTS/Info.plist")" = "$BUNDLE_ID" ] \
     || fail "Info.plist bundle identifier is not $BUNDLE_ID"
 /usr/bin/plutil -lint -s "$CONTENTS/Info.plist"

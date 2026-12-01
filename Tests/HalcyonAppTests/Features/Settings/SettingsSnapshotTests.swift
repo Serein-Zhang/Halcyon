@@ -45,7 +45,7 @@ struct SettingsSnapshotTests {
             draft: FanControlDraft(), login: LaunchAtLoginController(),
             alerts: TemperatureAlertController(defaults: defaults),
             automation: AutomationRulesController(defaults: defaults, controlRefusal: { nil }),
-            updater: Updater())
+            updater: Updater(infoDictionary: [:]))
         func hosted<Content: View>(_ content: Content) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
                 .environmentObject(state)

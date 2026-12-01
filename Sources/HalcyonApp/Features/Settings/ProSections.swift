@@ -64,22 +64,57 @@ struct ProSection: View {
 struct UpdateSection: View {
     @EnvironmentObject private var updater: Updater
 
+    private var channelDescription: String {
+        guard updater.isConfigured else {
+            return String(localized: "此构建未配置有效的 HTTPS 更新源；Sparkle 不会启动，自动与手动检查均不可用。")
+        }
+        switch updater.channel {
+        case .stable:
+            return String(localized: "稳定版通道；只检查默认 Sparkle 更新频道。")
+        case .beta:
+            return String(localized: "Beta 通道；同时检查默认与 Beta 更新频道。")
+        }
+    }
+
+    private var automaticDownloadDescription: String {
+        String(localized: "自动下载仅在开启后进行；安装时机遵循 Sparkle 策略，不会为更新强制退出清晏。")
+    }
+
+    private var lastCheckDescription: String? {
+        guard updater.isConfigured else { return nil }
+        guard let date = updater.lastUpdateCheckDate else { return String(localized: "尚未检查") }
+        return String(localized: "上次检查：\(date.formatted(date: .abbreviated, time: .shortened))")
+    }
+
     var body: some View {
         SettingsCard(
             String(localized: "更新"), symbol: "arrow.triangle.2.circlepath",
-            note: String(localized: "检查更新时会访问 GitHub 发布地址。")
+            note: channelDescription,
+            details: updater.isConfigured ? automaticDownloadDescription : nil
         ) {
             SettingsRow(String(localized: "自动检查更新")) {
                 Toggle(
                     "自动检查更新",
                     isOn: Binding(
                         get: { updater.automaticallyChecksForUpdates },
-                        set: { updater.automaticallyChecksForUpdates = $0 })
+                        set: { updater.setAutomaticallyChecksForUpdates($0) })
                 )
                 .settingsSwitch()
+                .disabled(!updater.isConfigured)
             }
             SettingsDivider()
-            SettingsRow(String(localized: "立即检查")) {
+            SettingsRow(String(localized: "自动下载更新")) {
+                Toggle(
+                    "自动下载更新",
+                    isOn: Binding(
+                        get: { updater.automaticallyDownloadsUpdates },
+                        set: { updater.setAutomaticallyDownloadsUpdates($0) })
+                )
+                .settingsSwitch()
+                .disabled(!updater.isConfigured || !updater.allowsAutomaticUpdates)
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "立即检查"), detail: lastCheckDescription) {
                 HStack(spacing: 8) {
                     if updater.isCheckingForUpdates {
                         ProgressView()
