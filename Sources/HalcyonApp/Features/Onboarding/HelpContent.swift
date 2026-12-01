@@ -1,0 +1,550 @@
+import Foundation
+import HalcyonCore
+
+/// The help page's sections in reading order. Each one is a jump target and a search scope.
+enum HelpSection: String, CaseIterable, Identifiable, Sendable {
+    case basics, modules, questions, shortcuts, contact
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .basics: String(localized: "入门")
+        case .modules: String(localized: "模块")
+        case .questions: String(localized: "常见问题")
+        case .shortcuts: String(localized: "快捷键")
+        case .contact: String(localized: "反馈与关于")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .basics: "book.closed"
+        case .modules: "square.grid.2x2"
+        case .questions: "questionmark.bubble"
+        case .shortcuts: "command"
+        case .contact: "paperplane"
+        }
+    }
+}
+
+/// What a state word means and which signals raise it. The thresholds restate
+/// `StatusWordCalculator`; change both together.
+struct HelpStatusWord: Identifiable, Sendable {
+    let level: StatusWord.Level
+    let title: String
+    let summary: String
+    let signals: [String]
+
+    var id: StatusWord.Level { level }
+    var searchText: [String] { [title, summary] + signals }
+}
+
+/// One of the quantities the app keeps apart, or the mark that stands for an unknown value.
+struct HelpReading: Identifiable, Sendable {
+    let id: String
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var searchText: [String] { [title, detail] }
+}
+
+/// What a page is for, in a sentence or two.
+struct HelpModuleGuide: Identifiable, Sendable {
+    let page: SidebarPage
+    let summary: String
+
+    var id: SidebarPage { page }
+    var searchText: [String] { [page.title, summary] }
+}
+
+/// A question with its answer paragraphs and, where it helps, one follow-up action.
+struct HelpQuestion: Identifiable, Sendable {
+    enum Topic: CaseIterable, Sendable {
+        case readings, fans, sweep, everyday, privacy
+
+        var title: String {
+            switch self {
+            case .readings: String(localized: "读数")
+            case .fans: String(localized: "风扇与后台助手")
+            case .sweep: String(localized: "拂尘")
+            case .everyday: String(localized: "日常使用")
+            case .privacy: String(localized: "隐私与反馈")
+            }
+        }
+    }
+
+    enum Action: Sendable {
+        case web(title: String, url: URL)
+        case privacy
+    }
+
+    let id: String
+    let topic: Topic
+    let question: String
+    let answer: [String]
+    var action: Action? = nil
+
+    var searchText: [String] { [topic.title, question] + answer }
+}
+
+/// A keyboard shortcut as the menus define it. Combinations list their keys in menu order
+/// (⌃ ⌥ ⇧ ⌘, then the key); a row may offer more than one combination, or none when the user
+/// records it in Settings.
+struct HelpShortcut: Identifiable, Sendable {
+    enum Group: CaseIterable, Sendable {
+        case pages, window, menuBarItems, global
+
+        var title: String {
+            switch self {
+            case .pages: String(localized: "页面")
+            case .window: String(localized: "窗口与外观")
+            case .menuBarItems: String(localized: "菜单栏项目")
+            case .global: String(localized: "全局快捷键")
+            }
+        }
+
+        var note: String? {
+            switch self {
+            case .pages: String(localized: "关闭的模块没有对应的页面快捷键。")
+            case .window: nil
+            case .menuBarItems: String(localized: "在「设置 › 菜单栏」中选中一个项目后使用。")
+            case .global: String(localized: "默认全部关闭。在「设置 › 快捷键」中录制后，在任何应用中都能使用。")
+            }
+        }
+    }
+
+    let id: String
+    let group: Group
+    let title: String
+    let combinations: [[String]]
+    /// A page shortcut answers only while that page's module is on.
+    var page: SidebarPage? = nil
+    /// A global shortcut has no fixed keys; the page shows what the user recorded for it.
+    var hotkey: HotkeyAction? = nil
+
+    var searchText: [String] {
+        [group.title, title] + combinations.map { $0.joined() }
+    }
+}
+
+/// A destination in the feedback section: a web page, or the in-app privacy details.
+struct HelpLink: Identifiable, Sendable {
+    enum Destination: Sendable {
+        case web(URL)
+        case privacy
+    }
+
+    let id: String
+    let symbol: String
+    let title: String
+    let detail: String
+    let destination: Destination
+
+    var searchText: [String] { [title, detail] }
+}
+
+/// Public addresses the app points to. Each one resolves; the repository is public.
+enum HelpLinks {
+    static let authorName = "Serein-Zhang"
+    static let author = URL(string: "https://github.com/Serein-Zhang")!
+    static let repository = URL(string: "https://github.com/Serein-Zhang/Halcyon")!
+    static let issues = URL(string: "https://github.com/Serein-Zhang/Halcyon/issues")!
+    static let releases = URL(string: "https://github.com/Serein-Zhang/Halcyon/releases")!
+}
+
+/// The version and build number from the app's Info.plist. A part that cannot be read shows
+/// as "—" rather than a made-up number.
+struct AppVersion: Equatable, Sendable {
+    let version: String?
+    let build: String?
+
+    init(infoDictionary: [String: Any]?) {
+        version = Self.value(for: "CFBundleShortVersionString", in: infoDictionary)
+        build = Self.value(for: "CFBundleVersion", in: infoDictionary)
+    }
+
+    static var current: AppVersion { AppVersion(infoDictionary: Bundle.main.infoDictionary) }
+
+    /// "0.3.0 (4)".
+    var display: String {
+        switch (version, build) {
+        case let (version?, build?): "\(version) (\(build))"
+        case let (version?, nil): version
+        case let (nil, build?): "\(DisplayFormat.unavailable) (\(build))"
+        case (nil, nil): DisplayFormat.unavailable
+        }
+    }
+
+    private static func value(for key: String, in info: [String: Any]?) -> String? {
+        guard let text = (info?[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty
+        else { return nil }
+        return text
+    }
+}
+
+/// How VoiceOver reads a combination: "Control-Command-S" rather than the glyphs.
+enum HelpKeys {
+    static func spoken(_ keys: [String]) -> String {
+        keys.map { key in
+            switch key {
+            case "⌘": "Command"
+            case "⌥": "Option"
+            case "⌃": "Control"
+            case "⇧": "Shift"
+            case "↑": String(localized: "上箭头")
+            case "↓": String(localized: "下箭头")
+            case ",": String(localized: "逗号")
+            case "?": String(localized: "问号")
+            default: key
+            }
+        }
+        .joined(separator: "-")
+    }
+}
+
+/// Help search: every word of the query has to appear somewhere in an item, ignoring case,
+/// width and diacritics, so "rpm" and "ＲＰＭ" find the same answer.
+enum HelpSearch {
+    static func terms(in query: String) -> [String] {
+        query.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    static func matches(_ terms: [String], in texts: [String]) -> Bool {
+        terms.allSatisfy { term in
+            texts.contains {
+                $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive])
+                    != nil
+            }
+        }
+    }
+}
+
+/// The part of the help that answers a query, with page shortcuts limited to modules that are
+/// on. With an empty query it is the whole page.
+struct HelpResults {
+    let isSearching: Bool
+    let statusWords: [HelpStatusWord]
+    let readings: [HelpReading]
+    let modules: [HelpModuleGuide]
+    let questions: [HelpQuestion]
+    let shortcuts: [HelpShortcut]
+    let links: [HelpLink]
+
+    init(_ content: HelpContent, query: String, enabledModules: Set<AppModule>) {
+        let terms = HelpSearch.terms(in: query)
+        isSearching = !terms.isEmpty
+        statusWords = content.statusWords.filter { HelpSearch.matches(terms, in: $0.searchText) }
+        readings = content.readings.filter { HelpSearch.matches(terms, in: $0.searchText) }
+        modules = content.modules.filter { HelpSearch.matches(terms, in: $0.searchText) }
+        questions = content.questions.filter { HelpSearch.matches(terms, in: $0.searchText) }
+        shortcuts = content.shortcuts.filter { shortcut in
+            let available = shortcut.page?.module.map(enabledModules.contains) ?? true
+            return available && HelpSearch.matches(terms, in: shortcut.searchText)
+        }
+        links = content.links.filter { HelpSearch.matches(terms, in: $0.searchText) }
+    }
+
+    var isEmpty: Bool { HelpSection.allCases.allSatisfy { !shows($0) } }
+
+    /// How many items answer the query, across every section.
+    var count: Int {
+        statusWords.count + readings.count + modules.count + questions.count + shortcuts.count
+            + links.count
+    }
+
+    func shows(_ section: HelpSection) -> Bool {
+        switch section {
+        case .basics: !statusWords.isEmpty || !readings.isEmpty
+        case .modules: !modules.isEmpty
+        case .questions: !questions.isEmpty
+        case .shortcuts: !shortcuts.isEmpty
+        case .contact: !links.isEmpty
+        }
+    }
+}
+
+/// Everything the help page says, built once per launch in the app's language. Statements
+/// restate the behavior of the code they describe; the source is named beside each group.
+struct HelpContent: Sendable {
+    let statusWords: [HelpStatusWord]
+    let readings: [HelpReading]
+    let modules: [HelpModuleGuide]
+    let questions: [HelpQuestion]
+    let shortcuts: [HelpShortcut]
+    let links: [HelpLink]
+    /// Each question keeps its number (1, 2, …) while a search hides the others.
+    let questionNumbers: [String: Int]
+
+    static let shared = HelpContent()
+
+    init() {
+        statusWords = Self.makeStatusWords()
+        readings = Self.makeReadings()
+        modules = Self.makeModules()
+        questions = Self.makeQuestions()
+        shortcuts = Self.makeShortcuts()
+        links = Self.makeLinks()
+        questionNumbers = Dictionary(
+            uniqueKeysWithValues: questions.enumerated().map { ($1.id, $0 + 1) })
+    }
+
+    /// `StatusWordCalculator.detect` and its thresholds.
+    private static func makeStatusWords() -> [HelpStatusWord] {
+        [
+            HelpStatusWord(
+                level: .clear, title: String(localized: "清晏"),
+                summary: String(localized: "一切平稳"),
+                signals: [String(localized: "没有检测到需要处理的异常")]),
+            HelpStatusWord(
+                level: .attention, title: String(localized: "微澜"),
+                summary: String(localized: "有信号值得留意"),
+                signals: [
+                    String(localized: "系统热压力有所上升"),
+                    String(localized: "内存压力偏高"),
+                    String(localized: "磁盘剩余空间低于 15%"),
+                    String(localized: "处理器占用持续高于 30% 达 5 分钟"),
+                    String(localized: "温度持续高于 80 °C 达 1 分钟"),
+                ]),
+            HelpStatusWord(
+                level: .elevated, title: String(localized: "风起"),
+                summary: String(localized: "需要尽快处理"),
+                signals: [
+                    String(localized: "系统热压力较高或危急"),
+                    String(localized: "内存压力处于高位"),
+                    String(localized: "磁盘剩余空间低于 5%"),
+                    String(localized: "温度持续达到 95 °C 达 5 秒"),
+                ]),
+        ]
+    }
+
+    /// The quantities `HardwareSnapshot` keeps apart, and `DisplayFormat.unavailable`.
+    private static func makeReadings() -> [HelpReading] {
+        [
+            HelpReading(
+                id: "temperature", symbol: "thermometer.medium", title: String(localized: "温度"),
+                detail: String(localized: "传感器报告的读数。Apple 芯片以芯片 die 传感器为主温度，Intel 机型使用 TC0P；散热页列出所有可读的传感器。")),
+            HelpReading(
+                id: "pressure", symbol: "gauge.with.dots.needle.33percent",
+                title: String(localized: "系统热压力"),
+                detail: String(localized: "macOS 对整机散热状况的判断。它与温度、风扇转速是不同的量，三者分开显示。")),
+            HelpReading(
+                id: "fan", symbol: "fanblades", title: String(localized: "风扇实际转速"),
+                detail: String(localized: "每台风扇当前的转速（RPM），来自 SMC；控制器的目标转速可能与它不同。")),
+            HelpReading(
+                id: "unavailable", symbol: "minus.circle", title: DisplayFormat.unavailable,
+                detail: String(localized: "读不到、不可信或还没采样到的值显示为「—」，不会以 0 代替。")),
+        ]
+    }
+
+    /// One guide per page with a module, in sidebar order, after the overview.
+    private static func makeModules() -> [HelpModuleGuide] {
+        [
+            HelpModuleGuide(
+                page: .overview,
+                summary: String(localized: "状态词与原因、主温度、关键读数和近 1 分钟的走势。点「自定义」选择要显示的读数和摘要，并调整顺序。")),
+            HelpModuleGuide(
+                page: .performance,
+                summary: String(localized: "整机 CPU 占用（0–100%，并换算成约等于几个核心满载）、逐核占用与平均负载，以及内存、GPU、磁盘读写和网络速率的历史。")),
+            HelpModuleGuide(
+                page: .sensors,
+                summary: String(localized: "所有可读的温度传感器，按芯片、固态硬盘、电池等分组。可以搜索、收藏、加入菜单栏、为单个传感器设温度提醒，并导出 CSV。")),
+            HelpModuleGuide(
+                page: .batteryPower,
+                summary: String(localized: "电量、充电状态与剩余时间，电池健康（最大容量、循环次数、温度），以及整机功耗、适配器输入和电池功率；电池功率为负表示正在放电。")),
+            HelpModuleGuide(
+                page: .fanControl,
+                summary: String(localized: "在支持的 Mac 上切换风扇模式：系统自动、均衡、强劲、全速、预设、自定义转速和温度曲线；自动规则可按电源、CPU 或温度自动切换。")),
+            HelpModuleGuide(
+                page: .sweep,
+                summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看。选中的项目默认移入废纸篓，可以从废纸篓恢复。")),
+            HelpModuleGuide(
+                page: .dailyTools,
+                summary: String(localized: "保持唤醒、临时隐藏桌面图标，以及让显示器睡眠、锁定屏幕、启动屏幕保护程序、推出全部外置磁盘等一次性操作。")),
+        ]
+    }
+
+    /// Sources: `PanelState` and `HelperInstallSheet` (helper), `FanController` and
+    /// `HelperDaemon` (hand-back), `FanMode`, `BoostLevel`, `FanCurveGovernor` and
+    /// `AutomationRules` (modes), `ProAccess` (pricing), the Sweep services (clean-up and
+    /// coverage), and PRIVACY.md.
+    private static func makeQuestions() -> [HelpQuestion] {
+        [
+            HelpQuestion(
+                id: "readings-unavailable", topic: .readings,
+                question: String(localized: "为什么有些读数显示「—」？"),
+                answer: [
+                    String(localized: "读不到、不可信或还没采样到的值显示为「—」，不会以 0 代替。"),
+                    String(localized: "常见原因：刚启动，首次采样还没完成；这台 Mac 没有对应的硬件，例如没有电池，或部分机型读不到 GPU 占用；传感器暂时不可读。"),
+                ]),
+            HelpQuestion(
+                id: "fans-helper", topic: .fans,
+                question: String(localized: "为什么要安装后台助手，并输入一次管理员密码？"),
+                answer: [
+                    String(localized: "切换风扇模式需要系统级权限。清晏把这一步交给只负责切换风扇模式的后台助手：首次安装时由 macOS 请求一次管理员授权，之后切换模式不再需要密码。日常监测不需要助手。"),
+                ]),
+            HelpQuestion(
+                id: "fans-helper-manage", topic: .fans,
+                question: String(localized: "如何更新、重新安装或卸载后台助手？"),
+                answer: [
+                    String(localized: "首次切换到非自动模式时会提示安装。之后在「设置 › 折扇 › 后台助手」中操作：清晏更新后显示「更新…」，助手无法连接时可以「重新安装…」，也可以「卸载…」。"),
+                    String(localized: "卸载前会先把风扇交回系统自动，并再次请求管理员授权；之后切换到非自动模式需要重新安装。"),
+                ]),
+            HelpQuestion(
+                id: "fans-handback", topic: .fans,
+                question: String(localized: "风扇什么时候会交回系统自动？"),
+                answer: [
+                    String(localized: "退出清晏、与清晏的连接中断或 Mac 睡眠时，后台助手会把风扇交回系统自动；唤醒后若原连接仍在，会尝试恢复。"),
+                    String(localized: "助手每秒检查一次。系统热压力为严重、危急或未知，或芯片温度连续 5 次达到 95 °C 时会交回；当所有目标都达到各自最高转速的 95% 以上时，这两项保护不会降低转速。"),
+                    String(localized: "连续 3 次读不到风扇状态、20 秒内未达到允许的目标误差、稳定后实际转速连续 5 次低于最低转速的 50%，或一分钟内再次被其他软件改动时，也会交回。曲线使用的传感器连续 10 秒不可读时同样会交回。"),
+                    String(localized: "芯片温度不可读时无法进行温度保护，助手仍会检查系统热压力和风扇状态。若无法确认已经交回，请重启 Mac。"),
+                ]),
+            HelpQuestion(
+                id: "fans-modes", topic: .fans,
+                question: String(localized: "各个风扇模式有什么区别？"),
+                answer: [
+                    String(localized: "系统自动由 macOS 调节。均衡、强劲和全速分别按每台风扇可用转速范围的 50%、75% 和 100% 计算固定目标；预设和自定义使用你指定的转速。"),
+                    String(localized: "曲线依据所选温度传感器计算目标，并对变化做平滑和限速。自动规则在接通电源或使用电池、CPU 占用或温度持续达到设定值时切换模式，条件结束后恢复原来的模式；手动切换会暂停正在生效的规则，直到它的条件结束。"),
+                ]),
+            HelpQuestion(
+                id: "fans-support", topic: .fans,
+                question: String(localized: "哪些 Mac 支持风扇控制？"),
+                answer: [
+                    String(localized: "风扇控制面向一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证，其他符合条件的机型为测试版。Intel Mac、通过 Rosetta 运行、没有风扇或超过四台风扇的机型只提供监测。"),
+                ]),
+            HelpQuestion(
+                id: "fans-pricing", topic: .fans,
+                question: String(localized: "风扇控制如何收费？"),
+                answer: [
+                    String(localized: "监测免费。首次使用风扇控制时开始 14 天试用；试用结束后，非自动模式、预设、曲线和自动规则需要清晏 Pro 许可证。"),
+                    String(localized: "许可证在「设置 › 折扇 › 清晏 Pro」中输入，在本机离线验证。"),
+                ]),
+            HelpQuestion(
+                id: "sweep-restore", topic: .sweep,
+                question: String(localized: "拂尘清理的文件去哪了？还能恢复吗？"),
+                answer: [
+                    String(localized: "默认移入废纸篓，清空废纸篓之前都可以恢复。"),
+                    String(localized: "「直接删除（不可撤销）」每次都要单独确认，确认界面写明数量与总大小，1 分钟内有效；系统保护位置和没有扫描过的路径不能直接删除。所在卷没有废纸篓时只会报告失败，不会自动改为直接删除。"),
+                ]),
+            HelpQuestion(
+                id: "sweep-coverage", topic: .sweep,
+                question: String(localized: "为什么拂尘的统计和「关于本机」不一样，或者有文件夹读不到？"),
+                answer: [
+                    String(localized: "拂尘只统计你选择的范围，而且只在同一卷内统计；显示的是分配大小，不等于 APFS 去重后的实际占用。"),
+                    String(localized: "没有读取权限的位置会如实记为未读，而不是当成空的；在系统设置中给清晏「完全磁盘访问」可以扩大可读范围。系统保护目录只读展示。"),
+                ]),
+            HelpQuestion(
+                id: "everyday-close", topic: .everyday,
+                question: String(localized: "关闭窗口后清晏还在运行吗？"),
+                answer: [
+                    String(localized: "在。关闭主窗口后，菜单栏照常显示读数，风扇保持当前模式。要完全停止，请点侧栏或菜单栏面板里的「退出清晏」，或按 ⌘Q；退出时风扇交回系统自动。"),
+                ]),
+            HelpQuestion(
+                id: "everyday-menu-bar", topic: .everyday,
+                question: String(localized: "如何调整菜单栏里显示的读数？"),
+                answer: [
+                    String(localized: "在「设置 › 菜单栏」中添加或移除菜单栏项目；选中一个项目后按 ⌥↑ 或 ⌥↓ 调整顺序。"),
+                ]),
+            HelpQuestion(
+                id: "everyday-login", topic: .everyday,
+                question: String(localized: "如何让清晏在登录时自动打开？"),
+                answer: [
+                    String(localized: "在「设置 › 通用」中打开「登录时启动」。如果 macOS 要求批准，按提示在系统设置的「登录项」中允许清晏。"),
+                ]),
+            HelpQuestion(
+                id: "privacy-network", topic: .privacy,
+                question: String(localized: "清晏会把我的数据发出本机吗？"),
+                answer: [
+                    String(localized: "不会。清晏不收集或上传硬件读数、许可证或个人资料，也没有分析或广告跟踪；监测和许可证验证都在本机完成。"),
+                    String(localized: "联网只用于检查更新（可在「设置 › 关于」中关闭自动检查），以及打开你主动点击的网页链接。"),
+                ],
+                action: .privacy),
+            HelpQuestion(
+                id: "privacy-feedback", topic: .privacy,
+                question: String(localized: "如何反馈问题？"),
+                answer: [
+                    String(localized: "请在 GitHub Issues 描述机型、macOS 版本、清晏版本和复现步骤。请勿公开许可证或其他敏感信息。"),
+                ],
+                action: .web(title: String(localized: "打开 GitHub Issues"), url: HelpLinks.issues)),
+        ]
+    }
+
+    /// The main menu (`AppDelegate+Windows`), the menu-bar item list in Settings and the
+    /// global shortcuts (`HotkeyAction`).
+    private static func makeShortcuts() -> [HelpShortcut] {
+        let pages: [(SidebarPage, String)] = [
+            (.overview, "1"), (.performance, "2"), (.sensors, "3"), (.batteryPower, "4"),
+            (.fanControl, "5"), (.sweep, "6"), (.dailyTools, "7"),
+        ]
+        var shortcuts = pages.map { page, key in
+            HelpShortcut(
+                id: "page-\(page.rawValue)", group: .pages, title: page.title,
+                combinations: [["⌘", key]], page: page)
+        }
+        shortcuts += [
+            HelpShortcut(
+                id: "page-help", group: .pages, title: SidebarPage.help.title,
+                combinations: [["⌘", "8"], ["⌘", "?"]]),
+            HelpShortcut(
+                id: "page-settings", group: .pages, title: SidebarPage.settings.title,
+                combinations: [["⌘", ","]]),
+            HelpShortcut(
+                id: "window-sidebar", group: .window, title: String(localized: "显示或隐藏侧栏"),
+                combinations: [["⌃", "⌘", "S"]]),
+            HelpShortcut(
+                id: "window-theme", group: .window, title: String(localized: "切换日间 / 夜间主题"),
+                combinations: [["⇧", "⌘", "D"]]),
+            HelpShortcut(
+                id: "window-full-screen", group: .window, title: String(localized: "进入或退出全屏"),
+                combinations: [["⌃", "⌘", "F"]]),
+            HelpShortcut(
+                id: "window-minimize", group: .window, title: String(localized: "最小化"),
+                combinations: [["⌘", "M"]]),
+            HelpShortcut(
+                id: "window-close", group: .window, title: String(localized: "关闭窗口"),
+                combinations: [["⌘", "W"]]),
+            HelpShortcut(
+                id: "window-hide", group: .window, title: String(localized: "隐藏清晏"),
+                combinations: [["⌘", "H"]]),
+            HelpShortcut(
+                id: "window-quit", group: .window, title: String(localized: "退出清晏"),
+                combinations: [["⌘", "Q"]]),
+            HelpShortcut(
+                id: "menu-bar-up", group: .menuBarItems, title: String(localized: "上移选中的项目"),
+                combinations: [["⌥", "↑"]]),
+            HelpShortcut(
+                id: "menu-bar-down", group: .menuBarItems, title: String(localized: "下移选中的项目"),
+                combinations: [["⌥", "↓"]]),
+        ]
+        shortcuts += HotkeyAction.allCases.map {
+            HelpShortcut(
+                id: "global-\($0.rawValue)", group: .global, title: $0.title, combinations: [],
+                hotkey: $0)
+        }
+        return shortcuts
+    }
+
+    private static func makeLinks() -> [HelpLink] {
+        [
+            HelpLink(
+                id: "issues", symbol: "exclamationmark.bubble", title: String(localized: "反馈问题"),
+                detail: String(localized: "在 GitHub Issues 报告问题或提出建议"),
+                destination: .web(HelpLinks.issues)),
+            HelpLink(
+                id: "releases", symbol: "shippingbox", title: String(localized: "发布页"),
+                detail: String(localized: "下载新版本，查看每个版本的更新内容"),
+                destination: .web(HelpLinks.releases)),
+            HelpLink(
+                id: "repository", symbol: "chevron.left.forwardslash.chevron.right",
+                title: String(localized: "源代码"),
+                detail: String(localized: "清晏在 GitHub 上的仓库"),
+                destination: .web(HelpLinks.repository)),
+            HelpLink(
+                id: "privacy", symbol: "hand.raised", title: String(localized: "隐私说明"),
+                detail: String(localized: "本机保存的内容，以及清晏何时联网"),
+                destination: .privacy),
+        ]
+    }
+}
