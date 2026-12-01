@@ -114,91 +114,121 @@ struct ChartPlaybackGeometry {
 }
 
 struct ChartPlaybackPlan: Equatable, Sendable {
+    let submittedAt: Double
     let start: Double
-    let end: Double
-    let duration: Double
     let speed: Double
-    let delay: Double
-    let reanchors: Bool
+    let convergedAt: Double
+    let stop: Double
+    let lag: Double
     let lastSample: Double
-    var animates: Bool { duration > 0 && end > start }
+    let reanchors: Bool
 
-    func time(at elapsed: Double) -> Double {
-        guard animates else { return end }
-        return start + (end - start) * min(1, max(0, elapsed / duration))
+    var animates: Bool { stop > start }
+
+    func time(at wall: Double) -> Double {
+        guard wall >= submittedAt else { return start }
+        let atConvergence = start + speed * (convergedAt - submittedAt)
+        let value = wall <= convergedAt
+            ? start + speed * (wall - submittedAt)
+            : atConvergence + (wall - convergedAt)
+        return min(stop, value)
     }
 
-    func revealedTime(at elapsed: Double) -> Double { min(lastSample, time(at: elapsed)) }
+    func revealedTime(at wall: Double) -> Double { min(lastSample, time(at: wall)) }
+
+    var endsAt: Double {
+        guard stop > start, speed > 0 else { return submittedAt }
+        let atConvergence = start + speed * (convergedAt - submittedAt)
+        if stop <= atConvergence {
+            return submittedAt + (stop - start) / speed
+        }
+        return convergedAt + (stop - atConvergence)
+    }
+
+    static func frameRate(pixelsPerSecond: Double) -> Float {
+        Float(min(30, max(12, ceil(pixelsPerSecond * 4))))
+    }
 }
 
-/// No timer or accumulated frame clock. Each event produces a finite absolute-time CA plan.
+/// The right edge is a wall-clock function; sample arrival only updates its target lag.
 struct ChartPlaybackScheduler {
-    private(set) var estimatedInterval: Double = 2
-    private(set) var jitterMargin: Double = 0.2
-    private var seed: Double?
+    private(set) var estimatedInterval = 2.0
+    private(set) var lag = 2.2
+    private var configuredInterval: Double?
     private var intervals: [Double] = []
-    private var jitter: [Double] = []
+    private var latencies: [Double] = []
     private var previousSample: Double?
-    private var previousArrival: Double?
-    private var submittedAt: Double?
     private(set) var plan: ChartPlaybackPlan?
-    var delay: Double { estimatedInterval + jitterMargin }
 
-    mutating func suspend() { plan = nil; submittedAt = nil; previousArrival = nil }
+    mutating func suspend() { plan = nil }
 
-    func displayedTime(at now: Double) -> Double? {
-        guard let plan, let submittedAt else { return nil }
-        return plan.time(at: now - submittedAt)
-    }
+    func displayedTime(at now: Double) -> Double? { plan?.time(at: now) }
 
     mutating func submit(now: Double, lastSample: Double, interval: Double,
-                         presented: Double? = nil, active: Bool = true,
-                         reduceMotion: Bool = false, finalSample: Bool = false) -> ChartPlaybackPlan? {
+                         active: Bool = true, reduceMotion: Bool = false,
+                         finalSample: Bool = false) -> ChartPlaybackPlan? {
         guard active else { suspend(); return nil }
+
         let configured = interval.isFinite && interval > 0 ? interval : 2
-        let changedInterval = seed != configured
+        let changedInterval = configuredInterval != configured
         if changedInterval {
-            seed = configured
+            configuredInterval = configured
+            intervals.removeAll(keepingCapacity: true)
+            latencies.removeAll(keepingCapacity: true)
             estimatedInterval = configured
-            intervals = []
-            jitter = []
-            jitterMargin = min(0.6, max(0.15, configured * 0.1))
+            lag = configured + min(0.6, max(0.15, configured * 0.1))
         }
-        if !changedInterval, let previousSample, let previousArrival, lastSample > previousSample {
+
+        if !changedInterval, let previousSample, lastSample > previousSample {
+            // A missed sample is a gap, not the cadence; it must not stretch the interval.
             let spacing = lastSample - previousSample
-            if spacing <= configured * 2.5 {
+            if spacing <= configured * 1.5 {
                 intervals.append(spacing)
                 if intervals.count > 12 { intervals.removeFirst() }
                 estimatedInterval = intervals.reduce(0, +) / Double(intervals.count)
-                let arrivalSpacing = now - previousArrival
-                jitter.append(max(abs(arrivalSpacing - estimatedInterval), abs(arrivalSpacing - spacing)))
-                if jitter.count > 12 { jitter.removeFirst() }
-                let sorted = jitter.sorted()
+            }
+
+            // Delivery delay of the sample that just arrived. The edge must trail the newest
+            // timestamp by one cadence plus this delay to keep revealing until the next arrival.
+            let latency = now - lastSample
+            if latency >= 0, latency <= configured * 2 {
+                latencies.append(latency)
+                if latencies.count > 12 { latencies.removeFirst() }
+                let sorted = latencies.sorted()
                 let index = min(sorted.count - 1, Int(ceil(Double(sorted.count) * 0.9)) - 1)
-                jitterMargin = min(0.6, max(0.15, sorted[index]))
+                lag = min(configured * 3, estimatedInterval + sorted[index] + 0.1)
             }
         }
-        let current = presented ?? displayedTime(at: now)
-        let desired = now - delay
-        let longPause = previousArrival.map { now - $0 > estimatedInterval * 2 + jitterMargin } ?? false
-        let debt = current.map { desired - $0 } ?? 0
-        let reanchor = current == nil || longPause || debt > estimatedInterval || changedInterval
-        let start = reanchor ? desired : max(current ?? desired, desired - estimatedInterval)
-        let speed = min(1.25, max(1, 1 + max(0, desired - start) / estimatedInterval))
-        let end = max(start, now)
-        // Commit a full buffer horizon, including jitter, so a final received sample can finish
-        // revealing even if sampling stops. The next event interrupts this finite CA plan.
-        // The viewport may pass a late sample; revealedTime never extrapolates telemetry.
-        let duration = (end - start) / speed
+
         let atomic = reduceMotion || finalSample
-        let result = ChartPlaybackPlan(start: atomic ? lastSample : start,
-                                       end: atomic ? lastSample : end,
-                                       duration: atomic ? 0 : duration,
-                                       speed: atomic ? 0 : speed, delay: delay,
-                                       reanchors: reanchor || atomic, lastSample: lastSample)
-        previousSample = lastSample
-        previousArrival = now
-        submittedAt = now
+        let result: ChartPlaybackPlan
+        if atomic {
+            result = ChartPlaybackPlan(submittedAt: now, start: lastSample, speed: 0,
+                                       convergedAt: now, stop: lastSample, lag: lag,
+                                       lastSample: lastSample, reanchors: true)
+        } else {
+            let current = displayedTime(at: now)
+            let desired = now - lag
+            let reanchor = current == nil || changedInterval
+                || abs(desired - (current ?? desired)) > estimatedInterval
+            let start = reanchor ? desired : current ?? desired
+            // Close a lag error within half an interval (speed capped), so it is gone before the
+            // next sample instead of being re-planned asymptotically. Sub-millisecond error is
+            // far below a pixel and settles at exactly real time.
+            let settled = abs(desired - start) < 0.001
+            let speed = reanchor || settled
+                ? 1
+                : min(1.25, max(0.8, 1 + (desired - start) / (0.5 * estimatedInterval)))
+            let convergedAt = speed == 1
+                ? now
+                : now + (desired - start) / (speed - 1)
+            let stop = max(start, lastSample + 2 * estimatedInterval)
+            result = ChartPlaybackPlan(submittedAt: now, start: start, speed: speed,
+                                       convergedAt: convergedAt, stop: stop, lag: lag,
+                                       lastSample: lastSample, reanchors: reanchor)
+        }
+
+        if previousSample == nil || lastSample > previousSample! { previousSample = lastSample }
         plan = result
         return result
     }

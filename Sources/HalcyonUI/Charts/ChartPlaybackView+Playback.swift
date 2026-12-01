@@ -6,38 +6,27 @@ extension ChartPlaybackView {
 
     func rebuild(animate: Bool, reanchor: Bool, axisChanged: Bool = false) {
         guard bounds.width > 12, bounds.height > 12 else { return }
-        let resized = drawnWidth != nil && drawnWidth != bounds.width
         if isSurfaceVisible { wasPresented = true }
         let now = Date.timeIntervalSinceReferenceDate
-        let oldTime = reanchor ? nil : presentationTime() ?? scheduler.displayedTime(at: now)
         guard lines.contains(where: { !$0.samples.isEmpty }) else { stop(); return }
         let newest = domain.upperBound.timeIntervalSinceReferenceDate
         let span = max(1e-6, domain.upperBound.timeIntervalSince(domain.lowerBound))
         let pps = Double(bounds.width - 12) / span
-        var rebased = false
         if epoch == nil || abs((newest - epoch!) * baseScale) > 100_000 {
             epoch = domain.lowerBound.timeIntervalSinceReferenceDate
             baseScale = pps
-            rebased = true
         }
-        let previousTransform = scroll.presentation()?.transform ?? scroll.transform
         let singleSample = lines.allSatisfy { $0.samples.count < 2 }
         if reanchor { scheduler.suspend() }
         let sampleEvent = newest != lastSubmittedSample || reanchor
         let plan: ChartPlaybackPlan
         if sampleEvent || scheduler.plan == nil || !animate {
             guard let next = scheduler.submit(now: now, lastSample: newest, interval: interval,
-                                               presented: reanchor ? nil : oldTime,
                                                reduceMotion: !animate || singleSample,
                                                finalSample: finalSample) else { return }
             plan = next
         } else if let current = scheduler.plan {
-            let end = current.end
-            let start = oldTime ?? current.start
-            plan = ChartPlaybackPlan(start: start, end: max(start, end),
-                                     duration: max(0, (end - start) / max(1, current.speed)),
-                                     speed: current.speed, delay: current.delay,
-                                     reanchors: false, lastSample: newest)
+            plan = current
         } else { return }
         lastSubmittedSample = newest
         CATransaction.begin()
@@ -85,7 +74,7 @@ extension ChartPlaybackView {
             setBand(trace.reveal, segments: reveal, color: line.color, dashed: line.dashed,
                     morphFrom: animate && axisChanged ? drawnRange : nil)
             if animate, changed, let reshaped = trace.geometry.reshaped, !settling.isEmpty,
-               !axisChanged, oldTime != nil {
+               !axisChanged, !plan.reanchors {
                 let before = [ChartPlaybackSegment(segment: settling[0].segment, curve: reshaped.before)]
                 morphBand(trace.settling, from: before, to: settling, duration: 0.35)
             }
@@ -94,24 +83,44 @@ extension ChartPlaybackView {
                 fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.2
                 trace.root.add(fade, forKey: "seriesFade")
             }
-            setEndpoint(trace, plan: plan, animate: animate)
+            setEndpoint(trace, plan: plan, animate: animate, now: now,
+                        axisRange: animate && axisChanged ? drawnRange : nil)
         }
         updatePalette()
-        let from = transform(right: plan.start, pixelsPerSecond: pps)
-        let targetScale: Double
-        if fitsDataSpan && animate {
-            let first = domain.lowerBound.timeIntervalSinceReferenceDate
-            targetScale = Double(bounds.width - 12) / max(span, plan.end - first)
-        } else { targetScale = pps }
-        let to = transform(right: plan.end, pixelsPerSecond: targetScale)
-        scroll.transform = to
+        func transformAtWall(_ wall: Double) -> CATransform3D {
+            let right = plan.time(at: wall)
+            return transform(right: right, pixelsPerSecond: pixelsPerSecond(at: right))
+        }
+        let endsAt = plan.endsAt
+        let target = transformAtWall(endsAt)
+        scroll.transform = target
         scroll.removeAnimation(forKey: "timePlayback")
-        if animate && plan.animates {
-            let motion = CABasicAnimation(keyPath: "transform")
-            motion.fromValue = NSValue(caTransform3D: rebased || reanchor || resized ? from : previousTransform)
-            motion.toValue = NSValue(caTransform3D: to)
-            motion.duration = plan.duration
-            motion.timingFunction = CAMediaTimingFunction(name: .linear)
+        if animate && now < endsAt {
+            var wallTimes = [now]
+            if plan.convergedAt > now && plan.convergedAt < endsAt {
+                wallTimes.append(plan.convergedAt)
+            }
+            if fitsDataSpan {
+                var sampleTime = now + 0.25
+                while sampleTime < endsAt {
+                    wallTimes.append(sampleTime)
+                    sampleTime += 0.25
+                }
+            }
+            wallTimes.append(endsAt)
+            var uniqueWallTimes: [Double] = []
+            for wall in wallTimes where uniqueWallTimes.last != wall {
+                uniqueWallTimes.append(wall)
+            }
+            let duration = endsAt - now
+            let fps = ChartPlaybackPlan.frameRate(
+                pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)))
+            let motion = CAKeyframeAnimation(keyPath: "transform")
+            motion.values = uniqueWallTimes.map { NSValue(caTransform3D: transformAtWall($0)) }
+            motion.keyTimes = uniqueWallTimes.map { NSNumber(value: ($0 - now) / duration) }
+            motion.calculationMode = .linear
+            motion.duration = duration
+            motion.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: fps, preferred: fps)
             scroll.add(motion, forKey: "timePlayback")
         }
         CATransaction.commit()

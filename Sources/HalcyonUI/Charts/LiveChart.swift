@@ -1,3 +1,4 @@
+import HalcyonCore
 import SwiftUI
 
 private struct ChartInput: Equatable {
@@ -7,6 +8,12 @@ private struct ChartInput: Equatable {
     let threshold: Double?
     let interval: TimeInterval
     let fitsDataSpan: Bool
+}
+
+private struct ChartSnapshotKey: Equatable {
+    let input: ChartInput
+    let colorScheme: ColorScheme
+    let themeID: AppThemeID
 }
 
 private struct ChartSnapshot {
@@ -41,7 +48,7 @@ package struct LiveChart: View {
     @Environment(\.chartRendersFinalSample) private var rendersFinalSample
     @State private var hoverX: CGFloat?
     @State private var hoverDate: Date?
-    @State private var snapshot: ChartSnapshot?
+    @State private var snapshotCache = LiveSnapshotCache<ChartSnapshotKey, ChartSnapshot>()
 
     package init(
         title: String, series: [LiveChartSeries], domain: ClosedRange<Date>,
@@ -65,10 +72,13 @@ package struct LiveChart: View {
     }
 
     package var body: some View {
-        let displayed = snapshot ?? makeSnapshot(previous: nil)
         let input = ChartInput(
             series: series, domain: domain, scale: scale, threshold: threshold,
             interval: readingInterval, fitsDataSpan: fitsDataSpan)
+        let key = ChartSnapshotKey(input: input, colorScheme: colorScheme, themeID: halcyonTheme.id)
+        let displayed = snapshotCache.value(for: key, active: surfaceIsActive) { previous in
+            makeSnapshot(previous: previous?.scale == scale ? previous?.axis : nil)
+        }
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             header(displayed)
             if displayed.lines.allSatisfy({ $0.points.isEmpty }) {
@@ -96,14 +106,9 @@ package struct LiveChart: View {
         .accessibilityLabel(title)
         .accessibilityValue(String(localized: "曲线比读数晚一个采样周期"))
         .help(String(localized: "曲线比读数晚一个采样周期"))
-        .onAppear { if snapshot == nil { snapshot = displayed } }
-        .onChange(of: input) { _ in refresh() }
-        .onChange(of: colorScheme) { _ in snapshot = makeSnapshot(previous: snapshot?.axis) }
-        .onChange(of: halcyonTheme.id) { _ in snapshot = makeSnapshot(previous: snapshot?.axis) }
-        .onChange(of: surfaceIsActive) { active in
+        .onChange(of: surfaceIsActive) { _ in
             hoverDate = nil
             hoverX = nil
-            if active { refresh() }
         }
     }
 
@@ -318,9 +323,5 @@ package struct LiveChart: View {
             threshold: YAxisDomainCalculator.visibleThreshold(threshold, low: low, high: high, scale: scale))
     }
 
-    private func refresh() {
-        guard surfaceIsActive else { return }
-        snapshot = makeSnapshot(previous: snapshot?.scale == scale ? snapshot?.axis : nil)
-    }
-
 }
+

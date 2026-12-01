@@ -31,9 +31,9 @@ import Testing
         var scheduler = ChartPlaybackScheduler()
         let submitted = scheduler.submit(now: 1_000, lastSample: 1_000, interval: 2)
         let plan = try #require(submitted)
-        #expect(plan.revealedTime(at: 0) < 1_000)
-        #expect(plan.revealedTime(at: plan.duration) == 1_000)
-        #expect(plan.revealedTime(at: plan.duration + 60) == 1_000)
-        #expect(plan.time(at: plan.duration + 60) == plan.end)
+        #expect(plan.revealedTime(at: 1_000) < 1_000)
+        #expect(plan.revealedTime(at: plan.endsAt) == 1_000)
+        #expect(plan.revealedTime(at: plan.endsAt + 60) == 1_000)
+        #expect(plan.time(at: plan.endsAt + 60) == plan.stop)
     }
 }
