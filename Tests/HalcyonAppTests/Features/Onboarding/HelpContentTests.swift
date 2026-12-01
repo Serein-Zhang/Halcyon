@@ -72,6 +72,39 @@ struct HelpContentTests {
         #expect(disabledShortcutIDs.contains("page-settings"))
     }
 
+    @Test func dailyToolsHelpDocumentsQuickAccessAndAppShortcuts() throws {
+        let question = try #require(content.questions.first { $0.id == "everyday-quick-access" })
+        let answer = question.answer.joined(separator: " ")
+        for term in [
+            "菜单栏面板", "剩余时间", "停止", "概览页", "恢复所有生效中的工具",
+            "开始保持唤醒", "停止保持唤醒", "获取保持唤醒状态",
+        ] {
+            #expect(answer.contains(term))
+        }
+    }
+
+    @Test func keepAwakeGlobalShortcutFollowsModuleAndRecordedBinding() throws {
+        let shortcut = try #require(content.shortcuts.first { $0.id == "global-toggleKeepAwake" })
+        #expect(shortcut.title == "开始或停止保持唤醒")
+        #expect(shortcut.hotkey == .toggleKeepAwake)
+        #expect(shortcut.combinations.isEmpty)
+
+        #expect(content.shortcuts.first { $0.id == "global-togglePanel" }?.title == "打开或关闭菜单栏面板")
+        #expect(content.shortcuts.first { $0.id == "global-automatic" }?.title == "切换到系统自动")
+
+        var configuration = HotkeysConfiguration()
+        #expect(configuration[.toggleKeepAwake] == nil)
+        let recorded = HotkeyShortcut(keyCode: 7, modifiers: HotkeyShortcut.command)
+        try configuration.set(recorded, for: .toggleKeepAwake)
+        #expect(configuration[.toggleKeepAwake] == recorded)
+
+        let enabled = HelpResults(content, query: "", enabledModules: allModules)
+        let disabled = HelpResults(content, query: "", enabledModules: allModules.subtracting([.dailyTools]))
+        #expect(enabled.shortcuts.contains { $0.id == "global-toggleKeepAwake" })
+        #expect(disabled.shortcuts.contains { $0.id == "global-togglePanel" })
+        #expect(!disabled.shortcuts.contains { $0.id == "global-toggleKeepAwake" })
+    }
+
     @Test @MainActor func appShortcutsMatchTheMenus() {
         let target = NSObject()
         let menu = MainMenu(application: NSApplication.shared, commandTarget: target, updateItem: NSMenuItem())
