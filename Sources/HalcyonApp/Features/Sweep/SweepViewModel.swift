@@ -7,6 +7,14 @@ final class SweepViewModel: ObservableObject {
     enum Phase { case idle, scanning, finished(SweepScanResult), cancelled, failed(String) }
     enum ExplorerMode: String, CaseIterable, Hashable { case space, owner, category }
     enum BatchKind: Equatable { case trash, direct, undo }
+    struct TrashRecoverySummary: Equatable {
+        let trashedItemCount: Int
+        let finderOnlyRestoreCount: Int
+
+        var allTrashedItemsRequireFinderRestore: Bool {
+            trashedItemCount > 0 && finderOnlyRestoreCount == trashedItemCount
+        }
+    }
 
     struct SelectedItem: Identifiable, Equatable {
         let id: URL
@@ -80,6 +88,12 @@ final class SweepViewModel: ObservableObject {
             allocated: allocated,
             isLowerBound: selectedItems.contains { !$0.isComplete || $0.usage == nil },
             resetsStateCount: selectedItems.filter { $0.safety == .resetsApplicationState }.count)
+    }
+    var trashRecoverySummary: TrashRecoverySummary {
+        let trashedItems = batchResult?.items.filter { $0.outcome == .trashed } ?? []
+        return TrashRecoverySummary(
+            trashedItemCount: trashedItems.count,
+            finderOnlyRestoreCount: trashedItems.filter(\.canRestoreInFinderOnly).count)
     }
     var isBusy: Bool { isScanning || isOperating || pendingDirectDeletion != nil }
     var canStartScan: Bool { !isOperating && pendingDirectDeletion == nil }

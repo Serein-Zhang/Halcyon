@@ -13,6 +13,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var holdsScanOpen = false
     var scanFailure: Error?
     var cleanOutcomes: ((URL) -> SweepItemOutcome)?
+    var finderOnlyRestore: ((URL) -> Bool)?
     var undoOutcome: SweepItemOutcome = .restored
     private let lock = NSLock()
     private var _prepareCalls: [Set<URL>] = []
@@ -65,6 +66,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
         lock.withLock { _cleanCalls.append((selection, method)) }
         let outcome = cleanOutcomes
+        let isFinderOnlyRestore = finderOnlyRestore
         let items = selection.paths.sorted { $0.path < $1.path }.map { url -> SweepBatchItemResult in
             let value: SweepItemOutcome
             if let outcome { value = outcome(url) }
@@ -74,7 +76,10 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
                 case .direct: value = .deleted
                 }
             }
-            return SweepBatchItemResult(url: url, outcome: value)
+            return SweepBatchItemResult(
+                url: url,
+                outcome: value,
+                canRestoreInFinderOnly: isFinderOnlyRestore?(url) ?? false)
         }
         let receipt: SweepUndoReceipt?
         if case .trash = method {

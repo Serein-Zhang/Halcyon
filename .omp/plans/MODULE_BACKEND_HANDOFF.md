@@ -37,9 +37,12 @@ package protocol SweepService: AnyObject, Sendable {
 - 新 scan 会取消并替换旧 scan；scan 替换 scan 不返回 `.busy`。扫描期间若与清理或撤销冲突，scan 的 `AsyncThrowingStream` 抛出 `.busy`；清理/撤销请求若与扫描或另一项清理/撤销冲突，则在创建批次前同步抛出 `.busy`。
 - 清理默认使用 `.trash`；所在卷没有废纸篓时抛出 `.trashUnavailable`，绝不自动降级为直接删除。直接删除必须先调用 `prepareDirectDeletion` 获取服务持有的一次性确认令牌；令牌有效期 60 秒、仅最新令牌有效，调用准备方法本身绝不删除。`clean` 收到失效令牌时在创建批次前抛出 `.invalidConfirmation`。界面每次都要明确写出「直接删除（不可撤销）」、项目数量和分配大小；没有「不再询问」。用户取消不得调用 `clean`。
 - `FileManager.trashItem(at:resultingItemURL:)` 是按路径操作。执行前要紧邻复核路径、身份、保护条件并刷新运行应用状态，但复核与系统搬移不是原子操作，仍存在无法完全消除的竞争；不得宣称无竞争，也不得绕开此 API。
+- 大目录的安全复核和删除都可以取消。直接删除授权绑定所选扫描根身份；其当前子树须通过保护条件预查，随后相对目录描述符删除，不跟随软链或跨卷。支持 `RENAME_EXCL` 时，根项先单次同卷移动到原目录旁的 `拂尘未完成的删除-<UUID>` 并保留原名；否则原地删除，不用覆盖式改名。目录名复核与 `unlinkat` 不是原子操作。任务同步等待实际删除，崩溃残留可被下次扫描看到，但绝不自动续删；重新清理仍需重新选择及逐次确认。
+- 适合拆分的隔离目录和 exFAT 原地树最多并行四个顶层子树。批次仍按用户所选项串行；部分失败或取消后等待各子树停止，再返回真实结果。
 - `clean` 与 `undo` 的请求级错误在创建批次前同步抛出；只有成功返回 `SweepBatch` 后才有进度或按项结果。`SweepBatch.progress` 的 `completed/total` 表示已有终态的项目数/总数；批次按路径稳定排序并串行执行。开始后取消也必须 `await result()`，不能把进度流取消当作丢弃结果。`result() async throws` 返回最终结果或实际错误。
 - 最终结果的每项使用 `url/outcome`，可能为 `.trashed`、`.deleted`、`.restored`、`.failed(SweepFailure)` 或 `.notStarted`。部分清理须作为 `.failed(.partialRemoval(recoveryLocation:))` 或 `.failed(.recoveryRequired(location:))` 等真实结果呈现恢复位置/不可恢复说明，不得伪装成未执行或整体成功。
 - `SweepBatchResult.undoReceipt` 仅在当前进程有效，最多保留最近 8 个批次；超出额度、进程退出或回执失效/已使用时，`undo` 在创建批次前抛出 `.undoUnavailable`。撤销验证废纸篓项目身份、原位置仍为空且父路径安全，不覆盖后来出现的文件；位置冲突作为 `.failed(.destinationOccupied)` 呈现。失败项保留供重试，成功项不重复执行。
+- 成功移入系统废纸篓但所在卷不支持安全无覆盖改名时，`SweepBatchItemResult.outcome` 仍为 `.trashed`，同时 `canRestoreInFinderOnly == true`，界面提示「可在访达废纸篓中恢复」。此项不进入应用内撤销回执；混合批次只为可在应用内恢复的项目提供回执，全部只能在访达恢复时回执为 `nil`。
 
 ## 日常工具
 

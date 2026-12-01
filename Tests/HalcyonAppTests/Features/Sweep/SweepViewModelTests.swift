@@ -116,6 +116,41 @@ import Testing
         #expect(model.pendingDirectDeletion == nil)
     }
 
+    @Test func trashRecoverySummaryDistinguishesAllFinderOnlyAndMixedBatches() async throws {
+        let taggedModel = SweepViewModel()
+        let taggedService = FakeSweepService()
+        await scanned(taggedModel, service: taggedService, result: SweepFixtures.realisticResult())
+        let taggedRoot = try #require(taggedModel.scanResult?.root)
+        let notes = try #require(SweepFixtures.node("Users/serein/Downloads/Notes", in: taggedRoot))
+        let installer = try #require(SweepFixtures.node("Users/serein/Downloads/Installer.pkg", in: taggedRoot))
+        let taggedURLs: Set<URL> = [try #require(notes.url), try #require(installer.url)]
+        taggedService.finderOnlyRestore = { taggedURLs.contains($0) }
+        taggedModel.setSelected(true, nodes: [notes, installer])
+        await taggedModel.moveSelectionToTrash(using: taggedService)
+
+        let taggedSummary = taggedModel.trashRecoverySummary
+        #expect(taggedSummary.trashedItemCount == 2)
+        #expect(taggedSummary.finderOnlyRestoreCount == 2)
+        #expect(taggedSummary.allTrashedItemsRequireFinderRestore)
+
+        let mixedModel = SweepViewModel()
+        let mixedService = FakeSweepService()
+        await scanned(mixedModel, service: mixedService, result: SweepFixtures.realisticResult())
+        let mixedRoot = try #require(mixedModel.scanResult?.root)
+        let finderOnly = try #require(SweepFixtures.node("Users/serein/Downloads/Project.tar.gz", in: mixedRoot))
+        let undoable = try #require(SweepFixtures.node("Users/serein/Downloads/macOS Tahoe Installer.dmg", in: mixedRoot))
+        let finderOnlyURL = try #require(finderOnly.url)
+        mixedService.finderOnlyRestore = { $0 == finderOnlyURL }
+        mixedModel.setSelected(true, nodes: [finderOnly, undoable])
+        await mixedModel.moveSelectionToTrash(using: mixedService)
+
+        let mixedSummary = mixedModel.trashRecoverySummary
+        #expect(mixedSummary.trashedItemCount == 2)
+        #expect(mixedSummary.finderOnlyRestoreCount == 1)
+        #expect(!mixedSummary.allTrashedItemsRequireFinderRestore)
+        #expect(mixedModel.batchResult?.undoReceipt != nil)
+    }
+
     @Test func newScanResetsSelectionAndExplorer() async throws {
         let model = SweepViewModel()
         let service = FakeSweepService()

@@ -21,7 +21,7 @@ private final class SweepFixture {
         let build = project.appendingPathComponent(".build", isDirectory: true)
         try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
         var info = stat()
-        if lstat(build.path, &info) == 0, !SweepIdentity(info).isDirectory {
+        guard lstat(build.path, &info) == 0, SweepIdentity(info).isDirectory else {
             throw FixtureError.invalidBuildDirectory
         }
         let createdRoot = build.appendingPathComponent("sweep-actions-\(UUID().uuidString.lowercased())", isDirectory: true)
@@ -83,17 +83,16 @@ private final class TrashCallCounter: @unchecked Sendable {
     }
 }
 
-private final class CancellationGate: @unchecked Sendable {
-    private(set) var calls = 0
-    let cancelAt: Int
 
-    init(cancelAt: Int) {
-        self.cancelAt = cancelAt
+private final class TriggeredCancellation: @unchecked Sendable {
+    private(set) var triggered = false
+
+    func trigger() {
+        triggered = true
     }
 
     func check() throws {
-        calls += 1
-        if calls == cancelAt { throw CancellationError() }
+        if triggered { throw CancellationError() }
     }
 }
 
@@ -101,7 +100,8 @@ private func fixtureActions(
     supportsTrash: Bool? = true,
     trash: FixtureTrash? = nil,
     runningBundlePaths: [String] = [],
-    forcedMountPoint: @escaping @Sendable (URL) -> Bool = { _ in false }
+    forcedMountPoint: @escaping @Sendable (URL) -> Bool = { _ in false },
+    exclusiveRenameOverride: Bool? = nil
 ) -> SweepFileActions {
     SweepFileActions(
         runningBundlePaths: runningBundlePaths,
@@ -110,7 +110,8 @@ private func fixtureActions(
             guard let trash else { throw SweepFailure.trashUnavailable }
             return try trash.move(url)
         },
-        forcedMountPoint: forcedMountPoint
+        forcedMountPoint: forcedMountPoint,
+        exclusiveRenameOverride: exclusiveRenameOverride
     )
 }
 
@@ -125,6 +126,7 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         return nil
     }
 }
+
 
 @Suite struct SweepFileActionsTests {
     @Test func rejectsAddedFilesAfterScanAndRestoresTheFolder() throws {
@@ -143,7 +145,8 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("added-after-scan.txt").path))
     }
 
-    @Test func rejectsReplacementAndLeavesTheNewFileUntouched() throws {
+    @Test(arguments: [true, false])
+    func rejectsReplacementAndLeavesTheNewFileUntouched(exclusiveRename: Bool) throws {
         let fixture = try SweepFixture()
         let original = fixture.root.appendingPathComponent("payload.txt")
         let movedOriginal = fixture.root.appendingPathComponent("saved-original.txt")
@@ -153,7 +156,7 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         try fixture.file(original, contents: "replacement")
 
         let failure = capturedFailure {
-            _ = try fixtureActions().deleteImmediately(candidate, checkCancellation: {})
+            _ = try fixtureActions(exclusiveRenameOverride: exclusiveRename).deleteImmediately(candidate, checkCancellation: {})
         }
 
         #expect(failure == .changedSinceScan)
@@ -210,6 +213,114 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(FileManager.default.fileExists(atPath: bundle.path))
     }
 
+    @Test func deletesCurrentDescendantsOfVerifiedRootWithoutTouchingSavedCopy() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let nested = try fixture.directory("payload/nested")
+        let original = nested.appendingPathComponent("item.txt")
+        let savedOriginal = fixture.root.appendingPathComponent("saved-original.txt")
+        try fixture.file(original, contents: "scanned")
+        let candidate = try fixture.candidate(at: folder)
+        try FileManager.default.moveItem(at: original, to: savedOriginal)
+        try fixture.file(original, contents: "replacement")
+
+        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: {})
+
+        #expect(result.failure == nil)
+        #expect(result.deletedCount == 3)
+        #expect(try String(contentsOf: savedOriginal, encoding: .utf8) == "scanned")
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func preservesVisibleScannableRecoveryWhenOriginalNameIsOccupied() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("target")
+        try fixture.file(folder.appendingPathComponent("original.txt"), contents: "keep the scanned data")
+        let candidate = try fixture.candidate(at: folder)
+        let cancellation = TriggeredCancellation()
+        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: {
+            try cancellation.check()
+        }, beforeRemoval: {
+            // Cause a no-overwrite restore conflict after the root is safely staged.
+            try? Data("new occupant".utf8).write(to: folder)
+            cancellation.trigger()
+        })
+
+        guard case .recoveryRequired(let location) = result.failure else {
+            Issue.record("Expected a discoverable recovery location without overwriting the original name")
+            return
+        }
+        #expect(result.deletedCount == 0)
+        #expect(try String(contentsOf: folder, encoding: .utf8) == "new occupant")
+        #expect(location.lastPathComponent == folder.lastPathComponent)
+        #expect(location.deletingLastPathComponent().lastPathComponent.hasPrefix("拂尘未完成的删除-"))
+        #expect(try String(contentsOf: location.appendingPathComponent("original.txt"), encoding: .utf8) == "keep the scanned data")
+        #expect(try fixture.candidate(at: location).url == location)
+    }
+
+    @Test func removesFourIndependentSubtreesAndCountsRemainingRootFiles() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("tree")
+        let outside = fixture.root.appendingPathComponent("outside.txt")
+        try fixture.file(outside, contents: "retain")
+        for index in 0..<4 {
+            let branch = try fixture.directory("tree/branch-\(index)")
+            try fixture.file(branch.appendingPathComponent("scanned.txt"))
+            try FileManager.default.createSymbolicLink(at: branch.appendingPathComponent("link"), withDestinationURL: outside)
+        }
+        try fixture.file(folder.appendingPathComponent("root.txt"))
+        let candidate = try fixture.candidate(at: folder)
+
+        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: {})
+
+        #expect(result.failure == nil)
+        #expect(result.deletedCount == 14)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "retain")
+    }
+
+    @Test func rejectsNestedMountPointWithoutDeletingItsContents() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let nested = try fixture.directory("payload/nested")
+        let file = nested.appendingPathComponent("inside.txt")
+        try fixture.file(file)
+        let candidate = try fixture.candidate(at: folder)
+        let actions = fixtureActions(forcedMountPoint: { $0.path == nested.path })
+
+        let failure = capturedFailure {
+            _ = try actions.deleteImmediately(candidate, checkCancellation: {})
+        }
+
+        #expect(failure == .protectedLocation)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func preservesExternalHardLinkWhenDeletingScannedHardLinkGroup() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let first = folder.appendingPathComponent("first.txt")
+        let second = folder.appendingPathComponent("second.txt")
+        let external = fixture.root.appendingPathComponent("external.txt")
+        try fixture.file(first, contents: "shared bytes")
+        #expect(link(first.path, second.path) == 0)
+        #expect(link(first.path, external.path) == 0)
+        var before = stat()
+        #expect(lstat(external.path, &before) == 0)
+        let candidate = try fixture.candidate(at: folder)
+
+        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: {})
+
+        var after = stat()
+        #expect(lstat(external.path, &after) == 0)
+        #expect(result.failure == nil)
+        #expect(try String(contentsOf: external, encoding: .utf8) == "shared bytes")
+        #expect(before.st_dev == after.st_dev)
+        #expect(before.st_ino == after.st_ino)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test func reportsNoTrashWithoutCallingTheTrashOperation() throws {
         let fixture = try SweepFixture()
         let file = fixture.root.appendingPathComponent("payload.txt")
@@ -241,6 +352,34 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
             _ = try unknownActions.trash(candidate, checkCancellation: {})
         }
         #expect(unknownFailure != .trashUnavailable)
+    }
+
+    @Test func rejectsReplacementBetweenTrashAvailabilityCheckAndMove() throws {
+        let fixture = try SweepFixture()
+        let file = fixture.root.appendingPathComponent("payload.txt")
+        let original = fixture.root.appendingPathComponent("original.txt")
+        try fixture.file(file, contents: "scanned")
+        let candidate = try fixture.candidate(at: file)
+        let calls = TrashCallCounter()
+        let actions = SweepFileActions(
+            runningBundlePaths: [],
+            supportsTrash: { path in
+                try FileManager.default.moveItem(at: path, to: original)
+                try Data("unscanned".utf8).write(to: path)
+                return true
+            },
+            trashItem: { _ in
+                calls.increment()
+                throw SweepFailure.trashUnavailable
+            }
+        )
+
+        let failure = capturedFailure { _ = try actions.trash(candidate, checkCancellation: {}) }
+
+        #expect(failure == .changedSinceScan)
+        #expect(calls.calls == 0)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "unscanned")
+        #expect(try String(contentsOf: original, encoding: .utf8) == "scanned")
     }
 
     @Test func trashAndUndoNonemptyFolderWithoutLosingTheRecordOnLateCancellation() throws {
@@ -300,8 +439,18 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         try fixture.file(folder.appendingPathComponent("a.txt"))
         try fixture.file(folder.appendingPathComponent("b.txt"))
         let candidate = try fixture.candidate(at: folder)
-        let gate = CancellationGate(cancelAt: 7)
-        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: { try gate.check() })
+        let parent = fixture.root
+        let folderName = folder.lastPathComponent
+        let checkAfterFirstRemoval: @Sendable () throws -> Void = {
+            let entries = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+            guard let quarantine = entries.first(where: { $0.hasPrefix("拂尘未完成的删除-") }) else { return }
+            let stagedPayload = parent.appendingPathComponent(quarantine).appendingPathComponent(folderName)
+            guard FileManager.default.fileExists(atPath: stagedPayload.path) else { return }
+            if try FileManager.default.contentsOfDirectory(atPath: stagedPayload.path).count == 1 {
+                throw CancellationError()
+            }
+        }
+        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: checkAfterFirstRemoval)
 
         #expect(result.deletedCount == 1)
         if case .partialRemoval(let recoveryLocation) = result.failure {
@@ -311,6 +460,34 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         }
         let survivors = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(survivors.count == 1)
+    }
+
+    @Test func cancelsDuringLargeTreeValidationBeforeDeletingAnyContents() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("large-tree")
+        for index in 0..<128 {
+            let branch = try fixture.directory("large-tree/branch-\(index)")
+            try fixture.file(branch.appendingPathComponent("item.txt"), contents: "preserve-\(index)")
+        }
+        let candidate = try fixture.candidate(at: folder)
+        let gate = TriggeredCancellation()
+        let actions = fixtureActions(forcedMountPoint: { url in
+            if url.path.hasPrefix(folder.path + "/") { gate.trigger() }
+            return false
+        })
+
+        do {
+            _ = try actions.deleteImmediately(candidate, checkCancellation: { try gate.check() })
+            Issue.record("Expected cancellation after the validation gate was reached")
+        } catch is CancellationError {
+        } catch {
+            Issue.record("Unexpected cancellation error: \(error)")
+        }
+
+        #expect(gate.triggered)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("branch-0/item.txt").path))
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("branch-127/item.txt").path))
     }
 
     @Test func emptyAndNonemptyDirectoriesUseTheValidatedDirectPath() throws {
@@ -334,25 +511,83 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_PERFORMANCE"] == "1"))
-    func sweepDirectRemovalMeasuresFullValidationAgainstFileManagerRemoval() throws {
+    @Test func deletesVerifiedRootInPlaceWithoutFollowingSymlinks() throws {
         let fixture = try SweepFixture()
-        let validated = try fixture.directory("validated")
-        let baseline = try fixture.directory("baseline")
-        let data = Data(repeating: 0x5a, count: 128)
-        for index in 0..<64 {
-            try data.write(to: validated.appendingPathComponent("item-\(index).dat"))
-            try data.write(to: baseline.appendingPathComponent("item-\(index).dat"))
-        }
-        let candidate = try fixture.candidate(at: validated)
-        let startValidated = ContinuousClock.now
-        let result = try fixtureActions().deleteImmediately(candidate, checkCancellation: {})
-        let validatedDuration = startValidated.duration(to: .now)
-        #expect(result.failure == nil)
+        let folder = try fixture.directory("payload")
+        let nested = try fixture.directory("payload/nested")
+        let outside = fixture.root.appendingPathComponent("outside.txt")
+        try fixture.file(outside, contents: "retain me")
+        try fixture.file(nested.appendingPathComponent("scanned.txt"))
+        let candidate = try fixture.candidate(at: folder)
+        try FileManager.default.createSymbolicLink(at: nested.appendingPathComponent("link"), withDestinationURL: outside)
 
-        let startBaseline = ContinuousClock.now
-        try FileManager.default.removeItem(at: baseline)
-        let baselineDuration = startBaseline.duration(to: .now)
-        print("Sweep direct delete (including validation): \(validatedDuration); FileManager.removeItem: \(baselineDuration)")
+        let actions = fixtureActions(exclusiveRenameOverride: false)
+        let result = try actions.deleteImmediately(candidate, checkCancellation: {})
+
+        #expect(result.failure == nil)
+        #expect(result.deletedCount == 4)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "retain me")
+        let rootLink = fixture.root.appendingPathComponent("root-link")
+        try FileManager.default.createSymbolicLink(at: rootLink, withDestinationURL: outside)
+        let link = try fixture.candidate(at: rootLink)
+        #expect(try actions.deleteImmediately(link, checkCancellation: {}).deletedCount == 1)
+        #expect(!FileManager.default.fileExists(atPath: rootLink.path))
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "retain me")
+    }
+
+    @Test func refusesNewProtectedDescendantBeforeInPlaceDeletion() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let nested = try fixture.directory("payload/nested")
+        let regular = nested.appendingPathComponent("scanned.txt")
+        try fixture.file(regular)
+        let candidate = try fixture.candidate(at: folder)
+        let protected = try fixture.directory("payload/nested/.Trashes")
+        let retained = protected.appendingPathComponent("retain.txt")
+        try fixture.file(retained, contents: "retain")
+
+        let failure = capturedFailure {
+            _ = try fixtureActions(exclusiveRenameOverride: false).deleteImmediately(candidate, checkCancellation: {})
+        }
+
+        #expect(failure == .protectedLocation)
+        #expect(FileManager.default.fileExists(atPath: regular.path))
+        #expect(try String(contentsOf: retained, encoding: .utf8) == "retain")
+    }
+
+    @Test func leavesOriginalLocationOnPartialInPlaceDeletion() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        try fixture.file(folder.appendingPathComponent("first.txt"))
+        try fixture.file(folder.appendingPathComponent("second.txt"))
+        let candidate = try fixture.candidate(at: folder)
+        let actions = fixtureActions(exclusiveRenameOverride: false)
+
+        let result = try actions.deleteImmediately(candidate, checkCancellation: {
+            if try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1 {
+                throw CancellationError()
+            }
+        })
+
+        #expect(result.deletedCount == 1)
+        #expect(result.failure == .partialRemoval(recoveryLocation: folder))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
+    }
+
+    @Test func preservesTrashRecordWhenOnlyFinderCanRestoreIt() throws {
+        let fixture = try SweepFixture()
+        let file = fixture.root.appendingPathComponent("payload.txt")
+        try fixture.file(file)
+        let candidate = try fixture.candidate(at: file)
+        let trash = try FixtureTrash(in: fixture)
+        let actions = fixtureActions(trash: trash, exclusiveRenameOverride: false)
+
+        let record = try actions.trash(candidate, checkCancellation: {})
+
+        #expect(!record.canUndoInApp)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(capturedFailure { try actions.undo(record, checkCancellation: {}) } == .undoUnavailable)
+        #expect(FileManager.default.fileExists(atPath: record.trashURL.path))
     }
 }

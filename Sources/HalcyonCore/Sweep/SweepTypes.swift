@@ -87,10 +87,13 @@ package enum SweepItemOutcome: Equatable, Sendable {
 package struct SweepBatchItemResult: Equatable, Sendable {
     package let url: URL
     package let outcome: SweepItemOutcome
+    /// A successful system Trash move with no safe in-app restore on this volume.
+    package let canRestoreInFinderOnly: Bool
 
-    init(url: URL, outcome: SweepItemOutcome) {
+    init(url: URL, outcome: SweepItemOutcome, canRestoreInFinderOnly: Bool = false) {
         self.url = url
         self.outcome = outcome
+        self.canRestoreInFinderOnly = canRestoreInFinderOnly
     }
 }
 
