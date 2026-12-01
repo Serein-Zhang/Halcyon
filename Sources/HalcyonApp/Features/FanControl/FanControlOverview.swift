@@ -6,9 +6,10 @@ import SwiftUI
 // MARK: - Fans
 
 struct FanColumn: View {
-    let snapshot: HardwareSnapshot?
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
 
     var body: some View {
+        let snapshot = snapshotUpdates.value
         switch snapshot?.fans {
         case .available(let fans) where !fans.isEmpty:
             EqualColumns(counts: [2, 1], minWidth: 260) {

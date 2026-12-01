@@ -17,15 +17,24 @@ struct HistoryCard: View {
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
     @AppStorage(SettingsKey.chartRange) private var range = ChartRange.fifteenMinutes
 
-    private static let maximumPoints = 240
+    var body: some View {
+        HistoryCardContent(
+            metric: metric, historyUpdates: model.historyUpdates,
+            snapshotUpdates: state.snapshotUpdates, colorScheme: colorScheme, unit: unit,
+            historyLength: historyLength, range: $range)
+    }
+}
+
+private struct HistoryCardContent: View {
+    let metric: HistoryCard.Metric
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let colorScheme: ColorScheme
+    let unit: TemperatureUnit
+    let historyLength: HistoryLength
+    @Binding var range: ChartRange
 
     var body: some View {
-        let history = model.history
-        let end = history.latest?.date ?? Date()
-        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
-        let samples = history.samples(since: start)
-        let gap = max(history.intervalSeconds * 2, 4)
-        let unit = unit
         DesignCard {
             CardHeaderRow(String(localized: "历史"), symbol: "chart.xyaxis.line") {
                 SegmentedControl(
@@ -45,46 +54,85 @@ struct HistoryCard: View {
             }
             switch metric {
             case .temperature:
-                LiveChart(
-                    title: String(localized: "温度"),
-                    series: [.init(
-                        id: "temperature", name: String(localized: "主温度"),
-                        color: history.latest?.temperature.flatMap {
-                            TemperatureRamp.color(at: $0, scheme: colorScheme)
-                        } ?? DesignTokens.Colors.textTertiary,
-                        points: points(samples, gap: gap) {
-                            $0.temperature.map(unit.value(fromCelsius:))
-                        })],
-                    domain: start...end,
-                    format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                    scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-                    threshold: unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
-                    height: 120)
+                HistoryTemperatureChart(
+                    historyUpdates: historyUpdates, colorScheme: colorScheme,
+                    unit: unit, historyLength: historyLength, range: range)
             case .fanSpeed:
-                let fans = state.snapshot?.fanList ?? []
-                let starts = Array(stride(from: 0, to: max(fans.count, 1), by: 3))
-                ForEach(starts, id: \.self) { startIndex in
-                    LiveChart(
-                        title: String(localized: "风扇转速"),
-                        series: fans.dropFirst(startIndex).prefix(3).map { fan in
-                            .init(
-                                id: "fan\(fan.id)", name: String(localized: "风扇 \(fan.id + 1)"),
-                                color: DesignTokens.Colors.fan(fan.id),
-                                points: points(samples, gap: gap) { $0.fanRPM[fan.id] })
-                        },
-                        domain: start...end,
-                        format: { "\(DisplayFormat.rpm(Int($0.rounded()))) RPM" },
-                        scale: .automatic(minimumSpan: 400, floor: 0), height: 120)
-                }
+                HistoryFanSpeedCharts(
+                    historyUpdates: historyUpdates, snapshotUpdates: snapshotUpdates,
+                    historyLength: historyLength, range: range)
             }
         }
     }
+}
 
-    private func points(
-        _ samples: [TelemetrySample], gap: TimeInterval, value: (TelemetrySample) -> Double?
-    ) -> [SeriesPoint] {
-        TelemetryHistory.downsample(
-            TelemetryHistory.series(samples, maximumGap: gap, value: value),
-            maximumCount: Self.maximumPoints)
+private struct HistoryTemperatureChart: View {
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+
+    let colorScheme: ColorScheme
+    let unit: TemperatureUnit
+    let historyLength: HistoryLength
+    let range: ChartRange
+
+    var body: some View {
+        let history = historyUpdates.value
+        let end = history.latest?.date ?? Date()
+        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
+        let gap = max(history.intervalSeconds * 2, 4)
+        let samples = history.samples(since: start)
+        let points = TelemetryHistory.downsample(
+            TelemetryHistory.series(samples, maximumGap: gap) {
+                $0.temperature.map(unit.value(fromCelsius:))
+            },
+            maximumCount: 240)
+        LiveChart(
+            title: String(localized: "温度"),
+            series: [.init(
+                id: "temperature", name: String(localized: "主温度"),
+                color: history.latest?.temperature.flatMap {
+                    TemperatureRamp.color(at: $0, scheme: colorScheme)
+                } ?? DesignTokens.Colors.textTertiary,
+                points: points)],
+            domain: start...end,
+            format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
+            scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
+            threshold: unit.value(
+                fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
+            height: 120)
+    }
+}
+
+private struct HistoryFanSpeedCharts: View {
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+
+    let historyLength: HistoryLength
+    let range: ChartRange
+
+    var body: some View {
+        let history = historyUpdates.value
+        let end = history.latest?.date ?? Date()
+        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
+        let gap = max(history.intervalSeconds * 2, 4)
+        let samples = history.samples(since: start)
+        let fans = snapshotUpdates.value?.fanList ?? []
+        let starts = Array(stride(from: 0, to: max(fans.count, 1), by: 3))
+        ForEach(starts, id: \.self) { startIndex in
+            LiveChart(
+                title: String(localized: "风扇转速"),
+                series: fans.dropFirst(startIndex).prefix(3).map { fan in
+                    .init(
+                        id: "fan\(fan.id)", name: String(localized: "风扇 \(fan.id + 1)"),
+                        color: DesignTokens.Colors.fan(fan.id),
+                        points: TelemetryHistory.downsample(
+                            TelemetryHistory.series(samples, maximumGap: gap) {
+                                $0.fanRPM[fan.id]
+                            },
+                            maximumCount: 240))
+                },
+                domain: start...end,
+                format: { "\(DisplayFormat.rpm(Int($0.rounded()))) RPM" },
+                scale: .automatic(minimumSpan: 400, floor: 0), height: 120)
+        }
     }
 }

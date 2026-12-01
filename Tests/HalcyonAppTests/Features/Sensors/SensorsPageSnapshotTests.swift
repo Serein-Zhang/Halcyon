@@ -51,7 +51,7 @@ struct SensorsPageSnapshots {
 
         for index in 0..<180 {
             let sample = Self.fixture(at: end.addingTimeInterval(Double(index - 179) * 2), index: index)
-            model.record(sample)
+            model.record(sample, includedRawSMC: true)
             state.snapshot = sample
         }
 
@@ -101,6 +101,94 @@ struct SensorsPageSnapshots {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderRawSMCReadStates() throws {
+        let directory = URL(
+            fileURLWithPath: try #require(
+                ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "halcyon.sensors-raw-snapshot.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var disclosure = SensorGroupDisclosure()
+        disclosure.setExpanded(true, for: .smcRaw)
+        defaults.set(disclosure.rawValue, forKey: SensorGroupDisclosure.storageKey)
+        let preferences = SensorPreferences(defaults: defaults)
+        let alerts = TemperatureAlertController(defaults: defaults)
+        var model = AppModel(settings: AppSettings(defaults: defaults))
+        var state = PanelState(client: nil, installer: nil, defaults: defaults)
+        _ = NSApplication.shared
+
+        func page() -> some View {
+            SensorsView()
+                .font(DesignTokens.TypeSize.bodyFont)
+                .environmentObject(state)
+                .environmentObject(model)
+                .environmentObject(preferences)
+                .environmentObject(alerts)
+                .environment(\.chartRendersFinalSample, true)
+                .defaultAppStorage(defaults)
+        }
+
+        func renderPage(_ name: String, appearance: NSAppearance.Name) throws {
+            let height: CGFloat = state.snapshot == nil ? 1050 : 2000
+            try Self.render(
+                page(), size: NSSize(width: 660, height: height), appearance: appearance,
+                to: directory.appendingPathComponent("\(name)-\(appearance == .darkAqua ? "dark" : "light").png"))
+        }
+
+        let appearances: [NSAppearance.Name] = [.aqua, .darkAqua]
+        for appearance in appearances {
+            try renderPage("raw-not-requested", appearance: appearance)
+        }
+
+        model.beginSample(includingRawSMC: true)
+        for appearance in appearances {
+            try renderPage(
+                "raw-reading-before-first-snapshot", appearance: appearance)
+        }
+
+        model = AppModel(settings: AppSettings(defaults: defaults))
+        state = PanelState(client: nil, installer: nil, defaults: defaults)
+        let noRawKeys = Self.fixture(
+            at: Date(timeIntervalSince1970: 1_800_000_000), index: 0, includeRawSMC: false)
+        model.record(noRawKeys, includedRawSMC: true)
+        state.snapshot = noRawKeys
+        for appearance in appearances {
+            try renderPage(
+                "raw-completed-no-keys", appearance: appearance)
+        }
+
+        model = AppModel(settings: AppSettings(defaults: defaults))
+        state = PanelState(client: nil, installer: nil, defaults: defaults)
+        let partial = Self.fixture(
+            at: Date(timeIntervalSince1970: 1_800_000_000), index: 0)
+        model.record(partial, includedRawSMC: false)
+        state.snapshot = partial
+        for appearance in appearances {
+            try renderPage(
+                "raw-partial-inventory-not-completed", appearance: appearance)
+        }
+
+        let noSearchMatches = RawSensorsGroup(
+            sensors: [], hasKnownRawSensors: true,
+            rawSMCReadUpdates: model.rawSMCReadUpdates,
+            isSearching: true, expanded: .constant(true),
+            window: SensorWindow(unit: .celsius, compact: false),
+            historyUpdates: model.historyUpdates, open: { _ in })
+            .font(DesignTokens.TypeSize.bodyFont)
+            .environmentObject(preferences)
+            .frame(width: 660, height: 240)
+            .background(DesignTokens.Colors.canvas)
+        for appearance in appearances {
+            try Self.render(
+                noSearchMatches, size: NSSize(width: 660, height: 240), appearance: appearance,
+                to: directory.appendingPathComponent(
+                    "raw-search-no-matches-\(appearance == .darkAqua ? "dark" : "light").png"))
+        }
+    }
+
     @MainActor
     private static func render<Content: View>(
         _ view: Content, size: NSSize, appearance: NSAppearance.Name, to url: URL
@@ -137,7 +225,7 @@ struct SensorsPageSnapshots {
 
     /// Fourteen chip sensors spread across the ramp, one of them unreadable, plus the short
     /// groups and two raw SMC keys.
-    private static func fixture(at date: Date, index: Int) -> HardwareSnapshot {
+    private static func fixture(at date: Date, index: Int, includeRawSMC: Bool = true) -> HardwareSnapshot {
         let wave = sin(Double(index) / 30) * 0.8 + sin(Double(index) / 7) * 0.2
         let chip: [(String, Double)] = [
             ("PMU tdie1", 52), ("PMU tdie2", 55), ("PMU tdie3", 61), ("PMU tdie4", 58),
@@ -168,11 +256,12 @@ struct SensorsPageSnapshots {
                 TemperatureSensor(
                     id: "hid:PMU tcal", name: "PMU tcal", source: "PMU tcal", group: .other,
                     celsius: 51),
+            ] + (includeRawSMC ? [
                 TemperatureSensor(
                     id: "smc:TB0T", name: "TB0T", source: "TB0T", group: .smcRaw, celsius: 31.5),
                 TemperatureSensor(
                     id: "smc:Tp01", name: "Tp01", source: "Tp01", group: .smcRaw, celsius: 58.2),
-            ],
+            ] : []),
             power: PowerReadings(systemWatts: 32 + wave * 3, adapterInputWatts: 48),
             cpuUsage: system.cpuUsage, system: system, sampledAt: date)
     }

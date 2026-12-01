@@ -8,119 +8,21 @@ import UniformTypeIdentifiers
 struct SensorsView: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var sensorPreferences: SensorPreferences
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
-    @AppStorage(SensorGroupDisclosure.storageKey) private var disclosure = SensorGroupDisclosure()
     @State private var query = ""
     @State private var selectedSensor: TemperatureSensor?
     @State private var exportError: String?
 
-    private static let labeledGroups = TemperatureSensorGroup.allCases.filter { $0 != .smcRaw }
-    private static let compactWidth: CGFloat = 700
-
     var body: some View {
-        let sensors = state.snapshot?.sensors ?? []
-        let matches = filter(sensors)
-        let history = model.history
-        let end = history.latest?.date ?? Date()
-        let domain = end.addingTimeInterval(-TelemetryHistory.sparklineDuration)...end
-        let favorites = sensorPreferences.favoriteSensorIDs.compactMap { id in
-            matches.first { $0.id == id }
-        }
-        let missingFavorites = sensorPreferences.favoriteSensorIDs.filter { id in
-            state.snapshot != nil && !sensors.contains { $0.id == id } && !isSearching
-        }
-        let rawSensors = matches.filter { $0.group == .smcRaw }
-        let showsSensorCards =
-            state.snapshot != nil || !favorites.isEmpty || !missingFavorites.isEmpty
-        GeometryReader { proxy in
-            let window = SensorWindow(
-                history: history, domain: domain, unit: unit,
-                compact: proxy.size.width < Self.compactWidth)
-            ScrollView {
-                PageScaffold(
-                    title: String(localized: "散热"),
-                    subtitle: state.snapshot == nil ? String(localized: "正在读取传感器…") : subtitle(sensors),
-                    actions: {
-                        HStack(spacing: DesignTokens.Spacing.x2) {
-                            SensorSearchField(query: $query)
-                            ExportMenuButton { export(history: $0) }
-                        }
-                        .fixedSize()
-                    }
-                ) {
-                    LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                        TemperatureOverview(snapshot: state.snapshot, unit: unit)
-                        ThermalHistoryCard()
-                        if state.snapshot == nil {
-                            EmptyStateView(
-                                symbol: "hourglass", title: String(localized: "正在读取传感器"),
-                                message: String(localized: "首次采样完成后显示。"))
-                        } else if sensors.isEmpty {
-                            EmptyStateView(
-                                symbol: "thermometer.medium.slash",
-                                title: String(localized: "没有可用的温度传感器"),
-                                message: String(localized: "未读到通过校验的温度读数；不会以 0 代替。"))
-                        }
-                    if showsSensorCards {
-                        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                            if !favorites.isEmpty || !missingFavorites.isEmpty {
-                                FavoritesCard(
-                                    favorites: favorites,
-                                    missing: missingFavorites.map { id in
-                                        MissingFavorite(
-                                            id: id, name: history.sensorCatalog[id]?.name ?? id)
-                                    },
-                                    window: window
-                                ) { selectedSensor = $0 }
-                            }
-                            ForEach(Self.labeledGroups, id: \.self) { group in
-                                let rows = matches.filter { $0.group == group }
-                                if !rows.isEmpty {
-                                    SensorGroup(
-                                        group: group, sensors: rows, window: window,
-                                        expanded: isSearching
-                                            || disclosure.isExpanded(group, count: rows.count),
-                                        toggle: isSearching
-                                            ? nil
-                                            : {
-                                                disclosure.setExpanded(
-                                                    !disclosure.isExpanded(group, count: rows.count),
-                                                    for: group)
-                                            }
-                                    ) { selectedSensor = $0 }
-                                }
-                            }
-                            if state.snapshot != nil {
-                                RawSensorsGroup(
-                                    sensors: rawSensors,
-                                    loaded: sensors.contains { $0.group == .smcRaw },
-                                    isSearching: isSearching,
-                                    expanded: Binding(
-                                        get: { disclosure.isExpanded(.smcRaw, count: rawSensors.count) },
-                                        set: { disclosure.setExpanded($0, for: .smcRaw) }),
-                                    window: window, open: { selectedSensor = $0 }
-                                )
-                            }
-                        }
-                    }
-                    if isSearching, matches.isEmpty, !sensors.isEmpty {
-                        NoMatches(query: query)
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "info.circle")
-                            .accessibilityHidden(true)
-                        Text(
-                            "名称来自传感器自身的描述或已公开的来源；芯片 die 传感器不是 CPU 核心温度。统计为本次启动以来的值，行内曲线为最近 5 分钟。"
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-                }
-            }
-        }
+        SensorsContent(
+            snapshotUpdates: state.snapshotUpdates,
+            historyUpdates: model.historyUpdates,
+            rawSMCReadUpdates: model.rawSMCReadUpdates,
+            unit: unit,
+            query: $query,
+            selectedSensor: $selectedSensor,
+            onExport: { export(history: $0) }
+        )
         .background(DesignTokens.Colors.canvas)
         .sheet(item: $selectedSensor) { sensor in
             SensorDetailView(sensor: sensor)
@@ -135,27 +37,6 @@ struct SensorsView: View {
             Button("好") { exportError = nil }
         } message: {
             Text(exportError ?? "")
-        }
-    }
-
-    private var isSearching: Bool {
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func subtitle(_ sensors: [TemperatureSensor]) -> String {
-        let labeled = sensors.filter { $0.group != .smcRaw }.count
-        let raw = sensors.count - labeled
-        return raw > 0
-            ? String(localized: "\(labeled) 个已标注 · \(raw) 个 SMC 原始键")
-            : String(localized: "\(labeled) 个已标注的温度传感器")
-    }
-
-    private func filter(_ sensors: [TemperatureSensor]) -> [TemperatureSensor] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return sensors }
-        return sensors.filter {
-            $0.name.localizedCaseInsensitiveContains(needle)
-                || $0.source.localizedCaseInsensitiveContains(needle)
         }
     }
 
@@ -178,6 +59,148 @@ struct SensorsView: View {
             try Data(csv.utf8).write(to: url, options: .atomic)
         } catch {
             exportError = error.localizedDescription
+        }
+    }
+}
+
+/// Snapshot-backed inventory and navigation. History is passed only to its chart and row consumers.
+private struct SensorsContent: View {
+    @EnvironmentObject private var sensorPreferences: SensorPreferences
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let rawSMCReadUpdates: SampledValue<RawSMCReadState>
+    let unit: TemperatureUnit
+    @Binding var query: String
+    @Binding var selectedSensor: TemperatureSensor?
+    let onExport: (Bool) -> Void
+    @AppStorage(SensorGroupDisclosure.storageKey) private var disclosure = SensorGroupDisclosure()
+
+    private static let labeledGroups = TemperatureSensorGroup.allCases.filter { $0 != .smcRaw }
+    private static let compactWidth: CGFloat = 700
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        let sensors = snapshot?.sensors ?? []
+        let matches = filter(sensors)
+        let favorites = sensorPreferences.favoriteSensorIDs.compactMap { id in
+            matches.first { $0.id == id }
+        }
+        let missingFavorites = sensorPreferences.favoriteSensorIDs.filter { id in
+            snapshot != nil && !sensors.contains { $0.id == id } && !isSearching
+        }
+        let rawSensors = matches.filter { $0.group == .smcRaw }
+        let hasKnownRawSensors = sensors.contains { $0.group == .smcRaw }
+        let showsSensorCards =
+            snapshot != nil || !favorites.isEmpty || !missingFavorites.isEmpty
+        GeometryReader { proxy in
+            let window = SensorWindow(
+                unit: unit, compact: proxy.size.width < Self.compactWidth)
+            ScrollView {
+                PageScaffold(
+                    title: String(localized: "散热"),
+                    subtitle: snapshot == nil ? String(localized: "正在读取传感器…") : subtitle(sensors),
+                    actions: {
+                        HStack(spacing: DesignTokens.Spacing.x2) {
+                            SensorSearchField(query: $query)
+                            ExportMenuButton { onExport($0) }
+                        }
+                        .fixedSize()
+                    }
+                ) {
+                    LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                        TemperatureOverview(snapshotUpdates: snapshotUpdates, unit: unit)
+                        ThermalHistoryCard(
+                            historyUpdates: historyUpdates,
+                            primaryLabel: snapshot?.temperature?.label)
+                        if snapshot == nil {
+                            EmptyStateView(
+                                symbol: "hourglass", title: String(localized: "正在读取传感器"),
+                                message: String(localized: "首次采样完成后显示。"))
+                        } else if sensors.isEmpty {
+                            EmptyStateView(
+                                symbol: "thermometer.medium.slash",
+                                title: String(localized: "没有可用的温度传感器"),
+                                message: String(localized: "未读到通过校验的温度读数；不会以 0 代替。"))
+                        }
+                        if showsSensorCards {
+                            LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                                if !favorites.isEmpty || !missingFavorites.isEmpty {
+                                    FavoritesCard(
+                                        favorites: favorites,
+                                        missingIDs: missingFavorites,
+                                        historyUpdates: historyUpdates,
+                                        window: window
+                                    ) { selectedSensor = $0 }
+                                }
+                                ForEach(Self.labeledGroups, id: \.self) { group in
+                                    let rows = matches.filter { $0.group == group }
+                                    if !rows.isEmpty {
+                                        SensorGroup(
+                                            group: group, sensors: rows, window: window,
+                                            historyUpdates: historyUpdates,
+                                            expanded: isSearching
+                                                || disclosure.isExpanded(group, count: rows.count),
+                                            toggle: isSearching
+                                                ? nil
+                                                : {
+                                                    disclosure.setExpanded(
+                                                        !disclosure.isExpanded(group, count: rows.count),
+                                                        for: group)
+                                                }
+                                        ) { selectedSensor = $0 }
+                                    }
+                                }
+                            }
+                        }
+                        RawSensorsGroup(
+                            sensors: rawSensors,
+                            hasKnownRawSensors: hasKnownRawSensors,
+                            rawSMCReadUpdates: rawSMCReadUpdates,
+                            isSearching: isSearching,
+                            expanded: Binding(
+                                get: { disclosure.isExpanded(.smcRaw, count: rawSensors.count) },
+                                set: { disclosure.setExpanded($0, for: .smcRaw) }),
+                            window: window,
+                            historyUpdates: historyUpdates,
+                            open: { selectedSensor = $0 }
+                        )
+                        if isSearching, matches.isEmpty, !sensors.isEmpty {
+                            NoMatches(query: query)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "info.circle")
+                                .accessibilityHidden(true)
+                            Text(
+                                "名称来自传感器自身的描述或已公开的来源；芯片 die 传感器不是 CPU 核心温度。统计为本次启动以来的值，行内曲线为最近 5 分钟。"
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func subtitle(_ sensors: [TemperatureSensor]) -> String {
+        let labeled = sensors.filter { $0.group != .smcRaw }.count
+        let raw = sensors.count - labeled
+        return raw > 0
+            ? String(localized: "\(labeled) 个已标注 · \(raw) 个 SMC 原始键")
+            : String(localized: "\(labeled) 个已标注的温度传感器")
+    }
+
+    private func filter(_ sensors: [TemperatureSensor]) -> [TemperatureSensor] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return sensors }
+        return sensors.filter {
+            $0.name.localizedCaseInsensitiveContains(needle)
+                || $0.source.localizedCaseInsensitiveContains(needle)
         }
     }
 }

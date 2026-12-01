@@ -12,14 +12,41 @@ struct BatteryPowerView: View {
     @AppStorage(SettingsKey.chartRange) private var chartRange = ChartRange.fifteenMinutes
 
     var body: some View {
-        let snapshot = state.snapshot
-        let history = model.history
-        let window = MonitoringChartWindow(history: history, range: chartRange, historyLength: historyLength)
-        let samples = history.samples(since: window.start)
-        let gap = history.intervalSeconds * 2
-        let battery = snapshot?.power.battery
-        let temperature = snapshot?.sensors.first { $0.source == "gas gauge battery" }?.celsius
+        BatteryPowerSnapshotContent(
+            snapshotUpdates: state.snapshotUpdates,
+            historyUpdates: model.historyUpdates,
+            unit: unit,
+            historyLength: historyLength,
+            chartRange: $chartRange)
+    }
+}
 
+private struct BatteryPowerSnapshotContent: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let unit: TemperatureUnit
+    let historyLength: HistoryLength
+    @Binding var chartRange: ChartRange
+    @StateObject private var historyWindowCache: MonitoringHistoryWindowCache
+
+    init(
+        snapshotUpdates: SampledValue<HardwareSnapshot?>,
+        historyUpdates: SampledValue<TelemetryHistory>,
+        unit: TemperatureUnit,
+        historyLength: HistoryLength,
+        chartRange: Binding<ChartRange>
+    ) {
+        _snapshotUpdates = ObservedObject(wrappedValue: snapshotUpdates)
+        self.historyUpdates = historyUpdates
+        self.unit = unit
+        self.historyLength = historyLength
+        _chartRange = chartRange
+        _historyWindowCache = StateObject(
+            wrappedValue: MonitoringHistoryWindowCache(historyUpdates: historyUpdates))
+    }
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
         ScrollView {
             PageScaffold(
                 title: String(localized: "电源"),
@@ -35,64 +62,71 @@ struct BatteryPowerView: View {
                 .fixedSize()
             } content: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    if window.limitedByHistory {
+                    if chartRange.rawValue > historyLength.rawValue {
                         HistoryLimitNote(historyLength: historyLength)
                     }
-                    if let battery {
-                        BatteryChargeHero(
-                            battery: battery,
-                            chargeHistory: points(samples, gap: gap) {
-                                BatteryPresentation.validPercent($0.batteryPercent)
-                            },
-                            window: window)
-                    } else {
-                        DesignCard(hoverable: false) {
-                            CardHeaderRow(
-                                String(localized: "电池"), symbol: "battery.0percent",
-                                tint: DesignTokens.Colors.textTertiary)
-                        } content: {
-                            EmptyStateView(
-                                symbol: "battery.0percent",
-                                title: snapshot == nil
-                                    ? String(localized: "正在读取电池信息…")
-                                    : String(localized: "未检测到电池"),
-                                message: snapshot == nil
-                                    ? String(localized: "首次采样完成后显示。")
-                                    : String(localized: "此 Mac 可能没有内置电池，或当前无法读取。整机功耗仍会显示。"))
-                        }
-                    }
+                    BatteryChargeSection(
+                        snapshotUpdates: snapshotUpdates,
+                        historyUpdates: historyUpdates,
+                        historyWindowCache: historyWindowCache,
+                        historyLength: historyLength,
+                        chartRange: chartRange)
                     BatteryPowerSection(
-                        power: snapshot?.power,
-                        systemHistory: points(samples, gap: gap) {
-                            $0.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-                        },
-                        batteryHistory: points(samples, gap: gap) {
-                            $0.batteryWatts.flatMap { $0.isFinite ? $0 : nil }
-                        },
-                        window: window)
-                    if let battery {
-                        BatteryHealthSection(battery: battery, temperature: temperature, unit: unit)
-                    }
+                        snapshotUpdates: snapshotUpdates,
+                        historyUpdates: historyUpdates,
+                        historyWindowCache: historyWindowCache,
+                        historyLength: historyLength,
+                        chartRange: chartRange)
+                    BatteryHealthSection(snapshotUpdates: snapshotUpdates, unit: unit)
                 }
             }
         }
         .background(DesignTokens.Colors.canvas)
     }
+}
 
-    private func points(
-        _ samples: [TelemetrySample], gap: TimeInterval, value: (TelemetrySample) -> Double?
-    ) -> [SeriesPoint] {
-        TelemetryHistory.downsample(
-            TelemetryHistory.series(samples, maximumGap: gap, value: value), maximumCount: 240)
+private struct BatteryChargeSection: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let historyLength: HistoryLength
+    let chartRange: ChartRange
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        if let battery = snapshot?.power.battery {
+            BatteryChargeHero(
+                battery: battery, historyUpdates: historyUpdates,
+                historyWindowCache: historyWindowCache,
+                historyLength: historyLength, chartRange: chartRange)
+        } else {
+            DesignCard(hoverable: false) {
+                CardHeaderRow(
+                    String(localized: "电池"), symbol: "battery.0percent",
+                    tint: DesignTokens.Colors.textTertiary)
+            } content: {
+                EmptyStateView(
+                    symbol: "battery.0percent",
+                    title: snapshot == nil
+                        ? String(localized: "正在读取电池信息…")
+                        : String(localized: "未检测到电池"),
+                    message: snapshot == nil
+                        ? String(localized: "首次采样完成后显示。")
+                        : String(localized: "此 Mac 可能没有内置电池，或当前无法读取。整机功耗仍会显示。"))
+            }
+        }
     }
 }
+
 
 // MARK: - Battery
 
 private struct BatteryChargeHero: View {
     let battery: BatteryReadings
-    let chargeHistory: [SeriesPoint]
-    let window: MonitoringChartWindow
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let historyLength: HistoryLength
+    let chartRange: ChartRange
 
     var body: some View {
         let presentation = BatteryPresentation(battery)
@@ -134,15 +168,11 @@ private struct BatteryChargeHero: View {
                     fraction: presentation.fraction,
                     tint: presentation.severity == .normal || presentation.severity == .unknown
                         ? DesignTokens.Colors.power : presentation.severity.readoutColor, height: 6)
-                LiveChart(
-                    title: String(localized: "电量历史"),
-                    series: [.init(
-                        id: "batteryPercent", name: String(localized: "电量"),
-                        color: DesignTokens.Colors.power, points: chargeHistory)],
-                    domain: window.domain,
-                    format: { DisplayFormat.percent($0 / 100) },
-                    scale: .percentage, height: 120,
-                    startLabel: window.startLabel)
+                BatteryChargeHistoryPlot(
+                    historyUpdates: historyUpdates,
+                    historyWindowCache: historyWindowCache,
+                    historyLength: historyLength,
+                    chartRange: chartRange)
             }
         }
     }
@@ -176,15 +206,44 @@ private struct BatteryChargeHero: View {
     }
 }
 
+private struct BatteryChargeHistoryPlot: View {
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let historyLength: HistoryLength
+    let chartRange: ChartRange
+
+    var body: some View {
+        let history = historyUpdates.value
+        let window = MonitoringChartWindow(
+            history: history, range: chartRange, historyLength: historyLength)
+        let samples = historyWindowCache.samples(in: history, for: window)
+        let chargeHistory = sampledPoints(samples, gap: history.intervalSeconds * 2) {
+            BatteryPresentation.validPercent($0.batteryPercent)
+        }
+        LiveChart(
+            title: String(localized: "电量历史"),
+            series: [.init(
+                id: "batteryPercent", name: String(localized: "电量"),
+                color: DesignTokens.Colors.power, points: chargeHistory)],
+            domain: window.domain,
+            format: { DisplayFormat.percent($0 / 100) },
+            scale: .percentage, height: 120,
+            startLabel: window.startLabel)
+            .environment(\.readingInterval, history.intervalSeconds)
+    }
+}
+
 // MARK: - Power
 
 private struct BatteryPowerSection: View {
-    let power: PowerReadings?
-    let systemHistory: [SeriesPoint]
-    let batteryHistory: [SeriesPoint]
-    let window: MonitoringChartWindow
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let historyLength: HistoryLength
+    let chartRange: ChartRange
 
     var body: some View {
+        let power = snapshotUpdates.value?.power
         DesignCard(hoverable: false) {
             CardHeaderRow(
                 String(localized: "功耗"), symbol: "bolt",
@@ -218,14 +277,12 @@ private struct BatteryPowerSection: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                LiveChart(
-                    title: String(localized: "功耗历史"),
-                    series: chartSeries,
-                    domain: window.domain,
-                    format: { "\(PowerValue.number($0) ?? DisplayFormat.unavailable) W" },
-                    axisFormat: { "\(MonitoringFormat.axis($0)) W" },
-                    scale: .automatic(minimumSpan: 5), height: 120,
-                    startLabel: window.startLabel)
+                BatteryPowerHistoryPlot(
+                    historyUpdates: historyUpdates,
+                    historyWindowCache: historyWindowCache,
+                    hasBattery: power?.battery != nil,
+                    historyLength: historyLength,
+                    chartRange: chartRange)
                 if hasAdapterDetails || hasBatteryElectricalDetails {
                     HairlineDivider()
                     if hasAdapterDetails {
@@ -270,82 +327,115 @@ private struct BatteryPowerSection: View {
     }
 
     private var hasAdapterDetails: Bool {
-        let adapter = power?.adapter
+        let adapter = snapshotUpdates.value?.power.adapter
         return PowerValue.number(adapter?.ratedWatts, digits: 0) != nil
             || PowerValue.number(adapter?.voltage) != nil
             || PowerValue.number(adapter?.current, digits: 2) != nil
     }
 
     private var hasBatteryElectricalDetails: Bool {
-        let battery = power?.battery
+        let battery = snapshotUpdates.value?.power.battery
         return PowerValue.number(battery?.voltage, digits: 2) != nil
             || PowerValue.number(battery?.amperage, digits: 2, signed: true) != nil
     }
+}
 
-    private var chartSeries: [LiveChartSeries] {
-        var series = [LiveChartSeries(
-            id: "systemPower", name: String(localized: "整机功耗"),
-            color: DesignTokens.Colors.power, points: systemHistory)]
-        if power?.battery != nil {
-            series.append(.init(
-                id: "batteryPower", name: String(localized: "电池功率"),
-                color: DesignTokens.Colors.power, points: batteryHistory, dashed: true))
+private struct BatteryPowerHistoryPlot: View {
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let hasBattery: Bool
+    let historyLength: HistoryLength
+    let chartRange: ChartRange
+
+    var body: some View {
+        let history = historyUpdates.value
+        let window = MonitoringChartWindow(
+            history: history, range: chartRange, historyLength: historyLength)
+        let samples = historyWindowCache.samples(in: history, for: window)
+        let gap = history.intervalSeconds * 2
+        let systemHistory = sampledPoints(samples, gap: gap) {
+            $0.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         }
-        return series
+        let series: [LiveChartSeries] = {
+            let systemSeries = LiveChartSeries(
+                id: "systemPower", name: String(localized: "整机功耗"),
+                color: DesignTokens.Colors.power, points: systemHistory)
+            guard hasBattery else { return [systemSeries] }
+            let batteryHistory = sampledPoints(samples, gap: gap) {
+                $0.batteryWatts.flatMap { $0.isFinite ? $0 : nil }
+            }
+            return [
+                systemSeries,
+                LiveChartSeries(
+                    id: "batteryPower", name: String(localized: "电池功率"),
+                    color: DesignTokens.Colors.power, points: batteryHistory, dashed: true)
+            ]
+        }()
+        LiveChart(
+            title: String(localized: "功耗历史"),
+            series: series,
+            domain: window.domain,
+            format: { "\(PowerValue.number($0) ?? DisplayFormat.unavailable) W" },
+            axisFormat: { "\(MonitoringFormat.axis($0)) W" },
+            scale: .automatic(minimumSpan: 5), height: 120,
+            startLabel: window.startLabel)
+            .environment(\.readingInterval, history.intervalSeconds)
     }
 }
 
 // MARK: - Health
 
 private struct BatteryHealthSection: View {
-    let battery: BatteryReadings
-    let temperature: Double?
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     let unit: TemperatureUnit
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "电池健康"), symbol: "heart")
-        } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                FactRow(
-                    label: String(localized: "容量保持率"),
-                    value: PowerValue.number(battery.healthPercent, digits: 0), unit: "%",
-                    color: healthColor)
-                HairlineDivider()
-                FactRow(
-                    label: String(localized: "循环次数"),
-                    value: battery.cycleCount.map { String($0) })
-                HairlineDivider()
-                FactRow(
-                    label: String(localized: "温度"),
-                    value: temperature.flatMap {
-                        $0.isFinite ? DisplayFormat.temperatureValue($0, unit: unit) : nil
-                    },
-                    unit: unit.symbol,
-                    color: temperature.flatMap {
-                        TemperatureRamp.color(at: $0, scheme: colorScheme)
-                    } ?? DesignTokens.Colors.textTertiary)
-                HairlineDivider()
-                FactRow(
-                    label: String(localized: "满充容量"),
-                    value: PowerValue.number(battery.fullChargeCapacitymAh, digits: 0), unit: "mAh")
-                HairlineDivider()
-                FactRow(
-                    label: String(localized: "设计容量"),
-                    value: PowerValue.number(battery.designCapacitymAh, digits: 0), unit: "mAh")
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text("容量保持率 = 满充容量 ÷ 设计容量（取自 AppleSmartBattery 的 AppleRawMaxCapacity 与 DesignCapacity），可能与系统设置里的「最大容量」不同。")
-                    .monitoringFootnote()
-                Text("电池温度取自电量计传感器。")
-                    .monitoringFootnote()
+        if let snapshot = snapshotUpdates.value, let battery = snapshot.power.battery {
+            let temperature = snapshot.sensors.first { $0.source == "gas gauge battery" }?.celsius
+            DesignCard(hoverable: false) {
+                CardHeaderRow(String(localized: "电池健康"), symbol: "heart")
+            } content: {
+                VStack(alignment: .leading, spacing: 12) {
+                    FactRow(
+                        label: String(localized: "容量保持率"),
+                        value: PowerValue.number(battery.healthPercent, digits: 0), unit: "%",
+                        color: healthColor(for: battery))
+                    HairlineDivider()
+                    FactRow(
+                        label: String(localized: "循环次数"),
+                        value: battery.cycleCount.map { String($0) })
+                    HairlineDivider()
+                    FactRow(
+                        label: String(localized: "温度"),
+                        value: temperature.flatMap {
+                            $0.isFinite ? DisplayFormat.temperatureValue($0, unit: unit) : nil
+                        },
+                        unit: unit.symbol,
+                        color: temperature.flatMap {
+                            TemperatureRamp.color(at: $0, scheme: colorScheme)
+                        } ?? DesignTokens.Colors.textTertiary)
+                    HairlineDivider()
+                    FactRow(
+                        label: String(localized: "满充容量"),
+                        value: PowerValue.number(battery.fullChargeCapacitymAh, digits: 0), unit: "mAh")
+                    HairlineDivider()
+                    FactRow(
+                        label: String(localized: "设计容量"),
+                        value: PowerValue.number(battery.designCapacitymAh, digits: 0), unit: "mAh")
+                }
+            } footer: {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    Text("容量保持率 = 满充容量 ÷ 设计容量（取自 AppleSmartBattery 的 AppleRawMaxCapacity 与 DesignCapacity），可能与系统设置里的「最大容量」不同。")
+                        .monitoringFootnote()
+                    Text("电池温度取自电量计传感器。")
+                        .monitoringFootnote()
+                }
             }
         }
     }
 
-    private var healthColor: Color {
+    private func healthColor(for battery: BatteryReadings) -> Color {
         guard let health = battery.healthPercent, health.isFinite else {
             return DesignTokens.Colors.textTertiary
         }
@@ -353,8 +443,14 @@ private struct BatteryHealthSection: View {
         if health < 80 { return DesignTokens.Colors.statusAttention }
         return DesignTokens.Colors.textPrimary
     }
-
 }
+private func sampledPoints(
+    _ samples: [TelemetrySample], gap: TimeInterval, value: (TelemetrySample) -> Double?
+) -> [SeriesPoint] {
+    TelemetryHistory.downsample(
+        TelemetryHistory.series(samples, maximumGap: gap, value: value), maximumCount: 240)
+}
+
 
 
 private enum PowerValue {

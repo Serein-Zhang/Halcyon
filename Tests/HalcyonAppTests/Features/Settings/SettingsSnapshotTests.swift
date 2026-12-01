@@ -12,7 +12,7 @@ import Testing
 /// Offscreen snapshots of every Settings category, of each card's states, and of the shared select
 /// control: light and dark, wide and narrow, and in English. Enabled only with
 /// `HALCYON_UI_SNAPSHOT_DIR`; `HALCYON_UI_SNAPSHOT_PAGES` narrows it to a comma-separated list of
-/// category raw values, `states`, `english` and `select`.
+/// category raw values, `states`, `english`, `select` and `routed`.
 @Suite(.serialized)
 struct SettingsSnapshotTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
@@ -135,6 +135,20 @@ struct SettingsSnapshotTests {
         }
 
         try renderPass([("light", .aqua), ("dark", .darkAqua)], suffix: "")
+
+        if wants("routed") {
+            model.openSettings(.menuBar)
+            model.selection = .overview
+            #expect(model.settingsCategory == .menuBar)
+            model.selection = .settings
+            #expect(model.settingsCategory == .menuBar)
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                try render(
+                    hosted(SettingsView()), size: NSSize(width: 960, height: 1600),
+                    appearance: appearance,
+                    to: directory.appendingPathComponent("settings-routed-menuBar-\(name).png"))
+            }
+        }
         if wants("select") {
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 try render(

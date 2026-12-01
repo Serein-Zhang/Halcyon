@@ -7,10 +7,14 @@ import SwiftUI
 // MARK: - CPU
 
 struct CPUCard: View {
-    let metrics: SystemMetrics?
-    let charts: SystemCharts
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let chartRange: ChartRange
+    let historyLength: HistoryLength
 
     var body: some View {
+        let metrics = snapshotUpdates.value?.system
         DesignCard {
             CardHeaderRow("CPU", symbol: "cpu", tint: DesignTokens.Colors.cpu)
         } content: {
@@ -35,15 +39,21 @@ struct CPUCard: View {
     }
 
     private var chart: some View {
-        LiveChart(
-            title: String(localized: "CPU 占用历史"),
-            series: [
-                .init(
-                    id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
-                    points: charts.points(\.cpuUsage, multiplier: 100))
-            ],
-            domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
-            scale: .percentage, height: 120, startLabel: charts.startLabel)
+        SystemHistoryChart(
+            historyUpdates: historyUpdates,
+            historyWindowCache: historyWindowCache,
+            chartRange: chartRange, historyLength: historyLength
+        ) { charts in
+            LiveChart(
+                title: String(localized: "CPU 占用历史"),
+                series: [
+                    .init(
+                        id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
+                        points: charts.points(\.cpuUsage, multiplier: 100))
+                ],
+                domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
+                scale: .percentage, height: 120, startLabel: charts.startLabel)
+        }
     }
 }
 

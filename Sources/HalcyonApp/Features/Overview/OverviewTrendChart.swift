@@ -9,28 +9,12 @@ enum OverviewTrend: Hashable {
 
 struct OverviewTrendChart: View {
     @Binding var trend: OverviewTrend
-    let snapshot: HardwareSnapshot?
-    let samples: [TelemetrySample]
-    let domain: ClosedRange<Date>
-    let maximumGap: TimeInterval
+
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
     let unit: TemperatureUnit
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let temperature = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-        let temperatureColor =
-            temperature.flatMap {
-                TemperatureRamp.color(at: $0, scheme: colorScheme)
-            } ?? DesignTokens.Colors.textTertiary
-        let temperaturePoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
-            $0.temperature.map(unit.value(fromCelsius:))
-        }
-        let cpuPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
-            $0.cpuUsage.map { $0 * 100 }
-        }
-        let memoryPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
-            $0.memoryUsedFraction.map { $0 * 100 }
-        }
         DesignCard {
             CardHeaderRow(
                 trend == .temperature
@@ -50,37 +34,85 @@ struct OverviewTrendChart: View {
                 .frame(width: 148)
             }
         } content: {
-            if trend == .temperature {
-                LiveChart(
-                    title: String(localized: "温度"),
-                    series: [
-                        .init(
-                            id: "temperature", name: String(localized: "主温度"),
-                            color: temperatureColor, points: temperaturePoints)
-                    ],
-                    domain: domain,
-                    format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                    scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-                    threshold: unit.value(
-                        fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
-                    height: 200, startLabel: String(localized: "−1 分"),
-                    showsTitle: false)
-            } else {
-                LiveChart(
-                    title: String(localized: "占用率"),
-                    series: [
-                        .init(
-                            id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
-                            points: cpuPoints),
-                        .init(
-                            id: "memory", name: String(localized: "内存"),
-                            color: DesignTokens.Colors.memory, points: memoryPoints),
-                    ], domain: domain,
-                    format: { "\(DisplayFormat.number($0, fractionDigits: 0)) %" },
-                    scale: .percentage, height: 200,
-                    startLabel: String(localized: "−1 分"),
-                    showsTitle: false)
+            switch trend {
+            case .temperature:
+                OverviewTemperatureTrend(
+                    snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates, unit: unit)
+            case .load:
+                OverviewLoadTrend(historyUpdates: historyUpdates)
             }
         }
+    }
+}
+
+private struct OverviewTemperatureTrend: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+
+    let unit: TemperatureUnit
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let history = historyUpdates.value
+        let end = history.latest?.date ?? Date()
+        let domain = end.addingTimeInterval(-60)...end
+        let maximumGap = max(history.intervalSeconds * 2, 4)
+        let samples = history.samples(since: domain.lowerBound)
+        let temperature = snapshotUpdates.value?.temperature.flatMap {
+            $0.celsius.isFinite ? $0.celsius : nil
+        }
+        let temperatureColor =
+            temperature.flatMap {
+                TemperatureRamp.color(at: $0, scheme: colorScheme)
+            } ?? DesignTokens.Colors.textTertiary
+        let points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            $0.temperature.map(unit.value(fromCelsius:))
+        }
+        LiveChart(
+            title: String(localized: "温度"),
+            series: [
+                .init(
+                    id: "temperature", name: String(localized: "主温度"),
+                    color: temperatureColor, points: points)
+            ],
+            domain: domain,
+            format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
+            scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
+            threshold: unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
+            height: 200, startLabel: String(localized: "−1 分"),
+            showsTitle: false)
+    }
+}
+
+private struct OverviewLoadTrend: View {
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+
+    var body: some View {
+        let history = historyUpdates.value
+        let end = history.latest?.date ?? Date()
+        let domain = end.addingTimeInterval(-60)...end
+        let maximumGap = max(history.intervalSeconds * 2, 4)
+        let samples = history.samples(since: domain.lowerBound)
+        let cpuPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            $0.cpuUsage.map { $0 * 100 }
+        }
+        let memoryPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            $0.memoryUsedFraction.map { $0 * 100 }
+        }
+        LiveChart(
+            title: String(localized: "占用率"),
+            series: [
+                .init(
+                    id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
+                    points: cpuPoints),
+                .init(
+                    id: "memory", name: String(localized: "内存"),
+                    color: DesignTokens.Colors.memory, points: memoryPoints),
+            ], domain: domain,
+            format: { "\(DisplayFormat.number($0, fractionDigits: 0)) %" },
+            scale: .percentage, height: 200,
+            startLabel: String(localized: "−1 分"),
+            showsTitle: false)
     }
 }

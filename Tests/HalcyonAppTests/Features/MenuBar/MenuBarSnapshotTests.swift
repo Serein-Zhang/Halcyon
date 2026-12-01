@@ -78,7 +78,18 @@ struct MenuBarSnapshots {
                         "panel-\(variant.rawValue)-\(appearance.rawValue).png"))
             }
         }
+        let maximumRPMFixture = try await PanelVariant.autoIdle.fixture()
+        defer { maximumRPMFixture.removeDefaults() }
+        maximumRPMFixture.state.snapshot = FanMenuBarFixture.sample(
+            fanCount: 4, fanRPM: 6_000, index: 0)
+        for appearance in FanMenuBarAppearance.allCases {
+            try appearance.render(
+                maximumRPMFixture.hosted(MenuBarPanel()),
+                to: directory.appendingPathComponent(
+                    "panel-maximum-rpm-\(appearance.rawValue).png"))
+        }
     }
+
 
     @Test @MainActor
     func panelHeightStaysConstantAcrossControlStates() async throws {

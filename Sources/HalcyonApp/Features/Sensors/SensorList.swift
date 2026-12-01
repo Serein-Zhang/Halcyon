@@ -5,19 +5,11 @@ import SwiftUI
 
 // MARK: - Sensor lists
 
-/// What every sensor row needs to draw its sparkline and extremes, and how much room it has.
+/// Display choices shared by sensor rows; each history consumer receives its own update wrapper.
 struct SensorWindow {
-    let history: TelemetryHistory
-    let domain: ClosedRange<Date>
     let unit: TemperatureUnit
     /// Narrow rows retain a smaller sparkline and put extremes below the sensor name.
     let compact: Bool
-
-    func points(_ sensor: TemperatureSensor) -> [SeriesPoint] {
-        let series = history.sensorSeries(for: sensor.id, minutes: 5)
-        return TelemetryHistory.series(
-            series, since: domain.lowerBound, maximumGap: max(history.intervalSeconds * 2, 1))
-    }
 }
 
 /// A favorite whose sensor is missing from the current sample.
@@ -42,18 +34,24 @@ private struct SensorCard<Header: View, Rows: View>: View {
 
 struct FavoritesCard: View {
     let favorites: [TemperatureSensor]
-    let missing: [MissingFavorite]
+    let missingIDs: [String]
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
     let window: SensorWindow
     let open: (TemperatureSensor) -> Void
 
     var body: some View {
+        let catalog = historyUpdates.value.sensorCatalog
+        let missing = missingIDs.map { id in
+            MissingFavorite(id: id, name: catalog[id]?.name ?? id)
+        }
         SensorCard {
             CardHeaderRow(String(localized: "收藏"), symbol: "star.fill") {
                 Text("\(favorites.count + missing.count) 个")
                     .monospacedDigit()
             }
         } rows: {
-            SensorRows(sensors: favorites, window: window, open: open)
+            SensorRows(
+                sensors: favorites, window: window, historyUpdates: historyUpdates, open: open)
             ForEach(Array(missing.enumerated()), id: \.element.id) { index, item in
                 if index > 0 || !favorites.isEmpty { RowSeparator() }
                 MissingFavoriteRow(item: item, window: window)
@@ -68,6 +66,7 @@ struct SensorGroup: View {
     let group: TemperatureSensorGroup
     let sensors: [TemperatureSensor]
     let window: SensorWindow
+    let historyUpdates: SampledValue<TelemetryHistory>
     let expanded: Bool
     /// Nil while a search holds the group open.
     let toggle: (() -> Void)?
@@ -80,7 +79,8 @@ struct SensorGroup: View {
                 toggle: toggle)
         } rows: {
             if expanded {
-                SensorRows(sensors: sensors, window: window, open: open)
+                SensorRows(
+                    sensors: sensors, window: window, historyUpdates: historyUpdates, open: open)
             } else {
                 SensorHeatGrid(sensors: sensors, window: window, open: open)
                     .transition(.opacity)
@@ -146,12 +146,15 @@ private struct DisclosureChevron: View {
 struct SensorRows: View {
     let sensors: [TemperatureSensor]
     let window: SensorWindow
+    let historyUpdates: SampledValue<TelemetryHistory>
     let open: (TemperatureSensor) -> Void
 
     var body: some View {
         ForEach(Array(sensors.enumerated()), id: \.element.id) { index, sensor in
             if index > 0 { RowSeparator() }
-            SensorRow(sensor: sensor, window: window) { open(sensor) }
+            SensorRow(sensor: sensor, window: window, historyUpdates: historyUpdates) {
+                open(sensor)
+            }
         }
     }
 }
@@ -214,16 +217,22 @@ private struct SummaryDot: View {
 /// for, so the labeled sensors stay the page's subject.
 struct RawSensorsGroup: View {
     let sensors: [TemperatureSensor]
-    let loaded: Bool
+    let hasKnownRawSensors: Bool
+    @ObservedObject var rawSMCReadUpdates: SampledValue<RawSMCReadState>
     let isSearching: Bool
     @Binding var expanded: Bool
     let window: SensorWindow
+    let historyUpdates: SampledValue<TelemetryHistory>
     let open: (TemperatureSensor) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let readState = rawSMCReadUpdates.value
         let showsRows = expanded || (isSearching && !sensors.isEmpty)
+        let hasNoSearchMatches = isSearching && hasKnownRawSensors && sensors.isEmpty
+        let status = statusMessage(for: readState, hasNoSearchMatches: hasNoSearchMatches)
+        let showsSummary = readState == .completed && !sensors.isEmpty && !isSearching
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.card, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -243,13 +252,14 @@ struct RawSensorsGroup: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    if loaded {
+                    if showsSummary {
                         GroupSummary(sensors: sensors, unit: window.unit)
                     } else {
-                        Text(verbatim: DisplayFormat.unavailable)
+                        Text(status)
                             .font(DesignTokens.TypeSize.metadataFont)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            .accessibilityHidden(true)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     DisclosureChevron(expanded: showsRows)
                 }
@@ -257,29 +267,25 @@ struct RawSensorsGroup: View {
             }
             .buttonStyle(PressScaleButtonStyle())
             .accessibilityLabel(TemperatureSensorGroup.smcRaw.title)
-            .accessibilityValue(showsRows ? String(localized: "已展开") : String(localized: "已收起"))
+            .accessibilityValue(
+                "\(status) · \(showsRows ? String(localized: "已展开") : String(localized: "已收起"))")
             .accessibilityHint("展开或收起原始 SMC 温度键")
 
             if showsRows {
                 Group {
-                    if !loaded {
-                        Text("尚未读到通过校验的 SMC 原始温度键。")
-                            .font(DesignTokens.TypeSize.bodyFont)
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            .padding(.vertical, 8)
-                    } else if sensors.isEmpty {
-                        Text(
-                            isSearching
-                                ? String(localized: "没有匹配的原始键。")
-                                : String(localized: "未读到通过校验的 SMC 原始温度键。")
-                        )
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .padding(.vertical, 8)
-                    } else {
+                    if !sensors.isEmpty {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            SensorRows(sensors: sensors, window: window, open: open)
+                            SensorRows(
+                                sensors: sensors, window: window, historyUpdates: historyUpdates,
+                                open: open)
                         }
+                    } else {
+                        Text(status)
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(
+                                hasNoSearchMatches
+                                    ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                            .padding(.vertical, 8)
                     }
                 }
                 .padding(.top, 12)
@@ -289,5 +295,19 @@ struct RawSensorsGroup: View {
         .padding(DesignTokens.Spacing.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(DesignTokens.Colors.surface))
+    }
+
+    private func statusMessage(for state: RawSMCReadState, hasNoSearchMatches: Bool) -> String {
+        if hasNoSearchMatches { return String(localized: "没有匹配的原始键。") }
+        return switch state {
+        case .notRequested:
+            String(localized: "尚未读取 SMC 原始温度键。")
+        case .reading:
+            String(localized: "正在读取 SMC 原始温度键…")
+        case .completed where sensors.isEmpty:
+            String(localized: "系统未报告 SMC 原始温度键。")
+        case .completed:
+            String(localized: "\(sensors.count) 个")
+        }
     }
 }

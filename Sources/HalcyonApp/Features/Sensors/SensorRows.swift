@@ -93,6 +93,7 @@ struct SensorRow: View {
 
     let sensor: TemperatureSensor
     let window: SensorWindow
+    let historyUpdates: SampledValue<TelemetryHistory>
     let open: () -> Void
     @EnvironmentObject private var sensorPreferences: SensorPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,7 +102,13 @@ struct SensorRow: View {
     @State private var isPressed = false
 
     var body: some View {
-        let statistics = window.history.sensorStatistics[sensor.id]
+        let history = historyUpdates.value
+        let statistics = history.sensorStatistics[sensor.id]
+        let end = history.latest?.date ?? Date()
+        let domain = end.addingTimeInterval(-TelemetryHistory.sparklineDuration)...end
+        let points = TelemetryHistory.series(
+            history.sensorSeries(for: sensor.id, minutes: 5), since: domain.lowerBound,
+            maximumGap: max(history.intervalSeconds * 2, 1))
         let reading = DisplayFormat.temperature(sensor.celsius, unit: window.unit)
         let unit = window.unit
         let raw = sensor.group == .smcRaw
@@ -148,7 +155,7 @@ struct SensorRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
                     Sparkline(
-                        points: window.points(sensor), domain: window.domain, tint: color,
+                        points: points, domain: domain, tint: color,
                         minimumSpan: 3, lineWidth: 1.75)
                         .frame(width: window.compact ? 56 : 100, height: 32)
                         .accessibilityHidden(true)

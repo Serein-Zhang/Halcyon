@@ -276,6 +276,30 @@ private struct HelpReadingsCard: View {
     }
 }
 
+/// Settings actions offered only when the user can finish the task there.
+enum HelpSettingsLink {
+    case modules
+    case hotkeys
+
+    @MainActor
+    static func forModule(_ page: SidebarPage, model: AppModel) -> Self? {
+        model.isVisible(page) ? nil : .modules
+    }
+
+    static func forShortcut(_ row: HelpShortcut, hotkeys: HotkeysConfiguration?) -> Self? {
+        guard let action = row.hotkey, let hotkeys, hotkeys[action] == nil else { return nil }
+        return .hotkeys
+    }
+
+    @MainActor
+    func open(in model: AppModel) {
+        switch self {
+        case .modules: model.openSettings(.modules)
+        case .hotkeys: model.openSettings(.hotkeys)
+        }
+    }
+}
+
 // MARK: - Modules
 
 /// Module cards in equal-height rows: three columns when they fit, then two, then one.
@@ -321,7 +345,8 @@ private struct HelpModuleCard: View {
 
     var body: some View {
         let page = guide.page
-        let isOn = model.isVisible(page)
+        let settingsLink = HelpSettingsLink.forModule(page, model: model)
+        let isOn = settingsLink == nil
         let card = DesignCard(hoverable: isOn, action: isOn ? { model.selection = page } : nil) {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 HStack(spacing: DesignTokens.Spacing.x2) {
@@ -352,11 +377,13 @@ private struct HelpModuleCard: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
-                if !isOn {
-                    Text("可在「设置 › 模块」中打开。")
+                if let settingsLink {
+                    Button("可在「设置 › 模块」中打开。") { settingsLink.open(in: model) }
+                        .buttonStyle(QuietButtonStyle(isLink: true))
                         .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("打开模块设置：\(page.title)")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -366,7 +393,7 @@ private struct HelpModuleCard: View {
                 .accessibilityLabel(Text("打开\(page.title)"))
                 .accessibilityHint(Text(guide.summary))
         } else {
-            card.accessibilityElement(children: .combine)
+            card.accessibilityElement(children: .contain)
         }
     }
 }
@@ -524,9 +551,10 @@ private struct FAQDisclosure: View {
 /// already left out; global shortcuts show what the user recorded in Settings.
 struct HelpShortcutTable: View {
     let shortcuts: [HelpShortcut]
+    var hotkeysStore = HotkeysStore()
 
-    /// The recorded global shortcuts; nil while the saved configuration cannot be read.
-    @State private var hotkeys: HotkeysConfiguration? = HotkeysConfiguration()
+    /// The recorded global shortcuts; nil before loading or if the configuration is unreadable.
+    @State private var hotkeys: HotkeysConfiguration?
 
     var body: some View {
         let groups = HelpShortcut.Group.allCases.filter { group in
@@ -549,7 +577,7 @@ struct HelpShortcutTable: View {
     }
 
     private func loadHotkeys() {
-        hotkeys = try? HotkeysStore().load()
+        hotkeys = try? hotkeysStore.load()
     }
 }
 
@@ -557,6 +585,7 @@ private struct HelpShortcutGroup: View {
     let group: HelpShortcut.Group
     let rows: [HelpShortcut]
     let hotkeys: HotkeysConfiguration?
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -566,18 +595,24 @@ private struct HelpShortcutGroup: View {
                 .padding(.bottom, DesignTokens.Spacing.x1)
                 .accessibilityAddTraits(.isHeader)
             ForEach(rows) { row in
-                HStack(spacing: DesignTokens.Spacing.x3) {
-                    Text(row.title)
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: DesignTokens.Spacing.x2)
-                    keys(for: row)
+                if let settingsLink = HelpSettingsLink.forShortcut(row, hotkeys: hotkeys) {
+                    shortcutRow(row) {
+                        HStack(spacing: DesignTokens.Spacing.x2) {
+                            Text("未设置")
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            Button("去设置") { settingsLink.open(in: model) }
+                                .buttonStyle(QuietButtonStyle(isLink: true))
+                                .accessibilityLabel("打开快捷键设置：\(row.title)")
+                        }
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .fixedSize()
+                    }
+                } else {
+                    shortcutRow(row) { keys(for: row) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(row.title))
+                        .accessibilityValue(Text(spokenKeys(for: row)))
                 }
-                .frame(minHeight: 34)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(row.title))
-                .accessibilityValue(Text(spokenKeys(for: row)))
                 if row.id != rows.last?.id {
                     HairlineDivider()
                 }
@@ -593,12 +628,26 @@ private struct HelpShortcutGroup: View {
         }
     }
 
+    private func shortcutRow<Trailing: View>(
+        _ row: HelpShortcut, @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: DesignTokens.Spacing.x3) {
+            Text(row.title)
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: DesignTokens.Spacing.x2)
+            trailing()
+        }
+        .frame(minHeight: 34)
+    }
+
     @ViewBuilder private func keys(for row: HelpShortcut) -> some View {
         if let action = row.hotkey {
             if let shortcut = hotkeys?[action] {
                 HelpKeyCombinations(combinations: [Self.caps(shortcut.displayName)])
             } else {
-                Text(hotkeys == nil ? DisplayFormat.unavailable : String(localized: "未设置"))
+                Text(verbatim: DisplayFormat.unavailable)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
