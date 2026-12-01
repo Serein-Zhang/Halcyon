@@ -3,60 +3,98 @@ import HalcyonCore
 import HalcyonUI
 import SwiftUI
 
-private let proPurchaseURL = URL(string: "https://github.com/Serein-Zhang/Halcyon/releases/latest")!
 private let releasesURL = URL(string: "https://github.com/Serein-Zhang/Halcyon/releases")!
 
 struct ProSection: View {
     @EnvironmentObject private var access: ProAccess
     @State private var showingLicense = false
-    @State private var confirmingDeactivation = false
     @State private var errorMessage: String?
 
     var body: some View {
-        let state = access.state
-        let licensed: Bool = {
-            if case .licensed = state { return true }
-            return false
-        }()
+        ProCard(
+            state: access.state,
+            errorMessage: errorMessage,
+            enterLicense: { showingLicense = true },
+            deactivate: {
+                do {
+                    try access.deactivate()
+                    errorMessage = nil
+                } catch {
+                    errorMessage = String(localized: "无法停用许可证：\(error.localizedDescription)")
+                }
+            })
+            .onAppear { access.refresh() }
+            .sheet(isPresented: $showingLicense) { ProLicenseSheet() }
+    }
+}
+
+struct ProCard: View {
+    private let state: ProState
+    private let errorMessage: String?
+    private let enterLicense: () -> Void
+    private let deactivate: () -> Void
+    @State private var confirmingDeactivation = false
+
+    init(
+        state: ProState, errorMessage: String?,
+        enterLicense: @escaping () -> Void,
+        deactivate: @escaping () -> Void
+    ) {
+        self.state = state
+        self.errorMessage = errorMessage
+        self.enterLicense = enterLicense
+        self.deactivate = deactivate
+    }
+
+    var body: some View {
         SettingsCard(
             String(localized: "清晏 Pro"), symbol: "key",
             note: String(localized: "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
         ) {
             ProStatePill(state: state)
         } content: {
-            SettingsRow(String(localized: "许可证")) {
-                HStack(spacing: 10) {
-                    Button("输入许可证…") { showingLicense = true }
-                        .buttonStyle(PrimaryButtonStyle())
-                    Link("购买…", destination: proPurchaseURL)
-                        .buttonStyle(QuietButtonStyle(isLink: true))
-                }
-                .controlSize(.small)
+            SettingsRow(String(localized: "许可证"), detail: licenseDetail) {
+                licenseActions
+                    .controlSize(.small)
+                    .fixedSize()
             }
-            if licensed {
-                SettingsDivider()
-                SettingsRow(String(localized: "许可证")) {
-                    Button("停用许可证", role: .destructive) { confirmingDeactivation = true }
-                        .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
-                }
-            }
-            if let errorMessage {
+            if let errorMessage, !errorMessage.isEmpty {
                 SettingsMessage(errorMessage)
             }
         }
-        .onAppear { access.refresh() }
-        .sheet(isPresented: $showingLicense) { ProLicenseSheet() }
-        .confirmationDialog("停用此 Mac 上的许可证？", isPresented: $confirmingDeactivation) {
-            Button("停用许可证", role: .destructive) {
-                do {
-                    try access.deactivate()
-                    errorMessage = nil
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-            }
+        .confirmationDialog(
+            "停用此 Mac 上的许可证？", isPresented: $confirmingDeactivation, titleVisibility: .visible
+        ) {
+            Button("停用许可证", role: .destructive, action: deactivate)
         } message: {
             Text("停用后将恢复剩余试用状态；如试用已结束，风扇控制将不可用。")
+        }
+    }
+
+    private var licenseDetail: String {
+        switch state {
+        case .trial: String(localized: "粘贴收到的许可证文本即可激活。")
+        case .expired: String(localized: "风扇控制需要许可证；监测仍然免费。")
+        case .licensed: String(localized: "已在这台 Mac 上激活。")
+        }
+    }
+
+    @ViewBuilder
+    private var licenseActions: some View {
+        switch state {
+        case .trial:
+            Button("输入许可证…", action: enterLicense)
+                .buttonStyle(SoftButtonStyle())
+        case .expired:
+            Button("输入许可证…", action: enterLicense)
+                .buttonStyle(PrimaryButtonStyle())
+        case .licensed:
+            HStack(spacing: 8) {
+                Button("输入新许可证…", action: enterLicense)
+                    .buttonStyle(SoftButtonStyle())
+                Button("停用…", role: .destructive) { confirmingDeactivation = true }
+                    .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
+            }
         }
     }
 }
@@ -64,77 +102,137 @@ struct ProSection: View {
 struct UpdateSection: View {
     @EnvironmentObject private var updater: Updater
 
-    private var channelDescription: String {
-        switch updater.channel {
-        case .stable:
-            return String(localized: "稳定版通道；只检查默认 Sparkle 更新频道。")
-        case .beta:
-            return String(localized: "Beta 通道；同时检查默认与 Beta 更新频道。")
-        }
+    var body: some View {
+        UpdateCard(
+            status: .init(
+                isConfigured: updater.isConfigured,
+                channel: updater.channel,
+                automaticallyChecks: updater.automaticallyChecksForUpdates,
+                automaticallyDownloads: updater.automaticallyDownloadsUpdates,
+                allowsAutomaticUpdates: updater.allowsAutomaticUpdates,
+                canCheck: updater.canCheckForUpdates,
+                isChecking: updater.isCheckingForUpdates,
+                lastCheck: updater.lastUpdateCheckDate),
+            setAutomaticallyChecks: { updater.setAutomaticallyChecksForUpdates($0) },
+            setAutomaticallyDownloads: { updater.setAutomaticallyDownloadsUpdates($0) },
+            checkNow: { updater.checkForUpdates() })
+    }
+}
+
+struct UpdateCard: View {
+    struct Status: Equatable {
+        var isConfigured: Bool
+        var channel: UpdateChannel
+        var automaticallyChecks: Bool
+        var automaticallyDownloads: Bool
+        var allowsAutomaticUpdates: Bool
+        var canCheck: Bool
+        var isChecking: Bool
+        var lastCheck: Date?
     }
 
-    private var automaticDownloadDescription: String {
-        String(localized: "自动下载仅在开启后进行；安装时机遵循 Sparkle 策略，不会为更新强制退出清晏。")
-    }
+    private let status: Status
+    private let setAutomaticallyChecks: (Bool) -> Void
+    private let setAutomaticallyDownloads: (Bool) -> Void
+    private let checkNow: () -> Void
 
-    private var lastCheckDescription: String? {
-        guard let date = updater.lastUpdateCheckDate else { return String(localized: "尚未检查") }
-        return String(localized: "上次检查：\(date.formatted(date: .abbreviated, time: .shortened))")
+    init(
+        status: Status,
+        setAutomaticallyChecks: @escaping (Bool) -> Void,
+        setAutomaticallyDownloads: @escaping (Bool) -> Void,
+        checkNow: @escaping () -> Void
+    ) {
+        self.status = status
+        self.setAutomaticallyChecks = setAutomaticallyChecks
+        self.setAutomaticallyDownloads = setAutomaticallyDownloads
+        self.checkNow = checkNow
     }
 
     var body: some View {
         SettingsCard(
             String(localized: "更新"), symbol: "arrow.triangle.2.circlepath",
-            note: updater.isConfigured
-                ? channelDescription
-                : String(localized: "此构建不自动检查更新。你可以在 GitHub 发布页下载新版。"),
-            details: updater.isConfigured ? automaticDownloadDescription : nil
+            note: note,
+            details: status.isConfigured
+                ? String(localized: "检查更新时只请求版本信息，不发送这台 Mac 的系统概况。")
+                : nil
         ) {
-            if updater.isConfigured {
-                SettingsRow(String(localized: "自动检查更新")) {
+            if status.isConfigured {
+                SettingsRow(
+                    String(localized: "自动检查更新"),
+                    detail: String(localized: "开启后定期在后台检查新版本。")
+                ) {
                     Toggle(
                         "自动检查更新",
                         isOn: Binding(
-                            get: { updater.automaticallyChecksForUpdates },
-                            set: { updater.setAutomaticallyChecksForUpdates($0) })
-                    )
-                    .settingsSwitch()
+                            get: { status.automaticallyChecks },
+                            set: setAutomaticallyChecks))
+                        .settingsSwitch()
                 }
                 SettingsDivider()
-                SettingsRow(String(localized: "自动下载更新")) {
+                SettingsRow(String(localized: "自动下载更新"), detail: automaticDownloadDetail) {
                     Toggle(
                         "自动下载更新",
                         isOn: Binding(
-                            get: { updater.automaticallyDownloadsUpdates },
-                            set: { updater.setAutomaticallyDownloadsUpdates($0) })
-                    )
-                    .settingsSwitch()
-                    .disabled(!updater.allowsAutomaticUpdates)
+                            get: { status.automaticallyDownloads },
+                            set: setAutomaticallyDownloads))
+                        .settingsSwitch()
+                        .disabled(!status.allowsAutomaticUpdates || !status.automaticallyChecks)
                 }
                 SettingsDivider()
-                SettingsRow(String(localized: "立即检查"), detail: lastCheckDescription) {
+                SettingsRow(String(localized: "检查更新"), detail: lastCheckDetail) {
                     HStack(spacing: 8) {
-                        if updater.isCheckingForUpdates {
+                        if status.isChecking {
                             ProgressView()
                                 .controlSize(.small)
                                 .accessibilityHidden(true)
                         }
-                        Button("现在检查") { updater.checkForUpdates() }
+                        Button("立即检查", action: checkNow)
                             .buttonStyle(SoftButtonStyle())
                             .controlSize(.small)
-                            .disabled(!updater.canCheckForUpdates || updater.isCheckingForUpdates)
+                            .disabled(!status.canCheck || status.isChecking)
                     }
+                    .fixedSize()
                 }
             } else {
-                SettingsRow(String(localized: "手动更新")) {
-                    Link("打开 GitHub 发布页", destination: releasesURL)
+                SettingsRow(
+                    String(localized: "手动更新"),
+                    detail: String(localized: "在 GitHub 发布页下载新版本。")
+                ) {
+                    Link("打开发布页", destination: releasesURL)
                         .buttonStyle(SoftButtonStyle())
                         .controlSize(.small)
+                        .fixedSize()
                 }
             }
         }
     }
+
+    private var note: String {
+        guard status.isConfigured else {
+            return String(localized: "此构建没有配置更新源，不会自动检查更新。")
+        }
+        switch status.channel {
+        case .stable: return String(localized: "稳定版通道：只接收正式版本。")
+        case .beta: return String(localized: "测试版通道：同时接收正式版与测试版。")
+        }
+    }
+
+    private var automaticDownloadDetail: String {
+        if !status.allowsAutomaticUpdates {
+            return String(localized: "此构建不支持自动下载更新。")
+        }
+        if !status.automaticallyChecks {
+            return String(localized: "先开启自动检查更新。")
+        }
+        return String(localized: "在后台下载新版本，不会为此强制退出清晏。")
+    }
+
+    private var lastCheckDetail: String {
+        guard let date = status.lastCheck else { return String(localized: "尚未检查") }
+        return String(localized: "上次检查：\(date.formatted(date: .abbreviated, time: .shortened))")
+    }
 }
+
 /// Shows the remaining trial as well as the blocked state, without starting the trial: one calm
 /// line on the fan page, with the way to a license at its end.
 struct ProControlNotice: View {
@@ -178,8 +276,6 @@ struct ProControlNotice: View {
             }
         }
         let actions = HStack(spacing: 10) {
-            Link("购买…", destination: proPurchaseURL)
-                .buttonStyle(QuietButtonStyle(isLink: true))
             Button("输入许可证…") { showingLicense = true }
                 .buttonStyle(SoftButtonStyle())
         }
@@ -283,9 +379,8 @@ private struct ProLicenseSheet: View {
             .background(field.fill(DesignTokens.Colors.surface))
             .overlay(
                 field.strokeBorder(
-                    editorFocused
-                        ? DesignTokens.Colors.accent.opacity(0.7) : DesignTokens.Colors.hairline,
-                    lineWidth: editorFocused ? 2 : 1)
+                    editorFocused ? DesignTokens.Focus.ring : DesignTokens.Colors.hairline,
+                    lineWidth: editorFocused ? DesignTokens.Focus.ringWidth : 1)
             )
             .animation(DesignTokens.Motion.quick, value: editorFocused)
             if let errorMessage {

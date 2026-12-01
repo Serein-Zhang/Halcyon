@@ -1,9 +1,10 @@
 import HalcyonCore
 import HalcyonUI
+import ServiceManagement
 import SwiftUI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, modules, menuBar, hotkeys, notifications, system, about
+    case general, appearance, modules, menuBar, notifications, hotkeys, fanControl, about
 
     var id: Self { self }
     var title: String {
@@ -12,9 +13,9 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: String(localized: "外观")
         case .modules: String(localized: "模块")
         case .menuBar: String(localized: "菜单栏")
-        case .hotkeys: String(localized: "快捷键")
         case .notifications: String(localized: "通知")
-        case .system: String(localized: "助手")
+        case .hotkeys: String(localized: "快捷键")
+        case .fanControl: String(localized: "折扇")
         case .about: String(localized: "关于")
         }
     }
@@ -41,6 +42,7 @@ struct SettingsView: View {
     @State private var moduleError: String?
     @State private var category: SettingsCategory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
 
     init(category: SettingsCategory = .general) {
         _category = State(initialValue: category)
@@ -61,16 +63,17 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 28) {
                         switch category {
                         case .general:
-                            general
-                            sampling
+                            startup
+                            readings
                         case .appearance: AppearanceSection()
                         case .modules: modules
                         case .menuBar: MenuBarItemsSection()
-                        case .hotkeys: HotkeysSection()
                         case .notifications: notifications
-                        case .system: HelperSection()
-                        case .about:
+                        case .hotkeys: HotkeysSection()
+                        case .fanControl:
+                            HelperSection()
                             ProSection()
+                        case .about:
                             UpdateSection()
                             AboutCard()
                         }
@@ -84,21 +87,19 @@ struct SettingsView: View {
                     value: category)
             }
         }
-        .tint(DesignTokens.Colors.accent)
+        .tint(DesignTokens.Colors.accentFill)
         .background(DesignTokens.Colors.canvas)
         .onAppear { launchAtLogin.refresh() }
     }
 
-
     /// Segmented choices share a width, so their edges and segments line up from row to row.
     static let choiceWidth: CGFloat = 220
 
-    private var general: some View {
+    private var startup: some View {
         SettingsCard(
-            String(localized: "通用"), symbol: "slider.horizontal.3",
-            note: String(localized: "清晏何时启动，以及温度用哪种单位显示。")
+            String(localized: "启动"), symbol: "power", note: launchAtLoginSummary
         ) {
-            SettingsRow(String(localized: "登录时启动"), detail: launchAtLogin.statusText) {
+            SettingsRow(String(localized: "登录时启动")) {
                 Toggle(
                     "登录时启动",
                     isOn: Binding(
@@ -108,20 +109,72 @@ struct SettingsView: View {
                 .settingsSwitch()
             }
             if launchAtLogin.status == .requiresApproval {
-                Button("打开登录项设置…") { launchAtLogin.openLoginItemsSettings() }
-                    .buttonStyle(SoftButtonStyle())
-                    .controlSize(.small)
-                    .padding(.bottom, 12)
+                SettingsMessage(launchAtLogin.statusText, tint: DesignTokens.Colors.statusAttention) {
+                    Button("打开登录项设置") { launchAtLogin.openLoginItemsSettings() }
+                        .buttonStyle(SoftButtonStyle())
+                        .controlSize(.small)
+                        .fixedSize()
+                }
             }
             if let error = launchAtLogin.errorMessage {
                 SettingsMessage(error)
             }
-            SettingsDivider()
-            SettingsRow(String(localized: "温度单位")) {
+        }
+    }
+
+    /// What happens at the next login, which the switch alone does not say while macOS waits for
+    /// the user's approval.
+    private var launchAtLoginSummary: String {
+        switch launchAtLogin.status {
+        case .enabled: String(localized: "登录后会自动在菜单栏打开清晏。")
+        case .requiresApproval: String(localized: "登录时启动还没有生效。")
+        case .notRegistered, .notFound: String(localized: "登录后不会自动打开清晏。")
+        @unknown default: String(localized: "无法读取登录项状态。")
+        }
+    }
+
+    private var readings: some View {
+        SettingsCard(
+            String(localized: "读数"), symbol: "gauge.with.dots.needle.50percent",
+            note: String(localized: "温度单位、读数刷新频率和图表可回看的时长。"),
+            details: String(
+                localized:
+                    "原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则用到的键，以及散热模块开启时收藏的键会持续读取。小组件可能保留最近一次读数摘要。"
+            )
+        ) {
+            SettingsRow(
+                String(localized: "温度单位"), detail: String(localized: "所有温度读数都按此单位显示。")
+            ) {
                 SegmentedControl(
                     String(localized: "温度单位"),
                     options: TemperatureUnit.allCases.map { .init($0.title, value: $0) },
                     selection: $unit
+                )
+                .controlSize(.small)
+                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
+            }
+            SettingsDivider()
+            SettingsRow(
+                String(localized: "采样间隔"),
+                detail: String(localized: "间隔越短读数越及时，后台开销也越大。")
+            ) {
+                SegmentedControl(
+                    String(localized: "采样间隔"),
+                    options: SamplingInterval.allCases.map { .init($0.title, value: $0) },
+                    selection: $samplingInterval
+                )
+                .controlSize(.small)
+                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
+            }
+            SettingsDivider()
+            SettingsRow(
+                String(localized: "历史长度"),
+                detail: String(localized: "图表可回看的时长；只保存在内存中，退出后清除。")
+            ) {
+                SegmentedControl(
+                    String(localized: "历史长度"),
+                    options: HistoryLength.allCases.map { .init($0.title, value: $0) },
+                    selection: $historyLength
                 )
                 .controlSize(.small)
                 .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
@@ -132,18 +185,23 @@ struct SettingsView: View {
     private var modules: some View {
         SettingsCard(
             String(localized: "模块"), symbol: "square.grid.2x2",
-            note: String(localized: "只打开需要的功能；关闭的模块不再显示，也不再为它读取数据。"),
+            note: String(localized: "只打开需要的功能；关闭的模块不再显示，只为它读取的数据也随之停止。"),
             details: String(
                 localized:
-                    "关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
+                    "关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏；菜单栏项目、提醒、风扇曲线和自动规则仍需要的读数会继续读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。"
             )
         ) {
             ForEach(Array(AppModule.allCases.enumerated()), id: \.element) { index, module in
                 if index > 0 {
                     SettingsDivider(inset: ModuleRow.textInset)
                 }
-                ModuleRow(module: module, isOn: moduleBinding(module))
-                    .disabled(module == .fanControl && state.isBusy)
+                let busy = module == .fanControl && state.isBusy
+                ModuleRow(
+                    module: module, isOn: moduleBinding(module),
+                    detail: busy
+                        ? String(localized: "风扇控制正在执行操作，完成后才能关闭。") : module.settingsDetail
+                )
+                .disabled(busy)
             }
             if let moduleError {
                 SettingsMessage(moduleError)
@@ -155,12 +213,12 @@ struct SettingsView: View {
         SettingsCard(
             String(localized: "通知"), symbol: "bell.badge",
             note: String(localized: "温度过高或风扇异常时提醒你；提醒不会改变风扇行为。"),
-            details: String(
-                localized:
-                    "高温提醒使用主温度；传感器提醒分别设置，10 分钟内每个传感器最多提醒一次。风扇转速过低或不可读持续 30 秒时提醒。提醒不改变风扇行为，开启时才请求通知权限。"
-            )
+            details: String(localized: "首次打开任一提醒时，macOS 会询问是否允许清晏发送通知。")
         ) {
-            SettingsRow(String(localized: "高温提醒")) {
+            SettingsRow(
+                String(localized: "高温提醒"),
+                detail: String(localized: "主温度达到阈值时通知，10 分钟内最多一次。")
+            ) {
                 Toggle(
                     "高温提醒",
                     isOn: Binding(
@@ -177,11 +235,16 @@ struct SettingsView: View {
                 .disabled(alerts.isRequestingAuthorization)
             }
             SettingsDivider()
-            SettingsRow(String(localized: "提醒阈值")) {
+            SettingsRow(
+                String(localized: "提醒阈值"),
+                detail: alertEnabled ? nil : String(localized: "先打开高温提醒。")
+            ) {
                 HStack(spacing: 8) {
                     Text(DisplayFormat.temperature(threshold, unit: unit, fractionDigits: 0))
                         .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .foregroundStyle(
+                            alertEnabled
+                                ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textTertiary)
                     Stepper(
                         "提醒阈值", value: $threshold, in: TemperatureAlertPolicy.thresholdRange,
                         step: 1
@@ -193,7 +256,10 @@ struct SettingsView: View {
             }
             .disabled(!alertEnabled)
             SettingsDivider()
-            SettingsRow(String(localized: "风扇异常提醒")) {
+            SettingsRow(
+                String(localized: "风扇异常提醒"),
+                detail: String(localized: "风扇转速过低或读不到持续 30 秒时通知。")
+            ) {
                 Toggle(
                     "风扇异常提醒",
                     isOn: Binding(
@@ -211,65 +277,63 @@ struct SettingsView: View {
                 .settingsSwitch()
                 .disabled(alerts.isRequestingAuthorization)
             }
-            if !sensorPreferences.sensorThresholds.isEmpty {
-                SettingsDivider()
-                sensorAlerts
-            }
+            SettingsDivider()
+            sensorAlerts
             if let message = alerts.message {
-                SettingsMessage(message, tint: DesignTokens.Colors.statusAttention)
-            }
-        }
-    }
-
-    /// Per-sensor thresholds set on the Sensors page, each removable here.
-    private var sensorAlerts: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("已设置的传感器提醒")
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .padding(.top, 12)
-                .padding(.bottom, 4)
-            ForEach(sensorPreferences.sensorThresholds.keys.sorted(), id: \.self) { id in
-                let name = state.snapshot?.sensors.first { $0.id == id }?.name ?? id
-                SensorAlertRow(
-                    name: name,
-                    threshold: DisplayFormat.temperature(
-                        sensorPreferences.sensorThresholds[id], unit: unit)
-                ) {
-                    sensorPreferences.setThreshold(nil, for: id)
+                SettingsMessage(message, tint: DesignTokens.Colors.statusAttention) {
+                    Button("打开通知设置") {
+                        if let url = URL(
+                            string: "x-apple.systempreferences:com.apple.preference.notifications")
+                        {
+                            openURL(url)
+                        }
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .controlSize(.small)
+                    .fixedSize()
                 }
             }
         }
-        .padding(.bottom, 6)
     }
 
-    private var sampling: some View {
-        SettingsCard(
-            String(localized: "采样与历史"), symbol: "clock.arrow.circlepath",
-            note: String(localized: "间隔越短，读数越及时，后台开销也越大。"),
-            details: String(
-                localized:
-                    "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及散热模块开启时收藏的键会持续读取。"
-            )
-        ) {
-            SettingsRow(String(localized: "采样间隔")) {
-                SegmentedControl(
-                    String(localized: "采样间隔"),
-                    options: SamplingInterval.allCases.map { .init($0.title, value: $0) },
-                    selection: $samplingInterval
-                )
-                .controlSize(.small)
-                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
+    /// Per-sensor thresholds are set on the Thermals page; here they are listed, each removable,
+    /// with the way to set one when there are none.
+    private var sensorAlerts: some View {
+        let sensorsOn = model.isEnabled(.sensors)
+        let thresholds = sensorPreferences.sensorThresholds
+        return VStack(alignment: .leading, spacing: 0) {
+            SettingsGroupHeader(String(localized: "传感器提醒")) {
+                if sensorsOn {
+                    Button("前往散热") { model.selection = .sensors }
+                        .buttonStyle(QuietButtonStyle(isLink: true))
+                        .controlSize(.small)
+                }
             }
-            SettingsDivider()
-            SettingsRow(String(localized: "历史长度")) {
-                SegmentedControl(
-                    String(localized: "历史长度"),
-                    options: HistoryLength.allCases.map { .init($0.title, value: $0) },
-                    selection: $historyLength
+            if thresholds.isEmpty {
+                Text(
+                    sensorsOn
+                        ? String(localized: "在「散热」页打开某个传感器的详情即可设置单独的阈值；每个传感器 10 分钟内最多提醒一次。")
+                        : String(localized: "打开「散热」模块后，可为单个传感器设置单独的阈值。")
                 )
-                .controlSize(.small)
-                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+                .padding(.bottom, 12)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(thresholds.keys.sorted(), id: \.self) { id in
+                        let name = state.snapshot?.sensors.first { $0.id == id }?.name ?? id
+                        SensorAlertRow(
+                            name: name,
+                            threshold: DisplayFormat.temperature(
+                                thresholds[id], unit: unit, fractionDigits: 0)
+                        ) {
+                            sensorPreferences.setThreshold(nil, for: id)
+                        }
+                    }
+                }
+                .padding(.bottom, 6)
             }
         }
     }
@@ -297,17 +361,20 @@ struct SettingsView: View {
     }
 }
 
-
-/// A module with its tile, name and scope, and its switch. The tile turns to ink while the
-/// module is off, so the list shows at a glance what is on.
+/// A module with its tile, name and scope, and its switch. The tile fades while the module is
+/// off, so the list shows at a glance what is on. A backend that is not ready is named beside the
+/// module; a ready one needs no badge.
 private struct ModuleRow: View {
     static let tileSize: CGFloat = 28
     static let textInset: CGFloat = tileSize + 12
 
     let module: AppModule
     let isOn: Binding<Bool>
+    let detail: String
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.sweepService) private var sweepService
+    @Environment(\.dailyToolsService) private var dailyToolsService
 
     var body: some View {
         let on = isOn.wrappedValue
@@ -321,16 +388,21 @@ private struct ModuleRow: View {
                 HStack(spacing: 8) {
                     Text(module.title)
                         .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(on ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                        .foregroundStyle(
+                            on ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                     switch module {
-                    case .sweep: SweepBackendBadge()
-                    case .dailyTools: DailyToolsBackendBadge()
-                    default: EmptyView()
+                    case .sweep where sweepService.availability != .ready:
+                        SweepBackendBadge()
+                    case .dailyTools where dailyToolsService.availability != .ready:
+                        DailyToolsBackendBadge()
+                    default:
+                        EmptyView()
                     }
                 }
-                Text(module.settingsDetail)
+                Text(detail)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .opacity(isEnabled ? 1 : 0.5)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -339,7 +411,7 @@ private struct ModuleRow: View {
             Toggle(isOn: isOn) {
                 VStack(alignment: .leading, spacing: 2) {
                     Label(module.title, systemImage: module.symbol)
-                    Text(module.settingsDetail)
+                    Text(detail)
                 }
             }
             .settingsSwitch()
@@ -348,8 +420,6 @@ private struct ModuleRow: View {
         .animation(DesignTokens.Motion.quick, value: on)
     }
 }
-
-
 
 /// One per-sensor alert: the sensor and its threshold, with removal that appears under the
 /// pointer (and is always available to VoiceOver and as a named action).
@@ -373,7 +443,7 @@ private struct SensorAlertRow: View {
                 .truncationMode(.middle)
             Spacer(minLength: 8)
             Text(threshold)
-                .font(.system(size: 13).monospacedDigit())
+                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .frame(minWidth: 72, alignment: .trailing)
             RemoveButton(label: Text("删除 \(name)"), visible: isHovered, action: remove)
@@ -382,7 +452,7 @@ private struct SensorAlertRow: View {
         .padding(.trailing, 4)
         .frame(minHeight: 34)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                 .fill(DesignTokens.Colors.hoverFill)
                 .opacity(isHovered ? 1 : 0))
         .onHover { isHovered = $0 }

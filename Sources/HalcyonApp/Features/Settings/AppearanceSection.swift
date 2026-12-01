@@ -9,52 +9,42 @@ struct AppearanceSection: View {
 
     var body: some View {
         let activeVariant: ResolvedThemeAppearance = colorScheme == .dark ? .night : .day
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-            SettingsCard(
-                String(localized: "日间与夜间"), symbol: "circle.lefthalf.filled",
-                note: String(localized: "也可在侧栏底部、菜单栏面板或使用快捷键 ⇧⌘D 快速切换日间与夜间主题。")
+        SettingsCard(
+            String(localized: "外观"), symbol: "circle.lefthalf.filled",
+            note: String(localized: "跟随系统时随 macOS 自动切换日间与夜间。"),
+            details: String(
+                localized:
+                    "侧栏底部、菜单栏面板的切换按钮和 ⇧⌘D 会固定为日间或夜间；要恢复跟随系统，在这里选择「跟随系统」。界面颜色用来区分类别和表示读数高低，因此不提供自选配色。"
+            )
+        ) {
+            StatusCapsule(
+                title: String(localized: "当前：\(activeVariant.title)"),
+                color: DesignTokens.Colors.textSecondary)
+        } content: {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 16),
+                    GridItem(.flexible(), spacing: 16),
+                    GridItem(.flexible(), spacing: 16),
+                ],
+                spacing: 16
             ) {
-                StatusCapsule(
-                    title: String(localized: "当前：\(activeVariant.title)"),
-                    color: DesignTokens.Colors.accent)
-            } content: {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 16),
-                        GridItem(.flexible(), spacing: 16),
-                        GridItem(.flexible(), spacing: 16),
-                    ],
-                    spacing: 16
-                ) {
-                    ForEach(AppAppearanceMode.allCases) { option in
-                        AppearanceModeOption(
-                            mode: option,
-                            theme: themeManager.descriptor,
-                            selected: themeManager.mode == option
+                ForEach(AppAppearanceMode.allCases) { option in
+                    AppearanceModeOption(
+                        mode: option,
+                        theme: themeManager.descriptor,
+                        selected: themeManager.mode == option
+                    ) {
+                        withAnimation(
+                            DesignTokens.Motion.animation(
+                                for: .standard, reduceMotion: reduceMotion)
                         ) {
-                            withAnimation(
-                                DesignTokens.Motion.animation(
-                                    for: .standard, reduceMotion: reduceMotion)
-                            ) {
-                                themeManager.setMode(option)
-                            }
+                            themeManager.setMode(option)
                         }
                     }
                 }
-                .padding(.vertical, 12)
             }
-
-            SettingsCard(
-                String(localized: "主题方案"), symbol: "paintpalette",
-                note: String(localized: "图表颜色区分类别，温度与状态颜色表达读数含义；日间与夜间色板均保持对比度达标。")
-            ) {
-                VStack(spacing: 0) {
-                    ForEach(ThemeRegistry.all) { descriptor in
-                        ThemeFamilyRow(descriptor: descriptor)
-                    }
-                }
-                .padding(.vertical, 12)
-            }
+            .padding(.vertical, 12)
         }
     }
 }
@@ -238,49 +228,6 @@ private struct MiniWindowMock: View {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .strokeBorder(Color(nsColor: palette.hairlineNSColor), lineWidth: 0.5)
             }
-    }
-}
-
-private struct ThemeFamilyRow: View {
-    let descriptor: ThemeDescriptor
-
-    var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 4) {
-                swatchPair(descriptor.day)
-                swatchPair(descriptor.night)
-            }
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(descriptor.title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                Text(descriptor.summary)
-                    .font(.system(size: 12))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-        }
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func swatchPair(_ palette: ThemeColorPalette) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(palette.color(palette.canvas))
-                .frame(width: 24, height: 24)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color(nsColor: palette.hairlineNSColor), lineWidth: 1)
-                }
-            Circle()
-                .fill(palette.color(palette.accentFill))
-                .frame(width: 8, height: 8)
-                .padding(3)
-        }
     }
 }
 

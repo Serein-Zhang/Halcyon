@@ -234,32 +234,93 @@ struct SettingsDivider: View {
 }
 
 /// A problem or notice about the card it sits in: a warning mark in the tint on a trace of it.
-struct SettingsMessage: View {
+struct SettingsMessage<Accessory: View>: View {
     let text: String
     var tint: Color
+    var symbol: String
+    let accessory: Accessory
 
-    init(_ text: String, tint: Color = DesignTokens.Colors.statusCritical) {
+    /// `accessory` is the one action that resolves the message, such as opening the System
+    /// Settings pane it names; it sits at the trailing edge, or below the text when space is short.
+    init(
+        _ text: String, tint: Color = DesignTokens.Colors.statusCritical,
+        symbol: String = "exclamationmark.triangle.fill",
+        @ViewBuilder accessory: () -> Accessory
+    ) {
         self.text = text
         self.tint = tint
+        self.symbol = symbol
+        self.accessory = accessory()
     }
 
     var body: some View {
-        Label {
+        let label = Label {
             Text(text)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: symbol)
                 .foregroundStyle(tint)
         }
         .font(DesignTokens.TypeSize.metadataFont)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                accessory
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                label
+                accessory
+            }
+        }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.09))
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .fill(tint.opacity(0.09))
         )
         .padding(.vertical, 8)
+    }
+}
+
+extension SettingsMessage where Accessory == EmptyView {
+    init(
+        _ text: String, tint: Color = DesignTokens.Colors.statusCritical,
+        symbol: String = "exclamationmark.triangle.fill"
+    ) {
+        self.init(text, tint: tint, symbol: symbol) { EmptyView() }
+    }
+}
+
+/// A small heading that names the rows after it inside a card, with an optional action on its
+/// trailing edge.
+struct SettingsGroupHeader<Trailing: View>: View {
+    let title: String
+    let trailing: Trailing
+
+    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 2)
+    }
+}
+
+extension SettingsGroupHeader where Trailing == EmptyView {
+    init(_ title: String) {
+        self.init(title) { EmptyView() }
     }
 }
 

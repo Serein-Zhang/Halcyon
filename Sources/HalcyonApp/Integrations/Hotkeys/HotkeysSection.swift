@@ -1,28 +1,42 @@
 import AppKit
 import Carbon.HIToolbox
 import Combine
+import HalcyonCore
 import HalcyonUI
-import QuartzCore
 import SwiftUI
 
 /// The global shortcuts card on the Settings page; reads the same store as HotkeysManager.
 @MainActor
 struct HotkeysSection: View {
-    @ObservedObject private var runtime = HotkeysRuntime.shared
+    /// Shortcuts grouped by what they act on; the fan-mode group only works while Fan Control is on.
+    private static var groups: [(title: String, actions: [HotkeyAction], requiresFanControl: Bool)] {
+        [
+            (String(localized: "菜单栏面板"), [.togglePanel], false),
+            (String(localized: "风扇模式"), [.automatic, .fullSpeed, .toggleLastMode], true),
+        ]
+    }
+
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var runtime: HotkeysRuntime
     @State private var configuration = HotkeysConfiguration()
     @State private var configurationUnreadable = false
     @State private var recording: HotkeyAction?
     @State private var message: String?
     @State private var confirmingReset = false
-    private let store = HotkeysStore()
+    private let store: HotkeysStore
+
+    init(store: HotkeysStore = HotkeysStore(), runtime: HotkeysRuntime = .shared) {
+        self.store = store
+        _runtime = ObservedObject(wrappedValue: runtime)
+    }
 
     var body: some View {
         SettingsCard(
             String(localized: "全局快捷键"), symbol: "command",
-            note: String(localized: "为常用操作设置全局组合键；点击右侧按钮后按下组合即可录制。"),
+            note: String(localized: "在任何应用中都能使用的组合键；默认全部关闭。"),
             details: String(
                 localized:
-                    "默认全部关闭，不需要辅助功能权限。点击录制后按组合键，Esc 取消；录制期间快捷键暂停。支持 Command、Option、Control 和 Shift，不记录 Fn。已被系统或其他应用拦截的组合可能无法录制，请更换组合。"
+                    "不需要辅助功能权限。录制时按 Esc 取消，录制期间已设置的快捷键暂停。可组合 Command、Option、Control 和 Shift，不支持 Fn。被系统或其他应用占用的组合无法注册，请换一个。"
             )
         ) {
             if configurationUnreadable {
@@ -31,11 +45,18 @@ struct HotkeysSection: View {
                     .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
                     .padding(.bottom, 4)
             } else {
-                ForEach(Array(HotkeyAction.allCases.enumerated()), id: \.element) { index, action in
-                    if index > 0 {
-                        SettingsDivider()
+                ForEach(Self.groups.indices, id: \.self) { index in
+                    let group = Self.groups[index]
+                    let fanControlInactive = group.requiresFanControl && !model.isEnabled(.fanControl)
+                    SettingsGroupHeader(group.title)
+                        // The card already provides top padding; reduce the first header's 14 pt to 4.
+                        .padding(.top, index == 0 ? -10 : 0)
+                    ForEach(group.actions.indices, id: \.self) { rowIndex in
+                        if rowIndex > 0 {
+                            SettingsDivider()
+                        }
+                        row(group.actions[rowIndex], fanControlInactive: fanControlInactive)
                     }
-                    row(action)
                 }
             }
             if let globalError = runtime.report?.error {
@@ -50,6 +71,8 @@ struct HotkeysSection: View {
                     .controlSize(.small)
                     .disabled(recording != nil)
                     .padding(.top, 8)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let message {
                 SettingsMessage(message)
@@ -83,12 +106,16 @@ struct HotkeysSection: View {
 
     /// The action and its registration state on the left; the recorder on the right, aligned with
     /// the other controls, with the clear button before it once a combination is set.
-    private func row(_ action: HotkeyAction) -> some View {
+    private func row(_ action: HotkeyAction, fanControlInactive: Bool) -> some View {
         let shortcut = configuration[action]
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(action.title).font(DesignTokens.TypeSize.bodyFont)
-                if shortcut != nil {
+                if fanControlInactive {
+                    stateLabel(
+                        Text("折扇已关闭，此快捷键暂不生效。"), symbol: "pause.circle",
+                        tint: DesignTokens.Colors.textTertiary)
+                } else if shortcut != nil {
                     registrationLabel(for: action)
                 }
             }
@@ -257,7 +284,6 @@ private final class HotkeyRecorderButton: NSButton {
     private var recording = false
     private var eventMonitor: Any?
     private var resignObserver: NSObjectProtocol?
-    private let emptyOutlineLayer = CAShapeLayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -268,10 +294,6 @@ private final class HotkeyRecorderButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = DesignTokens.Corner.control
         layer?.borderWidth = 1
-        emptyOutlineLayer.fillColor = NSColor.clear.cgColor
-        emptyOutlineLayer.lineDashPattern = [3, 2]
-        emptyOutlineLayer.lineWidth = 1
-        layer?.addSublayer(emptyOutlineLayer)
         font = .systemFont(ofSize: 12, weight: .medium)
         target = self
         action = #selector(toggleRecording(_:))
@@ -279,18 +301,6 @@ private final class HotkeyRecorderButton: NSButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
-
-    override func layout() {
-        super.layout()
-        guard let layer else { return }
-        let outlineBounds = CGRect(origin: .zero, size: layer.bounds.size)
-        emptyOutlineLayer.frame = outlineBounds
-        emptyOutlineLayer.path = CGPath(
-            roundedRect: outlineBounds.insetBy(dx: 0.5, dy: 0.5),
-            cornerWidth: DesignTokens.Corner.control,
-            cornerHeight: DesignTokens.Corner.control,
-            transform: nil)
-    }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -351,30 +361,25 @@ private final class HotkeyRecorderButton: NSButton {
         refreshAppearance()
     }
 
-    /// Set bindings keep a quiet surface; empty slots stay transparent until hovered. Focus
-    /// remains visible in both states without using AppKit's system focus ring.
+    /// A flat field: the hover fill with a hairline, its border turning to the accent while it is
+    /// focused or recording. A set combination reads in the primary ink, an empty slot in the
+    /// secondary one, so set and unset differ by their text rather than by the frame.
     private func refreshAppearance() {
         let focused = recording || window?.firstResponder === self
-        let usesDashedBorder = !isSet && !focused
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let backgroundColor =
-                isSet || isHovered
-                ? DesignTokens.Colors.hoverFillNSColor : NSColor.clear
             let borderColor: NSColor
             if focused {
                 borderColor = DesignTokens.Colors.accentFillNSColor
-            } else if !isSet {
-                borderColor = DesignTokens.Colors.textSecondaryNSColor.withAlphaComponent(0.6)
             } else if isHovered {
                 borderColor = DesignTokens.Colors.textTertiaryNSColor.withAlphaComponent(0.24)
             } else {
                 borderColor = DesignTokens.Colors.hairlineNSColor
             }
-            layer?.backgroundColor = backgroundColor.cgColor
+            layer?.backgroundColor =
+                (isHovered ? DesignTokens.Colors.pressFillNSColor
+                    : DesignTokens.Colors.hoverFillNSColor).cgColor
             layer?.borderColor = borderColor.cgColor
-            layer?.borderWidth = focused ? DesignTokens.Focus.ringWidth : (usesDashedBorder ? 0 : 1)
-            emptyOutlineLayer.strokeColor = borderColor.cgColor
-            emptyOutlineLayer.isHidden = !usesDashedBorder
+            layer?.borderWidth = focused ? DesignTokens.Focus.ringWidth : 1
         }
         let color =
             focused
