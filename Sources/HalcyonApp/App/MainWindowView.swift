@@ -219,22 +219,29 @@ private struct SidebarBrand: View {
     var body: some View {
         let statusLabel = String(
             localized: "状态：\(model.statusAssessment?.title ?? String(localized: "等待采样"))")
+        let showsWord = model.statusAssessment?.level != .clear
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
+                // Brand-only sizes: the wordmark is not a page title or a readout.
                 Text("清晏")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer(minLength: 0)
-                HStack(spacing: 5) {
+                HStack(spacing: DesignTokens.Spacing.x1) {
                     Circle()
                         .fill(statusColor)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    if model.statusAssessment?.level != .clear {
+                    if showsWord {
                         Text(model.statusAssessment?.title ?? String(localized: "等待采样"))
                             .font(DesignTokens.TypeSize.metadataFont)
                             .foregroundStyle(statusColor)
                     }
+                }
+                // A badge, not running text: centre it on the wordmark's ideographic middle
+                // (0.38 em above the baseline) whether or not the word is shown.
+                .alignmentGuide(.firstTextBaseline) { dimensions in
+                    dimensions[VerticalAlignment.center] + DesignTokens.Spacing.x2
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(statusLabel)

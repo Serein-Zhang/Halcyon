@@ -49,7 +49,9 @@ package enum DesignTokens {
         package static let primaryButtonFill = Color(nsColor: primaryButtonFillNSColor)
         package static let primaryButtonForeground = Color(nsColor: primaryButtonForegroundNSColor)
         package static let accent = accentText
-        package static let lightShadow = Color(nsColor: NSColor.black.withAlphaComponent(0.05))
+        package static let lightShadow = Color(nsColor: dynamic {
+            NSColor.black.withAlphaComponent($0.lightShadowAlpha)
+        })
         package static let pointerEdgeHighlight = Color(nsColor: NSColor.white.withAlphaComponent(0.30))
 
         package static let cpu = Color(nsColor: paletteColor(\.cpu))
@@ -69,6 +71,25 @@ package enum DesignTokens {
 
         package static func fan(_ id: Int) -> Color { id.isMultiple(of: 2) ? fan1 : fan2 }
 
+        private static let appearanceNames: [NSAppearance.Name] = [
+            .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+        ]
+
+        /// The palette for an appearance match. `bestMatch(from:)` reports the high-contrast
+        /// names only while the system's Increase Contrast setting is on; those names cannot be
+        /// instantiated with `NSAppearance(named:)`, so this mapping is what tests can reach.
+        static func palette(matching name: NSAppearance.Name?) -> ThemeColorPalette {
+            let (variant, increasedContrast): (ResolvedThemeAppearance, Bool) =
+                switch name {
+                case .darkAqua: (.night, false)
+                case .accessibilityHighContrastAqua: (.day, true)
+                case .accessibilityHighContrastDarkAqua: (.night, true)
+                default: (.day, false)
+                }
+            return ThemeRegistry.activeDescriptor.palette(
+                for: variant, increasedContrast: increasedContrast)
+        }
+
         private static func paletteColor(_ keyPath: KeyPath<ThemeColorPalette, UInt32> & Sendable)
             -> NSColor
         {
@@ -79,9 +100,7 @@ package enum DesignTokens {
             -> NSColor
         {
             NSColor(name: nil) { appearance in
-                let variant: ResolvedThemeAppearance =
-                    appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .day
-                return resolve(ThemeRegistry.activeDescriptor.palette(for: variant))
+                resolve(palette(matching: appearance.bestMatch(from: appearanceNames)))
             }
         }
     }
@@ -126,6 +145,8 @@ package enum DesignTokens {
         package static let cardTitle: CGFloat = 13
         package static let body: CGFloat = 13
         package static let metadata: CGFloat = 11
+        /// The trailing chevron of a card or row that opens another page.
+        package static let disclosure: CGFloat = 10
 
         package static let pageTitleFont = Font.system(size: pageTitle, weight: .semibold)
         package static let primaryReadoutFont = Font.system(size: primaryReadout, weight: .semibold)
@@ -133,6 +154,7 @@ package enum DesignTokens {
         package static let cardTitleFont = Font.system(size: cardTitle, weight: .semibold)
         package static let bodyFont = Font.system(size: body, weight: .regular)
         package static let metadataFont = Font.system(size: metadata, weight: .medium)
+        package static let disclosureFont = Font.system(size: disclosure, weight: .semibold)
     }
 
     package enum Motion {

@@ -1,7 +1,26 @@
+import AppKit
 import CoreGraphics
+import SwiftUI
 import Testing
 
 @testable import HalcyonUI
+
+@Test @MainActor
+func segmentedControlAndSelectMenuHaveMatchingHeights() {
+    let sizes: [(ControlSize, CGFloat)] = [(.mini, 24), (.small, 24), (.regular, 28)]
+    for (size, expectedHeight) in sizes {
+        let menu = NSHostingView(rootView: SelectMenu(
+            "Source", selection: .constant(1), options: [.init("First", value: 1)]
+        ).controlSize(size))
+        let segmented = NSHostingView(rootView: SegmentedControl(
+            "Source", options: [.init("First", value: 1), .init("Second", value: 2)],
+            selection: .constant(1)
+        ).controlSize(size))
+
+        #expect(menu.fittingSize.height == expectedHeight)
+        #expect(segmented.fittingSize.height == menu.fittingSize.height)
+    }
+}
 
 @Test func keyboardHighlightCrossesSectionBoundariesAndSkipsEmptySections() {
     let sections: [SelectMenu<String>.Section] = [

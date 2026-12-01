@@ -13,10 +13,11 @@ struct OverviewHero: View {
     let unit: TemperatureUnit
 
     var body: some View {
-        HStack(alignment: .center, spacing: 24) {
-            VStack(alignment: .leading, spacing: 8) {
+        let pressure = (snapshot?.pressure).flatMap { $0 == .unknown ? nil : $0 }
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x6) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 Text(model.statusAssessment?.title ?? String(localized: "等待读取"))
-                    .font(.system(size: 44, weight: .semibold))
+                    .font(DesignTokens.TypeSize.primaryReadoutFont)
                     .tracking(-0.5)
                     .foregroundStyle(statusColor)
                     .accessibilityAddTraits(.isHeader)
@@ -24,20 +25,23 @@ struct OverviewHero: View {
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
                     Text(String(localized: "系统热压力"))
-                    Text(snapshot?.pressure.title ?? String(localized: "未知"))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(pressure?.title ?? DisplayFormat.unavailable)
+                        .foregroundStyle(
+                            pressure == nil
+                                ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
                 }
                 .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .accessibilityElement(children: .combine)
-                HStack(spacing: 20) {
+                HStack(spacing: DesignTokens.Spacing.x6) {
                     sessionStatistic(String(localized: "会话最低"), statistics?.minimum)
                     sessionStatistic(String(localized: "会话最高"), statistics?.maximum)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 4) {
+            VStack(spacing: DesignTokens.Spacing.x1) {
                 TemperatureGauge(celsius: temperature, unit: unit, fractionDigits: 1)
                     .frame(width: 120, height: 120)
                 Text(
@@ -51,8 +55,7 @@ struct OverviewHero: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(width: 180)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(DesignTokens.Spacing.x2)
         .background(alignment: .center) {
             AmbientGlow(
                 color: statusColor, state: model.statusAssessment?.title ?? "waiting", height: 220
@@ -72,7 +75,7 @@ struct OverviewHero: View {
     }
 
     private func sessionStatistic(_ title: String, _ celsius: Double?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
             Text(title)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)

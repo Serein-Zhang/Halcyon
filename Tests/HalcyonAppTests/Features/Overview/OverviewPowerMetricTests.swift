@@ -36,7 +36,7 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
             + String(localized: "电池电量") + " " + DisplayFormat.unavailable)
         #expect(metric.points.map(\.value) == [12, 22, 24])
         #expect(metric.chargeFraction == nil)
-        #expect(metric.chartScale == .automatic(minimumSpan: 1))
+        #expect(metric.chartScale == .automatic(minimumSpan: 2, floor: 0))
         #expect(metric.levelSeverity == .unknown)
         #expect(metric.readoutColor == DesignTokens.Colors.textPrimary)
     }

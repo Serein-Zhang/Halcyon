@@ -100,7 +100,7 @@ package struct LiveChart: View {
                         Spacer(minLength: 8)
                         Text(String(localized: "现在"))
                     }
-                    .font(.system(size: 10, weight: .medium))
+                    .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
                 .frame(height: height)
@@ -157,8 +157,10 @@ package struct LiveChart: View {
                     Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
                 }
                 Text(line.name).foregroundStyle(DesignTokens.Colors.textSecondary)
-                Text(line.points.last.map { format($0.value) } ?? String(localized: "—"))
-                    .monospacedDigit().foregroundStyle(DesignTokens.Colors.textPrimary)
+                let value = line.points.last
+                Text(value.map { format($0.value) } ?? String(localized: "—"))
+                    .monospacedDigit()
+                    .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
             }
             .font(DesignTokens.TypeSize.metadataFont)
             .fixedSize(horizontal: true, vertical: false)
@@ -221,7 +223,8 @@ package struct LiveChart: View {
                         onHover: { x, date in hoverX = x; hoverDate = date })
                     if let hoverDate, let hoverX {
                         let width = min(220, max((plot.width - 32) * 0.48, 1))
-                        let labelHeight = min(plot.height, CGFloat(displayed.lines.count + 1) * 18 + 16)
+                        let labelHeight = min(plot.height, CGFloat(displayed.lines.count + 1) * 18
+                            + DesignTokens.Spacing.x4)
                         let endpoints = displayed.lines.compactMap { line -> CGPoint? in
                             guard let point = line.points.last else { return nil }
                             return CGPoint(x: plot.maxX - 6,
@@ -230,9 +233,13 @@ package struct LiveChart: View {
                         let labelFrame = ChartTooltipLayout.frame(
                             plot: plot, scanX: hoverX,
                             size: CGSize(width: width, height: labelHeight), endpoints: endpoints)
+                        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                         hoverTooltip(at: hoverDate, displayed: displayed)
                             .frame(width: labelFrame.width, height: labelFrame.height, alignment: .topLeading)
-                            .clipped()
+                            .clipShape(shape)
+                            .background(DesignTokens.Colors.floatingSurface, in: shape)
+                            .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
+                            .shadow(color: DesignTokens.Colors.floatingShadow, radius: 12, y: 5)
                             .position(x: labelFrame.midX, y: labelFrame.midY)
                             .allowsHitTesting(false)
                     }
@@ -258,7 +265,7 @@ package struct LiveChart: View {
                                value: displayed.axis.range)
                 }
             }
-            .font(.system(size: 11, weight: .medium))
+            .font(DesignTokens.TypeSize.metadataFont)
             .monospacedDigit()
             .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
@@ -270,27 +277,26 @@ package struct LiveChart: View {
     }
 
     private func hoverTooltip(at date: Date, displayed: ChartSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             Text((displayed.lines.compactMap { ChartHoverSample.nearest(in: $0.points, to: date, interval: readingInterval) }
                 .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.date ?? date)
                 .formatted(.dateTime.hour().minute().second()))
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             ForEach(displayed.lines) { line in
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Circle().fill(seriesColor(for: line)).frame(width: 5, height: 5)
+                let sample = ChartHoverSample.nearest(in: line.points, to: date, interval: readingInterval)
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+                    Circle().fill(seriesColor(for: line)).frame(width: 6, height: 6)
                     Text(line.name)
-                    Spacer(minLength: 4)
-                    Text(ChartHoverSample.nearest(in: line.points, to: date, interval: readingInterval)
-                        .map { format($0.value) } ?? String(localized: "—"))
+                    Spacer(minLength: DesignTokens.Spacing.x1)
+                    Text(sample.map { format($0.value) } ?? String(localized: "—"))
                         .monospacedDigit().fixedSize()
+                        .foregroundStyle(sample == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
                 }
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
         }
         .font(DesignTokens.TypeSize.metadataFont)
-        .padding(8)
-        .background(DesignTokens.Colors.surfaceRaised,
-                    in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
+        .padding(DesignTokens.Spacing.x2)
     }
 
     private func seriesColor(for line: RenderedChartSeries) -> Color {

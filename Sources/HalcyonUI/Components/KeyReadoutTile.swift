@@ -36,29 +36,14 @@ package struct KeyReadoutTile: View {
 
     package var body: some View {
         DesignCard(tint: tint, action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(title)
-                    .font(DesignTokens.TypeSize.cardTitleFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(subtitle)
-                }
-                Spacer(minLength: 0)
-                if action != nil {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(DesignTokens.Colors.textTertiary.opacity(0.75))
-                        .accessibilityHidden(true)
-                }
+            // The subtitle (a sensor or interface name) is the first thing to give way: it shows
+            // whole or not at all, and stays in the tooltip. The title never truncates.
+            ViewThatFits(in: .horizontal) {
+                header(showingSubtitle: true)
+                header(showingSubtitle: false)
             }
             .frame(height: 16, alignment: .leading)
+            .help(subtitle ?? "")
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 DesignReadout(
@@ -69,6 +54,29 @@ package struct KeyReadoutTile: View {
                     .frame(height: 32)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func header(showingSubtitle: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+            Text(title)
+                .font(DesignTokens.TypeSize.cardTitleFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: true, vertical: false)
+            if showingSubtitle, let subtitle {
+                Text(subtitle)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Spacer(minLength: 0)
+            if action != nil {
+                Image(systemName: "chevron.right")
+                    .font(DesignTokens.TypeSize.disclosureFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

@@ -4,34 +4,36 @@ import SwiftUI
 
 extension ChartPlaybackView {
 
-    func setBand(_ band: Band, segments: [ChartPlaybackSegment], color: NSColor,
-                         dashed: Bool, morphFrom oldRange: ClosedRange<Double>?) {
-        let stroke = path(segments, area: false)
-        let area = path(segments, area: true)
-        band.stroke.path = stroke
-        band.mask.path = area
+    func setBand(_ stroke: CAShapeLayer, segments: ArraySlice<ChartPlaybackSegment>, dashed: Bool,
+                 morphFrom oldRange: ClosedRange<Double>?, reshaping: CurveReshape? = nil) {
+        stroke.lineWidth = lineWidth
+        stroke.lineDashPattern = dashed ? [4, 3] : nil
+        setPath(stroke, segments: segments, area: false, morphFrom: oldRange, reshaping: reshaping)
+    }
+
+    func setFill(_ trace: Trace, segments: ArraySlice<ChartPlaybackSegment>,
+                 morphFrom oldRange: ClosedRange<Double>?, reshaping: CurveReshape?) {
         let xStart = segments.first.map { point(time: $0.curve.start, value: 0).x } ?? 0
         let xEnd = segments.last.map { point(time: $0.curve.end, value: 0).x } ?? 0
-        // Gradient and mask share sample coordinates; mask compensates for the gradient's frame.
-        band.gradient.frame = CGRect(x: xStart, y: 0, width: max(1, xEnd - xStart), height: bounds.height)
-        band.mask.position = CGPoint(x: -xStart, y: 0)
-        band.stroke.strokeColor = color.cgColor
-        band.stroke.lineWidth = lineWidth
-        band.stroke.lineDashPattern = dashed ? [4, 3] : nil
-        band.gradient.colors = [color.withAlphaComponent(0.22).cgColor, color.withAlphaComponent(0).cgColor]
+        // One mask spans the whole trace; adjacent playback bands never form fill edges.
+        trace.gradient.frame = CGRect(x: xStart, y: 0, width: max(1, xEnd - xStart), height: bounds.height)
+        trace.mask.position = CGPoint(x: -xStart, y: 0)
+        setPath(trace.mask, segments: segments, area: true, morphFrom: oldRange, reshaping: reshaping)
+    }
+
+    private func setPath(_ layer: CAShapeLayer, segments: ArraySlice<ChartPlaybackSegment>, area: Bool,
+                         morphFrom oldRange: ClosedRange<Double>?, reshaping: CurveReshape?) {
+        let target = path(segments, area: area)
+        layer.path = target
         if let oldRange {
-            animatePath(band.stroke, from: path(segments, area: false, in: oldRange), to: stroke, duration: 0.25)
-            animatePath(band.mask, from: path(segments, area: true, in: oldRange), to: area, duration: 0.25)
+            animatePath(layer, from: path(segments, area: area, in: oldRange), to: target, duration: 0.25)
+        } else if let reshaping {
+            animatePath(layer, from: path(segments, area: area, reshaping: reshaping), to: target, duration: 0.35)
         }
     }
 
-    func morphBand(_ band: Band, from: [ChartPlaybackSegment], to: [ChartPlaybackSegment], duration: Double) {
-        animatePath(band.stroke, from: path(from, area: false), to: path(to, area: false), duration: duration)
-        animatePath(band.mask, from: path(from, area: true), to: path(to, area: true), duration: duration)
-    }
-
-    private func animatePath(_ layer: CAShapeLayer, from: CGPath?, to: CGPath, duration: Double) {
-        guard let from, elementTypes(from) == elementTypes(to), !to.isEmpty else { return }
+    private func animatePath(_ layer: CAShapeLayer, from: CGPath, to: CGPath, duration: Double) {
+        guard !to.isEmpty, elementTypes(from) == elementTypes(to) else { return }
         let animation = CABasicAnimation(keyPath: "path")
         animation.fromValue = from
         animation.toValue = to
@@ -101,12 +103,15 @@ extension ChartPlaybackView {
         CATransaction.setDisableActions(true)
         for line in lines {
             guard let trace = traces[line.id] else { continue }
-            for band in [trace.history, trace.settling, trace.reveal] {
-                band.stroke.strokeColor = line.color.cgColor
-                band.gradient.colors = [line.color.withAlphaComponent(0.22).cgColor, line.color.withAlphaComponent(0).cgColor]
-            }
+            let color = line.color.cgColor
+            trace.history.strokeColor = color
+            trace.settling.strokeColor = color
+            trace.reveal.strokeColor = color
+            trace.gradient.colors = [
+                line.color.withAlphaComponent(0.22).cgColor, line.color.withAlphaComponent(0).cgColor,
+            ]
             trace.halo.fillColor = line.color.withAlphaComponent(0.30).cgColor
-            trace.dot.fillColor = line.color.cgColor
+            trace.dot.fillColor = color
         }
         CATransaction.commit()
     }

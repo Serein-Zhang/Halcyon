@@ -12,7 +12,10 @@ package struct StatusCapsule: View {
 
     package var body: some View {
         HStack(spacing: DesignTokens.Spacing.x2) {
-            Circle().fill(color).frame(width: 7, height: 7)
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
             Text(title)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -20,7 +23,8 @@ package struct StatusCapsule: View {
         .padding(.horizontal, DesignTokens.Spacing.x3)
         .padding(.vertical, DesignTokens.Spacing.x1)
         .background(
-            color.opacity(0.12), in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
+            color.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule, style: .continuous))
     }
 }
 

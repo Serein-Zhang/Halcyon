@@ -75,7 +75,7 @@ package struct SelectMenu<Value: Hashable>: View {
         }
         .buttonStyle(.plain)
         .focused($triggerFocused)
-        .opacity(isEnabled ? 1 : 0.45)
+        .opacity(isEnabled ? 1 : 0.4)
         .onHover { inside in
             withAnimation(
                 DesignTokens.Motion.animation(
@@ -106,14 +106,13 @@ struct SelectMenuTrigger: View {
     let isHovered: Bool
     let compact: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-        HStack(spacing: 8) {
+        HStack(spacing: DesignTokens.Spacing.x2) {
             Text(text)
                 .font(.system(size: DesignTokens.TypeSize.body, weight: .regular))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .foregroundStyle(
+                    text == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
@@ -122,24 +121,20 @@ struct SelectMenuTrigger: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .accessibilityHidden(true)
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 7)
-        .frame(height: compact ? 22 : 26)
+        .padding(.horizontal, DesignTokens.Spacing.x2)
+        .frame(height: SelectionControlMetrics.height(compact: compact))
         .background {
             shape
-                .fill(colorScheme == .dark ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.surface)
+                .fill(DesignTokens.Colors.hoverFill)
                 .overlay {
                     shape.fill(DesignTokens.Colors.hoverFill).opacity(isHovered ? 1 : 0)
                 }
         }
         .overlay {
             shape.strokeBorder(
-                isOpen ? DesignTokens.Colors.accentFill : DesignTokens.Colors.hairline,
+                isOpen ? DesignTokens.Colors.accentFill.opacity(0.7) : DesignTokens.Colors.hairline,
                 lineWidth: 1)
         }
-        .shadow(
-            color: colorScheme == .light ? DesignTokens.Colors.lightShadow : .clear,
-            radius: 2, x: 0, y: 1)
         .contentShape(shape)
     }
 }

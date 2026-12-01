@@ -15,8 +15,9 @@ struct OverviewPowerMetric {
     let levelSeverity: BatteryLevelSeverity
     let chargeStatus: ChargeStatus
 
+    /// Watts share the whole-machine power tile's range, so a 1 W wobble never fills the height.
     var chartScale: LiveChartScale {
-        chargeFraction != nil ? .percentage : .automatic(minimumSpan: 1)
+        chargeFraction != nil ? .percentage : .automatic(minimumSpan: 2, floor: 0)
     }
 
     var readoutColor: Color {

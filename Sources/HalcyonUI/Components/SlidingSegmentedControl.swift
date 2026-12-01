@@ -29,6 +29,10 @@ package struct SegmentedControl<Value: Hashable>: View {
     }
 }
 
+enum SelectionControlMetrics {
+    static func height(compact: Bool) -> CGFloat { compact ? 24 : 28 }
+}
+
 /// Shared visuals, keyboard interaction and semantic representation for both rail styles.
 struct SlidingSelectionRail<Value: Hashable>: View {
     let title: String
@@ -49,10 +53,12 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     @State private var focusRing = FocusRingState<Value>()
 
     private var height: CGFloat {
-        contentWidth ? 32 : (controlSize == .small || controlSize == .mini ? 24 : 28)
+        contentWidth ? 32 : SelectionControlMetrics.height(
+            compact: controlSize == .small || controlSize == .mini)
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
         HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { index in
                 let option = options[index]
@@ -113,16 +119,14 @@ struct SlidingSelectionRail<Value: Hashable>: View {
         .frame(height: height)
         .coordinateSpace(name: slider)
         .onPreferenceChange(SelectionOptionFramesKey.self) { optionFrames = $0 }
-        .background(
-            DesignTokens.Colors.hoverFill,
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(DesignTokens.Colors.hoverFill, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            shape
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            shape
                 .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
                 .opacity(focusRing.showsRing(
                     isFocused: nativeFocus.isFocused, isEnabled: isEnabled) ? 1 : 0)
@@ -152,12 +156,13 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     }
 
     private var selectedSurface: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule, style: .continuous)
+        return shape
             // Dark: one more hoverFill layer on the track, so the thumb reads lighter than the
             // groove (a solid surfaceRaised thumb read darker than the 8% white track).
             .fill(colorScheme == .dark ? DesignTokens.Colors.hoverFill : DesignTokens.Colors.surface)
             .overlay(alignment: .top) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                shape
                     .strokeBorder(DesignTokens.Colors.edgeHighlight, lineWidth: 1)
             }
             .shadow(

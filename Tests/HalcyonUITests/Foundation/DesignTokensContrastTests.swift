@@ -152,6 +152,46 @@ private func foundationContrast(_ first: NSColor, _ second: NSColor) throws -> D
     }
 }
 
+/// High-contrast appearance names cannot be instantiated; `bestMatch(from:)` reports them only
+/// while the system setting is on. The mapping from that match to a palette is what changes.
+@Test func increaseContrastMatchesSelectStrongerPalettes() throws {
+    for (normal, increased) in [
+        (NSAppearance.Name.aqua, NSAppearance.Name.accessibilityHighContrastAqua),
+        (.darkAqua, .accessibilityHighContrastDarkAqua),
+    ] {
+        let base = DesignTokens.Colors.palette(matching: normal)
+        let strong = DesignTokens.Colors.palette(matching: increased)
+        #expect(strong.canvas == base.canvas, "\(increased) keeps the surfaces")
+        #expect(strong.hairlineAlpha > base.hairlineAlpha, "\(increased) hairline")
+        let canvas = foundationColor(base.canvas)
+        #expect(
+            try foundationContrast(foundationColor(strong.textTertiary), canvas)
+                > foundationContrast(foundationColor(base.textTertiary), canvas),
+            "\(increased) tertiary text")
+    }
+    #expect(DesignTokens.Colors.palette(matching: nil) == DesignTokens.Colors.palette(matching: .aqua))
+}
+
+@Test func highContrastDesignTokensMeetTextAndHairlineTargets() throws {
+    for variant in [ResolvedThemeAppearance.day, .night] {
+        let normal = ThemeRegistry.halcyon.palette(for: variant)
+        let increased = normal.increasingContrast(for: variant)
+        for background in [increased.canvas, increased.sidebar, increased.surface,
+                           increased.surfaceRaised, increased.floatingSurface] {
+            let color = foundationColor(background)
+            #expect(try foundationContrast(foundationColor(increased.textPrimary), color) >= 7, "\(variant) primary on \(background)")
+            #expect(try foundationContrast(foundationColor(increased.textSecondary), color) >= 7, "\(variant) secondary on \(background)")
+            #expect(try foundationContrast(foundationColor(increased.textTertiary), color) >= 4.5, "\(variant) tertiary on \(background)")
+        }
+
+        let surface = foundationColor(normal.surface)
+        let normalHairline = try foundationComposite(normal.hairlineNSColor, over: surface)
+        let increasedHairline = try foundationComposite(increased.hairlineNSColor, over: surface)
+        #expect(try foundationContrast(increasedHairline, surface) > foundationContrast(normalHairline, surface),
+                "\(variant) hairline")
+    }
+}
+
 @Test func temperatureStopsTrackPerceptualCurveAndClipToVisibleRange() throws {
     for scheme in [ColorScheme.light, .dark] {
         let stops = TemperatureRamp.stops(through: 105, in: 30...105, scheme: scheme)

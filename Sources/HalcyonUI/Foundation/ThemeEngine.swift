@@ -13,20 +13,20 @@ package struct ThemeColorPalette: Equatable, Sendable {
     /// Menus, popovers and other layers that float above the window.
     package let floatingSurface: UInt32
     package let floatingShadowAlpha: CGFloat
-    package let hairlineAlpha: CGFloat
+    package private(set) var hairlineAlpha: CGFloat
     package let hairlineUsesWhite: Bool
-    package let edgeHighlightAlpha: CGFloat
-    package let lightShadowAlpha: CGFloat
+    package private(set) var edgeHighlightAlpha: CGFloat
+    package private(set) var lightShadowAlpha: CGFloat
 
     package let textPrimary: UInt32
-    package let textSecondary: UInt32
-    package let textTertiary: UInt32
+    package private(set) var textSecondary: UInt32
+    package private(set) var textTertiary: UInt32
 
     package let accentText: UInt32
     package let accentFill: UInt32
-    package let accentSurfaceAlpha: CGFloat
-    package let hoverFillAlpha: CGFloat
-    package let pressFillAlpha: CGFloat
+    package private(set) var accentSurfaceAlpha: CGFloat
+    package private(set) var hoverFillAlpha: CGFloat
+    package private(set) var pressFillAlpha: CGFloat
     package let primaryButtonFill: UInt32
     package let primaryButtonForeground: UInt32
 
@@ -57,6 +57,29 @@ package struct ThemeColorPalette: Equatable, Sendable {
         Color(nsColor: nsColor(hex, alpha: alpha))
     }
 
+    package func increasingContrast(for appearance: ResolvedThemeAppearance) -> ThemeColorPalette {
+        var palette = self
+        switch appearance {
+        case .day:
+            palette.hairlineAlpha = 0.18
+            palette.hoverFillAlpha = 0.09
+            palette.pressFillAlpha = 0.14
+            palette.accentSurfaceAlpha = 0.18
+            palette.lightShadowAlpha = 0.08
+            palette.textSecondary = 0x434956
+            palette.textTertiary = 0x5B6270
+        case .night:
+            palette.hairlineAlpha = 0.20
+            palette.edgeHighlightAlpha = 0.12
+            palette.hoverFillAlpha = 0.12
+            palette.pressFillAlpha = 0.16
+            palette.accentSurfaceAlpha = 0.20
+            palette.textSecondary = 0xBCC3CD
+            palette.textTertiary = 0x9BA3AF
+        }
+        return palette
+    }
+
     package var hairlineNSColor: NSColor {
         (hairlineUsesWhite ? NSColor.white : NSColor.black).withAlphaComponent(hairlineAlpha)
     }
@@ -83,6 +106,16 @@ package struct ThemeDescriptor: Identifiable, Equatable, Sendable {
     package let id: AppThemeID
     package let day: ThemeColorPalette
     package let night: ThemeColorPalette
+    private let highContrastDay: ThemeColorPalette
+    private let highContrastNight: ThemeColorPalette
+
+    init(id: AppThemeID, day: ThemeColorPalette, night: ThemeColorPalette) {
+        self.id = id
+        self.day = day
+        self.night = night
+        highContrastDay = day.increasingContrast(for: .day)
+        highContrastNight = night.increasingContrast(for: .night)
+    }
 
     package var title: String { id.title }
     package var summary: String { id.summary }
@@ -91,6 +124,14 @@ package struct ThemeDescriptor: Identifiable, Equatable, Sendable {
         switch appearance {
         case .day: day
         case .night: night
+        }
+    }
+
+    func palette(for appearance: ResolvedThemeAppearance, increasedContrast: Bool) -> ThemeColorPalette {
+        guard increasedContrast else { return palette(for: appearance) }
+        switch appearance {
+        case .day: return highContrastDay
+        case .night: return highContrastNight
         }
     }
 }
@@ -146,7 +187,8 @@ package enum ThemeRegistry {
             hairlineAlpha: 0.07,
             hairlineUsesWhite: true,
             edgeHighlightAlpha: 0.06,
-            lightShadowAlpha: 0,
+            // Preserve the token's normal opacity; dark surfaces do not use this shadow.
+            lightShadowAlpha: 0.05,
             textPrimary: 0xECEFF3,
             textSecondary: 0x9BA3AF,
             textTertiary: 0x858D9B,
