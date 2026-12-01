@@ -310,6 +310,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         var cancellationReached = false
         for (index, candidate) in candidates.enumerated() {
             let outcome: SweepItemOutcome
+            var canRestoreInFinderOnly = false
             if cancellationReached || Task<Never, Never>.isCancelled {
                 cancellationReached = true
                 outcome = .notStarted
@@ -319,7 +320,11 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
                     switch method {
                     case .trash:
                         let record = try await actions.trash(candidate, cancellationCheck)
-                        trashed[record.originalURL] = record
+                        if record.canUndoInApp {
+                            trashed[record.originalURL] = record
+                        } else {
+                            canRestoreInFinderOnly = true
+                        }
                         outcome = .trashed
                     case .direct:
                         let result = try await actions.deleteImmediately(candidate, cancellationCheck)
@@ -338,7 +343,9 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
                     outcome = .failed(Self.failure(for: error))
                 }
             }
-            outcomes.append(SweepBatchItemResult(url: candidate.url, outcome: outcome))
+            outcomes.append(SweepBatchItemResult(
+                url: candidate.url, outcome: outcome, canRestoreInFinderOnly: canRestoreInFinderOnly
+            ))
             report(index + 1)
         }
 

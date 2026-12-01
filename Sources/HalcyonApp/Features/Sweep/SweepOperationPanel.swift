@@ -29,7 +29,9 @@ struct SweepOperationPanel: View {
     }
 
     private func header(for result: SweepBatchResult) -> some View {
-        HStack(spacing: DesignTokens.Spacing.x2) {
+        let recoverySummary = model.trashRecoverySummary
+
+        return HStack(spacing: DesignTokens.Spacing.x2) {
             Image(systemName: hasUnfinishedItems(in: result) ? "exclamationmark.triangle.fill" : completionSymbol)
                 .foregroundStyle(
                     hasUnfinishedItems(in: result)
@@ -42,9 +44,17 @@ struct SweepOperationPanel: View {
                 Text(completionSize(for: result))
                     .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                if recoverySummary.finderOnlyRestoreCount > 0 {
+                    Text(trashRecoveryMessage(for: recoverySummary))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: DesignTokens.Spacing.x2)
-            if let receipt = result.undoReceipt, model.lastBatchKind == .trash {
+            if let receipt = result.undoReceipt,
+               model.lastBatchKind == .trash,
+               !recoverySummary.allTrashedItemsRequireFinderRestore {
                 Button("撤销") {
                     Task { await model.undo(using: service) }
                 }
@@ -173,6 +183,12 @@ struct SweepOperationPanel: View {
             ? String(localized: "移入废纸篓的分配大小 ≥ \(formattedSize)")
             : String(localized: "移入废纸篓的分配大小 \(formattedSize)")
     }
+    private func trashRecoveryMessage(for summary: SweepViewModel.TrashRecoverySummary) -> String {
+        summary.allTrashedItemsRequireFinderRestore
+            ? String(localized: "可在访达废纸篓中恢复")
+            : String(localized: "其中 \(SweepFormat.count(summary.finderOnlyRestoreCount)) 项只能在访达废纸篓中恢复")
+    }
+
 
     private func hasUnfinishedItems(in result: SweepBatchResult) -> Bool {
         result.items.contains { isUnfinished($0.outcome) }
@@ -228,6 +244,12 @@ private struct SweepOperationItemRow: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
+                if case .trashed = item.outcome, item.canRestoreInFinderOnly {
+                    Text("可在访达废纸篓中恢复")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if case .failed(let failure) = item.outcome {
                     Text(failure.userMessage)
                         .font(DesignTokens.TypeSize.metadataFont)

@@ -1160,3 +1160,7 @@
 "指向方块查看应用占用；点按方块展开它在磁盘上的位置。" = "Point at a tile to see how much an app holds. Click it to list its locations on disk.";
 "指向方块查看类别占用；点按方块展开它在磁盘上的位置。" = "Point at a tile to see how much a category holds. Click it to list its locations on disk.";
 "其余" = "Others";
+
+/* 拂尘访达恢复 */
+"可在访达废纸篓中恢复" = "Can be restored from Finder Trash";
+"其中 %@ 项只能在访达废纸篓中恢复" = "Only %@ item(s) can be restored from Finder Trash";
