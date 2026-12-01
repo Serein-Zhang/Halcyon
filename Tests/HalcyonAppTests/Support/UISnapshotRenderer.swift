@@ -10,9 +10,21 @@ import Testing
 
 @Suite(.serialized)
 struct UISnapshotRenderer {
+    /// Renders in `HALCYON_UI_SNAPSHOT_LANGUAGE` (Chinese when unset); see `SnapshotLanguage`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderPages() async throws {
+        try await renderPages(in: SnapshotLanguage.requested())
+    }
+
+    /// Every main-window page plus the shared extras, with strings looked up in `language`.
+    @MainActor
+    func renderPages(in language: SnapshotLanguage) async throws {
+        try await language.rendering { try await renderEveryPage() }
+    }
+
+    @MainActor
+    private func renderEveryPage() async throws {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
@@ -623,8 +635,11 @@ struct UISnapshotRenderer {
         var system = SystemMetrics()
         // A slow swell plus a little jitter, so charts look like a real session rather than a tone.
         let wave = sin(Double(index) / 60) * 0.8 + sin(Double(index) / 7) * 0.2
-        system.cpuUsage = 0.32 + wave * 0.08
-        system.cpuCoreUsage = (0..<10).map { 0.15 + Double($0) * 0.035 + wave * 0.03 }
+        // Whole-machine usage is the tick-weighted mean of the logical CPUs (`CPUUsageSampler`);
+        // every core here ticks equally, so it is the plain mean.
+        let cores = (0..<10).map { 0.15 + Double($0) * 0.035 + wave * 0.08 }
+        system.cpuCoreUsage = cores
+        system.cpuUsage = cores.reduce(0, +) / Double(cores.count)
         system.performanceCoreCount = 8
         system.efficiencyCoreCount = 2
         system.loadAverage1 = 2.1

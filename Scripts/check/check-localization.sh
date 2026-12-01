@@ -29,13 +29,91 @@ TABLES = {
     'shortcuts': root / 'Resources/Widget/en.lproj/AppShortcuts.strings',
 }
 
+def duplicate_localization_keys(source):
+    """Return (line, key, first_line) for each repeated strings-table key."""
+    tokens = []
+    i = 0
+    line = 1
+    while i < len(source):
+        char = source[i]
+        if char.isspace():
+            if char == '\n':
+                line += 1
+            i += 1
+            continue
+        if source.startswith('//', i):
+            end = source.find('\n', i + 2)
+            if end < 0:
+                break
+            i = end
+            continue
+        if source.startswith('/*', i):
+            end = source.find('*/', i + 2)
+            if end < 0:
+                break
+            line += source.count('\n', i, end + 2)
+            i = end + 2
+            continue
+        if char == '"':
+            start = i
+            string_line = line
+            i += 1
+            terminated = False
+            while i < len(source):
+                if source[i] == '\\':
+                    if i + 1 < len(source):
+                        if source[i + 1] == '\n':
+                            line += 1
+                        i += 2
+                    else:
+                        i += 1
+                elif source[i] == '"':
+                    i += 1
+                    terminated = True
+                    break
+                else:
+                    if source[i] == '\n':
+                        line += 1
+                    i += 1
+            if terminated:
+                tokens.append(('string', source[start:i], string_line))
+            else:
+                tokens.append(('other', '', string_line))
+            continue
+        if char in '=;':
+            tokens.append(('symbol', char, line))
+        else:
+            tokens.append(('other', char, line))
+        i += 1
+
+    first_lines = {}
+    duplicates = []
+    for index in range(len(tokens) - 3):
+        key_token, equals, value_token, semicolon = tokens[index:index + 4]
+        if (key_token[0] != 'string' or equals[:2] != ('symbol', '=') or
+                value_token[0] != 'string' or semicolon[:2] != ('symbol', ';')):
+            continue
+        try:
+            key = json.loads(key_token[1])
+        except ValueError:
+            continue
+        key_line = key_token[2]
+        if key in first_lines:
+            duplicates.append((key_line, key, first_lines[key]))
+        else:
+            first_lines[key] = key_line
+    return duplicates
+
+
 def read_table(path):
     try:
         raw = path.read_text(encoding='utf-8')
-        keys = [json.loads(item) for item in re.findall(
-            r'(?m)^\s*("(?:\\.|[^"\\])*")\s*=', raw)]
-        if len(keys) != len(set(keys)):
-            raise ValueError('duplicate localization keys')
+        duplicates = duplicate_localization_keys(raw)
+        if duplicates:
+            for line, key, first_line in duplicates:
+                print(f'{path.relative_to(root)}:{line}: duplicate localization key: '
+                      f'{key} (first at line {first_line})', file=sys.stderr)
+            sys.exit(1)
         result = subprocess.run(['/usr/bin/plutil', '-convert', 'json', '-o', '-', str(path)],
                                 check=True, capture_output=True, text=True)
         data = json.loads(result.stdout)
@@ -233,6 +311,8 @@ def check(path, source, fragment=None, base=0, helpers=None):
 
 def self_test():
     """Guard against treating arbitrary String expressions as localizable keys."""
+    assert duplicate_localization_keys('"甲" = "A"; "甲" = "B";') == [(1, '甲', 1)]
+    assert duplicate_localization_keys('/* "甲" = "A"; */\n"甲" = "B";') == []
     catalog = tables['app']
     tables['app'] = {'甲': 'A', '乙': 'B'}
     cases = [
