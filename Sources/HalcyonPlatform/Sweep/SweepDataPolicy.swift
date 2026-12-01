@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Security
+import os
 
 /// Snapshot of application identities. Folder aliases are deliberately conservative: a running
 /// product can own a shared vendor folder even if the folder is not named for its bundle ID.
@@ -19,36 +20,80 @@ struct SweepRunningApplications: Sendable {
     }
 
     init(paths: [String], includeDataOwners: Bool, checkCancellation: () throws -> Void) rethrows {
-        for path in Set(paths) {
+        try self.init(uniquePaths: Set(paths), includeDataOwners: includeDataOwners, checkCancellation: checkCancellation)
+    }
+
+    private init(uniquePaths: some Sequence<String>, includeDataOwners: Bool,
+                 checkCancellation: () throws -> Void) rethrows {
+        for path in uniquePaths {
             try checkCancellation()
-            let url = URL(fileURLWithPath: path)
-            bundlePaths.insert(Self.policyPath(url.resolvingSymlinksInPath().path))
-            var s = stat()
-            if stat(path, &s) == 0 {
-                let key = SweepIdentity(s).key
-                bundleKeys.insert(key)
-                if s.st_mode & S_IFMT != S_IFDIR { nonDirectoryBundleKeys.insert(key) }
+            autoreleasepool { addBundle(path, includeDataOwners: includeDataOwners) }
+        }
+    }
+
+    private mutating func addBundle(_ path: String, includeDataOwners: Bool) {
+        let url = URL(fileURLWithPath: path)
+        bundlePaths.insert(Self.policyPath(url.resolvingSymlinksInPath().path))
+        var s = stat()
+        if stat(path, &s) == 0 {
+            let key = SweepIdentity(s).key
+            bundleKeys.insert(key)
+            if s.st_mode & S_IFMT != S_IFDIR { nonDirectoryBundleKeys.insert(key) }
+        }
+        guard includeDataOwners else { return }
+        addLabel(url.deletingPathExtension().lastPathComponent)
+        let bundle = Bundle(url: url)
+        if let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String { addLabel(name) }
+        if let name = bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String { addLabel(name) }
+        if let identifier = bundle?.bundleIdentifier { addIdentifier(identifier) }
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let values = info as? [String: Any] else {
+            groupLookupIncomplete = true
+            return
+        }
+        if let identifier = values[kSecCodeInfoIdentifier as String] as? String { addIdentifier(identifier) }
+        if let team = values[kSecCodeInfoTeamIdentifier as String] as? String { teams.insert(team.lowercased()) }
+        if let rights = values[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
+           let names = rights["com.apple.security.application-groups"] as? [String] {
+            groups.formUnion(names.map { $0.lowercased() })
+        }
+    }
+
+    /// Read the same metadata in bounded, independent batches; only the set union is shared.
+    static func signingSnapshot(paths: [String], cancelled: OSAllocatedUnfairLock<Bool>) throws -> Self {
+        let paths = Array(Set(paths)).sorted()
+        let lanes = min(4, (paths.count + 3) / 4)
+        let checkCancellation: @Sendable () throws -> Void = {
+            if cancelled.withLock({ $0 }) { throw CancellationError() }
+        }
+        guard lanes > 1 else {
+            return try Self(uniquePaths: paths, includeDataOwners: true, checkCancellation: checkCancellation)
+        }
+        let partials = OSAllocatedUnfairLock(initialState: [Self]())
+        DispatchQueue.concurrentPerform(iterations: lanes) { lane in
+            let range = paths.count * lane / lanes ..< paths.count * (lane + 1) / lanes
+            if let partial = try? Self(uniquePaths: paths[range], includeDataOwners: true,
+                                       checkCancellation: checkCancellation) {
+                partials.withLock { $0.append(partial) }
             }
-            if !includeDataOwners { continue }
-            addLabel(url.deletingPathExtension().lastPathComponent)
-            let bundle = Bundle(url: url)
-            if let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String { addLabel(name) }
-            if let name = bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String { addLabel(name) }
-            if let identifier = bundle?.bundleIdentifier { addIdentifier(identifier) }
-            var code: SecStaticCode?
-            var info: CFDictionary?
-            guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
-                  SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                  let values = info as? [String: Any] else {
-                groupLookupIncomplete = true
-                continue
+        }
+        try checkCancellation()
+        return partials.withLock { parts in
+            var result = parts.removeLast()
+            for part in parts {
+                result.bundleKeys.formUnion(part.bundleKeys)
+                result.nonDirectoryBundleKeys.formUnion(part.nonDirectoryBundleKeys)
+                result.bundlePaths.formUnion(part.bundlePaths)
+                result.labels.formUnion(part.labels)
+                result.identifiers.formUnion(part.identifiers)
+                result.groups.formUnion(part.groups)
+                result.teams.formUnion(part.teams)
+                result.groupLookupIncomplete = result.groupLookupIncomplete || part.groupLookupIncomplete
             }
-            if let identifier = values[kSecCodeInfoIdentifier as String] as? String { addIdentifier(identifier) }
-            if let team = values[kSecCodeInfoTeamIdentifier as String] as? String { teams.insert(team.lowercased()) }
-            if let rights = values[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
-               let names = rights["com.apple.security.application-groups"] as? [String] {
-                groups.formUnion(names.map { $0.lowercased() })
-            }
+            return result
         }
     }
 

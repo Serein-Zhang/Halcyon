@@ -8,18 +8,23 @@ import os
 @Suite struct SweepParallelEdgeTests {
     @Test func cancellationClosesScannerOwnedDescriptors() async throws {
         let fixture = try SweepParallelEdgeFixture()
-        for branch in 0..<4 {
-            _ = try fixture.populateDirectory("branch-\(branch)", count: 512)
+        let workerCount = 15
+        let branchCount = 4
+        let filesPerBranch = 512
+        let branchNames = Set((0..<branchCount).map { "branch-\($0)" })
+        for branch in 0..<branchCount {
+            _ = try fixture.populateDirectory("branch-\(branch)", count: filesPerBranch)
         }
 
         let rootPath = fixture.root.path
-        let targetPath = fixture.root.appendingPathComponent("branch-0", isDirectory: true).path
         let (openedDirectories, continuation) = AsyncStream<String>.makeStream()
         let gate = DispatchSemaphore(value: 0)
-        let scanner = makeScanner(workerCount: 15, directoryOpened: { path in
-            guard path == targetPath else { return }
-            continuation.yield(path)
-            gate.wait()
+        let scanner = makeScanner(workerCount: workerCount, directoryOpened: { path in
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            guard branchNames.contains(name) else { return }
+            continuation.yield(name)
+            // An unavailable branch must fail the assertion rather than stall all workers.
+            _ = gate.wait(timeout: .now() + .seconds(5))
         })
         let scan = Task.detached {
             defer { continuation.finish() }
@@ -27,10 +32,17 @@ import os
         }
 
         var cancelledAtOpenedDirectory = false
-        for await path in openedDirectories where path == targetPath {
+        var openedBranches: Set<String> = []
+        var cancellationRequestedAt: UInt64?
+        var callbacksReleasedAt: UInt64?
+        for await branch in openedDirectories {
+            openedBranches.insert(branch)
+            guard openedBranches.count == branchNames.count else { continue }
             cancelledAtOpenedDirectory = true
+            cancellationRequestedAt = DispatchTime.now().uptimeNanoseconds
             scan.cancel()
-            gate.signal()
+            for _ in 0..<branchCount { gate.signal() }
+            callbacksReleasedAt = DispatchTime.now().uptimeNanoseconds
             break
         }
 
@@ -40,9 +52,21 @@ import os
         } catch {
             #expect(error is CancellationError)
         }
+        let workerExitAt = DispatchTime.now().uptimeNanoseconds
         #expect(cancelledAtOpenedDirectory)
+        #expect(openedBranches == branchNames)
         #expect(listOpenFixtureDescriptors(under: rootPath).isEmpty)
         #expect(fixture.openFixtureDescriptors().isEmpty)
+
+        if ProcessInfo.processInfo.environment["HALCYON_SWEEP_CANCELLATION_TIMING"] == "1",
+            let cancellationRequestedAt, let callbacksReleasedAt {
+            print(
+                "[SweepCancellationTiming] cancel_to_worker_exit_ns=\(workerExitAt - cancellationRequestedAt) " +
+                    "callbacks_released_to_worker_exit_ns=\(workerExitAt - callbacksReleasedAt) " +
+                    "worker_count=\(workerCount) active_branches=\(openedBranches.sorted().joined(separator: ",")) " +
+                    "branch_count=\(branchCount) files_per_branch=\(filesPerBranch) " +
+                    "completion=scan_task_returned_after_all_worker_lanes_finished")
+        }
     }
 
     @Test func inaccessibleBranchIsReportedWhileReadableSiblingsContinue() throws {
