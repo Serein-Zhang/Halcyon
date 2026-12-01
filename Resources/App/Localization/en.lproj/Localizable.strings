@@ -1204,7 +1204,6 @@
 "正在安装后台助手" = "Installing the Helper";
 "请在系统弹出的窗口中输入管理员密码。" = "Enter an administrator password in the window macOS shows.";
 "需要输入一次管理员密码；之后切换风扇模式不再询问。" = "Requires an administrator password once; switching fan modes won’t ask again.";
-"更新后台助手" = "Update Helper";
 "清晏已更新，助手也需要同步更新；需要管理员密码。" = "Halcyon was updated, so the Helper needs an update too. Requires an administrator password.";
 "助手没有响应" = "Helper Not Responding";
 "可在「系统设置 › 通用 › 登录项」中确认已允许清晏的后台项目，或重新安装（需要管理员密码）。" = "Make sure Halcyon’s background item is allowed in System Settings › General › Login Items, or reinstall the Helper (requires an administrator password).";
