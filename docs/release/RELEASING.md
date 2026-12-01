@@ -77,13 +77,15 @@ swift run LicenseTool verify --public-key "$(cat "$DIR/license-signing.pub")" <�
 - 许可证：Sparkle 本体为 MIT；其 LICENSE 还包含随附组件的许可：bsdiff 与 SUSignatureVerifier 为 BSD 2-clause，sais-lite 为 MIT，ed25519 为 zlib。全文随 App 发布在 `Contents/Resources/Sparkle-LICENSE.txt`。
 - `Sources/HalcyonApp/Integrations/Updates/Updater.swift` 封装 `SPUStandardUpdaterController`。构建时用 `HALCYON_UPDATE_FEED_URL` 指定固定的 HTTPS appcast 地址，用 `HALCYON_UPDATE_CHANNEL=stable|beta` 指定渠道；不设更新源的本地构建关闭更新，不回退到 GitHub 或其他源。
 - 正式版和测试版使用同一个长期有效的 HTTPS 索引。正式版只接收默认频道（无 `sparkle:channel`）；测试版接收默认频道和 `beta`，因此可以升级到构建号更高的正式版。仅测试条目由 `generate_appcast --channel beta` 标记。GitHub 的 `releases/latest` 并不指向预发布，私有 Release 也不是匿名更新源。
+- 清晏的共享索引为 [appcast.xml](https://raw.githubusercontent.com/Serein-Zhang/Halcyon-Updates/main/appcast.xml)。公开的 `Serein-Zhang/Halcyon-Updates` 只托管索引、签名更新 ZIP 和校验值；源码及手动安装的 DMG 留在私有仓库。更新 ZIP 的下载前缀指向分发仓库里本次构建的独立 Release，不覆盖旧资产。
 - Sparkle 不发送可选的系统概况（机型、CPU、内存等）。更新请求仍会向相应主机及其 CDN 暴露 IP 地址和 User-Agent（如应用及版本信息）；手动检查和启用自动检查是不同的用户选择。
 - Sparkle EdDSA 私钥沿用折扇时期的密钥，由 `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account fanfold` 管理；`HALCYON_SPARKLE_ACCOUNT` 默认 `fanfold`。私钥保存在维护者 Mac 登录钥匙串（service `https://sparkle-project.org`，account `fanfold`），公钥内嵌于 `Resources/App/Info.plist` 的 `SUPublicEDKey`。备份可用 `generate_keys --account fanfold -x <文件>` 导出，并在另一台 Mac 用 `-f <文件>` 导入；备份与私钥同等保密，离线保管。丢失私钥后，已安装版本无法验证新更新。
-- **旧版迁移：** `beta0.3`（`0.3.0`，build `2`）内置的是旧地址，不能通过返回 404 的源收到新源配置。`beta0.3-build3` 是通过 GitHub 手动分发的测试版，不配置自动更新。启用新源后，旧客户端也需通过可信渠道手动安装一次带新源的签名、公证构建；为该构建分配更高的构建号。
+- **旧版迁移：** `beta0.3`（`0.3.0`，构建 `2`）内置的旧地址返回 404，构建 `3` 未配置更新源。两者都需要手动安装签名、公证的 `beta0.3-build4`，才能接收之后构建号更高的 beta 更新。
 
 ## 直接分发（Developer ID、公证、Sparkle）
 
 当前维护机已准备 Team ID `5NVURXBRZM` 的 Developer ID Application 身份及 Sparkle account `fanfold`。首次发布前需以 `xcrun notarytool store-credentials halcyon-notary …` 创建公证钥匙串 profile；发布前确认对应私钥可用、Sparkle 公钥与 `Resources/App/Info.plist` 匹配；不要在仓库保存或输出凭据。证书或凭据需重建时才另行办理，不要重复签发。
+也可直接使用已有 App Store Connect 团队 API 密钥：以 `HALCYON_NOTARY_KEY_PATH`、`HALCYON_NOTARY_KEY_ID` 和 `HALCYON_NOTARY_ISSUER_ID` 向脚本指定钥匙文件、密钥 ID 和签发者 ID，并且不设置 `HALCYON_NOTARY_PROFILE`。脚本不会创建或更改凭据。
 
 可用 `python3 Scripts/release/asc.py get /v1/certificates` 查询 Apple 证书。客户端依赖 Python 的 PyJWT 和 requests，默认从 `~/Library/Application Support/Halcyon/apple-signing/` 读取 API 凭据，也可通过 `HALCYON_ASC_DIR` 指定目录；不要提交或公开凭据。签发、撤销证书及发布仍须分别取得单独授权。
 

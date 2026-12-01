@@ -6,11 +6,13 @@
 #   HALCYON_UPDATE_FEED_URL=https://<persistent-index>/appcast.xml
 #   HALCYON_UPDATE_DOWNLOAD_URL_PREFIX=https://<actual-download-location>/<version>/
 #   HALCYON_UPDATE_APPCAST_SEED=/path/to/trusted-local-appcast.xml
+#   HALCYON_NOTARY_PROFILE=<keychain profile>, or all three:
+#   HALCYON_NOTARY_KEY_PATH, HALCYON_NOTARY_KEY_ID, HALCYON_NOTARY_ISSUER_ID
 #   sh Scripts/release/make-release.sh
 #
 # For a new index, use HALCYON_UPDATE_INITIALIZE_APPCAST=1 instead of a seed. The release script
 # never fetches or publishes the feed. One-time setup: docs/release/RELEASING.md.
-# Output in dist/<version>/: Halcyon-<version>.dmg, Halcyon-<version>-dSYMs.zip (keep, do not
+# Output in dist/<version>-build<build>/: Halcyon-<version>.dmg, Halcyon-<version>-dSYMs.zip (keep, do not
 # publish) and updates/{Halcyon-<version>.zip,appcast.xml}.
 set -eu
 
@@ -36,6 +38,23 @@ DOWNLOAD_PREFIX=$HALCYON_UPDATE_DOWNLOAD_URL_PREFIX
 # Preconditions, all checked before anything is built or uploaded to Apple.
 IDENTITY=${HALCYON_DEVELOPER_ID:-}
 NOTARY_PROFILE=${HALCYON_NOTARY_PROFILE:-}
+NOTARY_KEY_PATH=${HALCYON_NOTARY_KEY_PATH:-}
+NOTARY_KEY_ID=${HALCYON_NOTARY_KEY_ID:-}
+NOTARY_ISSUER_ID=${HALCYON_NOTARY_ISSUER_ID:-}
+if [ -n "$NOTARY_PROFILE" ]; then
+    [ -z "$NOTARY_KEY_PATH$NOTARY_KEY_ID$NOTARY_ISSUER_ID" ] \
+        || fail "choose either HALCYON_NOTARY_PROFILE or the three notary API settings, not both"
+else
+    [ -n "$NOTARY_KEY_PATH" ] && [ -r "$NOTARY_KEY_PATH" ] && [ -n "$NOTARY_KEY_ID" ] && [ -n "$NOTARY_ISSUER_ID" ] \
+        || fail "set HALCYON_NOTARY_PROFILE or all three HALCYON_NOTARY_KEY_PATH/KEY_ID/ISSUER_ID settings"
+fi
+notarytool() {
+    if [ -n "$NOTARY_PROFILE" ]; then
+        xcrun notarytool "$@" --keychain-profile "$NOTARY_PROFILE"
+    else
+        xcrun notarytool "$@" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+    fi
+}
 case "$IDENTITY" in
     "Developer ID Application: "*" ("??????????")") ;;
     "") fail "set HALCYON_DEVELOPER_ID to the full name of a Developer ID Application identity" ;;
@@ -43,9 +62,7 @@ case "$IDENTITY" in
 esac
 /usr/bin/security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\"" \
     || fail "no valid '$IDENTITY' certificate with its private key in the keychain"
-[ -n "$NOTARY_PROFILE" ] || fail "set HALCYON_NOTARY_PROFILE (create it once with: xcrun notarytool store-credentials)"
-xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" --output-format json >/dev/null \
-    || fail "notarytool cannot use keychain profile '$NOTARY_PROFILE'"
+notarytool history --output-format json >/dev/null || fail "notarytool could not authenticate"
 if [ -z "${HALCYON_ALLOW_DIRTY:-}" ] && [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
     fail "the working tree has uncommitted changes; commit them or set HALCYON_ALLOW_DIRTY=1"
 fi
@@ -61,8 +78,8 @@ KEYCHAIN_KEY=$("$SPARKLE_BIN/generate_keys" --account "$ACCOUNT" -p) \
 
 VERSION=$("$PLIST" -c 'Print :CFBundleShortVersionString' "$ROOT/Resources/App/Info.plist")
 BUILD=$("$PLIST" -c 'Print :CFBundleVersion' "$ROOT/Resources/App/Info.plist")
-OUT="$ROOT/dist/$VERSION"
-[ ! -e "$OUT" ] || fail "$OUT already exists; bump the version in Resources/App/Info.plist or move the old output"
+OUT="$ROOT/dist/$VERSION-build$BUILD"
+[ ! -e "$OUT" ] || fail "$OUT already exists; use a new build number or move the old output"
 TAG="v$VERSION"
 
 HALCYON_SIGN_IDENTITY="$IDENTITY" HALCYON_ARCHS="${HALCYON_ARCHS:-arm64 x86_64}" \
@@ -97,12 +114,11 @@ done
 
 # notarize <file>: submits, waits, and fails with Apple's log unless the result is Accepted.
 notarize() {
-    xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait \
-        --output-format json > "$WORK/notary.json" || true
+    notarytool submit "$1" --wait --output-format json > "$WORK/notary.json" || true
     status=$(plutil -extract status raw -o - "$WORK/notary.json" 2>/dev/null || echo unknown)
     if [ "$status" != Accepted ]; then
         if id=$(plutil -extract id raw -o - "$WORK/notary.json" 2>/dev/null); then
-            xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
+            notarytool log "$id" >&2 || true
         else
             cat "$WORK/notary.json" >&2
         fi
