@@ -114,7 +114,12 @@ package final class LiveDailyToolsService: DailyToolsService {
             publishReadback()
             scheduleRefresh()
         }
-        try restore(tool)
+        do {
+            try restore(tool)
+        } catch {
+            if hasResources(for: tool) { restoreFailures[tool] = error.localizedDescription }
+            throw error
+        }
     }
 
     package func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability {
@@ -188,7 +193,12 @@ package final class LiveDailyToolsService: DailyToolsService {
             if let message = restoreFailures[tool], hasResources(for: tool) {
                 return .failed(message, canRestore: true)
             }
-            guard let effect else { return .inactive }
+            guard let effect else {
+                // A stale assertion, partial cover or disabled tap may still need cleanup.
+                return hasResources(for: tool)
+                    ? .failed(String(localized: "系统未确认工具已生效。"), canRestore: true)
+                    : .inactive
+            }
             return .active(effect: effect, until: leases[tool]?.deadline)
         } catch {
             let canRestore = hasResources(for: tool)

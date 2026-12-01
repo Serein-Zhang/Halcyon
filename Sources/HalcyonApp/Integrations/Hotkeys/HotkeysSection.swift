@@ -8,11 +8,11 @@ import SwiftUI
 /// The global shortcuts card on the Settings page; reads the same store as HotkeysManager.
 @MainActor
 struct HotkeysSection: View {
-    /// Shortcuts grouped by what they act on; the fan-mode group only works while Fan Control is on.
-    private static var groups: [(title: String, actions: [HotkeyAction], requiresFanControl: Bool)] {
+    private static var groups: [(title: String, actions: [HotkeyAction], module: AppModule?)] {
         [
-            (String(localized: "菜单栏面板"), [.togglePanel], false),
-            (String(localized: "风扇模式"), [.automatic, .fullSpeed, .toggleLastMode], true),
+            (String(localized: "菜单栏面板"), [.togglePanel], nil),
+            (String(localized: "风扇模式"), [.automatic, .fullSpeed, .toggleLastMode], .fanControl),
+            (String(localized: "日常工具"), [.toggleKeepAwake], .dailyTools),
         ]
     }
 
@@ -47,7 +47,7 @@ struct HotkeysSection: View {
             } else {
                 ForEach(Self.groups.indices, id: \.self) { index in
                     let group = Self.groups[index]
-                    let fanControlInactive = group.requiresFanControl && !model.isEnabled(.fanControl)
+                    let moduleInactive = group.module.map { !model.isEnabled($0) } ?? false
                     SettingsGroupHeader(group.title)
                         // The card already provides top padding; reduce the first header's 14 pt to 4.
                         .padding(.top, index == 0 ? -10 : 0)
@@ -55,7 +55,7 @@ struct HotkeysSection: View {
                         if rowIndex > 0 {
                             SettingsDivider()
                         }
-                        row(group.actions[rowIndex], fanControlInactive: fanControlInactive)
+                        row(group.actions[rowIndex], moduleInactive: moduleInactive)
                     }
                 }
             }
@@ -80,6 +80,9 @@ struct HotkeysSection: View {
         }
         .onAppear { loadConfiguration() }
         .onDisappear { cancelRecording() }
+        .onChange(of: model.isEnabled(.dailyTools)) { enabled in
+            if !enabled, recording == .toggleKeepAwake { cancelRecording() }
+        }
         .onReceive(
             NotificationCenter.default.publisher(for: .hotkeysConfigurationDidChange)
                 .receive(on: DispatchQueue.main)
@@ -106,17 +109,27 @@ struct HotkeysSection: View {
 
     /// The action and its registration state on the left; the recorder on the right, aligned with
     /// the other controls, with the clear button before it once a combination is set.
-    private func row(_ action: HotkeyAction, fanControlInactive: Bool) -> some View {
+    private func row(_ action: HotkeyAction, moduleInactive: Bool) -> some View {
         let shortcut = configuration[action]
+        let unavailableReason = moduleInactive && action == .toggleKeepAwake
+            ? String(localized: "日常工具已关闭，无法录制或使用此快捷键。") : nil
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(action.title).font(DesignTokens.TypeSize.bodyFont)
-                if fanControlInactive {
+                if let unavailableReason {
+                    stateLabel(
+                        Text(unavailableReason), symbol: "pause.circle",
+                        tint: DesignTokens.Colors.textTertiary)
+                } else if moduleInactive {
                     stateLabel(
                         Text("折扇已关闭，此快捷键暂不生效。"), symbol: "pause.circle",
                         tint: DesignTokens.Colors.textTertiary)
-                } else if shortcut != nil {
-                    registrationLabel(for: action)
+                }
+                if shortcut != nil {
+                    registrationLabel(for: action, moduleInactive: moduleInactive)
+                    if action == .toggleKeepAwake, !moduleInactive, let error = runtime.keepAwakeError {
+                        problemLabel(Text(error))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,6 +141,7 @@ struct HotkeysSection: View {
             HotkeyRecorder(
                 action: action, shortcut: shortcut,
                 recording: recording == action,
+                unavailableReason: unavailableReason,
                 begin: { beginRecording(action) },
                 cancel: { cancelRecording() },
                 focusLost: {
@@ -144,11 +158,15 @@ struct HotkeysSection: View {
     }
 
     @ViewBuilder
-    private func registrationLabel(for action: HotkeyAction) -> some View {
+    private func registrationLabel(for action: HotkeyAction, moduleInactive: Bool) -> some View {
         if let report = runtime.report, report.configuration == configuration,
             let state = report.states[action]
         {
             switch state {
+            case .unregistrationFailed(let status):
+                problemLabel(Text("无法停用原快捷键（系统状态码 \(String(status))），请重试。"))
+            case _ where moduleInactive:
+                EmptyView()
             case .registered:
                 stateLabel(
                     Text("已向 macOS 注册"), symbol: "checkmark.circle.fill",
@@ -164,10 +182,12 @@ struct HotkeysSection: View {
             case .systemCheckFailed(let status):
                 problemLabel(Text("无法检查系统快捷键（状态码 \(String(status))）；未注册此组合。"))
             }
-        } else if runtime.manager == nil {
-            problemLabel(Text("快捷键服务尚未运行；此组合未注册。"))
-        } else {
-            stateLabel(Text("等待更新注册状态…"), symbol: "clock", tint: DesignTokens.Colors.textTertiary)
+        } else if !moduleInactive {
+            if runtime.manager == nil {
+                problemLabel(Text("快捷键服务尚未运行；此组合未注册。"))
+            } else {
+                stateLabel(Text("等待更新注册状态…"), symbol: "clock", tint: DesignTokens.Colors.textTertiary)
+            }
         }
     }
 
@@ -192,6 +212,7 @@ struct HotkeysSection: View {
     }
 
     private func beginRecording(_ action: HotkeyAction) {
+        guard action != .toggleKeepAwake || model.isEnabled(.dailyTools) else { return }
         message = nil
         recording = action
         runtime.recording = true
@@ -215,6 +236,10 @@ struct HotkeysSection: View {
     }
 
     private func save(_ shortcut: HotkeyShortcut?, for action: HotkeyAction) {
+        if shortcut != nil, action == .toggleKeepAwake, !model.isEnabled(.dailyTools) {
+            cancelRecording()
+            return
+        }
         do {
             var changed = configuration
             try changed.set(shortcut, for: action)
@@ -248,6 +273,7 @@ private struct HotkeyRecorder: NSViewRepresentable {
     let action: HotkeyAction
     let shortcut: HotkeyShortcut?
     let recording: Bool
+    let unavailableReason: String?
     let begin: () -> Void
     let cancel: () -> Void
     let focusLost: () -> Void
@@ -264,7 +290,8 @@ private struct HotkeyRecorder: NSViewRepresentable {
         view.focusLost = focusLost
         view.capture = capture
         view.invalid = invalid
-        view.configure(action: action, shortcut: shortcut, recording: recording)
+        view.configure(
+            action: action, shortcut: shortcut, recording: recording, unavailableReason: unavailableReason)
     }
 
     static func dismantleNSView(_ view: HotkeyRecorderButton, coordinator: ()) {
@@ -302,9 +329,13 @@ private final class HotkeyRecorderButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { isEnabled }
 
-    func configure(action: HotkeyAction, shortcut: HotkeyShortcut?, recording: Bool) {
+    func configure(
+        action: HotkeyAction, shortcut: HotkeyShortcut?, recording: Bool, unavailableReason: String?
+    ) {
+        isEnabled = unavailableReason == nil
+        let recording = recording && isEnabled
         title =
             recording
             ? String(localized: "按下组合键…") : (shortcut?.displayName ?? String(localized: "录制快捷键…"))
@@ -314,7 +345,7 @@ private final class HotkeyRecorderButton: NSButton {
             recording
                 ? String(localized: "正在录制")
                 : (shortcut?.accessibilityDescription ?? String(localized: "未设置")))
-        setAccessibilityHelp(String(localized: "按下按钮开始录制；按 Escape 取消。"))
+        setAccessibilityHelp(unavailableReason ?? String(localized: "按下按钮开始录制；按 Escape 取消。"))
         if self.recording != recording {
             self.recording = recording
             if recording { startMonitoring() } else { stopMonitoring() }
@@ -365,26 +396,31 @@ private final class HotkeyRecorderButton: NSButton {
     /// focused or recording. A set combination reads in the primary ink, an empty slot in the
     /// secondary one, so set and unset differ by their text rather than by the frame.
     private func refreshAppearance() {
-        let focused = recording || window?.firstResponder === self
+        let focused = isEnabled && (recording || window?.firstResponder === self)
+        let hovered = isEnabled && isHovered
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let borderColor: NSColor
             if focused {
                 borderColor = DesignTokens.Colors.accentFillNSColor
-            } else if isHovered {
+            } else if hovered {
                 borderColor = DesignTokens.Colors.textTertiaryNSColor.withAlphaComponent(0.24)
             } else {
                 borderColor = DesignTokens.Colors.hairlineNSColor
             }
             layer?.backgroundColor =
-                (isHovered ? DesignTokens.Colors.pressFillNSColor
+                (hovered ? DesignTokens.Colors.pressFillNSColor
                     : DesignTokens.Colors.hoverFillNSColor).cgColor
             layer?.borderColor = borderColor.cgColor
             layer?.borderWidth = focused ? DesignTokens.Focus.ringWidth : 1
         }
-        let color =
-            focused
-            ? DesignTokens.Colors.accentTextNSColor
-            : (isSet ? DesignTokens.Colors.textPrimaryNSColor : DesignTokens.Colors.textSecondaryNSColor)
+        let color: NSColor
+        if !isEnabled {
+            color = DesignTokens.Colors.textTertiaryNSColor
+        } else if focused {
+            color = DesignTokens.Colors.accentTextNSColor
+        } else {
+            color = isSet ? DesignTokens.Colors.textPrimaryNSColor : DesignTokens.Colors.textSecondaryNSColor
+        }
         let fontSize: CGFloat = isSet ? 13 : 12
         let buttonFont = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
         let paragraph = NSMutableParagraphStyle()
@@ -407,6 +443,7 @@ private final class HotkeyRecorderButton: NSButton {
     }
 
     @objc private func toggleRecording(_ sender: Any?) {
+        guard isEnabled else { return }
         if recording { cancel() } else { begin() }
     }
 

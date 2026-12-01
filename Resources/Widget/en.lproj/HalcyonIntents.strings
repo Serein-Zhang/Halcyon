@@ -20,3 +20,16 @@
 "清晏尚未准备好，请先打开应用并等待采样。" = "Halcyon is not ready. Open the app and wait for a sample.";
 "当前无法读取芯片温度。" = "The chip temperature is currently unavailable.";
 "当前无法读取所有风扇的转速。" = "One or more fan speeds are currently unavailable.";
+"保持唤醒模式" = "Keep Awake Mode";
+"仅系统" = "System Only";
+"系统与显示器" = "System and Display";
+"开始保持唤醒" = "Start Keep Awake";
+"让系统或系统与显示器保持唤醒。" = "Keep the system, or both the system and display, awake.";
+"持续时间（分钟）" = "Duration (minutes)";
+"填写正整数分钟，留空表示不限时。" = "Enter a positive whole number of minutes, or leave blank for no time limit.";
+"开始保持唤醒：${mode}" = "Start Keep Awake: ${mode}";
+"停止保持唤醒" = "Stop Keep Awake";
+"结束清晏的保持唤醒，让睡眠恢复由系统管理。" = "Stop Halcyon's Keep Awake session and let the system manage sleep again.";
+"获取保持唤醒状态" = "Get Keep Awake Status";
+"检查清晏是否正在保持唤醒。" = "Check whether Halcyon is currently keeping your Mac awake.";
+"保持唤醒状态" = "Keep Awake Status";

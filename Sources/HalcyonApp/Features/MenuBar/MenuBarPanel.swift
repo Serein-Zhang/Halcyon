@@ -11,9 +11,15 @@ struct MenuBarPanel: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.appActions) private var actions
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
         .samplingInterval
+    private let dailyToolsInitialStates: [DailyTool: DailyToolState]?
+
+    init(dailyToolsInitialStates: [DailyTool: DailyToolState]? = nil) {
+        self.dailyToolsInitialStates = dailyToolsInitialStates
+    }
 
     var body: some View {
         let snapshot = state.snapshot
@@ -28,6 +34,8 @@ struct MenuBarPanel: View {
                 HairlineDivider()
                 QuickControl()
             }
+            DailyToolsCompactEntry(
+                isModuleEnabled: model.isEnabled(.dailyTools), initialStates: dailyToolsInitialStates)
             HairlineDivider()
             footer
         }
@@ -43,7 +51,7 @@ struct MenuBarPanel: View {
         }
         .clipped()
         .tint(DesignTokens.Colors.accent)
-        .environment(\.surfaceIsActive, model.popoverVisible)
+        .environment(\.surfaceIsActive, surfaceIsActive && model.popoverVisible)
         .environment(\.readingInterval, samplingInterval.seconds)
     }
 

@@ -51,13 +51,15 @@ struct DashboardView: View {
                 }
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    OverviewHero(
-                        snapshot: snapshot,
-                        temperature: snapshot?.temperature.flatMap {
-                            $0.celsius.isFinite ? $0.celsius : nil
-                        },
-                        statistics: history.temperatureStatistics,
-                        unit: unit)
+                    OverviewDailyToolsNotice(isModuleEnabled: model.isEnabled(.dailyTools)) {
+                        OverviewHero(
+                            snapshot: snapshot,
+                            temperature: snapshot?.temperature.flatMap {
+                                $0.celsius.isFinite ? $0.celsius : nil
+                            },
+                            statistics: history.temperatureStatistics,
+                            unit: unit)
+                    }
                     if model.isEnabled(.fanControl), state.status != .automatic {
                         ControlBanner()
                     }

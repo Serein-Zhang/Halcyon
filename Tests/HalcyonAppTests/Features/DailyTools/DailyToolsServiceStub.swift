@@ -1,0 +1,64 @@
+import Foundation
+import HalcyonCore
+
+@MainActor
+final class DailyToolsServiceStub: DailyToolsService {
+    enum Request: Equatable {
+        case activate(DailyToolEffect, Date?)
+        case deactivate(DailyTool)
+        case perform(DailyToolAction)
+    }
+
+    nonisolated let availability: ModuleBackendAvailability
+    var currentStates: [DailyTool: DailyToolState] {
+        didSet {
+            for continuation in subscribers.values { continuation.yield(currentStates) }
+        }
+    }
+    var activationError: Error?
+    var deactivationErrors: [DailyTool: Error] = [:]
+    var beforeActivation: (@MainActor () async -> Void)?
+    var beforeDeactivation: (@MainActor (DailyTool) async -> Void)?
+    var updatesReadback = true
+    private(set) var requests: [Request] = []
+    private var subscribers: [UUID: AsyncStream<[DailyTool: DailyToolState]>.Continuation] = [:]
+
+    init(states: [DailyTool: DailyToolState] = [:], availability: ModuleBackendAvailability = .ready) {
+        currentStates = Dictionary(uniqueKeysWithValues: DailyTool.allCases.map { ($0, states[$0] ?? .inactive) })
+        self.availability = availability
+    }
+
+    var states: AsyncStream<[DailyTool: DailyToolState]> {
+        let (stream, continuation) = AsyncStream<[DailyTool: DailyToolState]>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.subscribers.removeValue(forKey: id) }
+        }
+        continuation.yield(currentStates)
+        return stream
+    }
+
+    var actionProgress: DailyToolActionProgress { DailyToolActionProgress() }
+    func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability { .ready }
+
+    func activate(_ effect: DailyToolEffect, until: Date?) async throws {
+        requests.append(.activate(effect, until))
+        await beforeActivation?()
+        if let activationError { throw activationError }
+        if updatesReadback { currentStates[effect.tool] = .active(effect: effect, until: until) }
+    }
+
+    func deactivate(_ tool: DailyTool) async throws {
+        requests.append(.deactivate(tool))
+        await beforeDeactivation?(tool)
+        if let error = deactivationErrors[tool] { throw error }
+        if updatesReadback { currentStates[tool] = .inactive }
+    }
+
+    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+        requests.append(.perform(action))
+        return .completed
+    }
+}

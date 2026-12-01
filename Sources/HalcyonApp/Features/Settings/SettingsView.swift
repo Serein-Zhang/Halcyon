@@ -28,6 +28,7 @@ struct SettingsView: View {
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @EnvironmentObject private var alerts: TemperatureAlertController
     @EnvironmentObject private var sensorPreferences: SensorPreferences
+    @Environment(\.turnOffDailyTools) private var turnOffDailyTools
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
@@ -38,7 +39,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.highTemperatureThreshold) private var threshold = TemperatureAlertPolicy
         .defaultThresholdCelsius
     @AppStorage(SettingsKey.fanAnomalyEnabled) private var fanAnomalyEnabled = false
-    /// Why Fan Control stayed on: the fans could not be confirmed back under System Auto.
+    @State private var isRestoringDailyTools = false
     @State private var moduleError: String?
     @State private var category: SettingsCategory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -195,13 +196,17 @@ struct SettingsView: View {
                 if index > 0 {
                     SettingsDivider(inset: ModuleRow.textInset)
                 }
-                let busy = module == .fanControl && state.isBusy
-                ModuleRow(
-                    module: module, isOn: moduleBinding(module),
-                    detail: busy
-                        ? String(localized: "风扇控制正在执行操作，完成后才能关闭。") : module.settingsDetail
-                )
-                .disabled(busy)
+                let restoringDailyTools = module == .dailyTools && isRestoringDailyTools
+                let fanBusy = module == .fanControl && state.isBusy
+                let detail = if restoringDailyTools {
+                    String(localized: "正在恢复日常工具，确认后才会关闭。")
+                } else if fanBusy {
+                    String(localized: "风扇控制正在执行操作，完成后才能关闭。")
+                } else {
+                    module.settingsDetail
+                }
+                ModuleRow(module: module, isOn: moduleBinding(module), detail: detail)
+                    .disabled(restoringDailyTools || fanBusy)
             }
             if let moduleError {
                 SettingsMessage(moduleError)
@@ -338,13 +343,24 @@ struct SettingsView: View {
         }
     }
 
-    /// Turning Fan Control off first hands the fans back to System Auto; while that is not
-    /// confirmed the module stays on and the reason is shown.
+    /// Modules with restorable effects stay on until their restoration is confirmed.
     private func moduleBinding(_ module: AppModule) -> Binding<Bool> {
         Binding(
             get: { model.isEnabled(module) },
             set: { enabled in
-                if module == .fanControl && !enabled {
+                if module == .dailyTools && !enabled {
+                    guard !isRestoringDailyTools else { return }
+                    moduleError = nil
+                    isRestoringDailyTools = true
+                    Task {
+                        defer { isRestoringDailyTools = false }
+                        do {
+                            try await turnOffDailyTools()
+                        } catch {
+                            moduleError = error.localizedDescription
+                        }
+                    }
+                } else if module == .fanControl && !enabled {
                     Task {
                         if let reason = await state.prepareForModuleOff(presets: draft.presets) {
                             moduleError = reason

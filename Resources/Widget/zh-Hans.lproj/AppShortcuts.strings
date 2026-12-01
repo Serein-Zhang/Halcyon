@@ -4,3 +4,9 @@
 "Get chip temperature with ${applicationName}" = "在 ${applicationName} 中获取芯片温度";
 "用 ${applicationName} 获取风扇转速" = "用 ${applicationName} 获取风扇转速";
 "Get fan speed with ${applicationName}" = "在 ${applicationName} 中获取风扇转速";
+"用 ${applicationName} 开始保持唤醒" = "用 ${applicationName} 开始保持唤醒";
+"Start Keep Awake with ${applicationName}" = "在 ${applicationName} 中开始保持唤醒";
+"用 ${applicationName} 停止保持唤醒" = "用 ${applicationName} 停止保持唤醒";
+"Stop Keep Awake with ${applicationName}" = "在 ${applicationName} 中停止保持唤醒";
+"用 ${applicationName} 获取保持唤醒状态" = "用 ${applicationName} 获取保持唤醒状态";
+"Get Keep Awake status with ${applicationName}" = "在 ${applicationName} 中获取保持唤醒状态";

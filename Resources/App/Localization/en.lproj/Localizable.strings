@@ -101,7 +101,6 @@
 "写入操作" = "write operation";
 "切回自动" = "Switch to System Auto";
 "切换到全速模式" = "Switch to full speed";
-"切换到自动模式" = "Switch to System Auto";
 "切换立即生效。退出清晏、Mac 睡眠或芯片温度过高时，风扇会交回系统自动。" = "Changes take effect immediately. Fans return to System Auto when you quit Halcyon, your Mac sleeps, or the chip gets too hot.";
 "切换风扇模式需要安装后台助手，只需输入一次密码。" = "Install the helper to change fan modes. You only need to enter your password once.";
 "删除" = "Delete";
@@ -242,7 +241,6 @@
 "打开主窗口" = "Open Main Window";
 "打开传感器详情" = "Open sensor details";
 "打开传感器页面" = "Open the Sensors page";
-"打开或关闭弹出面板" = "Open or close the popover";
 "打开登录项设置" = "Open Login Items Settings";
 "打开登录项设置…" = "Open Login Items Settings…";
 "找不到指定名称的预设或曲线。" = "No preset or curve with that name was found.";
@@ -1561,3 +1559,20 @@
 "到「设置 › 菜单栏 › 菜单栏项目」选择要显示的读数，到「设置 › 快捷键 › 全局快捷键」录制快捷键。" = "Choose readings under Settings › Menu bar › Menu bar items, and record shortcuts under Settings › Shortcuts › Global Shortcuts.";
 "清晏只在配置了更新源时使用 Sparkle 检查更新，启用自动下载才会自动下载更新包。可在「设置 › 关于 › 更新」中关闭自动检查。" = "Halcyon uses Sparkle to check for updates only when an update feed is configured. It downloads update packages automatically only when automatic downloads are enabled. You can turn off automatic checks under Settings › About › Updates.";
 "在「帮助」的「反馈与关于」或「设置 › 关于 › 清晏 · Halcyon」中查看隐私说明。" = "See Privacy Details under Help › Feedback and About or Settings › About › Halcyon.";
+
+/* 日常工具入口 */
+"日常工具已在清晏设置中关闭。" = "Everyday Tools is off in Halcyon Settings.";
+"日常工具正在处理其他请求，请稍后再试。" = "Everyday Tools is busy. Try again shortly.";
+"保持唤醒的时长必须为有效的正整数分钟。" = "Enter a positive whole number of minutes for Keep Awake.";
+"无法确认日常工具的当前状态。" = "Could not verify the current state of Everyday Tools.";
+"无法关闭日常工具：%@" = "Could not turn off Everyday Tools: %@";
+"%@：%@" = "%@: %@";
+"打开日常工具" = "Open Everyday Tools";
+"另有 %lld 项" = "%lld more";
+"剩余 %@" = "%@ left";
+"正在恢复日常工具，确认后才会关闭。" = "Restoring system state before turning off Everyday Tools.";
+"打开或关闭菜单栏面板" = "Open or close the menu bar panel";
+"切换到系统自动" = "Switch to System Auto";
+"开始或停止保持唤醒" = "Start or stop Keep Awake";
+"无法切换保持唤醒：%@" = "Could not toggle Keep Awake: %@";
+"日常工具已关闭，无法录制或使用此快捷键。" = "Everyday Tools is off. This shortcut can’t be recorded or used.";

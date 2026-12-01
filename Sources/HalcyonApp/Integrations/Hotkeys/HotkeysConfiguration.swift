@@ -6,15 +6,17 @@ enum HotkeyAction: String, CaseIterable, Codable, Identifiable, Sendable {
     case automatic
     case fullSpeed
     case toggleLastMode
+    case toggleKeepAwake
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .togglePanel: String(localized: "打开或关闭弹出面板")
-        case .automatic: String(localized: "切换到自动模式")
+        case .togglePanel: String(localized: "打开或关闭菜单栏面板")
+        case .automatic: String(localized: "切换到系统自动")
         case .fullSpeed: String(localized: "切换到全速模式")
         case .toggleLastMode: String(localized: "自动与上次手动模式切换")
+        case .toggleKeepAwake: String(localized: "开始或停止保持唤醒")
         }
     }
 
@@ -24,6 +26,7 @@ enum HotkeyAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .automatic: 2
         case .fullSpeed: 3
         case .toggleLastMode: 4
+        case .toggleKeepAwake: 5
         }
     }
 }
@@ -161,9 +164,11 @@ struct HotkeysConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    func enabled() -> [(HotkeyAction, HotkeyShortcut)] {
+    func registrableBindings(dailyToolsEnabled: Bool) -> [(HotkeyAction, HotkeyShortcut)] {
         HotkeyAction.allCases.compactMap { action in
-            guard let shortcut = self[action] else { return nil }
+            guard dailyToolsEnabled || action != .toggleKeepAwake,
+                let shortcut = self[action]
+            else { return nil }
             return (action, shortcut)
         }
     }

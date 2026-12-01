@@ -35,6 +35,35 @@ struct MenuBarSnapshots {
         }
     }
 
+    private enum DailyToolsPanelVariant: String, CaseIterable {
+        case reading, inactive, unavailable, active, failed, recovery
+        case moduleOff = "module-off"
+
+        @MainActor
+        func service(deadline: Date) -> DailyToolsServiceStub {
+            let active = DailyToolState.active(effect: .keepAwake(.system), until: deadline)
+            switch self {
+            case .reading, .inactive:
+                return DailyToolsServiceStub()
+            case .unavailable:
+                let reason = String(localized: "后端尚未接入")
+                return DailyToolsServiceStub(
+                    states: [.keepAwake: .unavailable(reason: reason)], availability: .unavailable(reason: reason))
+            case .active, .moduleOff:
+                return DailyToolsServiceStub(states: [.keepAwake: active])
+            case .failed:
+                return DailyToolsServiceStub(states: [
+                    .keepAwake: .failed(String(localized: "系统未确认工具已生效。")),
+                ])
+            case .recovery:
+                return DailyToolsServiceStub(states: [
+                    .keepAwake: active,
+                    .cleanKeyboard: .failed(String(localized: "回读已中断，当前状态未知。"), canRestore: true),
+                ])
+            }
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderPanels() async throws {
@@ -67,6 +96,73 @@ struct MenuBarSnapshots {
             defer { fixture.removeDefaults() }
             let height = Self.panelHeight(fixture, sample: sample)
             #expect(height == baseline, "\(variant.rawValue) must not resize the menu bar panel")
+        }
+    }
+
+    @Test @MainActor
+    func panelHeightStaysConstantAcrossDailyToolStates() async throws {
+        _ = NSApplication.shared
+        let fixture = try await PanelVariant.autoIdle.fixture()
+        defer { fixture.removeDefaults() }
+        let deadline = Date.now.addingTimeInterval(14 * 60)
+        let baseline = NSHostingView(rootView: hostedDailyToolsPanel(fixture, .reading, deadline: deadline))
+            .fittingSize.height
+        try #require(baseline > 0)
+        for variant in DailyToolsPanelVariant.allCases where variant != .reading {
+            let panel = hostedDailyToolsPanel(fixture, variant, deadline: deadline)
+            #expect(NSHostingView(rootView: panel).fittingSize.height == baseline,
+                    "\(variant.rawValue) must not resize the menu bar panel")
+        }
+    }
+
+    @Test @MainActor
+    func overviewNoticeAddsNoSpaceWithoutConfirmedActivity() {
+        _ = NSApplication.shared
+        let deadline = Date.now.addingTimeInterval(14 * 60)
+        let baseline = NSHostingView(rootView: hostedOverviewNotice(.reading, deadline: deadline))
+            .fittingSize.height
+        for variant in [DailyToolsPanelVariant.inactive, .failed, .unavailable, .moduleOff] {
+            let notice = hostedOverviewNotice(variant, deadline: deadline)
+            #expect(NSHostingView(rootView: notice).fittingSize.height == baseline, "\(variant.rawValue)")
+        }
+        let active = hostedOverviewNotice(.active, deadline: deadline)
+        #expect(NSHostingView(rootView: active).fittingSize.height > baseline)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderDailyToolsPanels() async throws {
+        let directory = try fanMenuBarSnapshotDirectory()
+        let fixture = try await PanelVariant.autoIdle.fixture()
+        defer { fixture.removeDefaults() }
+        let deadline = Date.now.addingTimeInterval(14 * 60)
+        for variant in DailyToolsPanelVariant.allCases {
+            for appearance in FanMenuBarAppearance.allCases {
+                try appearance.render(
+                    hostedDailyToolsPanel(fixture, variant, deadline: deadline),
+                    to: directory.appendingPathComponent(
+                        "panel-daily-tools-\(variant.rawValue)-\(appearance.rawValue).png"))
+            }
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderOverviewNotice() throws {
+        let directory = try fanMenuBarSnapshotDirectory()
+        let deadline = Date.now.addingTimeInterval(14 * 60)
+        let service = DailyToolsPanelVariant.active.service(deadline: deadline)
+        let notice = OverviewDailyToolsNotice(isModuleEnabled: true, initialStates: service.currentStates) {
+            EmptyView()
+        }
+        .environment(\.dailyToolsService, service)
+        .environment(\.surfaceIsActive, false)
+        .frame(width: 560)
+        .padding(DesignTokens.Spacing.x4)
+        for appearance in FanMenuBarAppearance.allCases {
+            try appearance.render(
+                notice,
+                to: directory.appendingPathComponent("overview-daily-tools-active-\(appearance.rawValue).png"))
         }
     }
 
@@ -123,6 +219,42 @@ struct MenuBarSnapshots {
         StatusItemsConfiguration(
             items: kinds.map { .init(kind: $0) }, layout: layout, showIcons: showIcons,
             showUnits: showUnits)
+    }
+
+    @MainActor
+    private func hostedDailyToolsPanel(
+        _ fixture: FanMenuBarFixture, _ variant: DailyToolsPanelVariant, deadline: Date
+    ) -> some View {
+        let service = variant.service(deadline: deadline)
+        let model = AppModel(settings: .standard)
+        var enabledModules = Set(AppModule.allCases)
+        if variant == .moduleOff { enabledModules.remove(.dailyTools) }
+        model.applyModules(enabledModules)
+        let end = fixture.state.snapshot?.sampledAt ?? deadline
+        for index in 0..<90 {
+            model.record(FanMenuBarFixture.sample(
+                fanCount: 4, at: end.addingTimeInterval(Double(index - 89) * 2), index: index))
+        }
+        // Synchronous, real fixture readback: the renderer need not start tasks or await updates.
+        return fixture.hosted(
+            MenuBarPanel(dailyToolsInitialStates: variant == .reading ? nil : service.currentStates)
+                .environmentObject(model)
+                .environment(\.dailyToolsService, service)
+                .environment(\.surfaceIsActive, false))
+    }
+
+    @MainActor
+    private func hostedOverviewNotice(_ variant: DailyToolsPanelVariant, deadline: Date) -> some View {
+        let service = variant.service(deadline: deadline)
+        return OverviewDailyToolsNotice(
+            isModuleEnabled: variant != .moduleOff,
+            initialStates: variant == .reading ? nil : service.currentStates
+        ) {
+            Color.clear.frame(height: 32)
+        }
+        .frame(width: 560)
+        .environment(\.dailyToolsService, service)
+        .environment(\.surfaceIsActive, false)
     }
 
     @MainActor
