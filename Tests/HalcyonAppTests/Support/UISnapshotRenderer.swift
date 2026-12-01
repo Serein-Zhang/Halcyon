@@ -228,14 +228,14 @@ struct UISnapshotRenderer {
             if requested("module-states", alias: "dailyTools") {
                 try render(
                     hosted(
-                        DailyToolsContent(model: tools)
+                        DailyToolsContent(model: tools, now: { ModuleSnapshotFixtures.toolNow })
                             .environment(
                                 \.dailyToolsService, ModuleSnapshotFixtures.dailyToolsService)),
-                    size: NSSize(width: 900, height: 720), appearance: appearance,
+                    size: NSSize(width: 900, height: 1_140), appearance: appearance,
                     to: directory.appendingPathComponent("dailyTools-active-\(name).png"))
                 try render(
                     hosted(
-                        DailyToolsContent(model: tools)
+                        DailyToolsContent(model: tools, now: { ModuleSnapshotFixtures.toolNow })
                             .environment(
                                 \.dailyToolsService, ModuleSnapshotFixtures.dailyToolsService)),
                     size: NSSize(width: 660, height: 720), appearance: appearance,

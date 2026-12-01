@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     init(
         activateOnLaunch: Bool = true,
         sweepService: any SweepService = LiveSweepService(),
-        dailyToolsService: any DailyToolsService = UnavailableDailyToolsService()
+        dailyToolsService: any DailyToolsService = LiveDailyToolsService()
     ) {
         self.activateOnLaunch = activateOnLaunch
         self.sweepService = sweepService

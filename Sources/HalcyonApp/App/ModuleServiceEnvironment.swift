@@ -43,11 +43,21 @@ final class UnavailableDailyToolsService: DailyToolsService {
         }
     }
 
-    func activate(_ tool: DailyTool, until: Date?) async throws {
+    func activate(_ effect: DailyToolEffect, until: Date?) async throws {
         throw ModuleServiceError.unavailable
     }
 
     func deactivate(_ tool: DailyTool) async throws {
+        throw ModuleServiceError.unavailable
+    }
+
+    var actionProgress: DailyToolActionProgress { DailyToolActionProgress() }
+
+    func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability {
+        .unavailable(reason: String(localized: "后端尚未接入"))
+    }
+
+    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
         throw ModuleServiceError.unavailable
     }
 }
@@ -124,7 +134,7 @@ struct DailyToolsBackendBadge: View {
             return String(localized: "正在读取状态")
         }
         if model.states.values.allSatisfy({ if case .unavailable = $0 { true } else { false } }) {
-            return String(localized: "后端未接入")
+            return String(localized: "工具不可用")
         }
         if model.states.values.contains(where: { if case .unavailable = $0 { true } else { false } }) {
             return String(localized: "部分可用")
