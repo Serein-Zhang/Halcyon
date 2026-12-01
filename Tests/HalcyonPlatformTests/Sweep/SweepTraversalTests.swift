@@ -17,7 +17,7 @@ import Testing
         let applications = SweepRunningApplications(
             paths: [activeApp.deletingLastPathComponent().deletingLastPathComponent().path], includeDataOwners: false)
         let path = "/Users/Fixture/Documents"
-        let entry = try fixture.walk(path: path, traversal: .inventory(.prefetchedBulk), applications: applications)
+        let entry = try fixture.walk(path: path, applications: applications)
         var candidates: [URL: SweepCandidate] = [:]
         let root = entry.makeNode(path: path, isScopeRoot: true, index: &candidates)
 
@@ -34,7 +34,7 @@ import Testing
         #expect(candidates[try #require(ordinary.url)]?.digest != nil)
     }
 
-    @Test func prefetchPreservesHardLinkOwnershipRankingAndActionDigest() throws {
+    @Test func parallelScanPreservesHardLinkOwnershipRankingAndActionDigest() throws {
         let fixture = try SweepTraversalFixture()
         let owner = try fixture.write("links/alpha/shared", size: 8192)
         let peers = ["bravo", "charlie", "delta", "echo"]
@@ -60,9 +60,9 @@ import Testing
         }
 
         let path = "/Users/Fixture/Documents"
-        let scanned = try fixture.walk(path: path, traversal: .inventory(.prefetchedBulk))
+        let scanned = try fixture.walk(path: path)
         let manifest = try SweepManifest()
-        let verified = try fixture.walk(path: path, traversal: .verification, manifest: manifest)
+        let verified = try fixture.walk(path: path, manifest: manifest)
         let links = try #require(scanned.children.first { $0.name == "links" })
         let ranking = try #require(scanned.children.first { $0.name == "ranking" })
         #expect(links.usage?.logical == 8192)
@@ -78,7 +78,41 @@ import Testing
         #expect(scanned.digest != nil && scanned.digest == verified.digest)
     }
 
-    @Test func cancellationDiscardsSpeculationAndKeepsTheBorrowedRootUsable() async throws {
+    @Test func directoryDigestUsesNameBytesRatherThanEnumerationOrder() throws {
+        let fixture = try SweepTraversalFixture()
+        let files = ["é", "a", "Z"].map { fixture.root.appendingPathComponent($0) }
+        let identities = try files.enumerated().map { index, file -> SweepIdentity in
+            try Data(repeating: UInt8(index), count: index + 1).write(to: file)
+            var info = stat()
+            try #require(lstat(file.path, &info) == 0)
+            return SweepIdentity(info)
+        }
+        var forward = SweepTreeDigest.Leaves()
+        var reverse = SweepTreeDigest.Leaves()
+        for position in files.indices {
+            let name = files[position].lastPathComponent
+            name.withCString { forward.append($0, length: name.utf8.count, identity: identities[position]) }
+        }
+        for position in files.indices.reversed() {
+            let name = files[position].lastPathComponent
+            name.withCString { reverse.append($0, length: name.utf8.count, identity: identities[position]) }
+        }
+        var empty: [SweepTreeDigest.Child] = []
+        let leafHash = forward.finalize()
+        #expect(leafHash == reverse.finalize())
+        let first = Array("left".utf8CString)
+        let second = Array("right".utf8CString)
+        let subtree = SweepTreeDigest.directory(leafHash, children: &empty)
+        let left = SweepTreeDigest.Child(name: first, metadata: SweepTreeDigest.directoryMetadata(
+            name: first, identity: identities[0]), digest: subtree)
+        let right = SweepTreeDigest.Child(name: second, metadata: SweepTreeDigest.directoryMetadata(
+            name: second, identity: identities[1]), digest: subtree)
+        var a = [left, right]
+        var b = [right, left]
+        #expect(SweepTreeDigest.directory(leafHash, children: &a) == SweepTreeDigest.directory(leafHash, children: &b))
+    }
+
+    @Test func verificationCancellationKeepsTheBorrowedRootUsable() async throws {
         let fixture = try SweepTraversalFixture()
         for branch in 0..<4 {
             for leaf in 0..<144 {
@@ -97,13 +131,13 @@ import Testing
             let cancelled = SweepWalker(scanner: scanner, device: identity.device, accountSizes: true, progress: { update in
                 updates.append(update)
                 withUnsafeCurrentTask { $0?.cancel() }
-            }, traversal: .inventory(.prefetchedBulk))
+            })
             #expect(throws: CancellationError.self) {
                 _ = try cancelled.directory(fd, identity: identity, path: path, depth: 0, visible: true)
             }
             #expect(updates.count == 1)
             let resumed = try SweepWalker(scanner: scanner, device: identity.device, accountSizes: true,
-                                          traversal: .inventory(.prefetchedBulk), checkCancellation: {}).directory(
+                                          checkCancellation: {}).directory(
                 fd, identity: identity, path: path, depth: 0, visible: true)
             #expect(resumed.complete)
             #expect(resumed.items == 581)
@@ -148,15 +182,25 @@ private final class SweepTraversalFixture {
     }
 
     func walk(
-        path: String, traversal: SweepWalker.Traversal, manifest: SweepManifest? = nil,
+        path: String, manifest: SweepManifest? = nil,
         applications: SweepRunningApplications = .init(paths: [])
     ) throws -> Entry {
         let fd = open(root.path, sweepAbsoluteDirectoryFlags)
         guard fd >= 0 else { throw sweepErrno(errno) }
         defer { close(fd) }
         let identity = try SweepIdentity.read(fd)
-        return try SweepWalker(scanner: SweepScanner(applications: applications), device: identity.device,
-                               accountSizes: true, manifest: manifest, traversal: traversal).directory(
-            fd, identity: identity, path: path, depth: 0, visible: manifest == nil)
+        if let manifest {
+            return try SweepWalker(scanner: SweepScanner(applications: applications), device: identity.device,
+                                   accountSizes: true, manifest: manifest, digestVersion: .directoryV1).directory(
+                fd, identity: identity, path: path, depth: 0, visible: false)
+        }
+        var physical = try SweepTraversalVolume.read(fd)
+        let kernel = SweepScanKernel(
+            applications: applications, workerCount: 15,
+            bulkDevice: SweepTraversalIO.isLocalAPFS(&physical) ? Int32(identity.device) : nil,
+            device: Int32(identity.device), volume: SweepTraversalVolume(physical),
+            rootFD: fd, rootPath: path, rootIdentity: identity, readOnly: false, indexReader: nil,
+            collectShards: false, digestRoot: true, directoryOpened: nil, physicalRootPath: root.path)
+        return try kernel.walk(name: root.lastPathComponent, ancestorRestricted: false, checking: {}).root
     }
 }

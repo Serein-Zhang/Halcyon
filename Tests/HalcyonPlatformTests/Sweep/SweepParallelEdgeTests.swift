@@ -1,152 +1,200 @@
 import Darwin
+import Dispatch
 import Foundation
 import Testing
+import os
 @testable import HalcyonPlatform
 
 @Suite struct SweepParallelEdgeTests {
-    private static let scanPath = "/Users/Fixture/Documents"
-
-    @Test func cancellationDrainsPrefetchedWorkAndClosesFixtureDescriptors() async throws {
+    @Test func cancellationClosesScannerOwnedDescriptors() async throws {
         let fixture = try SweepParallelEdgeFixture()
-        guard try fixture.isLocalAPFS() else { return }
         for branch in 0..<4 {
             _ = try fixture.populateDirectory("branch-\(branch)", count: 512)
         }
 
-        let root = fixture.root
-        let firstProgress = try await Task.detached { () throws -> SweepScanProgress in
-            let fd = open(root.path, sweepAbsoluteDirectoryFlags)
-            guard fd >= 0 else { throw sweepErrno(errno) }
-            defer { _ = close(fd) }
-            let identity = try SweepIdentity.read(fd)
-            var updates: [SweepScanProgress] = []
-            var cancelledAt: ContinuousClock.Instant?
-            let walker = SweepWalker(
-                scanner: SweepScanner(runningBundlePaths: []), device: identity.device, accountSizes: true,
-                progress: { update in
-                    updates.append(update)
-                    cancelledAt = .now
-                    withUnsafeCurrentTask { $0?.cancel() }
-                }, traversal: .inventory(.prefetchedBulk))
+        let rootPath = fixture.root.path
+        let targetPath = fixture.root.appendingPathComponent("branch-0", isDirectory: true).path
+        let (openedDirectories, continuation) = AsyncStream<String>.makeStream()
+        let gate = DispatchSemaphore(value: 0)
+        let scanner = makeScanner(workerCount: 15, directoryOpened: { path in
+            guard path == targetPath else { return }
+            continuation.yield(path)
+            gate.wait()
+        })
+        let scan = Task.detached {
+            defer { continuation.finish() }
+            _ = try scanner.scan(.folder(URL(fileURLWithPath: rootPath, isDirectory: true))) { _ in }
+        }
 
-            #expect(throws: CancellationError.self) {
-                _ = try walker.directory(fd, identity: identity, path: Self.scanPath, depth: 0, visible: true)
-            }
-            let requestTime = try #require(cancelledAt)
-            #expect(requestTime.duration(to: .now) < .milliseconds(200))
-            #expect(updates.count == 1)
-            return try #require(updates.first)
-        }.value
+        var cancelledAtOpenedDirectory = false
+        for await path in openedDirectories where path == targetPath {
+            cancelledAtOpenedDirectory = true
+            scan.cancel()
+            gate.signal()
+            break
+        }
 
-        #expect(firstProgress.items >= 128)
-        #expect(firstProgress.items < 1 + 4 * 513)
-        #expect(firstProgress.partialRoot?.isComplete == false)
+        do {
+            try await scan.value
+            Issue.record("The scan completed without cancellation.")
+        } catch {
+            #expect(error is CancellationError)
+        }
+        #expect(cancelledAtOpenedDirectory)
+        #expect(listOpenFixtureDescriptors(under: rootPath).isEmpty)
         #expect(fixture.openFixtureDescriptors().isEmpty)
     }
 
-    @Test func inaccessibleBranchIsReportedWhilePrefetchedSiblingsContinue() throws {
+    @Test func inaccessibleBranchIsReportedWhileReadableSiblingsContinue() throws {
         guard geteuid() != 0 else { return }
         let fixture = try SweepParallelEdgeFixture()
-        guard try fixture.isLocalAPFS() else { return }
         for name in ["blocked", "first", "second"] {
             try fixture.write("\(name)/payload", size: 16)
         }
-        let blocked = fixture.root.appendingPathComponent("blocked", isDirectory: true)
-        try #require(chmod(blocked.path, mode_t(0)) == 0)
-        defer { _ = chmod(blocked.path, mode_t(0o700)) }
+        let blockedPath = fixture.root.appendingPathComponent("blocked", isDirectory: true).path
+        try #require(chmod(blockedPath, mode_t(0)) == 0)
+        defer { _ = chmod(blockedPath, mode_t(0o700)) }
 
-        let fd = open(fixture.root.path, sweepAbsoluteDirectoryFlags)
-        guard fd >= 0 else { throw sweepErrno(errno) }
-        defer { _ = close(fd) }
-        let identity = try SweepIdentity.read(fd)
-        let walker = SweepWalker(
-            scanner: SweepScanner(runningBundlePaths: []), device: identity.device, accountSizes: true,
-            traversal: .inventory(.prefetchedBulk))
-        let entry = try walker.directory(fd, identity: identity, path: Self.scanPath, depth: 0, visible: true)
-        let unreadable = try #require(entry.children.first { $0.name == "blocked" })
-        let readable = try #require(entry.children.first { $0.name == "first" })
-        let coverage = walker.coverage
+        let inventory = try makeScanner(workerCount: 15).scan(
+            .folder(fixture.root), progress: { _ in })
+        let unreadable = try #require(child("blocked", of: inventory.root))
+        let readable = try #require(child("first", of: inventory.root))
 
-        #expect(!entry.complete)
-        #expect(!unreadable.complete)
-        #expect(readable.complete)
-        #expect(coverage.permissionDenied > 0)
-        #expect(coverage.unreadableExamples.contains { $0.path == "\(Self.scanPath)/blocked" })
-        let open = fixture.openFixtureDescriptors()
-        #expect(open.count == 1)
-        #expect(open[fd] == fixture.root.path)
-    }
-
-    @Test func closingBorrowedRootDescriptorDuringProgressKeepsTheListingUsable() throws {
-        let fixture = try SweepParallelEdgeFixture()
-        _ = try fixture.populateDirectory("large", count: 256)
-        let fd = open(fixture.root.path, sweepAbsoluteDirectoryFlags)
-        guard fd >= 0 else { throw sweepErrno(errno) }
-        var ownedFD: Int32? = fd
-        defer { if let ownedFD { _ = close(ownedFD) } }
-        let identity = try SweepIdentity.read(fd)
-        var closedDuringProgress = false
-        var currentPath: String?
-        let walker = SweepWalker(
-            scanner: SweepScanner(runningBundlePaths: []), device: identity.device, accountSizes: true,
-            progress: { update in
-                guard !closedDuringProgress else { return }
-                closedDuringProgress = true
-                currentPath = update.currentPath
-                if let descriptor = ownedFD {
-                    let status = close(descriptor)
-                    ownedFD = nil
-                    #expect(status == 0)
-                }
-            }, traversal: .inventory(.prefetchedBulk))
-        let entry = try walker.directory(fd, identity: identity, path: Self.scanPath, depth: 0, visible: true)
-
-        #expect(closedDuringProgress)
-        #expect(currentPath == "\(Self.scanPath)/large")
-        #expect(entry.complete)
-        #expect(entry.items == 258)
+        #expect(!inventory.root.isComplete)
+        #expect(!unreadable.isComplete)
+        #expect(readable.isComplete)
+        #expect(inventory.coverage.permissionDenied > 0)
+        #expect(inventory.coverage.unreadableExamples.contains { $0.path == blockedPath })
         #expect(fixture.openFixtureDescriptors().isEmpty)
     }
 
-    @Test func renamingTheActiveDirectoryDuringProgressStillUsesItsOpenListing() throws {
+    @Test func renamingOpenedDirectoryMarksItsBranchIncomplete() throws {
         let fixture = try SweepParallelEdgeFixture()
         let active = try fixture.populateDirectory("large", count: 256)
         let renamed = fixture.root.appendingPathComponent("renamed", isDirectory: true)
-        let fd = open(fixture.root.path, sweepAbsoluteDirectoryFlags)
-        guard fd >= 0 else { throw sweepErrno(errno) }
-        defer { _ = close(fd) }
-        let identity = try SweepIdentity.read(fd)
-        var attemptedRename = false
-        var didRename = false
-        var currentPath: String?
-        let walker = SweepWalker(
-            scanner: SweepScanner(runningBundlePaths: []), device: identity.device, accountSizes: true,
-            progress: { update in
-                guard !attemptedRename else { return }
-                attemptedRename = true
-                currentPath = update.currentPath
-                do {
-                    try FileManager.default.moveItem(at: active, to: renamed)
-                    didRename = true
-                } catch {
-                    Issue.record("Could not rename the active fixture directory: \(error)")
+        let activePath = active.path
+        let renamedPath = renamed.path
+        let scanner = makeScanner(workerCount: 15, directoryOpened: { path in
+            guard path == activePath else { return }
+            _ = activePath.withCString { source in
+                renamedPath.withCString { destination in
+                    rename(source, destination)
                 }
-            }, traversal: .inventory(.prefetchedBulk))
-        let entry = try walker.directory(fd, identity: identity, path: Self.scanPath, depth: 0, visible: true)
-        let open = fixture.openFixtureDescriptors()
+            }
+        })
+        let inventory = try scanner.scan(.folder(fixture.root), progress: { _ in })
+        let branch = try #require(child("large", of: inventory.root))
 
-        #expect(attemptedRename)
-        #expect(didRename)
-        #expect(currentPath == "\(Self.scanPath)/large")
-        #expect(entry.items == 258)
-        #expect(entry.children.first?.name == "large")
-        #expect(FileManager.default.fileExists(atPath: renamed.path))
-        #expect(!FileManager.default.fileExists(atPath: active.path))
-        #expect(open.count == 1)
-        #expect(open[fd] == fixture.root.path)
+        #expect(FileManager.default.fileExists(atPath: renamedPath))
+        #expect(!FileManager.default.fileExists(atPath: activePath))
+        #expect(!branch.isComplete)
+        #expect(!inventory.root.isComplete)
+        #expect(inventory.candidates.keys.allSatisfy {
+            $0.path != activePath && !$0.path.hasPrefix(activePath + "/")
+                && $0.path != renamedPath && !$0.path.hasPrefix(renamedPath + "/")
+        })
+        #expect(fixture.openFixtureDescriptors().isEmpty)
     }
 
-    @Test func prefetchedInventoryDoesNotFollowDirectorySymlinks() throws {
+    @Test func movingAnAncestorAfterItsOwnEnumerationInvalidatesThePath() throws {
+        let fixture = try SweepParallelEdgeFixture()
+        let ancestor = try fixture.makeDirectory("ancestor")
+        let childPath = try fixture.populateDirectory("ancestor/child", count: 3).path
+        let originalPath = ancestor.path
+        let relocated = fixture.root.appendingPathComponent("relocated", isDirectory: true).path
+        // One worker guarantees the parent has completed its own enumeration
+        // before the child callback, while the parent descriptor may remain pinned.
+        let scanner = makeScanner(workerCount: 1, directoryOpened: { path in
+            guard path == childPath else { return }
+            _ = rename(originalPath, relocated)
+        })
+        let inventory = try scanner.scan(.folder(fixture.root), progress: { _ in })
+        let branch = try #require(child("ancestor", of: inventory.root))
+        #expect(FileManager.default.fileExists(atPath: relocated))
+        #expect(!branch.isComplete)
+        #expect(!inventory.root.isComplete)
+        #expect(inventory.coverage.unreadableExamples.contains { $0.path == originalPath })
+    }
+
+    @Test func movingTheScopesParentInvalidatesTheScopePath() throws {
+        let fixture = try SweepParallelEdgeFixture()
+        let parent = try fixture.makeDirectory("parent")
+        let scope = try fixture.makeDirectory("parent/scope")
+        let childPath = try fixture.populateDirectory("parent/scope/child", count: 3).path
+        let oldParent = parent.path
+        let newParent = fixture.root.appendingPathComponent("renamed-parent", isDirectory: true).path
+        let scanner = makeScanner(workerCount: 1, directoryOpened: { path in
+            guard path == childPath else { return }
+            _ = rename(oldParent, newParent)
+        })
+        let inventory = try scanner.scan(.folder(scope), progress: { _ in })
+        #expect(!inventory.root.isComplete)
+        #expect(inventory.candidates.isEmpty)
+        #expect(inventory.coverage.unreadableExamples.contains { $0.path == scope.path })
+    }
+
+    @Test(arguments: [false, true])
+    func delayedDirectoryLookupDistinguishesTimestampChangeFromReplacement(replace: Bool) throws {
+        let fixture = try SweepParallelEdgeFixture()
+        let scope = try fixture.makeDirectory("scope")
+        let paths = try ["alpha", "bravo"].map { name in
+            _ = try fixture.write("scope/\(name)/original", size: 16)
+            return scope.appendingPathComponent(name, isDirectory: true).path
+        }
+        let holding = fixture.root.appendingPathComponent("holding", isDirectory: true).path
+        let edited = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let scanner = makeScanner(workerCount: 1, directoryOpened: { visited in
+            guard paths.contains(visited), let next = paths.first(where: { $0 != visited }) else { return }
+            let first = edited.withLock { path in
+                guard path == nil else { return false }
+                path = next
+                return true
+            }
+            guard first else { return }
+            do {
+                if replace {
+                    guard rename(next, holding) == 0, mkdir(next, 0o700) == 0 else { throw sweepErrno(errno) }
+                }
+                try Data(repeating: 1, count: 7).write(to: URL(fileURLWithPath: next + "/added"))
+            } catch { Issue.record("Could not change the queued directory: \(error)") }
+        })
+        let inventory = try scanner.scan(.folder(scope), progress: { _ in })
+        let path = try #require(edited.withLock { $0 })
+        let changed = try #require(child(URL(fileURLWithPath: path).lastPathComponent, of: inventory.root))
+        #expect(changed.isComplete == !replace)
+        #expect(inventory.root.isComplete == !replace)
+        if replace {
+            #expect(inventory.root.usage?.logical == 16)
+            #expect(inventory.coverage.unreadableExamples.contains { $0.path == path })
+            #expect(!changed.canClean)
+        } else {
+            #expect(inventory.root.itemCount == 6)
+            #expect(inventory.root.usage?.logical == 39)
+            #expect(inventory.coverage.otherUnreadable == 0)
+        }
+    }
+
+    @Test func deletingOpenedDirectoryMarksItsBranchIncomplete() throws {
+        let fixture = try SweepParallelEdgeFixture()
+        let active = try fixture.populateDirectory("large", count: 256)
+        let activePath = active.path
+        let scanner = makeScanner(workerCount: 15, directoryOpened: { path in
+            guard path == activePath else { return }
+            try? FileManager.default.removeItem(atPath: activePath)
+        })
+        let inventory = try scanner.scan(.folder(fixture.root), progress: { _ in })
+        let branch = try #require(child("large", of: inventory.root))
+
+        #expect(!FileManager.default.fileExists(atPath: activePath))
+        #expect(!branch.isComplete)
+        #expect(!inventory.root.isComplete)
+        #expect(inventory.candidates.keys.allSatisfy {
+            $0.path != activePath && !$0.path.hasPrefix(activePath + "/")
+        })
+        #expect(fixture.openFixtureDescriptors().isEmpty)
+    }
+
+    @Test func scanningDirectorySymlinkDoesNotFollowItsTarget() throws {
         let fixture = try SweepParallelEdgeFixture()
         let outside = try fixture.makeDirectory("outside")
         try fixture.write("outside/secret", size: 4096)
@@ -154,47 +202,49 @@ import Testing
         let link = scope.appendingPathComponent("shortcut", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
 
-        let fd = open(scope.path, sweepAbsoluteDirectoryFlags)
-        guard fd >= 0 else { throw sweepErrno(errno) }
-        defer { _ = close(fd) }
-        let identity = try SweepIdentity.read(fd)
-        let walker = SweepWalker(
-            scanner: SweepScanner(runningBundlePaths: []), device: identity.device, accountSizes: true,
-            traversal: .inventory(.prefetchedBulk))
-        let entry = try walker.directory(fd, identity: identity, path: Self.scanPath, depth: 0, visible: true)
-        let symbolicLink = try #require(entry.children.first { $0.name == "shortcut" })
-        let open = fixture.openFixtureDescriptors()
+        let inventory = try makeScanner(workerCount: 15).scan(.folder(scope), progress: { _ in })
+        let symbolicLink = try #require(child("shortcut", of: inventory.root))
 
-        #expect(entry.complete)
-        #expect(entry.items == 2)
+        #expect(inventory.root.isComplete)
+        #expect(inventory.root.itemCount == 2)
         #expect(symbolicLink.kind == .symbolicLink)
         #expect(symbolicLink.children.isEmpty)
-        #expect(open.count == 1)
-        #expect(open[fd] == scope.path)
+        #expect(fixture.openFixtureDescriptors().isEmpty)
     }
 
-    @Test func physicalStartupDataMountStopsAtItsEntry() throws {
-        let parent = open("/System/Volumes", sweepAbsoluteDirectoryFlags)
-        guard parent >= 0 else { return }
-        defer { _ = close(parent) }
-        let data = openat(parent, "Data", sweepDirectoryFlags)
-        guard data >= 0 else { return }
-        defer { _ = close(data) }
-        let parentVolume = try SweepTraversalVolume(SweepTraversalVolume.read(parent))
-        let dataVolume = try SweepTraversalVolume(SweepTraversalVolume.read(data))
-        guard parentVolume != dataVolume else { return }
-        let identity = try SweepIdentity.read(parent)
-        let walker = SweepWalker(scanner: SweepScanner(runningBundlePaths: []), device: identity.device,
-                                 accountSizes: true, traversal: .inventory(.prefetchedBulk))
-        let path = "/System/Volumes"
-        let root = try walker.directory(parent, identity: identity, path: path, depth: 0, visible: true)
-        let entry = try #require(root.children.first { $0.name == "Data" })
-        #expect(entry.kind == .unavailable)
-        #expect(entry.items == 1)
-        #expect(entry.usage == nil)
-        #expect(entry.children.isEmpty)
-        #expect(walker.coverage.skippedMounts > 0)
+    @Test func parallelDeepBranchesKeepCountsAndCloseDescriptors() throws {
+        let fixture = try SweepParallelEdgeFixture()
+        let branchCount = 12
+        let depth = 48
+        var expectedLogicalBytes: Int64 = 0
+        for index in 0..<branchCount {
+            let relativeDirectory = "chain-\(index)/" + String(repeating: "d/", count: depth)
+            _ = try fixture.makeDirectory(relativeDirectory)
+            _ = try fixture.write(relativeDirectory + "payload", size: index + 1)
+            expectedLogicalBytes += Int64(index + 1)
+        }
+
+        let inventory = try makeScanner(workerCount: 15).scan(.folder(fixture.root), progress: { _ in })
+
+        #expect(inventory.root.isComplete)
+        #expect(inventory.root.itemCount == 1 + branchCount * (depth + 2))
+        #expect(inventory.root.usage?.logical == expectedLogicalBytes)
+        for index in 0..<branchCount {
+            let branch = try #require(child("chain-\(index)", of: inventory.root))
+            #expect(branch.isComplete)
+            #expect(branch.itemCount == depth + 2)
+            #expect(branch.usage?.logical == Int64(index + 1))
+        }
+        #expect(fixture.openFixtureDescriptors().isEmpty)
     }
+}
+
+private func makeScanner(
+    workerCount: Int, directoryOpened: (@Sendable (String) -> Void)? = nil
+) -> SweepScanner {
+    SweepScanner(
+        applications: SweepRunningApplications(paths: []), indexStore: nil, timings: nil,
+        workerCount: workerCount, directoryOpened: directoryOpened)
 }
 
 private final class SweepParallelEdgeFixture {
@@ -238,35 +288,35 @@ private final class SweepParallelEdgeFixture {
         return directory
     }
 
-    func isLocalAPFS() throws -> Bool {
-        let fd = open(root.path, sweepAbsoluteDirectoryFlags)
-        guard fd >= 0 else { throw sweepErrno(errno) }
-        defer { _ = close(fd) }
-        var volume = try SweepTraversalVolume.read(fd)
-        return SweepTraversalIO.isLocalAPFS(&volume)
-    }
-
     func openFixtureDescriptors() -> [Int32: String] {
-        var descriptors: [Int32: String] = [:]
-        let bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nil, 0)
-        guard bytes > 0 else { return descriptors }
-        let stride = MemoryLayout<proc_fdinfo>.stride
-        var rows = [proc_fdinfo](repeating: .init(), count: Int(bytes) / stride + 64)
-        let read = rows.withUnsafeMutableBytes { raw in
-            proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, raw.baseAddress, Int32(raw.count))
-        }
-        guard read > 0 else { return descriptors }
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        for row in rows.prefix(Int(read) / stride) {
-            let fd = row.proc_fd
-            guard fcntl(fd, F_GETPATH, &buffer) == 0 else { continue }
-            let path = buffer.withUnsafeBufferPointer { values -> String? in
-                guard let base = values.baseAddress else { return nil }
-                return String(validatingCString: base)
-            }
-            guard let path, path == root.path || path.hasPrefix(root.path + "/") else { continue }
-            descriptors[fd] = path
-        }
-        return descriptors
+        listOpenFixtureDescriptors(under: root.path)
     }
+}
+
+private func listOpenFixtureDescriptors(under rootPath: String) -> [Int32: String] {
+    var descriptors: [Int32: String] = [:]
+    let bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nil, 0)
+    guard bytes > 0 else { return descriptors }
+    let stride = MemoryLayout<proc_fdinfo>.stride
+    var rows = [proc_fdinfo](repeating: .init(), count: Int(bytes) / stride + 64)
+    let read = rows.withUnsafeMutableBytes { raw in
+        proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, raw.baseAddress, Int32(raw.count))
+    }
+    guard read > 0 else { return descriptors }
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    for row in rows.prefix(Int(read) / stride) {
+        let fd = row.proc_fd
+        guard fcntl(fd, F_GETPATH, &buffer) == 0 else { continue }
+        let path = buffer.withUnsafeBufferPointer { values -> String? in
+            guard let base = values.baseAddress else { return nil }
+            return String(validatingCString: base)
+        }
+        guard let path, path == rootPath || path.hasPrefix(rootPath + "/") else { continue }
+        descriptors[fd] = path
+    }
+    return descriptors
+}
+
+private func child(_ name: String, of parent: SweepNode) -> SweepNode? {
+    parent.children.first { $0.name == name && $0.kind != .aggregate }
 }

@@ -41,10 +41,11 @@ struct SweepSystemJournal: SweepEventJournal {
     private static let callbacks = DispatchQueue(label: "com.serein.halcyon.sweep.journal.events", qos: .userInitiated)
     private static let available = DispatchSemaphore(value: 1)
     let indexDirectory: URL
+    var diagnostic: (@Sendable (String) -> Void)? = nil
 
     func checkpoint(device: Int32) -> SweepJournalCursor? {
         guard device != 0 else { return nil }
-        return Self.bounded { deadline in
+        let cursor: SweepJournalCursor? = Self.bounded { deadline in
             guard Self.hasInternalDataMount(device), DispatchTime.now() < deadline,
                   let database = Self.database(for: device) else { return nil }
             // The index may not exist on the first scan. When it does, reap
@@ -64,14 +65,25 @@ struct SweepSystemJournal: SweepEventJournal {
                 }
             }
         }
+        diagnostic?(cursor == nil ? "checkpoint_unavailable" : "checkpoint_ready")
+        return cursor
     }
 
     func replay(device: Int32, since: SweepJournalCursor, root: String) -> SweepJournalBatch? {
         let anchor = since.retainedAnchor ?? since.id
         guard device != 0, anchor > 1, anchor <= since.id, since.id < .max else { return nil }
-        return Self.bounded { deadline in
-            Self.collect(device: device, since: since, root: root, indexDirectory: indexDirectory, deadline: deadline)
+        let batch: SweepJournalBatch? = Self.bounded { deadline in
+            Self.collect(device: device, since: since, root: root, indexDirectory: indexDirectory,
+                         deadline: deadline, diagnostic: diagnostic)
         }
+        if let diagnostic {
+            if let batch {
+                let hardLink = UInt32(kFSEventStreamEventFlagItemIsHardlink | kFSEventStreamEventFlagItemIsLastHardlink)
+                let hardLinkEvents = batch.events.filter { $0.flags & hardLink != 0 }.count
+                diagnostic("replay_ready events=\(batch.events.count) hard_link_events=\(hardLinkEvents)")
+            } else { diagnostic("replay_unavailable") }
+        }
+        return batch
     }
 
     private static func bounded<Result: Sendable>(
@@ -112,29 +124,45 @@ struct SweepSystemJournal: SweepEventJournal {
     }
 
     private static func collect(
-        device: Int32, since: SweepJournalCursor, root: String, indexDirectory: URL, deadline: DispatchTime
+        device: Int32, since: SweepJournalCursor, root: String, indexDirectory: URL, deadline: DispatchTime,
+        diagnostic: (@Sendable (String) -> Void)?
     ) -> SweepJournalBatch? {
         guard let scope = SweepJournalScope(root: root, device: device), DispatchTime.now() < deadline,
               database(for: device) == since.database,
-              let fence = SweepJournalFence(indexDirectory: indexDirectory, device: device) else { return nil }
+              let fence = SweepJournalFence(indexDirectory: indexDirectory, device: device) else {
+            diagnostic?("scope_database_or_witness_directory_unavailable")
+            return nil
+        }
         let anchor = since.retainedAnchor ?? since.id
         let collector = SweepJournalCollector(scope: scope, anchor: anchor, after: since.id,
                                               fencePath: fence.path, deadline: deadline)
-        return withStream(device: device, after: anchor - 1, collector: collector, deadline: deadline) { stream in
+        return withStream(device: device, after: anchor - 1, collector: collector, deadline: deadline,
+                          diagnostic: diagnostic) { stream in
             // FlushSync alone does not establish that the daemon has read the
             // kernel queue. First observe a file event issued on this device
             // after replay began, then drain callbacks through that watermark.
-            guard fence.create(), collector.fence.wait(timeout: deadline) == .success,
-                  DispatchTime.now() < deadline, callbacks.sync(execute: { collector.canPublish }) else { return nil }
+            guard fence.create() else { diagnostic?("witness_creation_failed"); return nil }
+            guard collector.fence.wait(timeout: deadline) == .success, DispatchTime.now() < deadline else {
+                diagnostic?("witness_wait_deadline")
+                return nil
+            }
+            guard callbacks.sync(execute: { collector.canPublish }) else {
+                diagnostic?(callbacks.sync { collector.failureReason ?? "witness_not_observed" })
+                return nil
+            }
             FSEventStreamFlushSync(stream)
             guard fence.remove(), DispatchTime.now() < deadline,
-                  database(for: device) == since.database, scope.stillMatches() else { return nil }
+                  database(for: device) == since.database, scope.stillMatches() else {
+                diagnostic?("witness_removal_deadline_or_scope_changed")
+                return nil
+            }
             return callbacks.sync { collector.batch(database: since.database) }
         }
     }
 
     private static func withStream<Result>(
         device: Int32, after id: UInt64, collector: SweepJournalCollector, deadline: DispatchTime,
+        diagnostic: (@Sendable (String) -> Void)? = nil,
         _ consume: (FSEventStreamRef) -> Result?
     ) -> Result? {
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(collector).toOpaque(),
@@ -147,17 +175,30 @@ struct SweepSystemJournal: SweepEventJournal {
             guard let info else { return }
             Unmanaged<SweepJournalCollector>.fromOpaque(info).takeUnretainedValue()
                 .receive(count: count, paths: paths, flags: flags, ids: ids)
-        }, &context, device, [""] as CFArray, id, 0.01, options) else { return nil }
+        }, &context, device, [""] as CFArray, id, 0.01, options) else {
+            diagnostic?("stream_creation_failed")
+            return nil
+        }
         FSEventStreamSetDispatchQueue(stream, callbacks)
         defer {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
             withExtendedLifetime(collector) {}
         }
-        guard DispatchTime.now() < deadline, FSEventStreamStart(stream) else { return nil }
+        guard DispatchTime.now() < deadline, FSEventStreamStart(stream) else {
+            diagnostic?("stream_start_failed")
+            return nil
+        }
         defer { FSEventStreamStop(stream) }
-        guard collector.history.wait(timeout: deadline) == .success,
-              callbacks.sync(execute: { collector.canFlush }), DispatchTime.now() < deadline else { return nil }
+        guard collector.history.wait(timeout: deadline) == .success else {
+            diagnostic?("history_wait_deadline")
+            return nil
+        }
+        guard callbacks.sync(execute: { collector.canFlush }) else {
+            diagnostic?(callbacks.sync { collector.failureReason ?? "archived_anchor_not_observed" })
+            return nil
+        }
+        guard DispatchTime.now() < deadline else { diagnostic?("history_wait_deadline"); return nil }
 
         return consume(stream)
     }
@@ -266,6 +307,7 @@ final class SweepJournalCollector {
     private let deadline: DispatchTime
     // Mutable state belongs to the serial callbacks queue, including its sync readers.
     private var failed = false
+    private(set) var failureReason: String?
     private var sawAnchor = false
     private var historyDone = false
     private var observed = 0
@@ -306,14 +348,23 @@ final class SweepJournalCollector {
             if failed || (wasHistorical && historyDone) { history.signal() }
             if failed || (!hadFence && fenceID != nil) { fence.signal() }
         }
-        guard count >= 0, count <= Self.maxObserved - observed, DispatchTime.now() < deadline else { return }
+        guard count >= 0, count <= Self.maxObserved - observed, DispatchTime.now() < deadline else {
+            failureReason = "callback_bounds_or_deadline"
+            return
+        }
         observed += count
         let names = paths.assumingMemoryBound(to: Optional<UnsafePointer<CChar>>.self)
         for i in 0..<count {
             let flag = flags[i]
-            guard flag & (Self.globalFailure | ~Self.knownFlags) == 0 else { return }
+            guard flag & (Self.globalFailure | ~Self.knownFlags) == 0 else {
+                failureReason = "global_or_unknown_event flag=\(flag)"
+                return
+            }
             if flag & Self.historyFlag != 0 {
-                guard flag == Self.historyFlag, !historyDone, anchor == nil || sawAnchor else { return }
+                guard flag == Self.historyFlag, !historyDone, anchor == nil || sawAnchor else {
+                    failureReason = anchor != nil && !sawAnchor ? "archived_anchor_not_observed" : "invalid_history_marker"
+                    return
+                }
                 historyDone = true
                 continue // The sentinel's path and ID do not prove any coverage.
             }

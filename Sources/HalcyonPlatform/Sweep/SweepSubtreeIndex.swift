@@ -97,7 +97,7 @@ final class SweepIndexSession {
     private(set) var reusedSubtrees = 0
     private(set) var reusedItems = 0
     typealias Reader = @Sendable (String, Int32, SweepIdentity, SweepRunningApplications,
-                                  () throws -> Void, SweepPrefetch?) throws -> SweepIndexHit?
+                                  () throws -> Void, SweepScanKernel.DescriptorBudget) throws -> SweepIndexHit?
     var reader: Reader? {
         guard let dirty, let proof else { return nil }
         return { [root, old, device, fsid] path, fd, identity, running, checking, descriptorPool in
@@ -187,7 +187,7 @@ final class SweepIndexSession {
     /// No file contents or regular-file metadata are read on this path.
     private static func prepare(
         path: String, fd: Int32, identity: SweepIdentity, running: SweepRunningApplications,
-        checking: () throws -> Void, descriptorPool: SweepPrefetch?, root: String, old: Shards,
+        checking: () throws -> Void, descriptorPool: SweepScanKernel.DescriptorBudget, root: String, old: Shards,
         device: Int32, fsid: (Int32, Int32),
         dirty: SweepDirtyPaths, proof: SweepReuseProof
     ) throws -> SweepIndexHit? {
@@ -202,12 +202,12 @@ final class SweepIndexSession {
             for name in record.directories {
                 let next = key.isEmpty ? name : key + "/" + name
                 guard let child = Self.exact(next, in: old) else { return false }
-                let permit = try descriptorPool?.reserveDescriptor()
+                guard descriptorPool.reserve() else { return false }
                 let childFD = openat(descriptor, name, sweepDirectoryFlags)
-                guard childFD >= 0 else { return false }
+                guard childFD >= 0 else { descriptorPool.release(); return false }
                 let verified: Bool
                 do {
-                    defer { _ = close(childFD); withExtendedLifetime(permit) {} }
+                    defer { _ = close(childFD); descriptorPool.release() }
                     verified = try visit(childFD, key: next, record: child, depth: depth + 1)
                 }
                 if !verified { return false }
@@ -220,8 +220,7 @@ final class SweepIndexSession {
         return SweepIndexHit(path: path, checked: checked, usage: shard.usage, items: shard.items, proof: proof)
     }
 
-    /// Only the ordered reducer can commit a live read's result, and only after
-    /// matching the completed root to the current name in its parent directory.
+    /// Only the final reducer accepts a read whose root was verified on the live descriptor.
     func accept(_ hit: SweepIndexHit) {
         for key in hit.checked {
             if let value = old[key] { _ = insert(value, at: key) }

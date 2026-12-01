@@ -8,13 +8,16 @@ package struct SweepTrashRecord: Sendable {
     package let canUndoInApp: Bool
     let identity: SweepIdentity
     let digest: SHA256Digest?
+    let digestVersion: SweepDigestVersion
 
-    init(originalURL: URL, trashURL: URL, identity: SweepIdentity, digest: SHA256Digest?, canUndoInApp: Bool = true) {
+    init(originalURL: URL, trashURL: URL, identity: SweepIdentity, digest: SHA256Digest?,
+         canUndoInApp: Bool = true, digestVersion: SweepDigestVersion = .legacy) {
         self.originalURL = originalURL
         self.trashURL = trashURL
         self.identity = identity
         self.digest = digest
         self.canUndoInApp = canUndoInApp
+        self.digestVersion = digestVersion
     }
 }
 
@@ -245,7 +248,8 @@ package struct SweepFileActions: Sendable {
         // Register the undo record immediately; a late cancellation must not lose a successful move.
         return SweepTrashRecord(
             originalURL: candidate.url, trashURL: trashedURL,
-            identity: opened.identity, digest: digest, canUndoInApp: canUndoInApp
+            identity: opened.identity, digest: digest, canUndoInApp: canUndoInApp,
+            digestVersion: candidate.digestVersion
         )
     }
 
@@ -600,6 +604,7 @@ package struct SweepFileActions: Sendable {
         guard let directory = opened.directory else { return nil }
         let (manifest, entry) = try checkedManifest(
             directory: directory, identity: opened.identity, originalURL: candidate.url,
+            digestVersion: candidate.digestVersion,
             checkCancellation: checkCancellation
         )
         guard !entry.protected else { throw SweepFailure.protectedLocation }
@@ -619,7 +624,7 @@ package struct SweepFileActions: Sendable {
     ) throws {
         guard let expectedDigest = record.digest else { throw SweepFailure.undoUnavailable }
         let (manifest, entry) = try checkedManifest(
-            directory: directory, identity: identity, originalURL: record.originalURL,
+            directory: directory, identity: identity, originalURL: record.originalURL, digestVersion: record.digestVersion,
             checkCancellation: checkCancellation
         )
         guard !entry.protected else { throw SweepFailure.protectedLocation }
@@ -631,13 +636,14 @@ package struct SweepFileActions: Sendable {
 
     private func checkedManifest(
         directory: Int32, identity: SweepIdentity, originalURL: URL,
+        digestVersion: SweepDigestVersion,
         checkCancellation: @Sendable () throws -> Void
     ) throws -> (SweepManifest, Entry) {
         try withoutActuallyEscaping(checkCancellation) { checkCancellation in
             let manifest = try SweepManifest()
             let scanner = SweepScanner(applications: applications)
             let walker = SweepWalker(
-                scanner: scanner, device: identity.device, manifest: manifest,
+                scanner: scanner, device: identity.device, manifest: manifest, digestVersion: digestVersion,
                 checkCancellation: checkCancellation
             )
             let entry = try walker.directory(

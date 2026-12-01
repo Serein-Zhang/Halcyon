@@ -9,7 +9,12 @@ struct SweepScanBenchmark {
 
     static func main() async {
         do {
-            try await run()
+            let args = CommandLine.arguments
+            if args.count == 4, args[1] == "compare" {
+                try compareSnapshots(baselinePath: args[2], productPath: args[3])
+            } else {
+                try await run()
+            }
         } catch {
             FileHandle.standardError.write(Data("sweep-scan-benchmark: \(error)\n".utf8))
             exit(EXIT_FAILURE)
@@ -103,7 +108,9 @@ struct SweepScanBenchmark {
             #endif
             if mode == "plain" {
                 print("workload=scan_only index=disabled")
-                try await measureScans(components, round: mode, workspace: false) { _ in
+                let snapshotFile = try nodeSnapshotPath(mode: mode, components: components, work: work)
+                try await measureScans(components, round: mode, workspace: false, work: work,
+                                       snapshotFile: snapshotFile, snapshotVolume: data) { _ in
                     SweepScanner(runningBundlePaths: [])
                 }
                 return
@@ -148,6 +155,17 @@ struct SweepScanBenchmark {
             }
             return Self(id: volume.f_fsid.val, disk: disk)
         }
+        static func observed(_ path: String) throws -> Self {
+            let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw posixFailure(errno) }
+            defer { close(fd) }
+            var volume = statfs()
+            guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
+                  field(&volume.f_fstypename) == "apfs" else {
+                throw Failure("node snapshot requires a local APFS path: \(path)")
+            }
+            return Self(id: volume.f_fsid.val, disk: field(&volume.f_mntfromname))
+        }
 
         func matches(_ other: borrowing statfs) -> Bool { id == other.f_fsid.val }
 
@@ -180,6 +198,25 @@ struct SweepScanBenchmark {
               fstatfs(fd, &mount) == 0, volume.matches(mount) else {
             throw Failure("expected a private directory on startup Data: \(url.path)")
         }
+    }
+    private static func nodeSnapshotPath(
+        mode: String, components: [Component], work: URL
+    ) throws -> String? {
+        guard ProcessInfo.processInfo.environment["SWEEP_BENCH_NODE_SNAPSHOT"] == "1" else { return nil }
+        guard mode == "plain", !components.isEmpty,
+              let path = ProcessInfo.processInfo.environment["SWEEP_BENCH_NODE_SNAPSHOT_FILE"] else {
+            throw Failure("node snapshots require scan plain and a private output path")
+        }
+        let prefix = work.path + "/node-snapshot."
+        guard path.hasPrefix(prefix), path.utf8.count == prefix.utf8.count + 6,
+              path.utf8.suffix(6).allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else {
+            throw Failure("node snapshot path must be a reserved file directly inside OUTPUT")
+        }
+        var existing = stat()
+        guard lstat(path, &existing) != 0, errno == ENOENT else {
+            throw Failure("node snapshot path already exists or cannot be inspected")
+        }
+        return path
     }
 
     #if SWEEP_SCAN_INDEX
@@ -295,10 +332,18 @@ struct SweepScanBenchmark {
     }
 
     @MainActor private static func measureScans(
-        _ components: [Component], round: String, workspace: Bool, scanner: (Int) async -> SweepScanner
+        _ components: [Component], round: String, workspace: Bool, work: URL? = nil,
+        snapshotFile: String? = nil, snapshotVolume: Volume? = nil,
+        scanner: (Int) async -> SweepScanner
     ) async throws {
         var elapsed = Elapsed(), totals = ScanTotals()
         var snapshotWall: UInt64 = 0
+        let snapshotBuffer = snapshotFile == nil ? nil : SnapshotBuffer()
+        let snapshotEncoder = snapshotFile.map { _ in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return encoder
+        }
         for (index, component) in components.enumerated() {
             let progress = OSAllocatedUnfairLock(initialState: Progress())
             let record: @Sendable (SweepScanProgress) -> Void = { event in progress.withLock { $0.record(event) } }
@@ -330,6 +375,10 @@ struct SweepScanBenchmark {
             }
             elapsed.add(time)
             totals.add(observed)
+            if let snapshotBuffer, let snapshotEncoder {
+                try appendNodeSnapshot(inventory, component: component,
+                                       encoder: snapshotEncoder, to: snapshotBuffer)
+            }
         }
         if components.count > 1 {
             print("scan round=\(round) component=total \(elapsed.report) \(totals.report)")
@@ -341,6 +390,13 @@ struct SweepScanBenchmark {
         var resources = rusage()
         if getrusage(RUSAGE_SELF, &resources) == 0 {
             print("scan_resources round=\(round) rss_peak_bytes=\(resources.ru_maxrss)")
+        }
+        if let snapshotFile {
+            guard let work, let snapshotVolume, let snapshotBuffer else {
+                throw Failure("node snapshot output requires the verified benchmark workspace")
+            }
+            try writeNodeSnapshot(snapshotBuffer.data, work: work, data: snapshotVolume,
+                                  destination: snapshotFile)
         }
     }
 
@@ -531,5 +587,420 @@ struct SweepScanBenchmark {
 
     private static func posixFailure(_ code: Int32) -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+    private struct SnapshotScopeRecord: Codable, Equatable {
+        var type = "scope"
+        var schemaVersion = 1
+        let component: String
+        let volumeID: String
+        let rootPath: String
+        let itemCount: Int
+        let allocatedBytes: Int64?
+        let logicalBytes: Int64?
+        let complete: Bool
+        let permissionDenied: Int
+        let otherUnreadable: Int
+        let skippedMounts: Int
+    }
+
+    private struct SnapshotTopLevelRecord: Codable, Equatable {
+        var type = "top_level"
+        var schemaVersion = 1
+        let component: String
+        let volumeID: String
+        let rootPath: String
+        let path: String
+        let name: String
+        let itemCount: Int
+        let allocatedBytes: Int64?
+        let logicalBytes: Int64?
+        let complete: Bool
+    }
+
+    private struct SnapshotNodeRecord: Codable, Equatable {
+        var type = "node"
+        var schemaVersion = 1
+        let component: String
+        let volumeID: String
+        let path: String
+        let parentPath: String
+        let name: String
+        let kind: String
+        let itemCount: Int
+        let allocatedBytes: Int64?
+        let logicalBytes: Int64?
+        let complete: Bool
+        let isProtected: Bool
+        let safety: String
+        let category: String
+        let ownerIdentifier: String?
+        let ownerName: String?
+        let ownerApplicationPath: String?
+        let isTrashOnly: Bool
+        let protectionReason: String?
+    }
+
+    private struct SnapshotEnvelope: Decodable {
+        let type: String
+        let schemaVersion: Int
+    }
+
+    private struct SnapshotScopeKey: Hashable {
+        let component: String
+        let volumeID: String
+        let rootPath: String
+    }
+
+    private struct SnapshotTopLevelKey: Hashable {
+        let component: String
+        let volumeID: String
+        let rootPath: String
+        let path: String
+    }
+
+    private struct SnapshotNodeKey: Hashable {
+        let component: String
+        let volumeID: String
+        let path: String
+    }
+
+    private struct SnapshotCollection {
+        var scopes: [SnapshotScopeKey: SnapshotScopeRecord] = [:]
+        var topLevels: [SnapshotTopLevelKey: SnapshotTopLevelRecord] = [:]
+        var nodes: [SnapshotNodeKey: SnapshotNodeRecord] = [:]
+    }
+    private final class SnapshotBuffer {
+        var data = Data()
+    }
+
+    private static func writeNodeSnapshot(
+        _ contents: Data, work: URL, data: Volume, destination: String
+    ) throws {
+        guard !contents.isEmpty, destination.hasPrefix(work.path + "/node-snapshot.") else {
+            throw Failure("node snapshot path escaped OUTPUT or contains no records")
+        }
+        let fd = open(destination, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw posixFailure(errno) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var entry = stat(), mount = statfs()
+        guard fstat(fd, &entry) == 0, entry.st_uid == geteuid(), entry.st_mode & 0o7777 == 0o600,
+              entry.st_nlink == 1, fstatfs(fd, &mount) == 0, data.matches(mount) else {
+            throw Failure("node snapshot must be a private file on startup Data")
+        }
+        try handle.write(contentsOf: contents)
+    }
+
+    private static func appendNodeSnapshot(
+        _ inventory: SweepInventory, component: Component, encoder: JSONEncoder, to buffer: SnapshotBuffer
+    ) throws {
+        let volume = try component.volume ?? Volume.observed(component.path)
+        let volumeID = "\(volume.disk)|\(volume.id.0):\(volume.id.1)"
+        let root = inventory.root
+        let rootPath = root.url?.standardizedFileURL.path ?? URL(fileURLWithPath: component.path).standardizedFileURL.path
+        try appendJSONLine(SnapshotScopeRecord(
+            component: component.name, volumeID: volumeID, rootPath: rootPath,
+            itemCount: root.itemCount, allocatedBytes: root.usage?.allocated,
+            logicalBytes: root.usage?.logical, complete: root.isComplete,
+            permissionDenied: inventory.coverage.permissionDenied,
+            otherUnreadable: inventory.coverage.otherUnreadable,
+            skippedMounts: inventory.coverage.skippedMounts
+        ), to: buffer, encoder: encoder)
+        for child in root.children {
+            guard let url = child.url?.standardizedFileURL else { continue }
+            try appendJSONLine(SnapshotTopLevelRecord(
+                component: component.name, volumeID: volumeID, rootPath: rootPath,
+                path: url.path, name: child.name, itemCount: child.itemCount,
+                allocatedBytes: child.usage?.allocated, logicalBytes: child.usage?.logical,
+                complete: child.isComplete
+            ), to: buffer, encoder: encoder)
+        }
+        try appendNodeSnapshotTree(root, component: component.name, volumeID: volumeID,
+                                   to: buffer, encoder: encoder)
+    }
+
+    private static func appendNodeSnapshotTree(
+        _ node: SweepNode, component: String, volumeID: String,
+        to buffer: SnapshotBuffer, encoder: JSONEncoder
+    ) throws {
+        if let url = node.url?.standardizedFileURL {
+            let path = url.path
+            let owner = node.owner
+            try appendJSONLine(SnapshotNodeRecord(
+                component: component, volumeID: volumeID, path: path,
+                parentPath: url.deletingLastPathComponent().path, name: node.name,
+                kind: nodeKindName(node.kind), itemCount: node.itemCount,
+                allocatedBytes: node.usage?.allocated, logicalBytes: node.usage?.logical,
+                complete: node.isComplete, isProtected: node.safety == .protectedReadOnly,
+                safety: safetyName(node.safety), category: node.category.rawValue,
+                ownerIdentifier: owner?.identifier, ownerName: owner?.name,
+                ownerApplicationPath: owner?.applicationURL?.standardizedFileURL.path,
+                isTrashOnly: node.isTrashOnly, protectionReason: protectionReasonName(node.protectionReason)
+            ), to: buffer, encoder: encoder)
+        }
+        for child in node.children {
+            try appendNodeSnapshotTree(child, component: component, volumeID: volumeID,
+                                       to: buffer, encoder: encoder)
+        }
+    }
+
+    private static func appendJSONLine<T: Encodable>(
+        _ value: T, to buffer: SnapshotBuffer, encoder: JSONEncoder
+    ) throws {
+        buffer.data.append(try encoder.encode(value))
+        buffer.data.append(0x0A)
+    }
+
+    private static func nodeKindName(_ kind: SweepNode.Kind) -> String {
+        switch kind {
+        case .folder: "folder"
+        case .file: "file"
+        case .symbolicLink: "symbolicLink"
+        case .package: "package"
+        case .aggregate: "aggregate"
+        case .unavailable: "unavailable"
+        }
+    }
+
+    private static func safetyName(_ safety: SweepSafety) -> String {
+        switch safety {
+        case .safe: "safe"
+        case .resetsApplicationState: "resetsApplicationState"
+        case .protectedReadOnly: "protectedReadOnly"
+        }
+    }
+
+    private static func protectionReasonName(_ reason: SweepProtectionReason?) -> String? {
+        switch reason {
+        case .runningApplication: "runningApplication"
+        case nil: nil
+        }
+    }
+
+    private static func compareSnapshots(baselinePath: String, productPath: String) throws {
+        let baseline = try readSnapshot(baselinePath)
+        let product = try readSnapshot(productPath)
+        print("snapshot_compare schema=1 baseline=\(baselinePath.debugDescription) product=\(productPath.debugDescription)")
+        var policyChanges = 0
+        var addedNodes = 0
+        var removedNodes = 0
+        var changedNodeMetrics = 0
+
+        let scopeKeys = Set(baseline.scopes.keys).union(product.scopes.keys).sorted {
+            snapshotScopeSortKey($0) < snapshotScopeSortKey($1)
+        }
+        for key in scopeKeys {
+            let before = baseline.scopes[key], after = product.scopes[key]
+            guard let before, let after else {
+                if let record = before ?? after {
+                    print("scope_change state=\(before == nil ? "added" : "removed") "
+                        + "component=\(key.component) volume_id=\(key.volumeID) root=\(key.rootPath.debugDescription) "
+                        + "items=\(record.itemCount) allocated_bytes=\(optionalInteger(record.allocatedBytes)) "
+                        + "logical_bytes=\(optionalInteger(record.logicalBytes)) complete=\(record.complete) "
+                        + "permission_denied=\(record.permissionDenied) other_unreadable=\(record.otherUnreadable) "
+                        + "skipped_mounts=\(record.skippedMounts)")
+                }
+                continue
+            }
+            print("scope component=\(key.component) volume_id=\(key.volumeID) root=\(key.rootPath.debugDescription) "
+                + "items=\(before.itemCount)->\(after.itemCount) delta=\(integerDelta(before.itemCount, after.itemCount)) "
+                + "allocated_bytes=\(optionalInteger(before.allocatedBytes))->\(optionalInteger(after.allocatedBytes)) "
+                + "allocated_delta=\(optionalDelta(before.allocatedBytes, after.allocatedBytes)) "
+                + "logical_bytes=\(optionalInteger(before.logicalBytes))->\(optionalInteger(after.logicalBytes)) "
+                + "logical_delta=\(optionalDelta(before.logicalBytes, after.logicalBytes)) "
+                + "complete=\(before.complete)->\(after.complete) "
+                + "permission_denied=\(before.permissionDenied)->\(after.permissionDenied) "
+                + "other_unreadable=\(before.otherUnreadable)->\(after.otherUnreadable) "
+                + "skipped_mounts=\(before.skippedMounts)->\(after.skippedMounts)")
+        }
+
+        let topKeys = Set(baseline.topLevels.keys).union(product.topLevels.keys).sorted {
+            snapshotTopLevelSortKey($0) < snapshotTopLevelSortKey($1)
+        }
+        for key in topKeys {
+            let before = baseline.topLevels[key], after = product.topLevels[key]
+            guard let before, let after else {
+                if let record = before ?? after {
+                    print("top_level_change state=\(before == nil ? "added" : "removed") "
+                        + "component=\(key.component) volume_id=\(key.volumeID) path=\(key.path.debugDescription) "
+                        + "items=\(record.itemCount) allocated_bytes=\(optionalInteger(record.allocatedBytes)) "
+                        + "logical_bytes=\(optionalInteger(record.logicalBytes)) complete=\(record.complete)")
+                }
+                continue
+            }
+            print("top_level component=\(key.component) volume_id=\(key.volumeID) path=\(key.path.debugDescription) "
+                + "items=\(before.itemCount)->\(after.itemCount) "
+                + "allocated_bytes=\(optionalInteger(before.allocatedBytes))->\(optionalInteger(after.allocatedBytes)) "
+                + "allocated_delta=\(optionalDelta(before.allocatedBytes, after.allocatedBytes)) "
+                + "logical_bytes=\(optionalInteger(before.logicalBytes))->\(optionalInteger(after.logicalBytes)) "
+                + "logical_delta=\(optionalDelta(before.logicalBytes, after.logicalBytes)) "
+                + "complete=\(before.complete)->\(after.complete)")
+        }
+
+        let nodeKeys = Set(baseline.nodes.keys).union(product.nodes.keys).sorted {
+            snapshotNodeSortKey($0) < snapshotNodeSortKey($1)
+        }
+        var sharedNodes = 0
+        for key in nodeKeys {
+            let before = baseline.nodes[key], after = product.nodes[key]
+            guard let before, let after else {
+                if before == nil { addedNodes += 1 } else { removedNodes += 1 }
+                continue
+            }
+            sharedNodes += 1
+            if before.itemCount != after.itemCount
+                || before.allocatedBytes != after.allocatedBytes
+                || before.logicalBytes != after.logicalBytes {
+                changedNodeMetrics += 1
+            }
+            let differences = nodePolicyDifferences(before, after)
+            guard !differences.isEmpty else { continue }
+            policyChanges += 1
+            print("node_policy_change component=\(key.component) volume_id=\(key.volumeID) "
+                + "path=\(key.path.debugDescription) fields=\(differences.joined(separator: ","))")
+        }
+        print("node_compare shared=\(sharedNodes) added_live_paths=\(addedNodes) "
+            + "removed_live_paths=\(removedNodes) count_or_size_changes=\(changedNodeMetrics) "
+            + "policy_changed_paths=\(policyChanges) live_path_changes=reported_not_fatal")
+        if policyChanges > 0 {
+            throw Failure("snapshot comparison found \(policyChanges) paths with policy-field changes")
+        }
+    }
+
+    private static func readSnapshot(_ path: String) throws -> SnapshotCollection {
+        var metadata = stat()
+        guard lstat(path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_size > 0 else {
+            throw Failure("snapshot must be a nonempty regular JSONL file: \(path)")
+        }
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        var snapshot = SnapshotCollection()
+        var pending: [UInt8] = []
+        var lineNumber = 0
+        let decoder = JSONDecoder()
+        while let chunk = try handle.read(upToCount: 64 * 1_024), !chunk.isEmpty {
+            var start = chunk.startIndex
+            while let newline = chunk[start...].firstIndex(of: 0x0A) {
+                pending.append(contentsOf: chunk[start..<newline])
+                if !pending.isEmpty {
+                    lineNumber += 1
+                    try appendSnapshotLine(Data(pending), path: path, lineNumber: lineNumber,
+                                           decoder: decoder, to: &snapshot)
+                }
+                pending.removeAll(keepingCapacity: true)
+                start = chunk.index(after: newline)
+            }
+            pending.append(contentsOf: chunk[start..<chunk.endIndex])
+        }
+        if !pending.isEmpty {
+            lineNumber += 1
+            try appendSnapshotLine(Data(pending), path: path, lineNumber: lineNumber,
+                                   decoder: decoder, to: &snapshot)
+        }
+        guard !snapshot.scopes.isEmpty else { throw Failure("snapshot has no scope records: \(path)") }
+        return snapshot
+    }
+
+    private static func appendSnapshotLine(
+        _ data: Data, path: String, lineNumber: Int, decoder: JSONDecoder,
+        to snapshot: inout SnapshotCollection
+    ) throws {
+        do {
+            let envelope = try decoder.decode(SnapshotEnvelope.self, from: data)
+            guard envelope.schemaVersion == 1 else {
+                throw Failure("unsupported snapshot schema on line \(lineNumber): \(path)")
+            }
+            switch envelope.type {
+            case "scope":
+                let record = try decoder.decode(SnapshotScopeRecord.self, from: data)
+                guard record.itemCount >= 0, record.rootPath.hasPrefix("/"),
+                      !record.volumeID.isEmpty else {
+                    throw Failure("invalid scope record on line \(lineNumber): \(path)")
+                }
+                let key = SnapshotScopeKey(component: record.component, volumeID: record.volumeID,
+                                           rootPath: record.rootPath)
+                guard snapshot.scopes[key] == nil else {
+                    throw Failure("duplicate scope record on line \(lineNumber): \(path)")
+                }
+                snapshot.scopes[key] = record
+            case "top_level":
+                let record = try decoder.decode(SnapshotTopLevelRecord.self, from: data)
+                guard record.itemCount >= 0, record.path.hasPrefix("/"),
+                      !record.volumeID.isEmpty else {
+                    throw Failure("invalid top-level record on line \(lineNumber): \(path)")
+                }
+                let key = SnapshotTopLevelKey(component: record.component, volumeID: record.volumeID,
+                                              rootPath: record.rootPath, path: record.path)
+                guard snapshot.topLevels[key] == nil else {
+                    throw Failure("duplicate top-level record on line \(lineNumber): \(path)")
+                }
+                snapshot.topLevels[key] = record
+            case "node":
+                let record = try decoder.decode(SnapshotNodeRecord.self, from: data)
+                guard record.itemCount >= 0, record.path.hasPrefix("/"),
+                      !record.volumeID.isEmpty else {
+                    throw Failure("invalid node record on line \(lineNumber): \(path)")
+                }
+                let key = SnapshotNodeKey(component: record.component, volumeID: record.volumeID,
+                                          path: record.path)
+                guard snapshot.nodes[key] == nil else {
+                    throw Failure("duplicate real path in snapshot on line \(lineNumber): \(path)")
+                }
+                snapshot.nodes[key] = record
+            default:
+                throw Failure("unknown snapshot record on line \(lineNumber): \(path)")
+            }
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            throw Failure("invalid JSONL record on line \(lineNumber) in \(path): \(error)")
+        }
+    }
+
+    private static func nodePolicyDifferences(
+        _ before: SnapshotNodeRecord, _ after: SnapshotNodeRecord
+    ) -> [String] {
+        var differences: [String] = []
+        if before.isProtected != after.isProtected { differences.append("protection") }
+        if before.safety != after.safety { differences.append("safety") }
+        if before.category != after.category { differences.append("category") }
+        if before.ownerIdentifier != after.ownerIdentifier
+            || before.ownerName != after.ownerName
+            || before.ownerApplicationPath != after.ownerApplicationPath {
+            differences.append("owner")
+        }
+        if before.isTrashOnly != after.isTrashOnly { differences.append("trash_only") }
+        if before.protectionReason != after.protectionReason { differences.append("protection_reason") }
+        if before.kind != after.kind { differences.append("kind") }
+        return differences
+    }
+
+    private static func snapshotScopeSortKey(_ key: SnapshotScopeKey) -> String {
+        "\(key.component)\u{0}\(key.volumeID)\u{0}\(key.rootPath)"
+    }
+
+    private static func snapshotTopLevelSortKey(_ key: SnapshotTopLevelKey) -> String {
+        "\(key.component)\u{0}\(key.volumeID)\u{0}\(key.rootPath)\u{0}\(key.path)"
+    }
+
+    private static func snapshotNodeSortKey(_ key: SnapshotNodeKey) -> String {
+        "\(key.component)\u{0}\(key.volumeID)\u{0}\(key.path)"
+    }
+
+    private static func integerDelta(_ before: Int, _ after: Int) -> String {
+        guard let lhs = Int64(exactly: before), let rhs = Int64(exactly: after) else { return "overflow" }
+        let result = rhs.subtractingReportingOverflow(lhs)
+        return result.overflow ? "overflow" : String(result.partialValue)
+    }
+
+    private static func optionalInteger(_ value: Int64?) -> String {
+        value.map(String.init) ?? "unknown"
+    }
+
+    private static func optionalDelta(_ before: Int64?, _ after: Int64?) -> String {
+        guard let before, let after else { return "unknown" }
+        let result = after.subtractingReportingOverflow(before)
+        return result.overflow ? "overflow" : String(result.partialValue)
     }
 }

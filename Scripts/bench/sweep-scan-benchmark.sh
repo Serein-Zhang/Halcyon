@@ -12,18 +12,19 @@ usage() {
     printf '%s\n' '
 usage:
   sweep-scan-benchmark.sh compile [--baseline|--index|--reuse-index] SOURCE_DIR [SCOPE ...]
-  sweep-scan-benchmark.sh service-compile [SCOPE ...]
+  sweep-scan-benchmark.sh service-compile [--sources SOURCES_DIR] [SCOPE ...]
   sweep-scan-benchmark.sh service OUTPUT SCOPE [plain|cold|warm] [4|16|32]
   sweep-scan-benchmark.sh parallel-compile [SCOPE ...]
   sweep-scan-benchmark.sh parallel OUTPUT SCOPE WORKERS
   sweep-scan-benchmark.sh scan OUTPUT SCOPE [plain|cold|warm]
   sweep-scan-benchmark.sh fts OUTPUT SCOPE [default|nostat]
   sweep-scan-benchmark.sh du OUTPUT SCOPE [allocated|apparent]
+  sweep-scan-benchmark.sh compare OUTPUT BASELINE.jsonl PRODUCT.jsonl
   sweep-scan-benchmark.sh cleanup OUTPUT
 
 compile prints a private OUTPUT under $TMPDIR on the internal startup Data
 volume. Reuse it for separate cold/warm processes; OS caches are not flushed.
-The default / --reuse-index builds the current scanner; --baseline builds an
+The default / --reuse-index builds the selected scanner; --baseline builds an
 older scanner without an index, and --index builds the legacy synchronous index.
 The parallel commands build and run the independent read-only traversal prototype.
 Use 1, 2, 4, 8, 12 or 15 workers to reproduce the thread curve.
@@ -37,8 +38,14 @@ deliberately visible to startup-volume scans; no files or index writes are
 filtered. Index persistence wait is reported separately.
 service-compile uses swiftc -O to build the production Sweep platform and
 service sources and their shared capability types, with no dependency fetch.
+--sources overrides the source root for an independent baseline checkout.
 service consumes the real LiveSweepService event stream; cold/warm use only
 private indexes in OUTPUT. Its folder scopes must be on startup Data.
+Set SWEEP_BENCH_NODE_SNAPSHOT=1 for scan ... plain to write an optional JSONL
+node snapshot in OUTPUT after the measured walk. compare reads two such files,
+compares real paths keyed by physical-volume ID, and reports live count/size
+changes without treating added or removed paths as parse failures.
+The alternating entry is sweep-scan-alternating-benchmark.sh.
 
 cleanup accepts only a private workspace created by compile, directly under
 the current $TMPDIR, on startup Data. It removes only that workspace.
@@ -139,7 +146,7 @@ require_outside_scope() {
 
 compile() {
     if [ "$command" = service-compile ]; then
-        sources=$(CDPATH='' cd -P -- "$SCRIPT_DIR/../../Sources" && pwd -P)
+        sources=${SERVICE_SOURCES:-$(CDPATH='' cd -P -- "$SCRIPT_DIR/../../Sources" && pwd -P)}
         xcrun --no-cache swiftc -O -whole-module-optimization -swift-version 6 -package-name Halcyon \
             -parse-as-library -module-cache-path "$WORK/module-cache" \
             -module-name HalcyonPlatform -emit-module -emit-object \
@@ -151,8 +158,10 @@ compile() {
             -module-name HalcyonCore -emit-module -emit-object \
             -emit-module-path "$WORK/HalcyonCore.swiftmodule" -o "$WORK/HalcyonCore.o" \
             "$sources"/HalcyonCore/Sweep/*.swift "$sources/HalcyonCore/App/ModuleServices.swift" || return
+        set --
+        if [ "${SWEEP_BENCH_JOURNAL_DIAGNOSTICS:-0}" = 1 ]; then set -- -DSWEEP_BENCH_JOURNAL_DIAGNOSTICS; fi
         xcrun --no-cache swiftc -O -swift-version 6 -package-name Halcyon -parse-as-library \
-            -module-cache-path "$WORK/module-cache" -I "$WORK" \
+            -module-cache-path "$WORK/module-cache" -I "$WORK" "$@" \
             "$SCRIPT_DIR/sweep-service-benchmark.swift" "$WORK/HalcyonCore.o" "$WORK/HalcyonPlatform.o" -o "$BINARY"
         return
     fi
@@ -177,7 +186,7 @@ compile() {
 
 command=${1:-}
 case "$command" in
-    service-compile|service|compile|parallel-compile|scan|parallel|fts|du|cleanup) shift ;;
+    compare|service-compile|service|compile|parallel-compile|scan|parallel|fts|du|cleanup) shift ;;
     *) usage ;;
 esac
 
@@ -200,6 +209,13 @@ umask 077
 
 if [ "$command" = compile ] || [ "$command" = service-compile ] || [ "$command" = parallel-compile ]; then
     SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd -P)
+    SERVICE_SOURCES=
+    if [ "$command" = service-compile ] && [ "${1:-}" = --sources ]; then
+        [ "$#" -ge 2 ] || usage
+        resolve_directory "$2"
+        SERVICE_SOURCES=$physical
+        shift 2
+    fi
     if [ "$command" = compile ]; then
         case "${1:-}" in
             --baseline) api=baseline; shift ;;
@@ -228,6 +244,8 @@ if [ "$command" = compile ] || [ "$command" = service-compile ] || [ "$command" 
 else
     if [ "$command" = cleanup ]; then
         [ "$#" -eq 1 ] || usage
+    elif [ "$command" = compare ]; then
+        [ "$#" -eq 3 ] || usage
     elif [ "$command" = service ]; then
         [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage
     else
@@ -241,7 +259,7 @@ else
         sweep-scan-bench.??????) ;;
         *) fail 'OUTPUT must be a private run directory created by compile' ;;
     esac
-    if [ "$command" != cleanup ]; then
+    if [ "$command" != cleanup ] && [ "$command" != compare ]; then
         resolve_scope "$2"
         if [ "$command" = service ] && [ "$scope" = folder ]; then
             require_data_directory "$directory"
@@ -282,6 +300,11 @@ case "$command" in
     service|service-compile) BINARY="$WORK/sweep-service-benchmark" ;;
     *) BINARY="$WORK/sweep-scan-benchmark" ;;
 esac
+if [ "$command" = compare ]; then
+    caller_directory=$(pwd -P)
+    case "$2" in /*) compare_baseline=$2 ;; *) compare_baseline=$caller_directory/$2 ;; esac
+    case "$3" in /*) compare_product=$3 ;; *) compare_product=$caller_directory/$3 ;; esac
+fi
 cd -- "$WORK"
 
 
@@ -304,6 +327,7 @@ case "$command:${3-}" in
     du:) mode=allocated ;;
     scan:plain|scan:cold|scan:warm|service:plain|service:cold|service:warm|fts:default|fts:nostat|du:allocated|du:apparent) mode=$3 ;;
     parallel:*) [ -n "${3:-}" ] || usage; mode=$3 ;;
+    compare:*) mode=compare ;;
     *) usage ;;
 esac
 if [ "$command" = service ]; then
@@ -312,11 +336,16 @@ if [ "$command" = service ]; then
         *) usage ;;
     esac
 fi
+if [ "$command" = scan ] && [ "${SWEEP_BENCH_NODE_SNAPSHOT:-0}" = 1 ] && [ "$mode" != plain ]; then
+    fail 'SWEEP_BENCH_NODE_SNAPSHOT=1 is supported only for scan plain'
+fi
 
 # Do not continuously mutate a captured log during a Data walk. Each result is
 # small, and both successful and failed runs retain their diagnostics after exit.
 status=0
-if [ "$command" = parallel ]; then
+if [ "$command" = compare ]; then
+    result=$("$BINARY" compare "$compare_baseline" "$compare_product" 2>&1) || status=$?
+elif [ "$command" = parallel ]; then
     if [ "$scope" = --startup-group ]; then
         set -- / "$directory"
     else
@@ -325,6 +354,16 @@ if [ "$command" = parallel ]; then
     result=$("$BINARY" "$mode" "$@" 2>&1) || status=$?
 elif [ "$command" = service ]; then
     result=$("$BINARY" service "$scope" "$directory" "$mode" "$busy_ms" "$data_disk" "$system_disk" 2>&1) || status=$?
+elif [ "$command" = scan ] && [ "${SWEEP_BENCH_NODE_SNAPSHOT:-0}" = 1 ]; then
+    node_snapshot=$(mktemp "$WORK/node-snapshot.XXXXXX") || fail 'cannot create private node snapshot path'
+    rm -- "$node_snapshot" || fail 'cannot prepare private node snapshot path'
+    result=$(SWEEP_BENCH_NODE_SNAPSHOT=1 SWEEP_BENCH_NODE_SNAPSHOT_FILE="$node_snapshot" \
+        "$BINARY" "$command" "$scope" "$directory" "$mode" "$data_disk" "$system_disk" 2>&1) || status=$?
+    if [ "$status" -eq 0 ]; then
+        result=$(printf '%s\nnode_snapshot=%s' "$result" "$node_snapshot")
+    else
+        rm -f -- "$node_snapshot"
+    fi
 else
     result=$("$BINARY" "$command" "$scope" "$directory" "$mode" "$data_disk" "$system_disk" 2>&1) || status=$?
 fi

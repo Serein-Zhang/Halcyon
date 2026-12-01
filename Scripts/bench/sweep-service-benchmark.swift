@@ -106,7 +106,14 @@ struct SweepServiceBenchmark {
         if let writer {
             for component in indexedComponents {
                 let slot = indexRoot.appendingPathComponent(component.name, isDirectory: true)
+                #if SWEEP_BENCH_JOURNAL_DIAGNOSTICS
+                let name = component.name
+                stores[name] = SweepScanIndexStore.benchmark(directory: slot, writer: writer, journalDiagnostic: {
+                    print("service_journal component=\(name) status=\($0)")
+                })
+                #else
                 stores[component.name] = SweepScanIndexStore.benchmark(directory: slot, writer: writer)
+                #endif
             }
         }
 

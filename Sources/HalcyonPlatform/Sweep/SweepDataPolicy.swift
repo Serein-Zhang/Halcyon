@@ -5,7 +5,8 @@ import Security
 /// Snapshot of application identities. Folder aliases are deliberately conservative: a running
 /// product can own a shared vendor folder even if the folder is not named for its bundle ID.
 struct SweepRunningApplications: Sendable {
-    var bundleKeys: Set<SweepFileKey> = []
+    private(set) var bundleKeys: Set<SweepFileKey> = []
+    private(set) var nonDirectoryBundleKeys: Set<SweepFileKey> = []
     private var bundlePaths: Set<String> = []
     private var labels: Set<String> = []
     private var identifiers: Set<String> = []
@@ -23,7 +24,11 @@ struct SweepRunningApplications: Sendable {
             let url = URL(fileURLWithPath: path)
             bundlePaths.insert(Self.policyPath(url.resolvingSymlinksInPath().path))
             var s = stat()
-            if stat(path, &s) == 0 { bundleKeys.insert(SweepIdentity(s).key) }
+            if stat(path, &s) == 0 {
+                let key = SweepIdentity(s).key
+                bundleKeys.insert(key)
+                if s.st_mode & S_IFMT != S_IFDIR { nonDirectoryBundleKeys.insert(key) }
+            }
             if !includeDataOwners { continue }
             addLabel(url.deletingPathExtension().lastPathComponent)
             let bundle = Bundle(url: url)
