@@ -57,9 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     var mainWindow: NSWindow?
     var statusItem: NSStatusItem?
     var statusItemShowsControl: Bool?
-    /// View-menu items by page; a turned-off module's item is hidden.
-    var viewMenuItems: [SidebarPage: NSMenuItem] = [:]
-    var themeModeMenuItems: [AppAppearanceMode: NSMenuItem] = [:]
+    var applicationMenu: MainMenu?
     var samples: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
 
@@ -117,11 +115,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         )
         MainWindowView.configureWindow(window)
         window.isReleasedWhenClosed = false
+        // 保存窗口框架，不让系统的状态恢复另外重建一个主窗口。
+        window.isRestorable = false
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentViewController = hostingController
         window.contentMinSize = NSSize(width: 900, height: 600)
         window.setContentSize(NSSize(width: 1180, height: 760))
-        window.center()
-        window.setFrameUsingName(Self.windowFrameName)
+        if !window.setFrameUsingName(Self.windowFrameName)
+            || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) })
+        {
+            window.center()
+        }
         window.setFrameAutosaveName(Self.windowFrameName)
         window.delegate = self
         mainWindow = window

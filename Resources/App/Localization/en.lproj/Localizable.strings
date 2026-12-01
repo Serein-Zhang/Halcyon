@@ -1172,3 +1172,14 @@
 "自动下载更新" = "Automatically download updates";
 "尚未检查" = "Not checked yet";
 "上次检查：%@" = "Last checked: %@";
+
+/* 标准菜单与遗留清理 */
+"关于清晏" = "About Halcyon";
+"服务" = "Services";
+"隐藏清晏" = "Hide Halcyon";
+"隐藏其他" = "Hide Others";
+"全部显示" = "Show All";
+"显示侧栏" = "Show Sidebar";
+"进入全屏" = "Enter Full Screen";
+"退出全屏" = "Exit Full Screen";
+"前置全部窗口" = "Bring All to Front";

@@ -131,7 +131,11 @@ final class AppModel: ObservableObject {
     @Published var mainWindowVisible = false
     /// 主窗口已打开（可能被遮挡或最小化）。关闭时卸载详情页，否则每次采样都会继续重算并布局
     /// 最后停留的页面；遮挡与最小化不卸载，以免回到窗口时先看到空白页。
-    @Published var mainWindowIsOpen = false
+    @Published var mainWindowIsOpen = false {
+        didSet {
+            if !mainWindowIsOpen, mainWindowVisible { mainWindowVisible = false }
+        }
+    }
     @Published var popoverVisible = false
     @Published var showOnboarding = false
 
@@ -140,6 +144,13 @@ final class AppModel: ObservableObject {
             historyMinutes: settings.historyLength.rawValue,
             intervalSeconds: settings.samplingInterval.seconds)
         enabledModules = settings.enabledModules
+    }
+
+    func updateMainWindowActivity(
+        appHidden: Bool, orderedIn: Bool, miniaturized: Bool, occluded: Bool
+    ) {
+        let visible = mainWindowIsOpen && !appHidden && orderedIn && !miniaturized && !occluded
+        if mainWindowVisible != visible { mainWindowVisible = visible }
     }
 
     /// Raw SMC temperature keys cost extra reads; sample them only while they are on screen.

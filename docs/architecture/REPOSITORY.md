@@ -67,7 +67,8 @@ LicenseCore ─▶ HalcyonCore、LicenseTool
 | `Features/Sensors/` | 传感器列表与详情 | 传感器提醒 | `Sensors/`：温度传感器目录 |
 | `Features/Power/` | 电池与电源页 | — | `Power/`：电池读数 |
 | `Features/FanControl/` | 风扇控制页、曲线编辑、自动规则、助手安装提示 | `FanControl/`：控制状态机、模式、档位、预设、曲线、规则 | `FanControl/`：风扇控制器；`Helper/`：XPC 协议、客户端、安装 |
-| `Features/Sweep/`、`Features/DailyTools/` | 拂尘、日常工具页面 | `Sweep/`：扫描服务、选择授权、清理批次与撤销契约 | `Sweep/`：文件系统扫描、分类、安全清理与撤销 |
+| `Features/Sweep/` | 拂尘页面 | 扫描服务、选择授权、清理批次与撤销契约 | 文件系统扫描、分类、安全清理与撤销 |
+| `Features/DailyTools/` | 日常工具页面 | — | — |
 | `Features/MenuBar/` | 菜单栏面板、状态项视图与绘制 | `MenuBar/`：状态项文本 | — |
 | `Features/Settings/` | 设置页、外观、Pro 区块 | — | — |
 | `Features/Onboarding/` | 引导、帮助 | — | — |
