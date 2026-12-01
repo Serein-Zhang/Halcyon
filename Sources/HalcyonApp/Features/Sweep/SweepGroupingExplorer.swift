@@ -38,7 +38,7 @@ struct SweepGroupingExplorer: View {
     var body: some View {
         let key = groupCacheKey
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            if let key, groupingCache.currentKey == key, let result = groupingCache.currentResult {
+            if let key, let result = groupingCache.result(for: key) {
                 groupedContent(result, key: key)
             } else if key != nil {
                 BusyIndicator(size: 14)
@@ -125,29 +125,48 @@ struct SweepGroupRow: View {
     let onHoverChange: (Bool) -> Void
     @State private var isHovering = false
 
-    private var selectableNodes: [SweepNode] {
-        group.nodes.filter {
-            switch model.selectionState(for: $0) {
-            case .selectable, .selected: true
-            case .coveredByAncestor, .removed, .limitReached, .unavailable: false
+    private var selectionSummary: (
+        hasSelectable: Bool,
+        hasSelected: Bool,
+        firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+    ) {
+        let hasBasketItems = !model.selectedPaths.isEmpty
+        var hasSelectable = false
+        var hasSelected = false
+        var firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+        for node in group.nodes {
+            let state = model.selectionState(for: node)
+            switch state {
+            case .selectable:
+                hasSelectable = true
+                if hasSelected || !hasBasketItems { return (true, hasSelected, nil) }
+            case .selected:
+                hasSelected = true
+                if hasSelectable { return (true, true, nil) }
+            case .coveredByAncestor, .removed, .limitReached, .unavailable:
+                if firstUnavailable == nil { firstUnavailable = (node, state) }
             }
         }
-    }
-
-    private var unavailableTitle: String? {
-        group.nodes.lazy.compactMap { node in
-            let state = model.selectionState(for: node)
-            return SweepSelectionExplanation.reason(for: node, state: state)?.title
-        }.first
+        return (hasSelectable, hasSelected, firstUnavailable)
     }
     var body: some View {
-        let eligibleNodes = selectableNodes
-        let selectedCount = eligibleNodes.filter {
-            if case .selected = model.selectionState(for: $0) { true } else { false }
-        }.count
-        let allSelected = !eligibleNodes.isEmpty && selectedCount == eligibleNodes.count
-        let partiallySelected = selectedCount > 0 && !allSelected
-        let groupUnavailableTitle = eligibleNodes.isEmpty ? unavailableTitle : nil
+        let selection = selectionSummary
+        let allSelected = selection.hasSelected && !selection.hasSelectable
+        let partiallySelected = selection.hasSelected && selection.hasSelectable
+        let groupUnavailableTitle = !selection.hasSelectable && !selection.hasSelected
+            ? selection.firstUnavailable.flatMap {
+                SweepSelectionExplanation.reason(for: $0.node, state: $0.state)?.title
+            }
+            : nil
+        let formattedSize = (group.allocated > 0 || group.unknownCount == 0)
+            ? SweepFormat.bytes(group.allocated)
+            : nil
+        let groupSizeLabel = formattedSize.map { value in
+            group.isLowerBound ? "≥ \(value)" : value
+        } ?? "—"
+        let groupSizeAccessibility = formattedSize.map { value in
+            group.isLowerBound ? String(localized: "至少 \(value)") : value
+        } ?? String(localized: "未知大小")
         let selectionControlTitle = groupUnavailableTitle
             ?? (allSelected ? String(localized: "移出清理选择") : String(localized: "全选可清理项"))
         VStack(spacing: DesignTokens.Spacing.x1) {
@@ -279,16 +298,5 @@ struct SweepGroupRow: View {
         return nil
     }
 
-    private var groupSizeLabel: String {
-        guard group.allocated > 0 || group.unknownCount == 0 else { return "—" }
-        let value = SweepFormat.bytes(group.allocated)
-        return group.isLowerBound ? "≥ \(value)" : value
-    }
-
-    private var groupSizeAccessibility: String {
-        guard group.allocated > 0 || group.unknownCount == 0 else { return String(localized: "未知大小") }
-        let value = SweepFormat.bytes(group.allocated)
-        return group.isLowerBound ? String(localized: "至少 \(value)") : value
-    }
 }
 

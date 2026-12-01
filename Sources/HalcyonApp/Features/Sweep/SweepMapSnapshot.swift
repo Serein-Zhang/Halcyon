@@ -40,7 +40,7 @@ struct SweepMapSnapshot: Equatable, Sendable {
     ) -> Self {
         let levelLayout = SweepMapCompaction.layout(for: level, in: size)
         let tiles = SweepTileGeometry.layout(
-            levelLayout.mapItems, in: CGRect(origin: .zero, size: size))
+            ordered: levelLayout.mapItems, in: CGRect(origin: .zero, size: size))
         let startingHue: Int
         if case .preview = source {
             startingHue = 0

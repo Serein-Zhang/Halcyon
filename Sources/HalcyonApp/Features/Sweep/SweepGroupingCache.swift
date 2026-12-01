@@ -182,6 +182,7 @@ final class SweepGroupingCache: ObservableObject {
     }
 
     private func showMapLayout(_ layout: [CGRect], for key: MapLayoutKey) {
+        guard currentMapLayoutKey != key || isComputingMapLayout else { return }
         currentMapLayoutKey = key
         currentMapLayout = layout
         isComputingMapLayout = false
@@ -254,6 +255,7 @@ final class SweepGroupingCache: ObservableObject {
     }
 
     private func show(_ result: SweepGroupingResult, for key: Key) {
+        guard currentKey != key || isComputing else { return }
         currentKey = key
         currentResult = result
         isComputing = false

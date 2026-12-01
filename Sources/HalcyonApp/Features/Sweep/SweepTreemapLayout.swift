@@ -15,29 +15,38 @@ enum SweepTreemapLayout {
             guard weight.isFinite && weight > 0 else { return 0 }
             return totalArea * weight / validTotal
         }
-        var positive = weights.indices.filter { areas[$0] > 0 }
+        let positive = weights.indices.filter { areas[$0] > 0 }
+        var cursor = 0
 
-        while !positive.isEmpty {
+        while cursor < positive.count {
             let side = min(Double(remaining.width), Double(remaining.height))
             guard side > 0 else { break }
-            var row: [Int] = [positive[0]]
-            var rowArea = areas[positive[0]]
-            var cursor = 1
+            let start = cursor
+            var rowArea = areas[positive[cursor]]
+            var minimum = rowArea
+            var maximum = rowArea
+            var ratio = worst(minimum: minimum, maximum: maximum, sum: rowArea, side: side)
+            cursor += 1
             while cursor < positive.count {
-                let candidate = positive[cursor]
-                let proposed = rowArea + areas[candidate]
-                if worst(row: row + [candidate], areas: areas, side: side) <= worst(row: row, areas: areas, side: side) {
-                    row.append(candidate)
-                    rowArea = proposed
-                    cursor += 1
-                } else { break }
+                let area = areas[positive[cursor]]
+                let proposed = rowArea + area
+                let newMinimum = min(minimum, area)
+                let newMaximum = max(maximum, area)
+                let newRatio = worst(minimum: newMinimum, maximum: newMaximum, sum: proposed, side: side)
+                guard newRatio <= ratio else { break }
+                rowArea = proposed
+                minimum = newMinimum
+                maximum = newMaximum
+                ratio = newRatio
+                cursor += 1
             }
             let consumed = min(rowArea, Double(remaining.width) * Double(remaining.height))
             if remaining.width >= remaining.height {
                 let stripWidth = min(Double(remaining.width), consumed / Double(remaining.height))
                 var y = Double(remaining.minY)
-                for (position, index) in row.enumerated() {
-                    let height = position == row.count - 1
+                for position in start..<cursor {
+                    let index = positive[position]
+                    let height = position == cursor - 1
                         ? Double(remaining.maxY) - y : Double(remaining.height) * areas[index] / consumed
                     output[index] = CGRect(x: remaining.minX, y: CGFloat(y), width: CGFloat(stripWidth), height: CGFloat(max(0, height)))
                     y += height
@@ -47,8 +56,9 @@ enum SweepTreemapLayout {
             } else {
                 let stripHeight = min(Double(remaining.height), consumed / Double(remaining.width))
                 var x = Double(remaining.minX)
-                for (position, index) in row.enumerated() {
-                    let width = position == row.count - 1
+                for position in start..<cursor {
+                    let index = positive[position]
+                    let width = position == cursor - 1
                         ? Double(remaining.maxX) - x : Double(remaining.width) * areas[index] / consumed
                     output[index] = CGRect(x: CGFloat(x), y: remaining.minY, width: CGFloat(max(0, width)), height: CGFloat(stripHeight))
                     x += width
@@ -56,14 +66,11 @@ enum SweepTreemapLayout {
                 remaining.origin.y += CGFloat(stripHeight)
                 remaining.size.height = max(0, remaining.height - CGFloat(stripHeight))
             }
-            positive.removeFirst(row.count)
         }
         return output
     }
 
-    private static func worst(row: [Int], areas: [Double], side: Double) -> Double {
-        guard let maximum = row.map({ areas[$0] }).max(), let minimum = row.map({ areas[$0] }).min(), minimum > 0 else { return .infinity }
-        let sum = row.reduce(0.0) { $0 + areas[$1] }
-        return max(side * side * maximum / (sum * sum), (sum * sum) / (side * side * minimum))
+    private static func worst(minimum: Double, maximum: Double, sum: Double, side: Double) -> Double {
+        max(side * side * maximum / (sum * sum), (sum * sum) / (side * side * minimum))
     }
 }

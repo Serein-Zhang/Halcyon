@@ -6,18 +6,24 @@ import SwiftUI
 
 struct SweepExplorer: View {
     @ObservedObject var model: SweepViewModel
+    @ObservedObject private var selection: SweepViewModel.ExplorerSelection
     let root: SweepNode
     private var displayedRoot: SweepNode { model.scanResult?.root ?? root }
 
+    init(model: SweepViewModel, root: SweepNode) {
+        self.model = model
+        self.root = root
+        _selection = ObservedObject(wrappedValue: model.explorerSelection)
+    }
 
     var body: some View {
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "浏览"), symbol: "square.grid.2x2") {
-                SweepExplorerModeControl(model: model)
+                SweepExplorerModeControl(mode: $selection.mode)
             }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                switch model.explorerMode {
+                switch selection.mode {
                 case .space:
                     SweepSpaceExplorer(root: displayedRoot, model: model)
                 case .owner:
@@ -86,7 +92,7 @@ struct SweepScanPreviewCard: View, Equatable {
 }
 
 private struct SweepExplorerModeControl: View {
-    @ObservedObject var model: SweepViewModel
+    @Binding var mode: SweepViewModel.ExplorerMode
 
     var body: some View {
         SegmentedControl(
@@ -96,7 +102,7 @@ private struct SweepExplorerModeControl: View {
                 .init(String(localized: "按应用"), value: .owner),
                 .init(String(localized: "按类别"), value: .category)
             ],
-            selection: $model.explorerMode)
+            selection: $mode)
             .fixedSize()
     }
 }
