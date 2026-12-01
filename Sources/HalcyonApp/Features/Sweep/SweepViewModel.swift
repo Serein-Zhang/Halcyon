@@ -11,6 +11,10 @@ final class SweepViewModel: ObservableObject {
         case failed(String)
     }
     enum ExplorerMode: String, CaseIterable, Hashable { case space, owner, category }
+    @MainActor
+    final class ExplorerSelection: ObservableObject {
+        @Published var mode: ExplorerMode = .space
+    }
     enum BatchKind: Equatable { case trash, direct, undo }
     struct TrashRecoverySummary: Equatable {
         let trashedItemCount: Int
@@ -113,7 +117,11 @@ final class SweepViewModel: ObservableObject {
     @Published private(set) var removedPaths: Set<URL> = []
     @Published private(set) var lastBatchKind: BatchKind?
     @Published private(set) var lastBatchItems: [URL: SelectedItem] = [:]
-    @Published var explorerMode: ExplorerMode = .space
+    let explorerSelection = ExplorerSelection()
+    var explorerMode: ExplorerMode {
+        get { explorerSelection.mode }
+        set { explorerSelection.mode = newValue }
+    }
     @Published private(set) var actionError: String?
     @Published private(set) var batchProgress: SweepBatchProgress?
     @Published private(set) var batchResult: SweepBatchResult?
@@ -316,7 +324,7 @@ final class SweepViewModel: ObservableObject {
             child.kind == .folder, let url = child.url, !isRemoved(url)
         else { return nil }
         path.append(child)
-        expansionError = nil
+        if expansionError != nil { expansionError = nil }
         guard child.children.isEmpty, !expandedDirectories.contains(child.id) else { return nil }
         return expand(child, using: service)
     }
@@ -433,7 +441,7 @@ final class SweepViewModel: ObservableObject {
 
     private func cancelExpansionForNavigation() {
         expansionTask?.cancel()
-        expansionError = nil
+        if expansionError != nil { expansionError = nil }
     }
 
     func selectionState(for node: SweepNode) -> NodeSelectionState {

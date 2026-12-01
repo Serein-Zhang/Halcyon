@@ -23,20 +23,24 @@ struct SweepNodeRow: View {
     private var selectionState: SweepViewModel.NodeSelectionState {
         isPreview ? .unavailable(.preview) : model.selectionState(for: node)
     }
-    private var explanation: SweepSelectionExplanation? {
-        SweepSelectionExplanation.reason(for: node, state: selectionState)
-    }
-    private var explanationText: String {
-        guard let explanation else { return "" }
-        return String(localized: "\(explanation.title)。\(explanation.detail)")
-    }
-    private var sizeLabel: SweepSizeLabel { SweepFormat.size(node.usage, isComplete: node.isComplete) }
-    private var isSelected: Bool { selectionState == .selected }
-    private var isRemoved: Bool { selectionState == .removed }
-
     var body: some View {
+        let selectionState = self.selectionState
+        let explanation = SweepSelectionExplanation.reason(for: node, state: selectionState)
+        let explanationText = explanation.map {
+            String(localized: "\($0.title)。\($0.detail)")
+        } ?? ""
+        let sizeLabel = SweepFormat.size(node.usage, isComplete: node.isComplete)
+        let isSelected = selectionState == .selected
+        let isRemoved = selectionState == .removed
+        let metadata = makeMetadata(explanation: explanation)
+        let accessibilityValue = makeAccessibilityValue(
+            sizeLabel: sizeLabel, explanation: explanation, explanationText: explanationText)
+        let rowHint = makeRowHint(
+            isSelected: isSelected, explanation: explanation, explanationText: explanationText)
         HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
-            selectionControl
+            selectionControl(
+                state: selectionState, isSelected: isSelected, explanation: explanation,
+                explanationText: explanationText)
                 .frame(width: 18, height: 20)
             nodeIcon
                 .frame(width: 18, height: 20)
@@ -128,6 +132,7 @@ struct SweepNodeRow: View {
             onHoverChange?(hovering)
         }
         .contextMenu {
+            let menuState = self.selectionState
             if node.isDrillable && !isPreview {
                 Button {
                     activateRow()
@@ -136,10 +141,11 @@ struct SweepNodeRow: View {
                 }
                 .disabled(model.isBusy)
             }
-            switch selectionState {
+            switch menuState {
             case .selectable, .selected:
+                let isSelected = menuState == .selected
                 Button {
-                    model.setSelected(!isSelected, node: node)
+                    model.setSelected(self.selectionState != .selected, node: node)
                 } label: {
                     Label(
                         isSelected ? String(localized: "移出清理") : String(localized: "加入清理"),
@@ -160,10 +166,15 @@ struct SweepNodeRow: View {
     }
 
     @ViewBuilder
-    private var selectionControl: some View {
-        switch selectionState {
+    private func selectionControl(
+        state: SweepViewModel.NodeSelectionState,
+        isSelected: Bool,
+        explanation: SweepSelectionExplanation?,
+        explanationText: String
+    ) -> some View {
+        switch state {
         case .selectable, .selected:
-            Button { model.setSelected(!isSelected, node: node) } label: {
+            Button { model.setSelected(self.selectionState != .selected, node: node) } label: {
                 SweepSelectionMark(isSelected: isSelected)
             }
             .buttonStyle(.plain)
@@ -235,7 +246,7 @@ struct SweepNodeRow: View {
         }
     }
 
-    private var metadata: String {
+    private func makeMetadata(explanation: SweepSelectionExplanation?) -> String {
         if let explanation, explanation.kind != .scanPreview { return explanation.title }
         var parts: [String] = []
         if let owner = node.owner { parts.append(owner.name) }
@@ -243,7 +254,11 @@ struct SweepNodeRow: View {
         return parts.joined(separator: " · ")
     }
 
-    private var accessibilityValue: String {
+    private func makeAccessibilityValue(
+        sizeLabel: SweepSizeLabel,
+        explanation: SweepSelectionExplanation?,
+        explanationText: String
+    ) -> String {
         var parts = [sizeLabel.accessibilityText]
         if node.safety == .resetsApplicationState { parts.append(String(localized: "会重置应用状态")) }
         if explanation == nil, node.isTrashOnly { parts.append(String(localized: "只能移入废纸篓，不能直接删除")) }
@@ -251,7 +266,11 @@ struct SweepNodeRow: View {
         return parts.joined(separator: "。")
     }
 
-    private var rowHint: String {
+    private func makeRowHint(
+        isSelected: Bool,
+        explanation: SweepSelectionExplanation?,
+        explanationText: String
+    ) -> String {
         if isPreview { return String(localized: "只读预览") }
         if let isRestExpanded {
             return isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目")

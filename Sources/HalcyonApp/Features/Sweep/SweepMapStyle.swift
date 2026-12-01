@@ -171,11 +171,11 @@ enum SweepTileGeometry {
         return rect.height >= 40 ? rect : nil
     }
 
-    /// Lays out measurable items largest first; items without a known size stay in the list only.
-    static func layout(_ nodes: [SweepNode], in rect: CGRect) -> [SweepMapTile] {
-        let ordered = SweepMapOrder.bySize(nodes)
-        let rectangles = SweepTreemapLayout.squarify(ordered.map { Double($0.allocated ?? 0) }, in: rect)
-        return zip(ordered, rectangles).map { SweepMapTile(node: $0, rect: $1) }
+    /// Compaction supplies descending weights; zero-byte rest nodes stay in the list only.
+    static func layout(ordered nodes: [SweepNode], in rect: CGRect) -> [SweepMapTile] {
+        let measured = nodes.prefix { ($0.allocated ?? 0) > 0 }
+        let rectangles = SweepTreemapLayout.squarify(measured.map { Double($0.allocated ?? 0) }, in: rect)
+        return zip(measured, rectangles).map { SweepMapTile(node: $0, rect: $1) }
     }
 }
 

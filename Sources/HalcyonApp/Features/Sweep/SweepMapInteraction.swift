@@ -209,12 +209,12 @@ extension SweepTileGeometry {
     /// The next level inside a folder tile, compacted like a level of its own so drawing and
     /// hit-testing agree.
     static func previewTiles(for node: SweepNode, in size: CGSize) -> [SweepMapTile] {
-        layout(SweepMapCompaction.layout(for: node, in: size).mapItems, in: CGRect(origin: .zero, size: size))
+        layout(ordered: SweepMapCompaction.layout(for: node, in: size).mapItems, in: CGRect(origin: .zero, size: size))
     }
 
     /// The current level as drawn in a map of this size.
     static func levelTiles(for node: SweepNode, in size: CGSize) -> [SweepMapTile] {
-        layout(SweepMapCompaction.layout(for: node, in: size).mapItems, in: CGRect(origin: .zero, size: size))
+        layout(ordered: SweepMapCompaction.layout(for: node, in: size).mapItems, in: CGRect(origin: .zero, size: size))
     }
 }
 
