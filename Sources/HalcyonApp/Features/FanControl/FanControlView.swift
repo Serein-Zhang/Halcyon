@@ -6,12 +6,23 @@ import SwiftUI
 /// Actual readings lead; mode selection, exact targets and helper authorization stay separate.
 struct FanControlView: View {
     @EnvironmentObject private var state: PanelState
-    @EnvironmentObject private var draft: FanControlDraft
-    @State private var editingCustom = false
-    @State private var naming: PresetNaming?
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let snapshot = state.snapshot
+        FanControlPage(
+            snapshotUpdates: state.snapshotUpdates,
+            historyUpdates: model.historyUpdates)
+    }
+}
+
+private struct FanControlPage: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
         let fans = snapshot?.fanList ?? []
         let unsupportedReason: String? = {
             if case .unsupported(let reason) = state.controlSupport { return HelperReason.localized(reason) }
@@ -32,31 +43,15 @@ struct FanControlView: View {
                 }
             } content: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    FanColumn(snapshot: snapshot)
-                    ModeList(
-                        fans: fans, locked: locked,
-                        naming: $naming, editing: $editingCustom)
-                    ProControlNotice()
-                    EqualColumns(counts: [2, 1], minWidth: 300) {
-                        PresetList(fans: fans, locked: locked, naming: $naming)
-                        CurveList(locked: locked)
-                    }
-                    if let curve = draft.curveDraft {
-                        DesignCard(hoverable: false) {
-                            FanCurveEditor(
-                                curve: Binding(
-                                    get: { draft.curveDraft ?? curve },
-                                    // A late write from a closed or replaced editor must not reopen it.
-                                    set: { edited in
-                                        if draft.curveDraft?.id == edited.id { draft.curveDraft = edited }
-                                    }),
-                                fans: fans, locked: locked
-                            )
-                            .id(curve.id)
-                        }
-                    }
-                    AutomationRulesSection()
-                    FanSpeedHistory()
+                    FanColumn(snapshotUpdates: snapshotUpdates)
+                    FanControlControls(
+                        inventory: FanControlInventory(fans: fans), locked: locked,
+                        snapshotUpdates: snapshotUpdates
+                    )
+                    .equatable()
+                    AutomationRulesSection(snapshotUpdates: snapshotUpdates)
+                    FanSpeedHistory(
+                        snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates)
                     ControlFooter()
                 }
             }
@@ -73,10 +68,6 @@ struct FanControlView: View {
                 draft.curveDraft = state.curves.first { $0.id == id }
             }
         }
-        .sheet(item: $naming) { naming in
-            PresetNameSheet(naming: naming, fans: fans)
-                .environmentObject(draft)
-        }
     }
 
     /// Installing the helper locks the mode controls.
@@ -90,6 +81,67 @@ struct FanControlView: View {
         case .available(let fans): return String(localized: "\(snapshot.model) · \(fans.count) 台风扇")
         case .fanless: return String(localized: "\(snapshot.model) · 没有风扇")
         case .unsupported, .unavailable, .notSampled: return String(localized: "\(snapshot.model) · 风扇读数不可用")
+        }
+    }
+}
+
+private struct FanControlControls: View, Equatable {
+    let inventory: FanControlInventory
+    let locked: Bool
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
+    @State private var editingCustom = false
+    @State private var naming: PresetNaming?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.inventory == rhs.inventory && lhs.locked == rhs.locked
+            && lhs.snapshotUpdates === rhs.snapshotUpdates
+    }
+
+    var body: some View {
+        let fans = inventory.fans
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+            ModeList(
+                fans: fans, snapshotUpdates: snapshotUpdates, locked: locked,
+                naming: $naming, editing: $editingCustom)
+            ProControlNotice()
+            EqualColumns(counts: [2, 1], minWidth: 300) {
+                PresetList(fans: fans, locked: locked, naming: $naming)
+                CurveList(locked: locked, snapshotUpdates: snapshotUpdates)
+            }
+            if let curve = draft.curveDraft {
+                DesignCard(hoverable: false) {
+                    FanCurveEditor(
+                        curve: Binding(
+                            get: { draft.curveDraft ?? curve },
+                            // A late write from a closed or replaced editor must not reopen it.
+                            set: { edited in
+                                if draft.curveDraft?.id == edited.id { draft.curveDraft = edited }
+                            }),
+                        fans: fans, locked: locked, snapshotUpdates: snapshotUpdates
+                    )
+                    .id(curve.id)
+                }
+            }
+        }
+        .sheet(item: $naming) { naming in
+            PresetNameSheet(naming: naming, fans: fans)
+                .environmentObject(draft)
+        }
+    }
+}
+
+private struct FanControlInventory: Equatable {
+    let fans: [FanReading]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.fans.count == rhs.fans.count else { return false }
+        return zip(lhs.fans, rhs.fans).allSatisfy { pair in
+            let (left, right) = pair
+            return left.id == right.id
+                && left.minimumRPM == right.minimumRPM
+                && left.maximumRPM == right.maximumRPM
         }
     }
 }
@@ -138,18 +190,18 @@ private struct ControlDetails: View {
 // MARK: - Actual RPM history
 
 private struct FanSpeedHistory: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var state: PanelState
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
     @AppStorage(SettingsKey.chartRange) private var range = ChartRange.fifteenMinutes
 
     var body: some View {
-        let history = model.history
+        let history = historyUpdates.value
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
         let samples = history.samples(since: start)
         let gap = max(history.intervalSeconds * 3, 6)
-        let fans = state.snapshot?.fanList ?? []
+        let fans = snapshotUpdates.value?.fanList ?? []
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "历史"), symbol: "chart.xyaxis.line") {
                 SegmentedControl(

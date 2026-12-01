@@ -10,6 +10,40 @@ import Testing
 /// Offscreen snapshots of the help page and each onboarding step, in light and dark.
 @Suite(.serialized)
 struct HelpSnapshotTests {
+    @Test @MainActor
+    func disabledModuleHelpActionOpensModulesSettings() throws {
+        let model = AppModel(settings: .standard)
+        model.selection = .help
+        let page = SidebarPage.performance
+        model.applyModules([.performance])
+        #expect(HelpSettingsLink.forModule(page, model: model) == nil)
+        model.applyModules([])
+        let link = try #require(HelpSettingsLink.forModule(page, model: model))
+        link.open(in: model)
+        #expect(model.selection == .settings)
+        #expect(model.settingsCategory == .modules)
+    }
+
+    @Test @MainActor
+    func unassignedGlobalShortcutHelpActionOpensShortcutSettings() throws {
+        let model = AppModel(settings: .standard)
+        model.selection = .help
+        let row = Self.globalShortcut(.togglePanel)
+        var configuration = HotkeysConfiguration()
+        #expect(HelpSettingsLink.forShortcut(row, hotkeys: nil) == nil)
+        let link = try #require(HelpSettingsLink.forShortcut(row, hotkeys: configuration))
+        link.open(in: model)
+        try configuration.set(.init(keyCode: 49, modifiers: HotkeyShortcut.control), for: .togglePanel)
+        #expect(HelpSettingsLink.forShortcut(row, hotkeys: configuration) == nil)
+        #expect(model.selection == .settings)
+        #expect(model.settingsCategory == .hotkeys)
+    }
+
+    private static func globalShortcut(_ action: HotkeyAction) -> HelpShortcut {
+        HelpShortcut(
+            id: action.rawValue, group: .global, title: action.title, combinations: [], hotkey: action)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderHelpAndOnboarding() throws {
@@ -57,6 +91,12 @@ struct HelpSnapshotTests {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             if requested?.contains("help") ?? true {
                 model.applyModules(allModules)
+                try render(
+                    hosted(HelpShortcutTable(
+                        shortcuts: [Self.globalShortcut(.togglePanel)],
+                        hotkeysStore: HotkeysStore(defaults: defaults))),
+                    size: NSSize(width: 520, height: 180), appearance: appearance,
+                    to: directory.appendingPathComponent("help-unset-hotkey-\(name).png"))
                 try render(
                     hosted(HelpView()), size: NSSize(width: 960, height: 5200), appearance: appearance,
                     to: directory.appendingPathComponent("help-\(name).png"))

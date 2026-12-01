@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import HalcyonCore
 import HalcyonUI
 import HalcyonPlatform
@@ -12,16 +13,41 @@ struct PerformanceView: View {
     @AppStorage(SettingsKey.chartRange) private var chartRange = ChartRange.fifteenMinutes
 
     var body: some View {
-        let history = model.history
-        let window = MonitoringChartWindow(history: history, range: chartRange, historyLength: historyLength)
-        let charts = SystemCharts(
-            samples: history.samples(since: window.start), domain: window.domain, startLabel: window.startLabel,
-            gap: history.intervalSeconds * 2)
-        let metrics = state.snapshot?.system
+        PerformancePageContent(
+            snapshotUpdates: state.snapshotUpdates,
+            historyUpdates: model.historyUpdates,
+            historyLength: historyLength,
+            chartRange: $chartRange)
+    }
+}
+
+private struct PerformancePageContent: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let historyLength: HistoryLength
+    @Binding var chartRange: ChartRange
+    @StateObject private var historyWindowCache: MonitoringHistoryWindowCache
+
+    init(
+        snapshotUpdates: SampledValue<HardwareSnapshot?>,
+        historyUpdates: SampledValue<TelemetryHistory>,
+        historyLength: HistoryLength,
+        chartRange: Binding<ChartRange>
+    ) {
+        _snapshotUpdates = ObservedObject(wrappedValue: snapshotUpdates)
+        self.historyUpdates = historyUpdates
+        self.historyLength = historyLength
+        _chartRange = chartRange
+        _historyWindowCache = StateObject(
+            wrappedValue: MonitoringHistoryWindowCache(historyUpdates: historyUpdates))
+    }
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
         ScrollView {
             PageScaffold(
                 title: String(localized: "性能"),
-                subtitle: state.snapshot?.model ?? String(localized: "正在读取性能信息…"),
+                subtitle: snapshot?.model ?? String(localized: "正在读取性能信息…"),
                 actions: {
                     SegmentedControl(
                         String(localized: "时间范围"),
@@ -33,21 +59,35 @@ struct PerformanceView: View {
                 }
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    if window.limitedByHistory {
+                    if chartRange.rawValue > historyLength.rawValue {
                         HistoryLimitNote(historyLength: historyLength)
                     }
-                    CPUCard(metrics: metrics, charts: charts)
+                    CPUCard(
+                        snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                        historyWindowCache: historyWindowCache,
+                        chartRange: chartRange, historyLength: historyLength)
                     PerformanceCardsLayout(minimumColumnWidth: 260) {
-                        MemoryCard(metrics: metrics, charts: charts)
-                        GPUCard(metrics: metrics, charts: charts)
-                        DiskCard(metrics: metrics, charts: charts)
-                        NetworkCard(metrics: metrics, charts: charts)
+                        MemoryCard(
+                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                            historyWindowCache: historyWindowCache,
+                            chartRange: chartRange, historyLength: historyLength)
+                        GPUCard(
+                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                            historyWindowCache: historyWindowCache,
+                            chartRange: chartRange, historyLength: historyLength)
+                        DiskCard(
+                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                            historyWindowCache: historyWindowCache,
+                            chartRange: chartRange, historyLength: historyLength)
+                        NetworkCard(
+                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                            historyWindowCache: historyWindowCache,
+                            chartRange: chartRange, historyLength: historyLength)
                     }
                 }
             }
         }
         .background(DesignTokens.Colors.canvas)
-        .environment(\.readingInterval, history.intervalSeconds)
     }
 }
 
@@ -67,6 +107,54 @@ struct SystemCharts {
         }
     }
 }
+/// Caches only the currently requested chart window and clears before each history mutation.
+@MainActor
+final class MonitoringHistoryWindowCache: ObservableObject {
+    private var observation: AnyCancellable?
+    private var cachedDomain: ClosedRange<Date>?
+    private var cachedSamples: [TelemetrySample] = []
+
+    init(historyUpdates: SampledValue<TelemetryHistory>) {
+        observation = historyUpdates.objectWillChange.sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.cachedDomain = nil
+                self?.cachedSamples = []
+            }
+        }
+    }
+
+    func samples(
+        in history: TelemetryHistory, for window: MonitoringChartWindow
+    ) -> [TelemetrySample] {
+        if cachedDomain != window.domain {
+            cachedSamples = history.samples(since: window.start)
+            cachedDomain = window.domain
+        }
+        return cachedSamples
+    }
+}
+
+/// Only chart content observes retained history; page and readout views receive the stable source.
+struct SystemHistoryChart<Content: View>: View {
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let chartRange: ChartRange
+    let historyLength: HistoryLength
+    @ViewBuilder var content: (SystemCharts) -> Content
+
+    var body: some View {
+        let history = historyUpdates.value
+        let window = MonitoringChartWindow(
+            history: history, range: chartRange, historyLength: historyLength)
+        let charts = SystemCharts(
+            samples: historyWindowCache.samples(in: history, for: window),
+            domain: window.domain,
+            startLabel: window.startLabel, gap: history.intervalSeconds * 2)
+        content(charts)
+            .environment(\.readingInterval, history.intervalSeconds)
+    }
+}
+
 
 /// Each column follows its own content height; a short GPU card never inherits memory's gaps.
 private struct PerformanceCardsLayout: Layout {

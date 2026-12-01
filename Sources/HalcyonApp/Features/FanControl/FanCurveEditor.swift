@@ -12,9 +12,9 @@ struct FanCurveEditor: View {
     @Binding var curve: FanCurve
     let fans: [FanReading]
     let locked: Bool
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @State private var selection: Int?
     @State private var problem: String?
@@ -22,9 +22,6 @@ struct FanCurveEditor: View {
 
     var body: some View {
         let saved = state.curves.first { $0.id == curve.id }
-        let celsius = curve.reading(in: state.snapshot)
-        // The output follows the smoothed reading while this curve is in control.
-        let output = celsius == nil ? nil : state.outputCelsius(for: curve)
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
             CardHeaderRow(
                 saved == nil ? String(localized: "新曲线") : String(localized: "编辑曲线"),
@@ -43,21 +40,18 @@ struct FanCurveEditor: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {
                     curveName
-                    SensorPicker(sensorID: $curve.sensorID, snapshot: state.snapshot)
+                    SensorPicker(sensorID: $curve.sensorID, snapshotUpdates: snapshotUpdates)
                     Spacer(minLength: 0)
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     curveName
-                    SensorPicker(sensorID: $curve.sensorID, snapshot: state.snapshot)
+                    SensorPicker(sensorID: $curve.sensorID, snapshotUpdates: snapshotUpdates)
                 }
             }
             VStack(alignment: .leading, spacing: 12) {
-                reading(celsius, output: output)
-                FanCurveChart(
-                    points: $curve.points, selection: $selection, celsius: celsius,
-                    outputCelsius: output, fans: fans, unit: unit
-                )
-                .frame(height: 230)
+                FanCurveLiveContent(
+                    curve: $curve, fans: fans, selection: $selection, unit: unit,
+                    snapshotUpdates: snapshotUpdates)
                 HairlineDivider()
                 PointControls(points: $curve.points, selection: $selection, unit: unit)
             }
@@ -105,8 +99,68 @@ struct FanCurveEditor: View {
         .frame(minWidth: 140, idealWidth: 240, maxWidth: 300)
     }
 
+
+    /// Saves the draft; on success the draft takes the saved form, e.g. its trimmed name.
+    private func save() -> Bool {
+        let name = FixedRPMPresetEditing.normalizedName(curve.name)
+        guard !name.isEmpty else {
+            problem = String(localized: "请输入名称。")
+            return false
+        }
+        guard !FanCurveEditing.hasName(name, in: state.curves, excluding: curve.id) else {
+            problem = String(localized: "已有同名曲线。")
+            return false
+        }
+        guard state.saveCurve(curve) else {
+            problem =
+                state.curveReadFailed
+                ? String(localized: "无法读取已保存的曲线，未覆盖原有数据。")
+                : String(localized: "无法保存曲线。")
+            return false
+        }
+        problem = nil
+        if let saved = state.curves.first(where: { $0.id == curve.id }) { curve = saved }
+        return true
+    }
+
+    private func delete() {
+        let id = curve.id
+        Task {
+            guard await state.deleteCurve(id: id, presets: draft.presets) else {
+                problem = String(localized: "未能删除曲线。")
+                return
+            }
+            if draft.curveDraft?.id == id { draft.curveDraft = nil }
+        }
+    }
+}
+private struct FanCurveLiveContent: View {
+    @Binding var curve: FanCurve
+    let fans: [FanReading]
+    @Binding var selection: Int?
+    let unit: TemperatureUnit
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @EnvironmentObject private var state: PanelState
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        let celsius = curve.reading(in: snapshot)
+        let output = celsius == nil ? nil : state.outputCelsius(for: curve)
+        VStack(alignment: .leading, spacing: 12) {
+            reading(celsius, output: output, snapshot: snapshot)
+            FanCurveChart(
+                points: $curve.points, selection: $selection, celsius: celsius,
+                outputCelsius: output, fans: fans, unit: unit
+            )
+            .frame(height: 230)
+        }
+    }
+
     /// Raw sensor temperature and draft-curve estimates, never actual fan readings.
-    @ViewBuilder private func reading(_ celsius: Double?, output: Double?) -> some View {
+    @ViewBuilder private func reading(
+        _ celsius: Double?, output: Double?, snapshot: HardwareSnapshot?
+    ) -> some View {
         if let celsius, let output {
             let temperature = DisplayFormat.temperature(celsius, unit: unit, fractionDigits: 0)
             let temperatureColor =
@@ -153,7 +207,7 @@ struct FanCurveEditor: View {
             .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
         } else {
-            let sensor = FanCurve.sensorName(curve.sensorID, in: state.snapshot)
+            let sensor = FanCurve.sensorName(curve.sensorID, in: snapshot)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "exclamationmark.circle")
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -165,49 +219,16 @@ struct FanCurveEditor: View {
             .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
     }
-
-    /// Saves the draft; on success the draft takes the saved form, e.g. its trimmed name.
-    private func save() -> Bool {
-        let name = FixedRPMPresetEditing.normalizedName(curve.name)
-        guard !name.isEmpty else {
-            problem = String(localized: "请输入名称。")
-            return false
-        }
-        guard !FanCurveEditing.hasName(name, in: state.curves, excluding: curve.id) else {
-            problem = String(localized: "已有同名曲线。")
-            return false
-        }
-        guard state.saveCurve(curve) else {
-            problem =
-                state.curveReadFailed
-                ? String(localized: "无法读取已保存的曲线，未覆盖原有数据。")
-                : String(localized: "无法保存曲线。")
-            return false
-        }
-        problem = nil
-        if let saved = state.curves.first(where: { $0.id == curve.id }) { curve = saved }
-        return true
-    }
-
-    private func delete() {
-        let id = curve.id
-        Task {
-            guard await state.deleteCurve(id: id, presets: draft.presets) else {
-                problem = String(localized: "未能删除曲线。")
-                return
-            }
-            if draft.curveDraft?.id == id { draft.curveDraft = nil }
-        }
-    }
 }
 
 // MARK: - Sensor
 
 private struct SensorPicker: View {
     @Binding var sensorID: String
-    let snapshot: HardwareSnapshot?
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
 
     private var sensorSections: [SelectMenu<String>.Section] {
+        let snapshot = snapshotUpdates.value
         let sensors = snapshot?.sensors ?? []
         let listed = sensorID == FanCurve.primarySensorID || sensors.contains { $0.id == sensorID }
         var sections: [SelectMenu<String>.Section] = [

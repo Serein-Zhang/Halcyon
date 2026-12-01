@@ -30,7 +30,7 @@ struct MainWindowView: View {
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
-                SidebarBrand()
+                SidebarBrand(updates: model.statusAssessmentUpdates)
                     .fixedSize(horizontal: false, vertical: true)
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
@@ -203,11 +203,11 @@ private struct SidebarRows: View {
 }
 
 private struct SidebarBrand: View {
-    @EnvironmentObject private var model: AppModel
+    @ObservedObject var updates: SampledValue<StatusWordAssessment?>
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var statusColor: Color {
-        switch model.statusAssessment?.level {
+    private func statusColor(_ level: StatusWord.Level?) -> Color {
+        switch level {
         case .clear: DesignTokens.Colors.accent
         case .attention: DesignTokens.Colors.statusAttention
         case .elevated: DesignTokens.Colors.statusElevated
@@ -217,9 +217,12 @@ private struct SidebarBrand: View {
     }
 
     var body: some View {
-        let statusLabel = String(
-            localized: "状态：\(model.statusAssessment?.title ?? String(localized: "等待采样"))")
-        let showsWord = model.statusAssessment?.level != .clear
+        let assessment = updates.value
+        let level = assessment?.level
+        let color = statusColor(level)
+        let title = assessment?.title ?? String(localized: "等待采样")
+        let statusLabel = String(localized: "状态：\(title)")
+        let showsWord = level != .clear
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
                 // Brand-only sizes: the wordmark is not a page title or a readout.
@@ -229,13 +232,13 @@ private struct SidebarBrand: View {
                 Spacer(minLength: 0)
                 HStack(spacing: DesignTokens.Spacing.x1) {
                     Circle()
-                        .fill(statusColor)
+                        .fill(color)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
                     if showsWord {
-                        Text(model.statusAssessment?.title ?? String(localized: "等待采样"))
+                        Text(title)
                             .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(statusColor)
+                            .foregroundStyle(color)
                     }
                 }
                 // A badge, not running text: centre it on the wordmark's ideographic middle
@@ -247,7 +250,7 @@ private struct SidebarBrand: View {
                 .accessibilityLabel(statusLabel)
                 .help(
                     statusLabel + "\n"
-                        + (model.statusAssessment?.reason ?? String(localized: "等待首次有效采样")))
+                        + (assessment?.reason ?? String(localized: "等待首次有效采样")))
             }
             Text(verbatim: "HALCYON")
                 .font(.system(size: 10, weight: .medium))
@@ -259,7 +262,7 @@ private struct SidebarBrand: View {
         .padding(.bottom, DesignTokens.Spacing.x3)
         .animation(
             DesignTokens.Motion.animation(for: .ambient, reduceMotion: reduceMotion),
-            value: model.statusAssessment?.level
+            value: level
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("清晏 · Halcyon"))

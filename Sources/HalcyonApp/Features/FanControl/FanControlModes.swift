@@ -7,6 +7,7 @@ import SwiftUI
 
 struct ModeList: View {
     let fans: [FanReading]
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let locked: Bool
     @Binding var naming: PresetNaming?
     @Binding var editing: Bool
@@ -41,9 +42,11 @@ struct ModeList: View {
                             return "\(level.title) · \(level.rawValue)% · \(targets)"
                         }.joined(separator: "\n"))
                     .disabled(locked)
-                ControlStatusContent()
+                ControlStatusContent(snapshotUpdates: snapshotUpdates)
                 HairlineDivider()
-                CustomSection(fans: fans, locked: locked, naming: $naming, editing: $editing)
+                CustomSection(
+                    fans: fans, snapshotUpdates: snapshotUpdates, locked: locked,
+                    naming: $naming, editing: $editing)
             }
         }
     }
@@ -228,6 +231,7 @@ struct PresetList: View {
 
 struct CurveList: View {
     let locked: Bool
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
@@ -256,11 +260,12 @@ struct CurveList: View {
 
     private func curveRow(_ curve: FanCurve) -> some View {
         let mode = FanMode.curve(curve.id)
-        let sensor = FanCurve.sensorName(curve.sensorID, in: state.snapshot)
+        let snapshot = snapshotUpdates.value
+        let sensor = FanCurve.sensorName(curve.sensorID, in: snapshot)
         let output = state.outputCelsius(for: curve).map {
             DisplayFormat.number(curve.percent(at: $0), fractionDigits: 0)
         }
-        let reading = curve.reading(in: state.snapshot).map { celsius in
+        let reading = curve.reading(in: snapshot).map { celsius in
             let temperature = DisplayFormat.temperature(celsius, unit: unit, fractionDigits: 0)
             return "\(temperature) → \(output ?? DisplayFormat.unavailable)%"
         }

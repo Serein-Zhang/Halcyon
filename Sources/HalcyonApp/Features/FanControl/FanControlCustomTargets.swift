@@ -7,6 +7,7 @@ import SwiftUI
 
 struct CustomSection: View {
     let fans: [FanReading]
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let locked: Bool
     @Binding var naming: PresetNaming?
     @Binding var editing: Bool
@@ -27,7 +28,7 @@ struct CustomSection: View {
             }
             .disabled(locked)
             if editing || current != nil {
-                CustomEditor(fans: fans, locked: locked, naming: $naming)
+                CustomEditor(fans: fans, snapshotUpdates: snapshotUpdates, locked: locked, naming: $naming)
             }
         }
     }
@@ -35,6 +36,7 @@ struct CustomSection: View {
 
 private struct CustomEditor: View {
     let fans: [FanReading]
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let locked: Bool
     @Binding var naming: PresetNaming?
     @EnvironmentObject private var state: PanelState
@@ -49,8 +51,8 @@ private struct CustomEditor: View {
             if fans.isEmpty {
                 EmptyListNote(symbol: "fanblades", text: String(localized: "读不到风扇信息，暂时无法设定。"))
             }
-            ForEach(fans) { fan in
-                FanTargetRow(fan: fan, fans: fans)
+                ForEach(fans) { fan in
+                    FanTargetRow(fan: fan, fans: fans, snapshotUpdates: snapshotUpdates)
                 if fan.id != fans.last?.id { HairlineDivider() }
             }
             ViewThatFits(in: .horizontal) {
@@ -98,6 +100,7 @@ private struct CustomEditor: View {
 private struct FanTargetRow: View {
     let fan: FanReading
     let fans: [FanReading]
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     @EnvironmentObject private var draft: FanControlDraft
 
     var body: some View {
@@ -111,7 +114,7 @@ private struct FanTargetRow: View {
                     Text("风扇 \(fan.id + 1)")
                         .font(DesignTokens.TypeSize.cardTitleFont)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Text("实测 \(DisplayFormat.rpm(fan.rpm))")
+                    FanActualRPM(fanID: fan.id, snapshotUpdates: snapshotUpdates)
                         .font(DesignTokens.TypeSize.metadataFont)
                         .monospacedDigit()
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -172,6 +175,14 @@ private struct FanTargetRow: View {
             }
         }
         .padding(.vertical, DesignTokens.Spacing.x2)
+    }
+}
+private struct FanActualRPM: View {
+    let fanID: Int
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+
+    var body: some View {
+        Text("实测 \(DisplayFormat.rpm(snapshotUpdates.value?.fanList.first { $0.id == fanID }?.rpm))")
     }
 }
 

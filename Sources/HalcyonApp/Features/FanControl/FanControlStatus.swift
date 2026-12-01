@@ -57,6 +57,7 @@ struct ControlStatusContent: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
 
     private var description: String {
         switch state.status {
@@ -169,7 +170,8 @@ struct ControlStatusContent: View {
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
         case .curve(let id):
             if let curve = state.curves.first(where: { $0.id == id }) {
-                Text(FanCurve.sensorName(curve.sensorID, in: state.snapshot))
+                FanControlCurveSensorName(
+                    sensorID: curve.sensorID, snapshotUpdates: snapshotUpdates)
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Button("编辑…") {
@@ -282,5 +284,13 @@ struct ControlStatusContent: View {
         default:
             EmptyView()
         }
+    }
+}
+private struct FanControlCurveSensorName: View {
+    let sensorID: String
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+
+    var body: some View {
+        Text(FanCurve.sensorName(sensorID, in: snapshotUpdates.value))
     }
 }

@@ -6,10 +6,11 @@ import SwiftUI
 // MARK: - Thermal summary
 
 struct TemperatureOverview: View {
-    let snapshot: HardwareSnapshot?
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     let unit: TemperatureUnit
 
     var body: some View {
+        let snapshot = snapshotUpdates.value
         let hottest = snapshot?.sensors.lazy.filter { $0.celsius.isFinite }
             .max { $0.celsius < $1.celsius }
         let primary = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0 : nil }
@@ -50,7 +51,7 @@ struct TemperatureOverview: View {
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Spacer(minLength: 0)
                         if let pressureTitle {
-                            StatusCapsule(title: pressureTitle, color: pressureColor)
+                            StatusCapsule(title: pressureTitle, color: pressureColor(for: snapshot))
                         } else {
                             Text(verbatim: DisplayFormat.unavailable)
                                 .font(DesignTokens.TypeSize.bodyFont)
@@ -63,13 +64,13 @@ struct TemperatureOverview: View {
                     HairlineDivider()
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
-                            fanReadings
+                            fanReadings(for: snapshot)
                                 .frame(minWidth: 138, maxWidth: .infinity, alignment: .leading)
-                            dieReadout.fixedSize(horizontal: true, vertical: false)
+                            dieReadout(for: snapshot).fixedSize(horizontal: true, vertical: false)
                         }
                         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
-                            fanReadings
-                            dieReadout
+                            fanReadings(for: snapshot)
+                            dieReadout(for: snapshot)
                         }
                     }
                 }
@@ -78,7 +79,7 @@ struct TemperatureOverview: View {
         }
     }
 
-    private var pressureColor: Color {
+    private func pressureColor(for snapshot: HardwareSnapshot?) -> Color {
         switch snapshot?.pressure {
         case .fair: DesignTokens.Colors.statusAttention
         case .serious: DesignTokens.Colors.statusElevated
@@ -87,7 +88,7 @@ struct TemperatureOverview: View {
         }
     }
 
-    @ViewBuilder private var fanReadings: some View {
+    @ViewBuilder private func fanReadings(for snapshot: HardwareSnapshot?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("风扇实际转速")
                 .font(DesignTokens.TypeSize.metadataFont)
@@ -106,7 +107,7 @@ struct TemperatureOverview: View {
                     }
                 }
             } else {
-                Text(fanAvailability)
+                Text(fanAvailability(for: snapshot))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
@@ -115,7 +116,7 @@ struct TemperatureOverview: View {
         .accessibilityLabel("风扇实际转速")
     }
 
-    private var fanAvailability: String {
+    private func fanAvailability(for snapshot: HardwareSnapshot?) -> String {
         switch snapshot?.fans {
         case .fanless: String(localized: "无风扇机型")
         case .notSampled: String(localized: "未采样")
@@ -124,7 +125,7 @@ struct TemperatureOverview: View {
         }
     }
 
-    private var dieReadout: some View {
+    private func dieReadout(for snapshot: HardwareSnapshot?) -> some View {
         var count = 0
         var sum = 0.0
         var hottest: TemperatureSensor?
@@ -142,16 +143,16 @@ struct TemperatureOverview: View {
 }
 
 struct ThermalHistoryCard: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var state: PanelState
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    let primaryLabel: String?
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
     @AppStorage(SettingsKey.chartRange) private var range = ChartRange.fifteenMinutes
 
     var body: some View {
-        let history = model.history
-        let primaryLabel = state.snapshot?.temperature?.label ?? String(localized: "主温度")
+        let history = historyUpdates.value
+        let label = primaryLabel ?? String(localized: "主温度")
         let statistics = history.temperatureStatistics
         let window = MonitoringChartWindow(history: history, range: range, historyLength: historyLength)
         let points = TelemetryHistory.downsample(
@@ -183,13 +184,13 @@ struct ThermalHistoryCard: View {
                     celsius: statistics?.maximum, unit: unit,
                     label: String(localized: "启动以来最高"), size: 18,
                     color: DesignTokens.Colors.textPrimary)
-                trendReadout
+                trendReadout(in: history)
             }
             HairlineDivider()
             LiveChart(
                 title: String(localized: "主温度历史"),
                 series: [.init(
-                    id: "temperature", name: primaryLabel,
+                    id: "temperature", name: label,
                     color: history.latest?.temperature.flatMap {
                         TemperatureRamp.color(at: $0, scheme: colorScheme)
                     } ?? DesignTokens.Colors.textTertiary, points: points)],
@@ -201,8 +202,8 @@ struct ThermalHistoryCard: View {
                 startLabel: window.startLabel)
         } footer: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                if let label = state.snapshot?.temperature?.label {
-                    Text("主温度即「\(label)」；上方「当前最高温度」取全部传感器中的最高值，两者可能不同。")
+                if let primaryLabel {
+                    Text("主温度即「\(primaryLabel)」；上方「当前最高温度」取全部传感器中的最高值，两者可能不同。")
                         .monitoringFootnote()
                 }
                 Text("注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，曲线接近时以虚线标出。")
@@ -211,8 +212,8 @@ struct ThermalHistoryCard: View {
         }
     }
 
-    private var trendReadout: some View {
-        let delta = minuteDelta
+    private func trendReadout(in history: TelemetryHistory) -> some View {
+        let delta = minuteDelta(in: history)
         let value = delta.map {
             let direction = $0 > 0.05 ? "↑" : $0 < -0.05 ? "↓" : "↔"
             return "\(direction) \(DisplayFormat.number(abs($0), fractionDigits: 1))"
@@ -225,8 +226,7 @@ struct ThermalHistoryCard: View {
             .accessibilityValue(value.map { "\($0) \(unit.symbol)" } ?? String(localized: "不可用"))
     }
 
-    private var minuteDelta: Double? {
-        let history = model.history
+    private func minuteDelta(in history: TelemetryHistory) -> Double? {
         guard let latest = history.latest, latest.temperature != nil else { return nil }
         let samples = history.samples(since: latest.date.addingTimeInterval(-60))
         let points = TelemetryHistory.series(

@@ -1592,6 +1592,13 @@
 /* 组件补充与设计文档 */
 "正在进行" = "In progress";
 "暂无读数" = "No reading";
+
+/* 新接口接线 */
+"尚未读取 SMC 原始温度键。" = "Raw SMC temperature keys have not been read yet.";
+"系统未报告 SMC 原始温度键。" = "macOS did not report any raw SMC temperature keys.";
+"去设置" = "Open Settings";
+"打开模块设置：%@" = "Open Modules settings: %@";
+"打开快捷键设置：%@" = "Open Shortcuts settings: %@";
 /* 拂尘界面 */
 "%@ 项" = "%@ items";
 "%@，%@ 项" = "%@, %@ items";

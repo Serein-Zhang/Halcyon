@@ -1,4 +1,5 @@
 import HalcyonCore
+import HalcyonPlatform
 import HalcyonUI
 import ServiceManagement
 import SwiftUI
@@ -27,7 +28,6 @@ struct SettingsView: View {
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @EnvironmentObject private var alerts: TemperatureAlertController
-    @EnvironmentObject private var sensorPreferences: SensorPreferences
     @Environment(\.turnOffDailyTools) private var turnOffDailyTools
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
@@ -41,12 +41,32 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.fanAnomalyEnabled) private var fanAnomalyEnabled = false
     @State private var isRestoringDailyTools = false
     @State private var moduleError: String?
-    @State private var category: SettingsCategory
+    @State private var categoryOverride: SettingsCategory?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
-    init(category: SettingsCategory = .general) {
-        _category = State(initialValue: category)
+    init() {
+        _categoryOverride = State(initialValue: nil)
+    }
+
+    init(category: SettingsCategory) {
+        _categoryOverride = State(initialValue: category)
+    }
+
+    private var category: SettingsCategory {
+        categoryOverride ?? model.settingsCategory
+    }
+
+    private var categorySelection: Binding<SettingsCategory> {
+        Binding(
+            get: { categoryOverride ?? model.settingsCategory },
+            set: { selected in
+                if categoryOverride != nil {
+                    categoryOverride = selected
+                } else {
+                    model.selectSettingsCategory(selected)
+                }
+            })
     }
 
     var body: some View {
@@ -59,7 +79,7 @@ struct SettingsView: View {
                     CategoryTabs(
                         String(localized: "设置分类"),
                         options: SettingsCategory.allCases.map { .init($0.title, value: $0) },
-                        selection: $category
+                        selection: categorySelection
                     )
                     VStack(alignment: .leading, spacing: 28) {
                         switch category {
@@ -283,7 +303,7 @@ struct SettingsView: View {
                 .disabled(alerts.isRequestingAuthorization)
             }
             SettingsDivider()
-            sensorAlerts
+            SensorAlertsSection(unit: unit)
             if let message = alerts.message {
                 SettingsMessage(message, tint: DesignTokens.Colors.statusAttention) {
                     Button("打开通知设置") {
@@ -301,47 +321,6 @@ struct SettingsView: View {
         }
     }
 
-    /// Per-sensor thresholds are set on the Thermals page; here they are listed, each removable,
-    /// with the way to set one when there are none.
-    private var sensorAlerts: some View {
-        let sensorsOn = model.isEnabled(.sensors)
-        let thresholds = sensorPreferences.sensorThresholds
-        return VStack(alignment: .leading, spacing: 0) {
-            SettingsGroupHeader(String(localized: "传感器提醒")) {
-                if sensorsOn {
-                    Button("前往散热") { model.selection = .sensors }
-                        .buttonStyle(QuietButtonStyle(isLink: true))
-                        .controlSize(.small)
-                }
-            }
-            if thresholds.isEmpty {
-                Text(
-                    sensorsOn
-                        ? String(localized: "在「散热」页打开某个传感器的详情即可设置单独的阈值；每个传感器 10 分钟内最多提醒一次。")
-                        : String(localized: "打开「散热」模块后，可为单个传感器设置单独的阈值。")
-                )
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-                .padding(.bottom, 12)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(thresholds.keys.sorted(), id: \.self) { id in
-                        let name = state.snapshot?.sensors.first { $0.id == id }?.name ?? id
-                        SensorAlertRow(
-                            name: name,
-                            threshold: DisplayFormat.temperature(
-                                thresholds[id], unit: unit, fractionDigits: 0)
-                        ) {
-                            sensorPreferences.setThreshold(nil, for: id)
-                        }
-                    }
-                }
-                .padding(.bottom, 6)
-            }
-        }
-    }
 
     /// Modules with restorable effects stay on until their restoration is confirmed.
     private func moduleBinding(_ module: AppModule) -> Binding<Bool> {
@@ -376,6 +355,55 @@ struct SettingsView: View {
             })
     }
 }
+
+/// Keeps live sensor-name updates scoped to the alert list rather than invalidating all settings.
+private struct SensorAlertsSection: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var sensorPreferences: SensorPreferences
+    let unit: TemperatureUnit
+
+    var body: some View {
+        let sensorsOn = model.isEnabled(.sensors)
+        let thresholds = sensorPreferences.sensorThresholds
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGroupHeader(String(localized: "传感器提醒")) {
+                if sensorsOn {
+                    Button("前往散热") { model.selection = .sensors }
+                        .buttonStyle(QuietButtonStyle(isLink: true))
+                        .controlSize(.small)
+                }
+            }
+            if thresholds.isEmpty {
+                Text(
+                    sensorsOn
+                        ? String(localized: "在「散热」页打开某个传感器的详情即可设置单独的阈值；每个传感器 10 分钟内最多提醒一次。")
+                        : String(localized: "打开「散热」模块后，可为单个传感器设置单独的阈值。")
+                )
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+                .padding(.bottom, 12)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(thresholds.keys.sorted(), id: \.self) { id in
+                        SensorAlertRow(
+                            snapshotUpdates: state.snapshotUpdates,
+                            sensorID: id,
+                            threshold: DisplayFormat.temperature(
+                                thresholds[id], unit: unit, fractionDigits: 0)
+                        ) {
+                            sensorPreferences.setThreshold(nil, for: id)
+                        }
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+        }
+    }
+}
+
 
 /// A module with its tile, name and scope, and its switch. The tile fades while the module is
 /// off, so the list shows at a glance what is on. A backend that is not ready is named beside the
@@ -440,9 +468,14 @@ private struct ModuleRow: View {
 /// One per-sensor alert: the sensor and its threshold, with removal that appears under the
 /// pointer (and is always available to VoiceOver and as a named action).
 private struct SensorAlertRow: View {
-    let name: String
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let sensorID: String
     let threshold: String
     let remove: () -> Void
+
+    private var name: String {
+        snapshotUpdates.value?.sensors.first { $0.id == sensorID }?.name ?? sensorID
+    }
 
     @State private var isHovered = false
 

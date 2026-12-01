@@ -4,16 +4,12 @@ import HalcyonUI
 import SwiftUI
 
 struct OverviewSummaryCards: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var state: PanelState
-    @EnvironmentObject private var draft: FanControlDraft
-    @EnvironmentObject private var preferences: SensorPreferences
-    @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
-
-    let snapshot: HardwareSnapshot?
-    let power: OverviewPowerMetric
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
     let summaries: [OverviewSummaryKind]
     let enabledModules: Set<AppModule>
+    let unit: TemperatureUnit
+    let onSelect: (SidebarPage) -> Void
 
     var body: some View {
         let hasAnyModule =
@@ -41,66 +37,69 @@ struct OverviewSummaryCards: View {
     private func summaryCard(_ summary: OverviewSummaryKind) -> some View {
         switch summary {
         case .sensors:
-            let items = Array(
-                KeySensorSelection.items(
-                    sensors: snapshot?.sensors ?? [],
-                    favoriteIDs: preferences.favoriteSensorIDs,
-                    catalog: model.history.sensorCatalog
-                ).prefix(3))
-            OverviewModuleCard(page: .sensors, title: String(localized: "重点传感器")) {
-                OverviewKeySensorRows(
-                    items: items, unit: unit, waiting: snapshot == nil,
-                    favorites: !preferences.favoriteSensorIDs.isEmpty)
-            }
+            OverviewSensorSummaryCard(
+                snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                unit: unit, onSelect: { onSelect(.sensors) })
         case .performance:
-            OverviewModuleCard(page: .performance) {
-                SummaryReadings(readings: [
-                    SummaryReading(id: "cpu", label: "CPU", value: cpuCaption(snapshot)),
-                    SummaryReading(
-                        id: "memory", label: String(localized: "内存"),
-                        value: memorySummary(snapshot)),
-                    SummaryReading(
-                        id: "gpu", label: "GPU",
-                        value: snapshot?.system?.gpuUsagePercent.flatMap {
-                            $0.isFinite && (0...100).contains($0)
-                                ? "\(DisplayFormat.number($0, fractionDigits: 0))%" : nil
-                        } ?? DisplayFormat.unavailable),
-                ])
-            }
+            OverviewPerformanceSummaryCard(
+                snapshotUpdates: snapshotUpdates, onSelect: { onSelect(.performance) })
         case .fanControl:
-            let fans = snapshot?.fanList.sorted { $0.id < $1.id } ?? []
-            let mode = SummaryReading(
-                id: "mode", label: String(localized: "当前模式"),
-                value: state.status.title(presets: draft.presets, curves: state.curves))
-            let fanReadings =
-                fans.isEmpty
-                ? [
-                    SummaryReading(
-                        id: "fans", label: String(localized: "风扇状态"), value: fanCaption(snapshot))
-                ]
-                : fans.prefix(2).map { fan in
-                    SummaryReading(
-                        id: "fan\(fan.id)", label: String(localized: "风扇 \(fan.id + 1)"),
-                        value: DisplayFormat.rpm(fan.rpm))
-                }
-            OverviewModuleCard(page: .fanControl) {
-                SummaryReadings(readings: [mode] + fanReadings)
-            }
-            .help(String(localized: "主数字为转速最高的风扇的实际转速。"))
+            OverviewFanControlSummaryCard(
+                snapshotUpdates: snapshotUpdates, onSelect: { onSelect(.fanControl) })
         case .batteryPower:
-            OverviewModuleCard(page: .batteryPower) {
-                SummaryReadings(readings: [
-                    SummaryReading(
-                        id: "system", label: String(localized: "整机功耗"),
-                        value: DisplayFormat.watts(snapshot?.power.systemWatts)),
-                    SummaryReading(
-                        id: "adapter", label: String(localized: "适配器输入"),
-                        value: DisplayFormat.watts(snapshot?.power.adapterInputWatts)),
-                    SummaryReading(
-                        id: "battery", label: String(localized: "电池"),
-                        value: batterySummary(snapshot?.power.battery)),
-                ])
-            }
+            OverviewBatteryPowerSummaryCard(
+                snapshotUpdates: snapshotUpdates, onSelect: { onSelect(.batteryPower) })
+        }
+    }
+}
+
+private struct OverviewSensorSummaryCard: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    @EnvironmentObject private var preferences: SensorPreferences
+
+    let unit: TemperatureUnit
+    let onSelect: () -> Void
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        let history = historyUpdates.value
+        let favoriteIDs = preferences.favoriteSensorIDs
+        let items = Array(
+            KeySensorSelection.items(
+                sensors: snapshot?.sensors ?? [], favoriteIDs: favoriteIDs,
+                catalog: history.sensorCatalog
+            ).prefix(3))
+        OverviewModuleCard(
+            page: .sensors, title: String(localized: "重点传感器"), onSelect: onSelect)
+        {
+            OverviewKeySensorRows(
+                items: items, unit: unit, waiting: snapshot == nil,
+                favorites: !favoriteIDs.isEmpty)
+        }
+    }
+}
+
+private struct OverviewPerformanceSummaryCard: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+
+    let onSelect: () -> Void
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        OverviewModuleCard(page: .performance, onSelect: onSelect) {
+            SummaryReadings(readings: [
+                SummaryReading(id: "cpu", label: "CPU", value: cpuCaption(snapshot)),
+                SummaryReading(
+                    id: "memory", label: String(localized: "内存"),
+                    value: memorySummary(snapshot)),
+                SummaryReading(
+                    id: "gpu", label: "GPU",
+                    value: snapshot?.system?.gpuUsagePercent.flatMap {
+                        $0.isFinite && (0...100).contains($0)
+                            ? "\(DisplayFormat.number($0, fractionDigits: 0))%" : nil
+                    } ?? DisplayFormat.unavailable),
+            ])
         }
     }
 
@@ -114,12 +113,6 @@ struct OverviewSummaryCards: View {
         return "\(usedText) / \(totalText)"
     }
 
-    private func batterySummary(_ battery: BatteryReadings?) -> String {
-        let presentation = BatteryPresentation(battery)
-        guard let percent = presentation.percent else { return DisplayFormat.unavailable }
-        return "\(DisplayFormat.number(percent, fractionDigits: 0))% · \(presentation.chargeStatus.title)"
-    }
-
     private func cpuCaption(_ snapshot: HardwareSnapshot?) -> String {
         let cores = snapshot?.system?.cpuCoreUsage?.count ?? 0
         guard let usage = snapshot?.cpuUsage, usage.isFinite, (0...1).contains(usage), cores > 0
@@ -128,6 +121,37 @@ struct OverviewSummaryCards: View {
             localized:
                 "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
         )
+    }
+}
+
+private struct OverviewFanControlSummaryCard: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @EnvironmentObject private var state: PanelState
+    @EnvironmentObject private var draft: FanControlDraft
+
+    let onSelect: () -> Void
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        let fans = snapshot?.fanList.sorted { $0.id < $1.id } ?? []
+        let mode = SummaryReading(
+            id: "mode", label: String(localized: "当前模式"),
+            value: state.status.title(presets: draft.presets, curves: state.curves))
+        let fanReadings =
+            fans.isEmpty
+            ? [
+                SummaryReading(
+                    id: "fans", label: String(localized: "风扇状态"), value: fanCaption(snapshot))
+            ]
+            : fans.prefix(2).map { fan in
+                SummaryReading(
+                    id: "fan\(fan.id)", label: String(localized: "风扇 \(fan.id + 1)"),
+                    value: DisplayFormat.rpm(fan.rpm))
+            }
+        OverviewModuleCard(page: .fanControl, onSelect: onSelect) {
+            SummaryReadings(readings: [mode] + fanReadings)
+        }
+        .help(String(localized: "主数字为转速最高的风扇的实际转速。"))
     }
 
     private func fanCaption(_ snapshot: HardwareSnapshot?) -> String {
@@ -145,15 +169,44 @@ struct OverviewSummaryCards: View {
     }
 }
 
+private struct OverviewBatteryPowerSummaryCard: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+
+    let onSelect: () -> Void
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        OverviewModuleCard(page: .batteryPower, onSelect: onSelect) {
+            SummaryReadings(readings: [
+                SummaryReading(
+                    id: "system", label: String(localized: "整机功耗"),
+                    value: DisplayFormat.watts(snapshot?.power.systemWatts)),
+                SummaryReading(
+                    id: "adapter", label: String(localized: "适配器输入"),
+                    value: DisplayFormat.watts(snapshot?.power.adapterInputWatts)),
+                SummaryReading(
+                    id: "battery", label: String(localized: "电池"),
+                    value: batterySummary(snapshot?.power.battery)),
+            ])
+        }
+    }
+
+    private func batterySummary(_ battery: BatteryReadings?) -> String {
+        let presentation = BatteryPresentation(battery)
+        guard let percent = presentation.percent else { return DisplayFormat.unavailable }
+        return "\(DisplayFormat.number(percent, fractionDigits: 0))% · \(presentation.chargeStatus.title)"
+    }
+}
+
 private struct OverviewModuleCard<Content: View>: View {
     let page: SidebarPage
     var title: String? = nil
+    let onSelect: () -> Void
     @ViewBuilder var content: Content
-    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         let heading = title ?? page.title
-        DesignCard(action: { model.selection = page }) {
+        DesignCard(action: onSelect) {
             CardHeaderRow(heading, symbol: page.symbol) {
                 Image(systemName: "chevron.right")
                     .font(DesignTokens.TypeSize.disclosureFont)

@@ -14,6 +14,7 @@ struct AutomationRulesSection: View {
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var access: ProAccess
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     /// The rule open in the editor, new or saved; nil while the editor is closed.
     @State private var editing: EditingRule?
     @State private var deleting: AutomationRule?
@@ -104,7 +105,7 @@ struct AutomationRulesSection: View {
                 rule: editing.rule, isNew: editing.isNew,
                 sensors: sensorChoices(including: editing.rule.condition.sensorID),
                 presets: draft.presets, curves: state.curves,
-                customTargets: draft.validatedTargets(for: state.snapshot?.fanList ?? []),
+                customTargets: draft.validatedTargets(for: snapshotUpdates.value?.fanList ?? []),
                 unit: unit,
                 save: { rule in
                     guard rules.save(rule) else { return false }
@@ -252,7 +253,7 @@ struct AutomationRulesSection: View {
     }
 
     private func reading(_ condition: AutomationCondition) -> String {
-        let snapshot = state.snapshot
+        let snapshot = snapshotUpdates.value
         switch condition {
         case .externalPower, .battery:
             switch snapshot?.power.battery?.externalConnected {
@@ -270,7 +271,7 @@ struct AutomationRulesSection: View {
     }
 
     private func progress(_ rule: AutomationRule) -> String? {
-        guard let condition = rules.conditions[rule.id], let now = state.snapshot?.sampledAt else {
+        guard let condition = rules.conditions[rule.id], let now = snapshotUpdates.value?.sampledAt else {
             return nil
         }
         switch condition {
@@ -339,14 +340,14 @@ struct AutomationRulesSection: View {
     }
 
     private func sensorName(_ id: String) -> String {
-        rules.sensors[id]?.name ?? FanCurve.sensorName(id, in: state.snapshot)
+        rules.sensors[id]?.name ?? FanCurve.sensorName(id, in: snapshotUpdates.value)
     }
 
     /// The chip maximum first, then every sensor seen since launch, by group and name; a chosen
     /// sensor that is missing stays listed.
     private func sensorChoices(including selected: String?) -> [SensorChoice] {
         var known = rules.sensors
-        for sensor in state.snapshot?.sensors ?? [] where known[sensor.id] == nil {
+        for sensor in snapshotUpdates.value?.sensors ?? [] where known[sensor.id] == nil {
             known[sensor.id] = AutomationSensor(
                 id: sensor.id, name: sensor.name, source: sensor.source, group: sensor.group)
         }

@@ -7,11 +7,14 @@ import SwiftUI
 // MARK: - Memory
 
 struct MemoryCard: View {
-    let metrics: SystemMetrics?
-    let charts: SystemCharts
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let historyWindowCache: MonitoringHistoryWindowCache
+    let chartRange: ChartRange
+    let historyLength: HistoryLength
 
     private var pressureColor: Color? {
-        switch metrics?.memoryPressure {
+        switch snapshotUpdates.value?.system?.memoryPressure {
         case .warning: DesignTokens.Colors.statusAttention
         case .critical: DesignTokens.Colors.statusCritical
         case .normal, nil: nil
@@ -19,6 +22,7 @@ struct MemoryCard: View {
     }
 
     var body: some View {
+        let metrics = snapshotUpdates.value?.system
         let composition = MemoryComposition(
             used: metrics?.memoryUsedBytes, cached: metrics?.memoryCachedBytes,
             total: metrics?.memoryTotalBytes)
@@ -47,17 +51,23 @@ struct MemoryCard: View {
                 HairlineDivider()
                 FactRow(label: String(localized: "已使用的交换"), bytes: metrics?.swapUsedBytes, style: .memory)
             }
-            LiveChart(
-                title: String(localized: "内存占用历史"),
-                series: [
-                    .init(
-                        id: "memory", name: String(localized: "已用"), color: DesignTokens.Colors.memory,
-                        points: charts.points(\.memoryUsedFraction, multiplier: 100))
-                ],
-                domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
-                scale: .percentage, height: 120, startLabel: charts.startLabel)
-                // Whitespace, not another hairline, parts the chart from the rows above.
-                .padding(.top, DesignTokens.Spacing.x2)
+            SystemHistoryChart(
+                historyUpdates: historyUpdates, historyWindowCache: historyWindowCache,
+                chartRange: chartRange, historyLength: historyLength
+            ) { charts in
+                LiveChart(
+                    title: String(localized: "内存占用历史"),
+                    series: [
+                        .init(
+                            id: "memory", name: String(localized: "已用"),
+                            color: DesignTokens.Colors.memory,
+                            points: charts.points(\.memoryUsedFraction, multiplier: 100))
+                    ],
+                    domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
+                    scale: .percentage, height: 120, startLabel: charts.startLabel)
+            }
+            // Whitespace, not another hairline, parts the chart from the rows above.
+            .padding(.top, DesignTokens.Spacing.x2)
         } footer: {
             Text("已用内存包括 App 内存、联动和被压缩内存；已缓存文件可回收，不计入已用。")
                 .monitoringFootnote()
