@@ -39,8 +39,11 @@ struct MainMenu {
             action: #selector(NSApplication.unhideAllApplications(_:)), target: application)
         app.addItem(.separator())
         Self.addItem(
+            to: app, title: String(localized: "收起到菜单栏"),
+            action: #selector(AppDelegate.hideToMenuBarFromMenu(_:)), key: "q", target: commandTarget)
+        Self.addItem(
             to: app, title: String(localized: "退出清晏"),
-            action: #selector(NSApplication.terminate(_:)), key: "q", target: application)
+            action: #selector(NSApplication.terminate(_:)), target: application)
 
         let file = Self.addSubmenu(to: main, title: String(localized: "文件"))
         Self.addItem(
@@ -48,7 +51,7 @@ struct MainMenu {
             action: #selector(AppDelegate.showMainWindowFromMenu(_:)), target: commandTarget)
         Self.addItem(
             to: file, title: String(localized: "关闭窗口"),
-            action: #selector(NSWindow.performClose(_:)), key: "w")
+            action: #selector(AppDelegate.closeWindowFromMenu(_:)), key: "w", target: commandTarget)
 
         let edit = Self.addSubmenu(to: main, title: String(localized: "编辑"))
         Self.addItem(to: edit, title: String(localized: "撤销"), action: Selector(("undo:")), key: "z")

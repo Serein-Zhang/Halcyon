@@ -132,27 +132,46 @@ struct UISnapshotRenderer {
                     draft.curveDraft = curve
                 }
                 try render(
-                    hosted(MainWindowView()), size: NSSize(width: 1180, height: 760),
+                    hosted(MainWindowView(sidebarInitialWidth: SidebarWidthPreferences.defaultWidth)),
+                    size: NSSize(width: 1180, height: 760),
                     appearance: appearance, nativeWindow: nativeWindowSnapshots,
                     to: directory.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
                 try render(
-                    hosted(MainWindowView()), size: NSSize(width: 1180, height: 2400),
+                    hosted(MainWindowView(sidebarInitialWidth: SidebarWidthPreferences.defaultWidth)),
+                    size: NSSize(width: 1180, height: 2400),
                     appearance: appearance, nativeWindow: nativeWindowSnapshots,
                     to: directory.appendingPathComponent("window-\(page.rawValue)-\(name)-full.png")
                 )
                 try render(
-                    hosted(MainWindowView()), size: NSSize(width: 900, height: 600),
+                    hosted(MainWindowView(sidebarInitialWidth: SidebarWidthPreferences.defaultWidth)),
+                    size: NSSize(width: 900, height: 600),
                     appearance: appearance, nativeWindow: nativeWindowSnapshots,
                     to: directory.appendingPathComponent(
                         "window-\(page.rawValue)-\(name)-narrow.png"))
                 if page == .fanControl {
                     try render(
-                        hosted(MainWindowView()), size: NSSize(width: 900, height: 3000),
+                        hosted(MainWindowView(sidebarInitialWidth: SidebarWidthPreferences.defaultWidth)),
+                        size: NSSize(width: 900, height: 3000),
                         appearance: appearance, nativeWindow: nativeWindowSnapshots,
                         to: directory.appendingPathComponent(
                             "window-\(page.rawValue)-\(name)-narrow-full.png"))
                 }
                 draft.curveDraft = nil
+            }
+            if requested("sidebar-widths", alias: SidebarPage.overview.rawValue) {
+                model.selection = .overview
+                for (widthName, width) in [
+                    ("minimum", SidebarWidthPreferences.minimum),
+                    ("default", SidebarWidthPreferences.defaultWidth),
+                    ("maximum", SidebarWidthPreferences.maximum),
+                ] {
+                    try render(
+                        hosted(MainWindowView(sidebarInitialWidth: width)),
+                        size: NSSize(width: 900, height: 600), appearance: appearance,
+                        nativeWindow: nativeWindowSnapshots, expectedSidebarWidth: width,
+                        to: directory.appendingPathComponent(
+                            "window-sidebar-\(widthName)-\(name).png"))
+                }
             }
             if requested("manual-updates") {
                 try render(
@@ -510,7 +529,7 @@ struct UISnapshotRenderer {
     @MainActor
     private func render<Content: View>(
         _ view: Content, size: NSSize?, appearance: NSAppearance.Name,
-        nativeWindow: Bool = false, to url: URL
+        nativeWindow: Bool = false, expectedSidebarWidth: CGFloat? = nil, to url: URL
     ) throws {
         if nativeWindow {
             let target = try #require(size)
@@ -548,6 +567,7 @@ struct UISnapshotRenderer {
             hostingController.view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.4))
             hostingController.view.layoutSubtreeIfNeeded()
+            try requireSidebarWidth(expectedSidebarWidth, in: hostingController.view)
             window.toolbar?.autosavesConfiguration = false
             let frameView = try #require(window.contentView?.superview)
             frameView.layoutSubtreeIfNeeded()
@@ -588,6 +608,7 @@ struct UISnapshotRenderer {
         hosting.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         hosting.layoutSubtreeIfNeeded()
+        try requireSidebarWidth(expectedSidebarWidth, in: hosting)
         try #require(hosting.bounds.size == target)
         let bitmap = try #require(
             NSBitmapImageRep(
@@ -599,6 +620,21 @@ struct UISnapshotRenderer {
         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
         let data = try #require(bitmap.representation(using: .png, properties: [:]))
         try data.write(to: url)
+    }
+
+    @MainActor
+    private func requireSidebarWidth(_ expected: CGFloat?, in root: NSView) throws {
+        guard let expected else { return }
+        func findSplitView(in view: NSView) -> NSSplitView? {
+            if let split = view as? NSSplitView { return split }
+            for child in view.subviews {
+                if let split = findSplitView(in: child) { return split }
+            }
+            return nil
+        }
+        let split = try #require(findSplitView(in: root))
+        let sidebar = try #require(split.arrangedSubviews.first)
+        try #require(abs(sidebar.frame.width - expected) <= 1)
     }
 
     private var batteryFixtures: [(name: String, battery: BatteryReadings?)] {

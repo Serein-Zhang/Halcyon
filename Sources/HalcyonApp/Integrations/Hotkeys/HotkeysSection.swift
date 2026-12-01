@@ -10,7 +10,7 @@ import SwiftUI
 struct HotkeysSection: View {
     private static var groups: [(title: String, actions: [HotkeyAction], module: AppModule?)] {
         [
-            (String(localized: "菜单栏面板"), [.togglePanel], nil),
+            (String(localized: "窗口"), [.showMainWindow, .togglePanel], nil),
             (String(localized: "风扇模式"), [.automatic, .fullSpeed, .toggleLastMode], .fanControl),
             (String(localized: "日常工具"), [.toggleKeepAwake], .dailyTools),
         ]

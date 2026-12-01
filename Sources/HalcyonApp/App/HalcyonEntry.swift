@@ -19,7 +19,6 @@ enum HalcyonEntry {
         case [], ["--background"]:
             if Bundle.main.bundleIdentifier == FanHelper.appBundleIdentifier {
                 let app = NSApplication.shared
-                app.setActivationPolicy(.regular)
                 let delegate = AppDelegate(activateOnLaunch: arguments.isEmpty)
                 app.delegate = delegate
                 withExtendedLifetime(delegate) { app.run() }

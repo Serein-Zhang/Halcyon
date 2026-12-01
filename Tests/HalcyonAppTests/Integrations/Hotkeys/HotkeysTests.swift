@@ -29,10 +29,13 @@ func hotkeysEncodePersistAndRemoveIndividualBindings() throws {
         keyCode: 0, modifiers: HotkeyShortcut.control | HotkeyShortcut.option, keyLabel: "a")
     let keepAwake = HotkeyShortcut(
         keyCode: 40, modifiers: HotkeyShortcut.control | HotkeyShortcut.option, keyLabel: "k")
+    let mainWindow = HotkeyShortcut(
+        keyCode: 13, modifiers: HotkeyShortcut.control | HotkeyShortcut.option, keyLabel: "w")
     var configuration = HotkeysConfiguration()
     try configuration.set(panel, for: .togglePanel)
     try configuration.set(automatic, for: .automatic)
     try configuration.set(keepAwake, for: .toggleKeepAwake)
+    try configuration.set(mainWindow, for: .showMainWindow)
 
     let data = try JSONEncoder().encode(configuration)
     #expect(try JSONDecoder().decode(HotkeysConfiguration.self, from: data) == configuration)
@@ -48,6 +51,10 @@ func hotkeysEncodePersistAndRemoveIndividualBindings() throws {
     #expect(saved[.toggleKeepAwake] == nil)
     #expect(saved[.togglePanel] == panel)
     #expect(saved[.automatic] == automatic)
+    #expect(saved[.showMainWindow] == mainWindow)
+    #expect(saved.registrableBindings(dailyToolsEnabled: false).contains {
+        $0.0 == .showMainWindow && $0.1 == mainWindow
+    })
 }
 
 @Test
@@ -98,11 +105,13 @@ func hotkeysRejectInvalidKeysAndUnsafeModifierCombinations() throws {
 @Test
 func hotkeysFilterDailyToolsFromRegistrationWithoutRemovingTheBinding() throws {
     var configuration = HotkeysConfiguration()
+    let mainWindow = HotkeyShortcut(keyCode: 13, modifiers: HotkeyShortcut.control)
     let panel = HotkeyShortcut(keyCode: 12, modifiers: HotkeyShortcut.command)
     let fan = HotkeyShortcut(keyCode: 0, modifiers: HotkeyShortcut.control)
     let automatic = HotkeyShortcut(keyCode: 1, modifiers: HotkeyShortcut.control)
     let lastMode = HotkeyShortcut(keyCode: 2, modifiers: HotkeyShortcut.control)
     let keepAwake = HotkeyShortcut(keyCode: 40, modifiers: HotkeyShortcut.control)
+    try configuration.set(mainWindow, for: .showMainWindow)
     try configuration.set(panel, for: .togglePanel)
     try configuration.set(fan, for: .fullSpeed)
     try configuration.set(automatic, for: .automatic)
@@ -111,10 +120,10 @@ func hotkeysFilterDailyToolsFromRegistrationWithoutRemovingTheBinding() throws {
 
     let enabled = configuration.registrableBindings(dailyToolsEnabled: true)
     #expect(enabled.map(\.0) == HotkeyAction.allCases)
-    #expect(enabled.map(\.1) == [panel, automatic, fan, lastMode, keepAwake])
+    #expect(enabled.map(\.1) == [mainWindow, panel, automatic, fan, lastMode, keepAwake])
     let disabled = configuration.registrableBindings(dailyToolsEnabled: false)
-    #expect(disabled.map(\.0) == [.togglePanel, .automatic, .fullSpeed, .toggleLastMode])
-    #expect(disabled.map(\.1) == [panel, automatic, fan, lastMode])
+    #expect(disabled.map(\.0) == [.showMainWindow, .togglePanel, .automatic, .fullSpeed, .toggleLastMode])
+    #expect(disabled.map(\.1) == [mainWindow, panel, automatic, fan, lastMode])
     #expect(configuration[.toggleKeepAwake] == keepAwake)
 }
 
@@ -158,7 +167,11 @@ func hotkeysKeepLegacyStorageNamesAndCarbonIDs() throws {
     let bindings = configuration.registrableBindings(dailyToolsEnabled: true)
     #expect(bindings.map(\.0) == [.togglePanel, .automatic, .fullSpeed, .toggleLastMode])
     #expect(bindings.map(\.1.keyCode) == [1, 2, 3, 4])
-    #expect(HotkeyAction.allCases.map(\.carbonID) == [1, 2, 3, 4, 5])
+    let carbonIDs = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, $0.carbonID) })
+    #expect(carbonIDs == [
+        .togglePanel: 1, .automatic: 2, .fullSpeed: 3, .toggleLastMode: 4,
+        .toggleKeepAwake: 5, .showMainWindow: 6,
+    ])
     #expect(configuration[.toggleKeepAwake] == nil)
 }
 

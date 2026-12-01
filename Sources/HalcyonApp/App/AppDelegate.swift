@@ -19,7 +19,7 @@ actor Sampler {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
-    private static let windowFrameName = "HalcyonMainWindow"
+    private static let legacyWindowFrameName = "HalcyonMainWindow"
     static let statusImage: NSImage = {
         let image = NSImage(size: NSSize(width: 22, height: 14), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
@@ -37,10 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let sweepService: any SweepService
     let dailyToolsCommands: DailyToolsCommands
     let draft = FanControlDraft()
-    private let launchAtLogin = LaunchAtLoginController()
+    private lazy var launchAtLogin = LaunchAtLoginController()
     let alerts = TemperatureAlertController()
     private let sensorPreferences = SensorPreferences()
-    let access = ProAccess.shared
+    private(set) lazy var access = ProAccess.shared
     let automationRules = AutomationRulesController()
     let widgetBridge = WidgetBridge()
     let updater = Updater()
@@ -55,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     var renderedStatusPresentation: StatusItemsPresentation?
     var renderedStatusAccessibilityText: String?
     var mainWindow: NSWindow?
+    let mainWindowFrames: MainWindowFrameStore
+    var mainWindowPresentation = MainWindowPresentation()
     var statusItem: NSStatusItem?
     var statusItemShowsControl: Bool?
     var applicationMenu: MainMenu?
@@ -64,28 +66,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     init(
         activateOnLaunch: Bool = true,
         sweepService: any SweepService = LiveSweepService(),
-        dailyToolsService: any DailyToolsService = LiveDailyToolsService()
+        dailyToolsService: any DailyToolsService = LiveDailyToolsService(),
+        defaults: UserDefaults = .standard
     ) {
         self.activateOnLaunch = activateOnLaunch
         self.sweepService = sweepService
+        mainWindowFrames = MainWindowFrameStore(defaults: defaults)
         state = PanelState(
-            client: FanHelperClient(), installer: LiveHelperInstaller(),
+            client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults,
             controlAllowed: { ProAccess.shared.fanControlRefusal() })
-        let settings = AppSettings(defaults: .standard)
+        let settings = AppSettings(defaults: defaults)
         self.settings = settings
         let model = AppModel(settings: settings)
         self.model = model
         dailyToolsCommands = DailyToolsCommands(service: dailyToolsService, model: model)
     }
 
+    func makeAppActions(
+        terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
+    ) -> AppActions {
+        AppActions(showMainWindow: { [weak self] page in self?.showMainWindow(page) }, quit: terminate)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         IntentBridgeRegistry.bridge = self
         themeManager.applyCurrent()
         _ = hotkeys
-        let actions = AppActions(
-            showMainWindow: { [weak self] page in self?.showMainWindow(page) },
-            quit: { NSApp.terminate(nil) }
-        )
+        let actions = makeAppActions()
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -109,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             hostingController.sceneBridgingOptions = [.toolbars]
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
+            contentRect: NSRect(origin: .zero, size: MainWindowFrameStore.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -119,15 +126,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // 保存窗口框架，不让系统的状态恢复另外重建一个主窗口。
         window.isRestorable = false
         window.collectionBehavior.insert(.fullScreenPrimary)
+        window.minSize = MainWindowFrameStore.minimumSize
         window.contentViewController = hostingController
-        window.contentMinSize = NSSize(width: 900, height: 600)
-        window.setContentSize(NSSize(width: 1180, height: 760))
-        if !window.setFrameUsingName(Self.windowFrameName)
-            || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) })
-        {
-            window.center()
+        if mainWindowFrames.frame == nil, window.setFrameUsingName(Self.legacyWindowFrameName) {
+            mainWindowFrames.save(window.frame)
         }
-        window.setFrameAutosaveName(Self.windowFrameName)
         window.delegate = self
         mainWindow = window
         installMainMenu()
@@ -172,12 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .store(in: &observers)
         Task { await state.checkHelper() }
         restartSampling()
-        if activateOnLaunch {
+        if activateOnLaunch || mainWindowPresentation.wantsWindow {
             showMainWindow(nil)
-        } else {
-            model.mainWindowIsOpen = true
-            mainWindow?.orderFront(nil)
-            updateMainWindowVisibility()
         }
     }
 

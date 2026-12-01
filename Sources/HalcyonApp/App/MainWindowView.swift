@@ -16,6 +16,16 @@ struct MainWindowView: View {
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
         .samplingInterval
 
+    @State private var initialSidebarWidth: CGFloat
+    private let sidebarWidthOverride: CGFloat?
+
+    init(sidebarInitialWidth: CGFloat? = nil) {
+        let overriddenWidth = sidebarInitialWidth.map(SidebarWidthPreferences.normalized)
+        sidebarWidthOverride = overriddenWidth
+        _initialSidebarWidth = State(
+            initialValue: overriddenWidth ?? SidebarWidthPreferences().width)
+    }
+
     @MainActor
     static func configureWindow(_ window: NSWindow) {
         window.styleMask.insert(.fullSizeContentView)
@@ -39,15 +49,11 @@ struct MainWindowView: View {
                                 let pages = section.pages.filter { model.isVisible($0) }
                                 if !pages.isEmpty {
                                     if let title = section.title {
-                                        VStack(
-                                            alignment: .leading,
-                                            spacing: DesignTokens.Spacing.x1
-                                        ) {
+                                        VStack(alignment: .leading, spacing: 0) {
                                             Text(title)
                                                 .font(DesignTokens.TypeSize.metadataFont)
                                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                                                 .padding(.horizontal, DesignTokens.Spacing.x6)
-                                                .padding(.top, DesignTokens.Spacing.x1)
                                             SidebarRows(
                                                 pages: pages, focusedPage: $focusedPage)
                                         }
@@ -84,7 +90,18 @@ struct MainWindowView: View {
                 DesignTokens.Colors.sidebar
                     .ignoresSafeArea()
             }
-            .navigationSplitViewColumnWidth(220)
+            .background {
+                SidebarWidthObserver(
+                    initialWidth: initialSidebarWidth,
+                    persistsChanges: sidebarWidthOverride == nil
+                )
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            }
+            .navigationSplitViewColumnWidth(
+                min: SidebarWidthPreferences.minimum,
+                ideal: initialSidebarWidth,
+                max: SidebarWidthPreferences.maximum)
             .onMoveCommand { direction in
                 let pages = SidebarPage.allCases.filter { model.isVisible($0) }
                 guard let index = pages.firstIndex(of: model.selection) else { return }
@@ -106,10 +123,11 @@ struct MainWindowView: View {
                     Color.clear
                 }
             }
-            .frame(minWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(
+                minWidth: SidebarWidthPreferences.detailMinimum,
+                maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbarColorScheme(colorScheme, for: .windowToolbar)
-        .frame(minWidth: 900, minHeight: 600)
         .tint(DesignTokens.Colors.accent)
         .environment(\.surfaceIsActive, model.mainWindowVisible)
         .environment(\.readingInterval, samplingInterval.seconds)

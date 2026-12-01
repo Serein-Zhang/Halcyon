@@ -13,11 +13,30 @@ extension SidebarPage {
     }
 }
 
+enum MainWindowDeepLink: Equatable {
+    case currentPage
+    case page(SidebarPage)
+
+    init?(url: URL, isVisible: (SidebarPage) -> Bool) {
+        if url.absoluteString.caseInsensitiveCompare("halcyon://") == .orderedSame {
+            self = .currentPage
+        } else if let page = SidebarPage.widgetDestination(for: url, isVisible: isVisible) {
+            self = .page(page)
+        } else {
+            return nil
+        }
+    }
+}
+
 extension AppDelegate {
     /// Widget clicks only show the main window on a page; they never start an action.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let page = urls.lazy.compactMap({ SidebarPage.widgetDestination(for: $0, isVisible: self.model.isVisible) }).last
-        else { return }
-        showMainWindow(page)
+        guard let destination = urls.reversed().lazy.compactMap({
+            MainWindowDeepLink(url: $0, isVisible: self.model.isVisible)
+        }).first else { return }
+        switch destination {
+        case .currentPage: showMainWindow(nil)
+        case .page(let page): showMainWindow(page)
+        }
     }
 }
