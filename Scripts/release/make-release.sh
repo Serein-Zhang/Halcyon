@@ -2,13 +2,14 @@
 # Website release: Developer ID signing → notarization → stapling → zip and dmg → Sparkle
 # appcast. Publishing the files is a separate, deliberate step printed at the end.
 #
-#   HALCYON_DEVELOPER_ID="Developer ID Application: <Name> (<TEAMID>)" \
-#   HALCYON_NOTARY_PROFILE=halcyon-notary \
+#   HALCYON_UPDATE_CHANNEL=stable|beta
+#   HALCYON_UPDATE_FEED_URL=https://<persistent-index>/appcast.xml
+#   HALCYON_UPDATE_DOWNLOAD_URL_PREFIX=https://<actual-download-location>/<version>/
+#   HALCYON_UPDATE_APPCAST_SEED=/path/to/trusted-local-appcast.xml
 #   sh Scripts/release/make-release.sh
 #
-# Optional: HALCYON_SPARKLE_ACCOUNT (generate_keys account, default "fanfold"), HALCYON_ARCHS
-# (default "arm64 x86_64"), HALCYON_ALLOW_DIRTY=1 to release from uncommitted changes.
-# One-time setup and the publishing step: docs/release/RELEASING.md.
+# For a new index, use HALCYON_UPDATE_INITIALIZE_APPCAST=1 instead of a seed. The release script
+# never fetches or publishes the feed. One-time setup: docs/release/RELEASING.md.
 # Output in dist/<version>/: Halcyon-<version>.dmg, Halcyon-<version>-dSYMs.zip (keep, do not
 # publish) and updates/{Halcyon-<version>.zip,appcast.xml}.
 set -eu
@@ -16,6 +17,7 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 PLIST=/usr/libexec/PlistBuddy
+UPDATE_CONFIG="$ROOT/Scripts/build/update-config.py"
 REPOSITORY=Serein-Zhang/Halcyon
 ACCOUNT=${HALCYON_SPARKLE_ACCOUNT:-fanfold}
 
@@ -24,6 +26,12 @@ fail() {
     exit 1
 }
 [ "$#" -eq 0 ] || fail "takes no arguments; configure it with the environment variables in its header"
+
+# Fail closed before signing credentials, builds, or uploads are touched.
+python3 "$UPDATE_CONFIG" validate-release || fail "invalid Sparkle update configuration"
+CHANNEL=$HALCYON_UPDATE_CHANNEL
+FEED_URL=$HALCYON_UPDATE_FEED_URL
+DOWNLOAD_PREFIX=$HALCYON_UPDATE_DOWNLOAD_URL_PREFIX
 
 # Preconditions, all checked before anything is built or uploaded to Apple.
 IDENTITY=${HALCYON_DEVELOPER_ID:-}
@@ -58,12 +66,20 @@ OUT="$ROOT/dist/$VERSION"
 TAG="v$VERSION"
 
 HALCYON_SIGN_IDENTITY="$IDENTITY" HALCYON_ARCHS="${HALCYON_ARCHS:-arm64 x86_64}" \
+    HALCYON_UPDATE_FEED_URL="$FEED_URL" HALCYON_UPDATE_CHANNEL="$CHANNEL" \
+    HALCYON_UPDATE_DOWNLOAD_URL_PREFIX="$DOWNLOAD_PREFIX" \
     sh "$ROOT/Scripts/build/build-app.sh" release
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/halcyon-release.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 APP="$WORK/Halcyon.app"
 ditto "$ROOT/.build/Halcyon.app" "$APP"
+BUNDLE_FEED_URL=$("$PLIST" -c 'Print :SUFeedURL' "$APP/Contents/Info.plist" 2>/dev/null) \
+    || fail "the signed app bundle has no SUFeedURL"
+BUNDLE_CHANNEL=$("$PLIST" -c 'Print :HalcyonUpdateChannel' "$APP/Contents/Info.plist" 2>/dev/null) \
+    || fail "the signed app bundle has no HalcyonUpdateChannel"
+[ "$BUNDLE_FEED_URL" = "$FEED_URL" ] || fail "the signed app's SUFeedURL differs from HALCYON_UPDATE_FEED_URL"
+[ "$BUNDLE_CHANNEL" = "$CHANNEL" ] || fail "the signed app's HalcyonUpdateChannel differs from HALCYON_UPDATE_CHANNEL"
 
 # The signature must be a timestamped Developer ID one with the Hardened Runtime and none of the
 # exceptions local builds use.
@@ -121,16 +137,35 @@ notarize "$DMG"
 xcrun stapler staple "$DMG"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 
-# Signs the archive with the EdDSA key from the login keychain and writes updates/appcast.xml.
-"$SPARKLE_BIN/generate_appcast" --account "$ACCOUNT" \
-    --download-url-prefix "https://github.com/$REPOSITORY/releases/download/$TAG/" \
-    --full-release-notes-url "https://github.com/$REPOSITORY/releases/tag/$TAG" \
-    "$OUT/updates"
+# Seed only from the operator-supplied trusted local copy. The generator updates that feed and keeps
+# the other Sparkle channel; --maximum-versions 0 preserves all existing feed history.
+if [ -n "${HALCYON_UPDATE_APPCAST_SEED:-}" ]; then
+    cp "$HALCYON_UPDATE_APPCAST_SEED" "$OUT/updates/appcast.xml"
+fi
+if [ "$CHANNEL" = beta ]; then
+    "$SPARKLE_BIN/generate_appcast" --account "$ACCOUNT" \
+        --download-url-prefix "$DOWNLOAD_PREFIX" --maximum-versions 0 --maximum-deltas 0 \
+        --channel beta "$OUT/updates"
+else
+    "$SPARKLE_BIN/generate_appcast" --account "$ACCOUNT" \
+        --download-url-prefix "$DOWNLOAD_PREFIX" --maximum-versions 0 --maximum-deltas 0 \
+        "$OUT/updates"
+fi
 grep -q 'sparkle:edSignature=' "$OUT/updates/appcast.xml" || fail "the appcast has no EdDSA signature"
 grep -qF "Halcyon-$VERSION.zip" "$OUT/updates/appcast.xml" \
     || fail "the appcast does not list Halcyon-$VERSION.zip"
+python3 "$UPDATE_CONFIG" validate-appcast "$OUT/updates/appcast.xml" "$BUILD" \
+    || fail "the generated appcast is missing the selected channel update or trusted seed entries"
 
-printf '\nRelease %s (build %s) is ready in %s\n' "$VERSION" "$BUILD" "$OUT"
-printf 'Publish it (the feed URL serves appcast.xml from the latest release):\n'
-printf '  gh release create %s --repo %s --title "清晏 · Halcyon %s" \\\n' "$TAG" "$REPOSITORY" "$VERSION"
-printf '    "%s" "%s" "%s"\n' "$DMG" "$OUT/updates/Halcyon-$VERSION.zip" "$OUT/updates/appcast.xml"
+printf '\nRelease %s (build %s, channel %s) is ready in %s\n' "$VERSION" "$BUILD" "$CHANNEL" "$OUT"
+printf 'Persistent feed index: %s\n' "$FEED_URL"
+printf 'Update archive prefix: %s\n' "$DOWNLOAD_PREFIX"
+if [ "$CHANNEL" = beta ]; then
+    printf 'Publish the beta ZIP at the configured download prefix and the updated appcast at the persistent feed URL; no formal/latest release command is emitted.\n'
+else
+    printf 'Publish it using the existing formal GitHub release flow:\n'
+    printf '  gh release create %s --repo %s --title "清晏 · Halcyon %s" \\\n' "$TAG" "$REPOSITORY" "$VERSION"
+    printf '    "%s" "%s" "%s"\n' "$DMG" "$OUT/updates/Halcyon-$VERSION.zip" "$OUT/updates/appcast.xml"
+    printf 'Ensure the updated appcast is published at the persistent feed URL: %s\n' "$FEED_URL"
+fi
+

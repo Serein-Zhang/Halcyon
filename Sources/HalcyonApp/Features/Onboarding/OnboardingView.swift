@@ -133,7 +133,7 @@ struct OnboardingView: View {
                 heading(title(of: 3), symbol: "hand.raised")
                 Text("清晏不收集或上传你的硬件读数、许可证或个人数据。")
                     .font(DesignTokens.TypeSize.bodyFont)
-                note("清晏检查更新时会访问 GitHub 发布地址；网络服务可看到请求所需的连接信息。可在设置中关闭自动检查。", symbol: "network")
+                note("若当前应用包配置了有效 HTTPS 更新源，清晏会通过 Sparkle 检查更新；未配置时不会启动更新器或发出更新请求。启用自动下载后会下载更新安装包。网络服务可看到请求所需的连接信息；自动检查可在设置中关闭。", symbol: "network")
                 note("你可以在「设置 › 关于 › 隐私说明」中查看本地存储与联网的完整说明。", symbol: "doc.text")
             }
         }

@@ -85,7 +85,7 @@ sudo rm -f /Library/LaunchDaemons/com.serein.halcyon.helper.plist /Library/Privi
 
 ## 隐私
 
-清晏不收集或上传用户资料、硬件读数或许可证，不含广告或使用分析。应用自身的联网只有 Sparkle 检查和下载更新：访问本仓库的 GitHub 发布地址，下载时可能被 GitHub 重定向到其资源地址；自动检查可在设置中关闭。详见 [PRIVACY.md](PRIVACY.md)。
+清晏不收集或上传用户资料、硬件读数或许可证，不含广告或使用分析。有更新源的版本可用 Sparkle 自动检查，并由用户选择是否自动下载；未配置更新源的源码构建不会检查更新。联网范围见 [PRIVACY.md](PRIVACY.md)。
 
 ## 文档
 

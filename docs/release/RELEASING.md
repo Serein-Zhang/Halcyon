@@ -16,7 +16,7 @@
 sh Scripts/build/build-app.sh [debug|release]   # 默认 release
 ```
 
-- `Resources/App/Info.plist` 包含 bundle id、版本号、版权、`LSApplicationCategoryType`（工具）、开发语言 `zh-Hans`、`CFBundleLocalizations`（zh-Hans、en），以及 Sparkle 的 `SUFeedURL`、`SUPublicEDKey`、`SUEnableAutomaticChecks` 和 `SUEnableSystemProfiling`。应用翻译来自 `Resources/App/Localization`，`Scripts/check/check-localization.sh` 检查翻译覆盖。发版前修改 `Resources/App/Info.plist` 的 `CFBundleShortVersionString` 和 `CFBundleVersion`；Sparkle 要求 `CFBundleVersion` 递增。
+- `Resources/App/Info.plist` 包含 bundle id、版本号、版权、`LSApplicationCategoryType`（工具）、开发语言 `zh-Hans`、`CFBundleLocalizations`（zh-Hans、en）及 Sparkle 公钥和隐私配置。更新源和渠道由构建配置注入，不写死在源码清单里。应用翻译来自 `Resources/App/Localization`，`Scripts/check/check-localization.sh` 检查翻译覆盖。
 - 组装在临时目录中完成，签名并通过 `codesign --verify --deep --strict` 后才替换 `.build/<名称>.app`；正在运行的旧副本保留自己的文件。SwiftPM 写入的指向本机工具链和构建目录的绝对 rpath 会被删除。release 构建还会去掉可执行文件的调试映射和局部符号（其中含本机构建路径），对应的 dSYM 放在 `.build/<名称>.dSYMs`。
 - `HALCYON_ARCHS="arm64 x86_64"` 构建通用二进制，发布脚本默认如此；Intel Mac 只提供监测。
 - 应用把 Sparkle.framework 放进 `Contents/Frameworks`（去掉沙盒专用的 XPC 服务和头文件），并附带 `Contents/Resources/Sparkle-LICENSE.txt`。
@@ -75,9 +75,11 @@ swift run LicenseTool verify --public-key "$(cat "$DIR/license-signing.pub")" <�
 
 - 依赖：Sparkle 2.10.1（2026-10-25 发布），`Package.swift` 以 `exact:` 固定。来源是 <https://github.com/sparkle-project/Sparkle> 的 SwiftPM 二进制包 `Sparkle-for-Swift-Package-Manager.zip`，其校验和由 Sparkle 的 `Package.swift` 固定，解析结果记录在 `Package.resolved`。
 - 许可证：Sparkle 本体为 MIT；其 LICENSE 还包含随附组件的许可：bsdiff 与 SUSignatureVerifier 为 BSD 2-clause，sais-lite 为 MIT，ed25519 为 zlib。全文随 App 发布在 `Contents/Resources/Sparkle-LICENSE.txt`。
-- `Sources/HalcyonApp/Integrations/Updates/Updater.swift` 封装 `SPUStandardUpdaterController`，提供「检查更新…」菜单项和自动检查开关。`SUEnableAutomaticChecks` 默认开启，每天请求一次 appcast。Sparkle 可选的系统概况（机型、CPU、内存等）不发送：`SUEnableSystemProfiling` 为 false，`Updater` 还会在更新器启动前把 `sendsSystemProfile` 设为 false，覆盖任何旧偏好。请求本身仍会让 GitHub 看到 IP 地址和 User-Agent（应用名、版本与 Sparkle 版本）。
-- Feed 为 `https://github.com/Serein-Zhang/Halcyon/releases/latest/download/appcast.xml`，即最新正式 Release 附带的 `appcast.xml`。预发布和草稿都不算 latest。私有仓库的 Release 无法匿名下载，公开仓库或改用官网托管前更新不可用。
-- EdDSA 密钥沿用折扇时期的同一把，用 `generate_keys --account fanfold` 生成；`HALCYON_SPARKLE_ACCOUNT` 默认值仍为 `fanfold`。私钥只在维护者 Mac 的登录钥匙串中（service `https://sparkle-project.org`，account `fanfold`），公钥写在 `Resources/App/Info.plist` 的 `SUPublicEDKey`。备份：`.build/artifacts/sparkle/Sparkle/bin/generate_keys --account fanfold -x <文件>`；在另一台 Mac 上用 `-f <文件>` 导入。备份文件与私钥同等保密。丢失私钥后，已安装的版本将无法验证新的更新。
+- `Sources/HalcyonApp/Integrations/Updates/Updater.swift` 封装 `SPUStandardUpdaterController`。构建时用 `HALCYON_UPDATE_FEED_URL` 指定固定的 HTTPS appcast 地址，用 `HALCYON_UPDATE_CHANNEL=stable|beta` 指定渠道；不设更新源的本地构建关闭更新，不回退到 GitHub 或其他源。
+- 正式版和测试版使用同一个长期有效的 HTTPS 索引。正式版只接收默认频道（无 `sparkle:channel`）；测试版接收默认频道和 `beta`，因此可以升级到构建号更高的正式版。仅测试条目由 `generate_appcast --channel beta` 标记。GitHub 的 `releases/latest` 并不指向预发布，私有 Release 也不是匿名更新源。
+- Sparkle 不发送可选的系统概况（机型、CPU、内存等）。更新请求仍会向相应主机及其 CDN 暴露 IP 地址和 User-Agent（如应用及版本信息）；手动检查和启用自动检查是不同的用户选择。
+- Sparkle EdDSA 私钥沿用折扇时期的密钥，由 `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account fanfold` 管理；`HALCYON_SPARKLE_ACCOUNT` 默认 `fanfold`。私钥保存在维护者 Mac 登录钥匙串（service `https://sparkle-project.org`，account `fanfold`），公钥内嵌于 `Resources/App/Info.plist` 的 `SUPublicEDKey`。备份可用 `generate_keys --account fanfold -x <文件>` 导出，并在另一台 Mac 用 `-f <文件>` 导入；备份与私钥同等保密，离线保管。丢失私钥后，已安装版本无法验证新更新。
+- **旧版迁移：** `beta0.3`（`0.3.0`，build `2`）内置的是旧地址，不能通过返回 404 的源收到新源配置。维护者须通过可信分发渠道引导用户**一次性手动安装**已签名、公证且配置了新源的构建；接续构建的 App 和小组件均为 `0.3.0`，build `3`。安装后，新源才可接续后续更新。
 
 ## 直接分发（Developer ID、公证、Sparkle）
 
@@ -87,16 +89,30 @@ swift run LicenseTool verify --public-key "$(cat "$DIR/license-signing.pub")" <�
 
 每次发布：
 
-1. 更新 `Resources/App/Info.plist` 的版本号和[变更记录](../../CHANGELOG.md)，并提交；为正式发行使用对应的 `vX.Y.Z` 标签。
+1. 更新应用、小组件的版本号和[变更记录](../../CHANGELOG.md)。为所有频道分配递增且唯一的构建号；正式版使用 `vX.Y.Z` 标签。旧标签不移动，已下载的包不覆盖。
 2. 运行：
 
    ```sh
    HALCYON_DEVELOPER_ID="Developer ID Application: SHUO ZHANG (5NVURXBRZM)" \
-   HALCYON_NOTARY_PROFILE=halcyon-notary sh Scripts/release/make-release.sh
+   HALCYON_NOTARY_PROFILE=halcyon-notary \
+   HALCYON_UPDATE_FEED_URL='<固定 HTTPS appcast 地址>' \
+   HALCYON_UPDATE_DOWNLOAD_URL_PREFIX='<更新 ZIP 的 HTTPS 下载前缀>' \
+   HALCYON_UPDATE_APPCAST_SEED='/path/to/previous/appcast.xml' \
+   HALCYON_UPDATE_CHANNEL=stable \
+   sh Scripts/release/make-release.sh
    ```
 
-   脚本先检查证书、公证凭据、Sparkle 私钥与 `SUPublicEDKey` 一致、工作区没有未提交的改动、输出目录尚不存在，任何一项不满足都报错退出。随后构建通用二进制，检查签名（Developer ID、安全时间戳、Hardened Runtime、没有本地例外），公证并 staple App，生成 Sparkle 更新包 `dist/<版本>/updates/Halcyon-<版本>.zip`，保存与之匹配的 `dist/<版本>/Halcyon-<版本>-dSYMs.zip`（用于符号化崩溃报告，不要上传），制作、签名、公证并 staple `dist/<版本>/Halcyon-<版本>.dmg`，最后用 `generate_appcast` 生成带 EdDSA 签名的 `appcast.xml`。
-3. 发布单独进行：脚本最后打印 `gh release create v<版本> …`，上传 dmg、zip 和 appcast.xml。Release 必须是正式版（非预发布），feed URL 才会指向它。
+   `HALCYON_UPDATE_APPCAST_SEED` 指向上次发布的可信索引副本；首次建索引时用 `HALCYON_UPDATE_INITIALIZE_APPCAST=1` 代替，两者不能同时设置。发布 beta 时只改频道和本次 ZIP 的下载前缀，不换索引地址。以上路径和 URL 是占位说明，不是现成的更新服务器。
+
+   脚本检查发布前置条件，包括 Developer ID、公证凭据和 Sparkle 私钥对应的公钥（须与 `SUPublicEDKey` 一致）。更新 ZIP 来自已签名、公证并 staple 的 App；`generate_appcast` 把 ZIP 的 EdDSA 签名写入索引的 `sparkle:edSignature`。保留匹配的 dSYM 供符号化崩溃报告，不上传。
+3. 发布须单独授权。先上传新 ZIP，验证能从索引中的 URL 下载，再部署保留其他频道条目的新索引。只在下列放行项通过后宣布可用。
+
+### 自动更新放行项
+
+- **渠道与版本：** 核对成品配置与目标渠道一致。隔离验证 stable 客户端可从较低构建号升级到正式更新，在索引只有 beta 条目时不提示更新；beta 客户端可升级到同渠道的更高构建号。无源构建的更新入口不可用，也不发更新请求。
+- **制品与签名：** 有效 ZIP 必须能以目标客户端内嵌公钥通过校验；公钥缺失或无效不得启用更新。签名缺失、签名错误（含使用错误密钥）或 ZIP 内容被改动时必须拒绝安装。Developer ID 签名、公证和 staple 另行验证，不能替代 EdDSA。
+- **匿名可达：** 部署后从无登录、无令牌的环境 GET 共享索引及其引用的更新 ZIP，确认重定向全程为 HTTPS，得到实际 XML 和与签名匹配的 ZIP，而非登录页或 404。仅本地验证通过不代表已部署。
+- **偏好与隐私：** 验证已有自动检查偏好在升级后保留、关闭后不再定时检查、手动检查不改变自动检查偏好，不强制启用自动下载或退出应用。请求不携带系统概况。
 
 ## 本地签名
 

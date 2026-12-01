@@ -375,13 +375,13 @@
 "清晏不在 .app 应用包内：%@" = "Halcyon is not inside an .app bundle: %@";
 "清晏不收集或上传你的硬件读数、许可证或个人数据。" = "Halcyon does not collect or upload your hardware readings, license or personal data.";
 "清晏不收集或上传硬件读数、许可证或个人资料，不包含分析或广告跟踪。" = "Halcyon does not collect or upload hardware readings, licenses or personal information, and includes no analytics or advertising tracking.";
-"清晏仅通过 Sparkle 自动或手动检查更新时访问 GitHub 发布地址及其重定向的下载地址；可在设置中关闭自动检查。网络服务会收到连接所需的信息，例如 IP 地址和请求头。点击官网或反馈链接会在浏览器中打开相应网站。" = "Halcyon contacts GitHub release URLs and their redirected download URLs only when checking for updates through Sparkle, automatically or manually. You can turn off automatic checks in Settings. Network services receive information needed for the connection, such as your IP address and request headers. Website and feedback links open their respective sites in your browser.";
+"清晏仅在当前应用包配置有效 HTTPS 更新源时通过 Sparkle 检查更新；更新源及其重定向的下载地址会收到连接所需的信息，例如 IP 地址和请求头。未配置更新源时不会启动 Sparkle 或发出更新请求。自动检查可在设置中关闭；若启用自动下载，发现更新后还会下载安装包。点击官网或反馈链接会在浏览器中打开相应网站。" = "Halcyon checks for updates through Sparkle only when the current app bundle specifies a valid HTTPS feed. The feed and redirected download URLs receive connection information such as your IP address and request headers. If no feed is configured, Sparkle does not start and no update request is sent. You can turn off automatic checks in Settings; enabling automatic downloads also downloads update installers. Website and feedback links open in your browser.";
 "清晏可在支持的 Apple 芯片 Mac 上切换风扇模式；首次安装后台助手时需要管理员授权。" = "Halcyon can change fan modes on supported Apple silicon Macs. Installing the helper for the first time requires administrator authorization.";
 "清晏可在菜单栏显示读数；显示项目和快捷键可在设置中调整。" = "Halcyon can show readings in the menu bar. Customize the items and shortcuts in Settings.";
 "清晏可执行文件不在应用包内：%@" = "The Halcyon executable is not inside the app bundle: %@";
 "清晏已更新，需要更新后台助手（输入一次密码）。" = "Halcyon has been updated. Update the helper by entering your password once.";
 "清晏帮助" = "Halcyon Help";
-"清晏检查更新时会访问 GitHub 发布地址；网络服务可看到请求所需的连接信息。可在设置中关闭自动检查。" = "Halcyon contacts GitHub release URLs when checking for updates. Network services can see the connection information needed for the request. You can turn off automatic checks in Settings.";
+"若当前应用包配置了有效 HTTPS 更新源，清晏会通过 Sparkle 检查更新；未配置时不会启动更新器或发出更新请求。启用自动下载后会下载更新安装包。网络服务可看到请求所需的连接信息；自动检查可在设置中关闭。" = "Halcyon checks for updates through Sparkle only when the current app bundle specifies a valid HTTPS feed. Without a feed, the updater does not start or send update requests. Enabling automatic downloads also downloads update installers. Network services can see the connection information needed for requests; automatic checks can be turned off in Settings.";
 "清晏正在控制 · %@" = "Halcyon in control · %@";
 "清晏的离线许可证文本（可能包含持有人姓名和邮箱）及试用记录保存在本机钥匙串。诊断和错误可能写入本机系统日志。" = "Halcyon’s offline license text (which may contain the holder’s name and email address) and trial records are stored in the local keychain. Diagnostics and errors may be written to the local system log.";
 "清晏自身的签名无效" = "Halcyon’s own signature is invalid";
@@ -392,7 +392,6 @@
 "清晏：风扇状态异常" = "Halcyon: Fan Anomaly";
 "核心编号与性能级别的对应关系不可读，因此不推断分组。" = "The mapping between core numbers and performance levels is unavailable, so no grouping is inferred.";
 "检查更新…" = "Check for Updates…";
-"检查更新时会访问 GitHub 发布地址。" = "Checking for updates accesses the GitHub releases page.";
 "欢迎使用清晏" = "Welcome to Halcyon";
 "正在充电" = "Charging";
 "正在切换" = "Switching";
@@ -1164,3 +1163,10 @@
 /* 拂尘访达恢复 */
 "可在访达废纸篓中恢复" = "Can be restored from Finder Trash";
 "其中 %@ 项只能在访达废纸篓中恢复" = "Only %@ item(s) can be restored from Finder Trash";
+"此构建未配置有效的 HTTPS 更新源；Sparkle 不会启动，自动与手动检查均不可用。" = "This build has no valid HTTPS update feed configured. Sparkle will not start, and automatic and manual checks are unavailable.";
+"稳定版通道；只检查默认 Sparkle 更新频道。" = "Stable channel; checks the default Sparkle channel only.";
+"Beta 通道；同时检查默认与 Beta 更新频道。" = "Beta channel; checks both the default and beta Sparkle channels.";
+"自动下载仅在开启后进行；安装时机遵循 Sparkle 策略，不会为更新强制退出清晏。" = "Automatic downloads happen only when enabled. Sparkle manages installation timing and will not force Halcyon to quit for an update.";
+"自动下载更新" = "Automatically download updates";
+"尚未检查" = "Not checked yet";
+"上次检查：%@" = "Last checked: %@";
