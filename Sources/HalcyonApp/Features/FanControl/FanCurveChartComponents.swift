@@ -67,8 +67,13 @@ struct ValueBubble: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                DesignTokens.Colors.surfaceRaised,
-                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
+                DesignTokens.Colors.floatingSurface,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+            }
+            .shadow(color: DesignTokens.Colors.floatingShadow, radius: 8, y: 3)
             .fixedSize()
     }
 }

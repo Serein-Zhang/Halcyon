@@ -34,6 +34,7 @@ package struct LiveChart: View {
     let axisFormat: ((Double) -> String)?
     let scale: LiveChartScale
     let threshold: Double?
+    let thresholdLabel: String
     let height: CGFloat
     let startLabel: String?
     let fitsDataSpan: Bool
@@ -55,7 +56,8 @@ package struct LiveChart: View {
         format: @escaping (Double) -> String, axisFormat: ((Double) -> String)? = nil,
         scale: LiveChartScale = .automatic(minimumSpan: 1), threshold: Double? = nil,
         height: CGFloat = 200, startLabel: String? = nil,
-        fitsDataSpan: Bool = false, showsTitle: Bool = true
+        fitsDataSpan: Bool = false, showsTitle: Bool = true,
+        thresholdLabel: String = String(localized: "阈值")
     ) {
         precondition(series.count <= 3, "LiveChart supports at most three data series")
         self.title = title
@@ -65,6 +67,7 @@ package struct LiveChart: View {
         self.axisFormat = axisFormat
         self.scale = scale
         self.threshold = threshold.flatMap { $0.isFinite ? $0 : nil }
+        self.thresholdLabel = thresholdLabel
         self.height = height
         self.startLabel = startLabel
         self.fitsDataSpan = fitsDataSpan
@@ -161,6 +164,7 @@ package struct LiveChart: View {
                 Text(value.map { format($0.value) } ?? String(localized: "—"))
                     .monospacedDigit()
                     .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                    .accessibilityLabel(Text(verbatim: DesignReadout.spokenValue(value.map { format($0.value) })))
             }
             .font(DesignTokens.TypeSize.metadataFont)
             .fixedSize(horizontal: true, vertical: false)
@@ -174,7 +178,7 @@ package struct LiveChart: View {
                 .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 .frame(width: 14, height: 2).accessibilityHidden(true)
-                Text(String(localized: "阈值")).foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(verbatim: thresholdLabel).foregroundStyle(DesignTokens.Colors.textSecondary)
                 Text(format(threshold)).monospacedDigit().foregroundStyle(DesignTokens.Colors.textPrimary)
             }
             .font(DesignTokens.TypeSize.metadataFont)

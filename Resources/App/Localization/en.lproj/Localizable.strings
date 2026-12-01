@@ -1589,3 +1589,6 @@
 "暂无法判断：系统热压力未知，主温度暂不可用。" = "Status uncertain: thermal pressure and primary temperature are unavailable.";
 "暂无法判断：系统热压力未知。" = "Status uncertain: thermal pressure is unknown.";
 "暂无法判断：主温度暂不可用。" = "Status uncertain: the primary temperature is unavailable.";
+/* 组件补充与设计文档 */
+"正在进行" = "In progress";
+"暂无读数" = "No reading";

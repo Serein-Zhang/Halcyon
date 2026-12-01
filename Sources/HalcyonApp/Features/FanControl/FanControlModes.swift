@@ -111,7 +111,7 @@ struct ModeRow: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: DesignTokens.Spacing.x1)
-                if applying { ProgressView().controlSize(.mini) }
+                if applying { BusyIndicator(label: String(localized: "正在切换")) }
             }
             .padding(.vertical, DesignTokens.Spacing.x1)
         }
