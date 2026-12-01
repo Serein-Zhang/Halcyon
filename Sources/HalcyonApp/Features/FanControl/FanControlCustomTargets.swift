@@ -18,7 +18,7 @@ struct CustomSection: View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
             ModeRow(
                 title: String(localized: "固定转速"),
-                detail: current.map { DisplayFormat.targets($0) } ?? String(localized: "设定每台风扇的固定转速"),
+                detail: String(localized: "设定每台风扇的固定转速"),
                 selected: current != nil,
                 applying: current != nil && state.status == .applying(state.mode)
             ) {

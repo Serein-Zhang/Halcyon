@@ -20,6 +20,6 @@ struct AutomationRuleFootnote: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .font(DesignTokens.TypeSize.metadataFont)
-        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: 560, alignment: .leading)
     }
 }

@@ -17,6 +17,8 @@ struct FanCurveChart: View {
     let fans: [FanReading]
     let unit: TemperatureUnit
     @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var isFocused: Bool
+    @State private var focus = FanCurveFocus()
     @State private var drag: PointDrag?
     /// The point a press would grab; nil while the pointer is away from every point.
     @State private var hovered: Int?
@@ -39,12 +41,28 @@ struct FanCurveChart: View {
         let y: Double
     }
 
+    private var hasKeyboardFocus: Bool { focus.showsRing(isFocused: isFocused) }
+
     var body: some View {
+        keyboardCommands(chart.focusable().focused($isFocused))
+            .onChange(of: isFocused) { focused in
+                focus.didChange(isFocused: focused)
+                if focused, selection == nil {
+                    selection = points.indices.first
+                }
+            }
+            .onChange(of: points.count) { _ in hovered = nil }
+            .onDeleteCommand { handleKey(.delete) }
+            .onExitCommand { handleKey(.escape) }
+    }
+
+    @ViewBuilder private var chart: some View {
         let range = FanCurveEditing.temperatureRange
         let domain =
             unit.value(fromCelsius: range.lowerBound)...unit.value(fromCelsius: range.upperBound)
         let rpmRange = sharedRange
-        let temperatureTicks = temperatureTicks(in: domain)
+        let temperatureTicks = FanCurveTemperatureTicks.celsius(forPlotWidth: plotWidth, unit: unit)
+            .map { unit.value(fromCelsius: $0) }
         let curvePoints = line(in: domain)
         Chart {
             curveArea(curvePoints)
@@ -66,13 +84,22 @@ struct FanCurveChart: View {
         }
         .chartXAxis {
             AxisMarks(values: temperatureTicks) { value in
+                // A `.top` anchor still draws an x label from its tick instead of centering it, and
+                // Charts drops a label that starts at the plot's right edge. So the last label is
+                // anchored trailing, the first leading, and the ones between start at their tick
+                // and are shifted back by half their width.
+                let last = value.index == temperatureTicks.count - 1
                 AxisValueLabel(
-                    anchor: value.index == 0 ? .topLeading
-                        : value.index == temperatureTicks.count - 1 ? .topTrailing : .top,
-                    collisionResolution: .disabled
+                    anchor: last ? .topTrailing : .topLeading, collisionResolution: .disabled,
+                    horizontalSpacing: 0
                 ) {
                     if let degrees = value.as(Double.self) {
-                        Text("\(Int(degrees.rounded()))\(unit.symbol)")
+                        let text = FanCurveTemperatureTicks.label(displayValue: degrees, unit: unit)
+                        Text(verbatim: text)
+                            .fixedSize()
+                            .offset(
+                                x: value.index == 0 || last
+                                    ? 0 : -FanCurveTemperatureTicks.width(of: text) / 2)
                     }
                 }
                 .font(Self.labelFont)
@@ -110,6 +137,9 @@ struct FanCurveChart: View {
             GeometryReader { geometry in
                 let frame = Self.plotFrame(proxy, in: geometry)
                 ZStack(alignment: .topLeading) {
+                    if let frame {
+                        plotGuides(proxy, frame: frame)
+                    }
                     Rectangle()
                         .fill(.clear)
                         .contentShape(Rectangle())
@@ -129,7 +159,7 @@ struct FanCurveChart: View {
                         .modifier(
                             GrabCursor(grab: drag != nil ? .active : hovered != nil ? .idle : .none)
                         )
-                    if let frame, let index = drag?.index ?? hovered,
+                    if let frame, let index = drag?.index ?? hovered ?? (hasKeyboardFocus ? selection : nil),
                         points.indices.contains(index),
                         let position = position(of: points[index], proxy: proxy, frame: frame)
                     {
@@ -143,6 +173,11 @@ struct FanCurveChart: View {
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
+                    if let frame, let index = selection, points.indices.contains(index),
+                        let position = position(of: points[index], proxy: proxy, frame: frame)
+                    {
+                        adjustablePoint(index, at: position)
+                    }
                 }
                 .onAppear { plotWidth = frame?.width ?? 0 }
                 .onChange(of: frame?.width) { plotWidth = $0 ?? 0 }
@@ -154,34 +189,129 @@ struct FanCurveChart: View {
         .accessibilityLabel("风扇曲线")
     }
 
-    /// End labels are anchored inward; admit an interior tick only when its measured label
-    /// clears both the previous label and the reserved upper-end label in plot coordinates.
-    private func temperatureTicks(in domain: ClosedRange<Double>) -> [Double] {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        let gap: CGFloat = 8
-        let lower = domain.lowerBound
-        let upper = domain.upperBound
-        let lowerWidth = ("\(Int(lower.rounded()))\(unit.symbol)" as NSString)
-            .size(withAttributes: [.font: font]).width
-        let upperWidth = ("\(Int(upper.rounded()))\(unit.symbol)" as NSString)
-            .size(withAttributes: [.font: font]).width
-        let step = unit == .celsius ? 20.0 : 40.0
-        var ticks = [lower]
-        var previousRight = lowerWidth
-        let upperLeft = plotWidth - upperWidth
-        for degrees in stride(from: ceil(lower / step) * step, to: upper, by: step)
-        where degrees > lower {
-            let width = ("\(Int(degrees.rounded()))\(unit.symbol)" as NSString)
-                .size(withAttributes: [.font: font]).width
-            let center = CGFloat((degrees - lower) / (upper - lower)) * plotWidth
-            let left = center - width / 2
-            let right = center + width / 2
-            guard left >= previousRight + gap, right + gap <= upperLeft else { continue }
-            ticks.append(degrees)
-            previousRight = right
+    @ViewBuilder
+    private func keyboardCommands<Content: View>(_ content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.focusEffectDisabled()
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                    let modifiers = press.modifiers
+                    guard modifiers.intersection([.command, .control]).isEmpty else { return .ignored }
+                    let option = modifiers.contains(.option)
+                    let key: FanCurveKeyboard.Key
+                    switch press.key {
+                    case .leftArrow: key = option ? .previous : .left
+                    case .rightArrow: key = option ? .next : .right
+                    case .upArrow where !option: key = .up
+                    case .downArrow where !option: key = .down
+                    default: return .ignored
+                    }
+                    return handleKey(key, shift: modifiers.contains(.shift)) ? .handled : .ignored
+                }
+        } else {
+            content.onMoveCommand { direction in
+                let modifiers = NSEvent.modifierFlags
+                guard modifiers.intersection([.command, .control, .option]).isEmpty else { return }
+                let key: FanCurveKeyboard.Key
+                switch direction {
+                case .left: key = .left
+                case .right: key = .right
+                case .up: key = .up
+                case .down: key = .down
+                @unknown default: return
+                }
+                handleKey(key, shift: modifiers.contains(.shift))
+            }
         }
-        ticks.append(upper)
-        return ticks
+    }
+
+    @discardableResult
+    private func handleKey(_ key: FanCurveKeyboard.Key, shift: Bool = false) -> Bool {
+        guard isFocused, drag == nil else { return false }
+        let changed = editSelection(key, shift: shift)
+        if changed, key != .delete, key != .escape {
+            focus.keyboardDidEdit()
+        }
+        return true
+    }
+
+    @discardableResult
+    private func editSelection(_ key: FanCurveKeyboard.Key, shift: Bool = false) -> Bool {
+        let edit = FanCurveKeyboard.apply(key, shift: shift, points: points, selection: selection)
+        let moved = points != edit.points
+        let selected = selection != edit.selection
+        if moved { points = edit.points }
+        if selected { selection = edit.selection }
+        return moved || selected
+    }
+
+    @ViewBuilder private func plotGuides(_ proxy: ChartProxy, frame: CGRect) -> some View {
+        if let index = drag?.index ?? (hasKeyboardFocus ? selection : nil),
+            points.indices.contains(index),
+            let allowed = movementFrame(at: index, proxy: proxy, frame: frame)
+        {
+            Rectangle()
+                .fill(DesignTokens.Colors.accent.opacity(0.06))
+                .overlay {
+                    Rectangle().stroke(
+                        DesignTokens.Colors.accent.opacity(0.35),
+                        style: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                }
+                .frame(width: allowed.width, height: allowed.height)
+                .position(x: allowed.midX, y: allowed.midY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        if hasKeyboardFocus {
+            let outset = DesignTokens.Focus.ringWidth * 2
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
+                .frame(width: frame.width + outset * 2, height: frame.height + outset * 2)
+                .position(x: frame.midX, y: frame.midY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func movementFrame(at index: Int, proxy: ChartProxy, frame: CGRect) -> CGRect? {
+        let range = FanCurveEditing.temperatureRange
+        let previous = index > 0 ? points[index - 1] : nil
+        let next = index + 1 < points.count ? points[index + 1] : nil
+        let left = previous.map { $0.celsius + 1 } ?? range.lowerBound
+        let right = next.map { $0.celsius - 1 } ?? range.upperBound
+        // As in the core, a point without room between its neighbors can still move vertically.
+        let current = points[index].celsius
+        let low = FanCurvePoint(celsius: left <= right ? left : current, percent: previous?.percent ?? 0)
+        let high = FanCurvePoint(celsius: left <= right ? right : current, percent: next?.percent ?? 100)
+        guard let bottomLeft = position(of: low, proxy: proxy, frame: frame),
+            let topRight = position(of: high, proxy: proxy, frame: frame)
+        else { return nil }
+        let width = max(topRight.x - bottomLeft.x, 0.5)
+        let height = max(bottomLeft.y - topRight.y, 0.5)
+        return CGRect(
+            x: (bottomLeft.x + topRight.x - width) / 2,
+            y: (bottomLeft.y + topRight.y - height) / 2,
+            width: width, height: height)
+    }
+
+    private func adjustablePoint(_ index: Int, at position: CGPoint) -> some View {
+        // ChartContent has no adjustable action. Expose the selected mark at the same location
+        // as a regular accessibility element instead of announcing it twice.
+        Color.clear
+            .frame(width: 30, height: 30)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("点 \(index + 1)")
+            .accessibilityValue(pointAccessibilityValue(at: index))
+            .accessibilityAddTraits(.isSelected)
+            .accessibilityAdjustableAction { direction in
+                guard drag == nil, selection == index else { return }
+                switch direction {
+                case .increment: editSelection(.up)
+                case .decrement: editSelection(.down)
+                @unknown default: break
+                }
+            }
+            .position(position)
+            .allowsHitTesting(false)
     }
 
     /// The range every fan shares; nil when ranges differ or any is unknown.
@@ -256,7 +386,7 @@ struct FanCurveChart: View {
                 x: .value("跟随温度", plottedX(outputCelsius)),
                 y: .value("预估目标", FanCurve.percent(at: outputCelsius, points: points))
             )
-            .symbol { OutputMarker() }
+            .symbol { OutputMarker(quiet: drag != nil || hasKeyboardFocus) }
         }
     }
 
@@ -269,14 +399,20 @@ struct FanCurveChart: View {
     @ChartContentBuilder
     private var pointMarks: some ChartContent {
         ForEach(plotted) { point in
-            let temperature = DisplayFormat.temperature(
-                points[point.id].celsius, unit: unit, fractionDigits: 0)
-            let percent = "\(Int(point.y))%"
+            let value = pointAccessibilityValue(at: point.id)
             PointMark(x: .value("温度", point.x), y: .value("输出", point.y))
                 .symbol { PointHandle(emphasis: emphasis(of: point.id)) }
                 .accessibilityLabel("点 \(point.id + 1)")
-                .accessibilityValue(String(localized: "\(temperature)，\(percent)"))
+                .accessibilityValue(value)
+                .accessibilityHidden(selection == point.id)
         }
+    }
+
+    private func pointAccessibilityValue(at index: Int) -> String {
+        let point = points[index]
+        let temperature = DisplayFormat.temperature(point.celsius, unit: unit, fractionDigits: 0)
+        let percent = "\(Int(point.percent))%"
+        return String(localized: "\(temperature)，\(percent)")
     }
 
     private func emphasis(of index: Int) -> PointHandle.Emphasis {
@@ -305,9 +441,12 @@ struct FanCurveChart: View {
             .onChanged { value in
                 guard let frame = Self.plotFrame(proxy, in: geometry) else { return }
                 if drag == nil {
-                    guard
-                        let index = nearestPoint(
-                            to: value.startLocation, proxy: proxy, frame: frame),
+                    let index = nearestPoint(to: value.startLocation, proxy: proxy, frame: frame)
+                    if index != nil || frame.contains(value.startLocation) {
+                        focus.pointerDidFocus()
+                        if !isFocused { isFocused = true }
+                    }
+                    guard let index,
                         let origin = position(of: points[index], proxy: proxy, frame: frame)
                     else { return }
                     drag = PointDrag(index: index, origin: origin)

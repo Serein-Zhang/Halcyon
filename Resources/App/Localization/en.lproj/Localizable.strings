@@ -1173,6 +1173,29 @@
 "尚未检查" = "Not checked yet";
 "上次检查：%@" = "Last checked: %@";
 
+/* 折扇与菜单栏打磨 */
+"macOS 根据温度和负载调节风扇" = "macOS adjusts the fans based on temperature and load";
+"后台助手未安装" = "Helper Not Installed";
+"后台助手需要更新" = "Helper Needs Update";
+"无法连接后台助手" = "Helper Unreachable";
+"连不上后台助手，暂时无法确认风扇状态。" = "Can’t reach the helper, so the fan state can’t be confirmed right now.";
+"尚无预设。可在「固定转速」中设定后存为预设。" = "No presets yet. Set speeds under Fixed Speed, then save them as a preset.";
+"更新后台助手" = "Update Helper";
+"重新安装后台助手" = "Reinstall Helper";
+"清晏已更新，后台助手需要随之更新。" = "Halcyon has been updated, and its helper needs to be updated too.";
+"清晏连不上后台助手，重新安装通常可以修复。" = "Halcyon can’t reach its helper. Reinstalling it usually fixes this.";
+"切换模式前需要安装后台助手" = "Install the helper before switching modes";
+"需要更新后台助手" = "The helper needs an update";
+"编辑曲线" = "Edit Curve";
+"上一个点" = "Previous Point";
+"下一个点" = "Next Point";
+"预估输出 %@" = "Estimated output %@";
+"风扇 %lld %@" = "Fan %lld %@";
+"拖动点调整，双击空白处添加、双击点删除；选中后可用方向键微调。" = "Drag a point to adjust it. Double-click empty space to add a point, or a point to remove it. Use the arrow keys to fine-tune the selected point.";
+"添加规则后，风扇模式可以按电源、CPU 负载或温度自动切换。" = "Add a rule to switch fan modes automatically by power source, CPU load, or temperature.";
+"请输入 0–86,400 之间的整数秒数。" = "Enter a whole number of seconds from 0 to 86,400.";
+"拖动项目，或选中后按 ⌥↑ / ⌥↓ 调整顺序；指向项目点 ×，或选中后按 ⌫ 删除。" = "Drag items to reorder them, or select one and press ⌥↑ or ⌥↓. To remove an item, point at it and click ×, or select it and press ⌫.";
+
 /* 设置 */
 "跟随系统时随 macOS 自动切换日间与夜间。" = "With System, Halcyon switches between Day and Night along with macOS.";
 "侧栏底部、菜单栏面板的切换按钮和 ⇧⌘D 会固定为日间或夜间；要恢复跟随系统，在这里选择「跟随系统」。界面颜色用来区分类别和表示读数高低，因此不提供自选配色。" = "The toggles at the bottom of the sidebar and in the menu bar panel, and ⇧⌘D, switch to a fixed Day or Night appearance; choose System here to follow macOS again. Colors tell categories apart and show how high readings are, so they can’t be customized.";

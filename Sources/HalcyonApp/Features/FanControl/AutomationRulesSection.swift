@@ -74,7 +74,7 @@ struct AutomationRulesSection: View {
                 Image(systemName: "lock.fill")
             }
             .font(DesignTokens.TypeSize.bodyFont)
-            .foregroundStyle(DesignTokens.Colors.statusAttention)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
         statusLines
         if rules.readFailed {
@@ -93,6 +93,11 @@ struct AutomationRulesSection: View {
                     row(rule, index: index)
                 }
             }
+        } else if !rules.readFailed {
+            Text("添加规则后，风扇模式可以按电源、CPU 负载或温度自动切换。")
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         if let editing, canEdit {
             AutomationRuleEditor(

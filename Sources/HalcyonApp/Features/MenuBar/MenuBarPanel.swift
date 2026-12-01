@@ -17,7 +17,7 @@ struct MenuBarPanel: View {
 
     var body: some View {
         let snapshot = state.snapshot
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
             header(snapshot)
             readoutStrip(snapshot)
             temperatureTrend
@@ -31,7 +31,7 @@ struct MenuBarPanel: View {
             HairlineDivider()
             footer
         }
-        .padding(18)
+        .padding(DesignTokens.Spacing.x4_5)
         .frame(width: 340)
         .background {
             DesignTokens.Colors.surface
@@ -58,27 +58,29 @@ struct MenuBarPanel: View {
     }
 
     private func header(_ snapshot: HardwareSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: model.statusAssessment?.title ?? DisplayFormat.unavailable)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(statusColor)
-                        .accessibilityLabel("清晏")
-                        .accessibilityValue(
-                            model.statusAssessment?.title ?? String(localized: "等待读取")
-                        )
-                        .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: model.statusAssessment?.reason ?? String(localized: "等待读取"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        let reason = model.statusAssessment?.reason ?? String(localized: "等待读取")
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                Text(verbatim: model.statusAssessment?.title ?? DisplayFormat.unavailable)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(statusColor)
+                    .accessibilityLabel("清晏")
+                    .accessibilityValue(
+                        model.statusAssessment?.title ?? String(localized: "等待读取")
+                    )
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
+                Text("系统热压力 \(snapshot?.pressure.title ?? DisplayFormat.unavailable)")
+                    .font(.system(size: DesignTokens.TypeSize.metadata))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .accessibilityLabel("系统热压力")
+                    .accessibilityValue(snapshot?.pressure.title ?? String(localized: "不可用"))
+                    .help(snapshot?.model ?? String(localized: "等待读取机型"))
                 Circle()
                     .fill(snapshot == nil ? DesignTokens.Colors.textTertiary : statusColor)
                     .frame(width: 6, height: 6)
-                    .padding(.top, 7)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                     .accessibilityLabel("采样状态")
                     .accessibilityValue(
                         snapshot.map {
@@ -88,16 +90,12 @@ struct MenuBarPanel: View {
                             )
                         } ?? String(localized: "等待读取"))
             }
-            HStack(spacing: 4) {
-                Text("系统热压力")
-                Text(verbatim: snapshot?.pressure.title ?? DisplayFormat.unavailable)
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("系统热压力")
-            .accessibilityValue(snapshot?.pressure.title ?? String(localized: "不可用"))
-            .help(snapshot?.model ?? String(localized: "等待读取机型"))
+            Text(verbatim: reason)
+                .font(.system(size: DesignTokens.TypeSize.metadata))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .help(reason)
         }
     }
 
@@ -108,6 +106,7 @@ struct MenuBarPanel: View {
         let rpm = snapshot?.fanList.compactMap {
             $0.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         }.max()
+        let fanDetails = fanDescription(snapshot)
         return HStack(alignment: .center, spacing: 0) {
             PanelReading(
                 label: String(localized: "温度"), title: String(localized: "最高温度"),
@@ -131,9 +130,9 @@ struct MenuBarPanel: View {
                 label: String(localized: "风扇实际转速"), title: String(localized: "实际转速"),
                 value: rpm.map { DisplayFormat.rpmValue($0) },
                 numericValue: rpm, unit: "RPM", color: DesignTokens.Colors.textPrimary,
-                page: .fanControl, spokenValue: fanDescription(snapshot)
+                page: .fanControl, spokenValue: fanDetails
             )
-            .help(fanDescription(snapshot))
+            .help(fanDetails)
         }
     }
 
@@ -263,20 +262,20 @@ struct MenuBarPanel: View {
     }
 
     private var footer: some View {
-        HStack {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
             Button {
                 actions.showMainWindow(nil)
             } label: {
                 Label("打开清晏", systemImage: "macwindow")
             }
             .accessibilityLabel("打开主窗口")
-            Spacer(minLength: 8)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Button {
                 themeManager.toggleDayNight(currentIsDark: colorScheme == .dark)
             } label: {
                 Image(systemName: colorScheme == .dark ? "sun.max" : "moon.stars")
                     .font(.system(size: 12, weight: .medium))
-                    .frame(width: 20, height: 18)
+                    .frame(width: 24, height: 20)
             }
             .help(
                 colorScheme == .dark
@@ -288,12 +287,12 @@ struct MenuBarPanel: View {
                 colorScheme == .dark
                     ? String(localized: "夜间")
                     : String(localized: "日间"))
-            Spacer(minLength: 8)
             Button {
                 actions.quit()
             } label: {
                 Label("退出清晏", systemImage: "power")
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
         .font(DesignTokens.TypeSize.metadataFont)
         .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -319,13 +318,31 @@ private struct PanelReading: View {
         Button {
             actions.showMainWindow(page)
         } label: {
-            DesignReadout(
-                label: title, value: value, numericValue: numericValue, unit: unit,
-                size: 22, color: color
-            )
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .center)
+            VStack(spacing: DesignTokens.Spacing.x1) {
+                Text(verbatim: title)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+                    readingText
+                        .font(.system(size: 22, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : color)
+                    if value != nil {
+                        Text(verbatim: unit)
+                            .font(.system(size: 22 * 0.52))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .layoutPriority(1)
+                    }
+                }
+                .animation(
+                    DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                    value: numericValue)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, DesignTokens.Spacing.x1)
+            .padding(.vertical, DesignTokens.Spacing.x2)
+            .frame(minWidth: 0, maxWidth: .infinity)
             .background {
                 RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                     .fill(DesignTokens.Colors.hoverFill)
@@ -348,6 +365,17 @@ private struct PanelReading: View {
         )
         .accessibilityHint("打开「\(page.title)」")
     }
+
+    @ViewBuilder
+    private var readingText: some View {
+        let displayed = value ?? DisplayFormat.unavailable
+        if #available(macOS 14.0, *), let numericValue, !reduceMotion {
+            Text(verbatim: displayed)
+                .contentTransition(.numericText(value: numericValue))
+        } else {
+            Text(verbatim: displayed)
+        }
+    }
 }
 
 /// Presets/custom modes leave every segment unselected. Selection and install confirmation still
@@ -358,21 +386,67 @@ private struct QuickControl: View {
     @Environment(\.appActions) private var actions
 
     var body: some View {
-        let unsupported: Bool = {
-            if case .unsupported = state.controlSupport { return true }
-            return false
-        }()
-        VStack(alignment: .leading, spacing: 8) {
+        let unsupportedReason: String? = if case .unsupported(let reason) = state.controlSupport {
+            reason
+        } else {
+            nil
+        }
+        let status = unsupportedReason.map { ControlStatus.unavailable(HelperReason.localized($0)) }
+            ?? state.status
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             SegmentedControl<FanMode?>(
                 String(localized: "风扇模式"), options: options, selection: selection
             )
-            .disabled(unsupported || state.helper == .installing || state.isBusy)
-            Text(
-                "当前：\(state.mode.title(presets: draft.presets, curves: state.curves)) · \(state.status.detail(presets: draft.presets, curves: state.curves))"
-            )
-            .font(.system(size: 11))
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
+            .disabled(unsupportedReason != nil || state.helper == .installing || state.isBusy)
+            statusLine(status)
+        }
+    }
+
+    private func statusLine(_ status: ControlStatus) -> some View {
+        let title = status.title(presets: draft.presets, curves: state.curves)
+        let message = state.message.flatMap { $0.isEmpty ? nil : $0 }
+        let detail = message ?? statusDetail(status)
+        let fullText = "\(title) · \(detail)"
+        let dotColor: Color = switch status {
+        case .failed: DesignTokens.Colors.statusCritical
+        case .unavailable: DesignTokens.Colors.textTertiary
+        case .fallback: DesignTokens.Colors.statusAttention
+        case _ where message != nil: DesignTokens.Colors.statusAttention
+        case .applying, .controlling: DesignTokens.Colors.accent
+        case .automatic: DesignTokens.Colors.textTertiary
+        }
+        var text = AttributedString(title)
+        text.font = .system(size: DesignTokens.TypeSize.metadata, weight: .medium)
+        text.foregroundColor = DesignTokens.Colors.textPrimary
+        text += AttributedString(" · \(detail)")
+
+        return HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 7, height: 7)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            Text(text)
+                .font(.system(size: DesignTokens.TypeSize.metadata))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineLimit(2, reservesSpace: true)
+                .truncationMode(.tail)
+        }
+        // Fallback fonts in custom names or error messages cannot resize the popover.
+        .frame(height: 32, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("风扇状态")
+        .accessibilityValue(fullText)
+        .help(fullText)
+    }
+
+    private func statusDetail(_ status: ControlStatus) -> String {
+        guard case .automatic = status else {
+            return status.detail(presets: draft.presets, curves: state.curves)
+        }
+        switch state.helper {
+        case .notInstalled: return String(localized: "切换模式前需要安装后台助手")
+        case .outdated: return String(localized: "需要更新后台助手")
+        default: return String(localized: "macOS 根据温度和负载调节风扇")
         }
     }
 
@@ -385,12 +459,7 @@ private struct QuickControl: View {
 
     private var selection: Binding<FanMode?> {
         Binding(
-            get: {
-                switch state.mode {
-                case .automatic, .boost: return state.mode
-                default: return nil
-                }
-            },
+            get: { state.status.highlightedSegment },
             set: { mode in
                 guard let mode else { return }
                 Task {

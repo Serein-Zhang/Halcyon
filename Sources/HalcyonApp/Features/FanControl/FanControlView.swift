@@ -18,17 +18,11 @@ struct FanControlView: View {
             return nil
         }()
         let locked = unsupportedReason != nil || helperInstalling || state.isBusy
-        let showsStatusCard = needsControlStatusCard(unsupportedReason: unsupportedReason)
         ScrollView {
             PageScaffold(
                 title: String(localized: "折扇"), subtitle: subtitle(snapshot)
             ) {
                 HStack(spacing: DesignTokens.Spacing.x2) {
-                    if !showsStatusCard {
-                        StatusCapsule(
-                            title: String(localized: "后台助手已就绪"),
-                            color: DesignTokens.Colors.statusNormal)
-                    }
                     if case .beta = state.controlSupport {
                         StatusCapsule(title: String(localized: "测试版"), color: DesignTokens.Colors.statusAttention)
                             .help("此机型的风扇控制尚在测试，请留意风扇状态。")
@@ -41,12 +35,7 @@ struct FanControlView: View {
                     FanColumn(snapshot: snapshot)
                     ModeList(
                         fans: fans, locked: locked,
-                        lockNote: lockNote(unsupported: unsupportedReason != nil),
                         naming: $naming, editing: $editingCustom)
-                    if showsStatusCard {
-                        ControlStatusCard(
-                            unsupportedReason: unsupportedReason, showsStatus: showsStatusRow)
-                    }
                     ProControlNotice()
                     EqualColumns(counts: [2, 1], minWidth: 300) {
                         PresetList(fans: fans, locked: locked, naming: $naming)
@@ -90,37 +79,9 @@ struct FanControlView: View {
         }
     }
 
-    /// Collapse the helper status card into a header capsule when the helper is ready and idle.
-    private func needsControlStatusCard(unsupportedReason: String?) -> Bool {
-        if unsupportedReason != nil { return true }
-        if state.helper != .ready { return true }
-        if state.status != .automatic { return true }
-        if state.message != nil { return true }
-        if case .beta = state.controlSupport { return true }
-        return false
-    }
-
-    /// False while the status would only say that control waits for the helper the hint offers.
-    private var showsStatusRow: Bool {
-        if case .unavailable = state.status, state.helper == .notInstalled || state.helper == .outdated {
-            return false
-        }
-        return true
-    }
-
     /// Installing the helper locks the mode controls.
     private var helperInstalling: Bool {
         state.helper == .installing
-    }
-
-    /// Why the modes are dimmed, next to them; the full reason sits in the status card.
-    private func lockNote(unsupported: Bool) -> LockNote? {
-        if unsupported { return LockNote(text: String(localized: "控制不可用"), inProgress: false) }
-        if helperInstalling {
-            return LockNote(text: String(localized: "正在安装后台助手…"), inProgress: true)
-        }
-        if state.isBusy { return LockNote(text: String(localized: "正在切换…"), inProgress: true) }
-        return nil
     }
 
     private func subtitle(_ snapshot: HardwareSnapshot?) -> String {

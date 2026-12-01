@@ -27,7 +27,7 @@ struct FanCurveEditor: View {
         let output = celsius == nil ? nil : state.outputCelsius(for: curve)
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
             CardHeaderRow(
-                saved == nil ? String(localized: "新曲线") : String(localized: "曲线"),
+                saved == nil ? String(localized: "新曲线") : String(localized: "编辑曲线"),
                 symbol: "chart.xyaxis.line", tint: curveTint
             ) {
                 HStack(spacing: 12) {
@@ -37,8 +37,7 @@ struct FanCurveEditor: View {
                             color: DesignTokens.Colors.statusAttention)
                     }
                     Button("收起") { draft.curveDraft = nil }
-                        .buttonStyle(PressScaleButtonStyle())
-                        .foregroundStyle(DesignTokens.Colors.accent)
+                        .buttonStyle(QuietButtonStyle())
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -103,51 +102,67 @@ struct FanCurveEditor: View {
             placeholder: String(localized: "曲线名称"), text: $curve.name,
             accessibilityLabel: String(localized: "曲线名称")
         )
-        .frame(minWidth: 120, idealWidth: 180, maxWidth: 220)
+        .frame(minWidth: 140, idealWidth: 240, maxWidth: 300)
     }
 
     /// Raw sensor temperature and draft-curve estimates, never actual fan readings.
-    /// Fan IDs stay explicit even when their ranges (and therefore estimates) are unavailable.
-    private func reading(_ celsius: Double?, output: Double?) -> some View {
-        let text: String
+    @ViewBuilder private func reading(_ celsius: Double?, output: Double?) -> some View {
         if let celsius, let output {
             let temperature = DisplayFormat.temperature(celsius, unit: unit, fractionDigits: 0)
+            let temperatureColor =
+                TemperatureRamp.color(at: celsius, scheme: colorScheme) ?? DesignTokens.Colors.textTertiary
             let percent = "\(DisplayFormat.number(curve.percent(at: output), fractionDigits: 0))%"
             let targets = curve.targets(at: output, for: fans)
-            let fanTargets = fans.map { fan in
+            let estimate = fans.reduce(into: String(localized: "预估输出 \(percent)")) { estimate, fan in
                 let rpm = targets?[fan.id].map { DisplayFormat.rpm(Double($0)) }
                     ?? DisplayFormat.unavailable
-                return String(localized: "风扇 \(fan.id + 1)：\(rpm)")
-            }.joined(separator: " · ")
-            let estimate = String(localized: "传感器 \(temperature) · 预估目标 \(percent)")
-            text = fanTargets.isEmpty ? estimate : "\(estimate)\n\(fanTargets)"
-        } else {
-            text = String(
-                localized:
-                    "\(FanCurve.sensorName(curve.sensorID, in: state.snapshot)) 读不到，曲线暂时无法使用。")
-        }
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let celsius, output != nil {
-                HStack(spacing: 3) {
-                    Capsule()
-                        .fill(
-                            TemperatureRamp.color(at: celsius, scheme: colorScheme)
-                                ?? DesignTokens.Colors.textTertiary)
-                        .frame(width: 2, height: 11)
-                    Circle()
-                        .fill(curveTint)
-                        .frame(width: 7, height: 7)
+                estimate += " · "
+                estimate += String(localized: "风扇 \(fan.id + 1) \(rpm)")
+            }
+            let currentReading = HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: 0.5))
+                    path.addLine(to: CGPoint(x: 15, y: 0.5))
                 }
+                .stroke(temperatureColor, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .frame(width: 15, height: 1)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3 }
                 .accessibilityHidden(true)
-            } else {
+                Text("当前 \(temperature)")
+                    .foregroundStyle(temperatureColor)
+            }
+            let estimatedOutput = HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle()
+                    .fill(curveTint)
+                    .frame(width: 7, height: 7)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3 }
+                    .accessibilityHidden(true)
+                Text(verbatim: estimate)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    currentReading.fixedSize(horizontal: true, vertical: false)
+                    estimatedOutput.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    currentReading
+                    estimatedOutput
+                }
+            }
+            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+        } else {
+            let sensor = FanCurve.sensorName(curve.sensorID, in: state.snapshot)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "exclamationmark.circle")
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .accessibilityHidden(true)
+                Text("\(sensor) 读不到，曲线暂时无法使用。")
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(text)
-                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
     }
 
@@ -248,73 +263,92 @@ private struct PointControls: View {
     let unit: TemperatureUnit
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                if let index = selection, points.indices.contains(index) {
-                    let point = points[index]
-                    Text("点 \(index + 1)")
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            DesignTokens.Colors.accent.opacity(0.12),
-                            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule))
-                    Stepper(value: celsius(at: index), in: FanCurveEditing.temperatureRange, step: 1) {
-                        Text(DisplayFormat.temperature(point.celsius, unit: unit, fractionDigits: 0))
-                            .monospacedDigit()
-                    }
-                    .accessibilityLabel("点 \(index + 1) 的温度")
-                    Stepper(value: percent(at: index), in: 0...100, step: 1) {
-                        Text("\(DisplayFormat.number(point.percent, fractionDigits: 0))%")
-                            .monospacedDigit()
-                    }
-                    .accessibilityLabel("点 \(index + 1) 的转速")
-                } else {
-                    Label("拖动点调整。双击空白处添加点，双击点将其删除。", systemImage: "hand.draw")
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
+        let details = pointDetails
+        let actions = pointActions
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                details.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                actions
             }
-            HStack(spacing: 8) {
-                Spacer(minLength: 8)
-                Button {
-                    addPoint()
-                } label: {
-                    Label("添加点", systemImage: "plus")
+            VStack(alignment: .leading, spacing: 8) {
+                details
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    actions
                 }
-                .disabled(FanCurveEditing.insertingInWidestGap(points) == nil)
-                Button {
-                    removeSelected()
-                } label: {
-                    Label("删除点", systemImage: "minus")
-                }
-                .disabled(selection == nil || points.count <= FanCurveEditing.pointCount.lowerBound)
             }
         }
-        .font(DesignTokens.TypeSize.metadataFont)
-        .buttonStyle(SoftButtonStyle())
+        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
         .controlSize(.small)
     }
 
-    private func celsius(at index: Int) -> Binding<Double> {
-        Binding(
-            get: { points.indices.contains(index) ? points[index].celsius : 0 },
-            set: { value in
-                guard points.indices.contains(index) else { return }
-                points = FanCurveEditing.moving(
-                    points, index: index,
-                    to: FanCurvePoint(celsius: value, percent: points[index].percent))
-            })
+    @ViewBuilder private var pointDetails: some View {
+        if let index = selection, points.indices.contains(index) {
+            let point = points[index]
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    navigationButton("上一个点", symbol: "chevron.left", destination: index - 1)
+                    Text("点 \(index + 1)")
+                        .foregroundStyle(DesignTokens.Colors.accentText)
+                    navigationButton("下一个点", symbol: "chevron.right", destination: index + 1)
+                }
+                Stepper(
+                    value: pointValue(at: index, displayed: point, field: \.celsius),
+                    in: FanCurveEditing.temperatureRange, step: 1
+                ) {
+                    Text(DisplayFormat.temperature(point.celsius, unit: unit, fractionDigits: 0))
+                        .frame(minWidth: 48, alignment: .trailing)
+                }
+                .accessibilityLabel("点 \(index + 1) 的温度")
+                Stepper(value: pointValue(at: index, displayed: point, field: \.percent), in: 0...100, step: 1) {
+                    Text("\(DisplayFormat.number(point.percent, fractionDigits: 0))%")
+                        .frame(minWidth: 34, alignment: .trailing)
+                }
+                .accessibilityLabel("点 \(index + 1) 的转速")
+            }
+        } else {
+            Label("拖动点调整，双击空白处添加、双击点删除；选中后可用方向键微调。", systemImage: "hand.draw")
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
-    private func percent(at index: Int) -> Binding<Double> {
+    private var pointActions: some View {
+        HStack(spacing: 8) {
+            Button(action: addPoint) { Label("添加点", systemImage: "plus") }
+                .disabled(FanCurveEditing.insertingInWidestGap(points) == nil)
+            Button(action: removeSelected) { Label("删除点", systemImage: "minus") }
+                .disabled(selection == nil || points.count <= FanCurveEditing.pointCount.lowerBound)
+        }
+        .buttonStyle(SoftButtonStyle())
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func navigationButton(_ title: LocalizedStringKey, symbol: String, destination: Int) -> some View {
+        Button {
+            selection = destination
+        } label: {
+            Image(systemName: symbol)
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(QuietButtonStyle())
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .help(Text(title))
+        .accessibilityLabel(Text(title))
+        .disabled(!points.indices.contains(destination))
+    }
+
+    private func pointValue(
+        at index: Int, displayed point: FanCurvePoint, field: WritableKeyPath<FanCurvePoint, Double>
+    ) -> Binding<Double> {
         Binding(
-            get: { points.indices.contains(index) ? points[index].percent : 0 },
+            get: { points.indices.contains(index) ? points[index][keyPath: field] : point[keyPath: field] },
             set: { value in
                 guard points.indices.contains(index) else { return }
-                points = FanCurveEditing.moving(
-                    points, index: index,
-                    to: FanCurvePoint(celsius: points[index].celsius, percent: value))
+                var target = points[index]
+                target[keyPath: field] = value
+                points = FanCurveEditing.moving(points, index: index, to: target)
             })
     }
 

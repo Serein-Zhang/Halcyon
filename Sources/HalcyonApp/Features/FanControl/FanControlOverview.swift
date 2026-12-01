@@ -93,12 +93,12 @@ private struct FanOverview: View {
             return lower...upper
         }()
         let actualFraction = rpm.flatMap { value -> Double? in
-            guard let range, range.contains(value) else { return nil }
-            return (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+            guard let range else { return nil }
+            return min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))
         }
         let targetFraction = target.flatMap { value -> Double? in
-            guard let range, range.contains(value) else { return nil }
-            return (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+            guard let range else { return nil }
+            return min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))
         }
         let tint = DesignTokens.Colors.fan(fan.id)
         let targetTint = state.status.isHalcyonControlling && target != nil
