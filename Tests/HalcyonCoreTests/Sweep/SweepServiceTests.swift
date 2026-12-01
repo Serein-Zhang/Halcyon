@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -139,6 +140,12 @@ import Testing
 
     let superseded = try await service.prepareDirectDeletion(selectionB)
     let confirmation = try await service.prepareDirectDeletion(selectionA)
+    #expect(confirmation.itemCount == 1)
+    #expect(confirmation.usage.logical == 3)
+    let altered = SweepConfirmation(id: confirmation.id, itemCount: 2, usage: confirmation.usage)
+    #expect(throws: SweepFailure.invalidConfirmation) {
+        try service.clean(selectionA, using: .direct(altered))
+    }
     var failure: SweepFailure?
     do {
         _ = try service.clean(selectionB, using: .direct(superseded))
@@ -166,15 +173,156 @@ import Testing
     }
     #expect(failure == .invalidConfirmation)
 
-    let expiring = try await service.prepareDirectDeletion(selectionA)
+    let expiring = try await service.prepareDirectDeletion(selectionB)
     clock.advance(.seconds(61))
     failure = nil
     do {
-        _ = try service.clean(selectionA, using: .direct(expiring))
+        _ = try service.clean(selectionB, using: .direct(expiring))
     } catch {
         failure = error as? SweepFailure
     }
     #expect(failure == .invalidConfirmation)
+}
+
+@Test func sweepDirectConfirmationRecountsEveryLiveEntryAndDeduplicatesCrossRootHardLinks() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let first = fixture.scope.appendingPathComponent("a.txt")
+    let folder = fixture.scope.appendingPathComponent("nested", isDirectory: true)
+    let inside = folder.appendingPathComponent("inside.txt")
+    let linked = folder.appendingPathComponent("linked.txt")
+    let outside = fixture.container.appendingPathComponent("outside.txt")
+    try #require(link(first.path, linked.path) == 0)
+    try #require(link(first.path, outside.path) == 0)
+    let service = makeSweepService(actions: fakeSweepActions())
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [first, folder])
+
+    let added = folder.appendingPathComponent("new.txt")
+    try Data("new".utf8).write(to: added)
+    try Data("longer now".utf8).write(to: inside)
+    var allocated: Int64 = 0
+    for url in [first, folder, inside, added] {
+        var info = stat()
+        try #require(lstat(url.path, &info) == 0)
+        allocated += Int64(info.st_blocks) * 512
+    }
+
+    let confirmation = try await service.prepareDirectDeletion(selection)
+    #expect(confirmation.itemCount == 5)
+    #expect(confirmation.usage == SweepUsage(allocated: allocated, logical: 16))
+    #expect(Set(try FileManager.default.contentsOfDirectory(atPath: fixture.scope.path)) == ["a.txt", "b.txt", "nested"])
+    #expect(try String(contentsOf: linked, encoding: .utf8) == "abc")
+    #expect(try String(contentsOf: inside, encoding: .utf8) == "longer now")
+
+    let result = try await service.clean(selection, using: .direct(confirmation)).result()
+    #expect(result.items.map(\.outcome) == [.deleted, .deleted])
+    #expect(!FileManager.default.fileExists(atPath: first.path))
+    #expect(!FileManager.default.fileExists(atPath: folder.path))
+    #expect(try String(contentsOf: outside, encoding: .utf8) == "abc")
+}
+
+@Test func sweepDirectBatchRechecksAllSelectedTreesBeforeTheFirstDeletion() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let service = makeSweepService(actions: fakeSweepActions())
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let first = fixture.scope.appendingPathComponent("a.txt")
+    let folder = fixture.scope.appendingPathComponent("nested", isDirectory: true)
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [first, folder])
+    let confirmation = try await service.prepareDirectDeletion(selection)
+    let changed = folder.appendingPathComponent("inside.txt")
+    try Data("changed after confirmation".utf8).write(to: changed)
+
+    let result = try await service.clean(selection, using: .direct(confirmation)).result()
+    #expect(result.items.map(\.outcome) == [.failed(.invalidConfirmation), .failed(.invalidConfirmation)])
+    #expect(try String(contentsOf: first, encoding: .utf8) == "abc")
+    #expect(try String(contentsOf: changed, encoding: .utf8) == "changed after confirmation")
+    #expect(throws: SweepFailure.invalidConfirmation) {
+        try service.clean(selection, using: .direct(confirmation))
+    }
+}
+
+@Test(arguments: [true, false])
+func inFlightSweepConfirmationCannotSupersedeANewerRequest(replaceScan: Bool) async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let first = fixture.scope.appendingPathComponent("a.txt")
+    let second = fixture.scope.appendingPathComponent("b.txt")
+    let barrier = SweepTestBarrier()
+    let service = makeSweepService(actions: fakeSweepActions(prepareDirectDeletion: { candidates, checkCancellation in
+        if candidates.first?.url == first { await barrier.pause() }
+        return try sweepFixtureFileActions.prepareDirectDeletion(candidates, checkCancellation: checkCancellation)
+    }))
+    let original = try await finishedScan(service, scope: .folder(fixture.scope))
+    let selection = try await service.prepareSelection(scanID: original.id, paths: [first])
+    let pending = Task { try await service.prepareDirectDeletion(selection) }
+    await barrier.waitUntilEntered()
+
+    let latest = replaceScan ? try await finishedScan(service, scope: .folder(fixture.scope)) : original
+    let latestSelection = try await service.prepareSelection(scanID: latest.id, paths: [second])
+    let latestConfirmation = try await service.prepareDirectDeletion(latestSelection)
+    await barrier.release()
+    await #expect(throws: SweepFailure.invalidConfirmation) { try await pending.value }
+
+    let result = try await service.clean(latestSelection, using: .direct(latestConfirmation)).result()
+    #expect(result.items.map(\.outcome) == [.deleted])
+    #expect(try String(contentsOf: first, encoding: .utf8) == "abc")
+}
+
+@Test func cancellingSweepDirectPreflightCancelsTheWorkerAndInvalidatesThePreviousToken() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let first = fixture.scope.appendingPathComponent("a.txt")
+    let second = fixture.scope.appendingPathComponent("b.txt")
+    let barrier = SweepTestBarrier()
+    let workerCancelled = SweepTestBarrier()
+    let service = makeSweepService(actions: fakeSweepActions(prepareDirectDeletion: { candidates, checkCancellation in
+        if candidates.first?.url == second {
+            await barrier.pause()
+            do { try checkCancellation() }
+            catch is CancellationError { await workerCancelled.markEntered() }
+        }
+        // Even if a worker doesn't propagate cancellation, its caller cannot publish a confirmation.
+        return try sweepFixtureFileActions.prepareDirectDeletion(candidates, checkCancellation: {})
+    }))
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let selectionA = try await service.prepareSelection(scanID: scan.id, paths: [first])
+    let selectionB = try await service.prepareSelection(scanID: scan.id, paths: [second])
+    let previous = try await service.prepareDirectDeletion(selectionA)
+    let pending = Task { try await service.prepareDirectDeletion(selectionB) }
+    await barrier.waitUntilEntered()
+    pending.cancel()
+    await barrier.release()
+    await #expect(throws: CancellationError.self) { try await pending.value }
+    let workerObservedCancellation = await workerCancelled.isEntered
+    #expect(workerObservedCancellation)
+    #expect(throws: SweepFailure.invalidConfirmation) {
+        try service.clean(selectionA, using: .direct(previous))
+    }
+    #expect(try String(contentsOf: first, encoding: .utf8) == "abc")
+    #expect(try String(contentsOf: second, encoding: .utf8) == "defg")
+}
+
+@Test func cancelledSweepCallerCannotStartADirectBatch() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let service = makeSweepService(actions: fakeSweepActions())
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let file = fixture.scope.appendingPathComponent("a.txt")
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [file])
+    let confirmation = try await service.prepareDirectDeletion(selection)
+    let barrier = SweepTestBarrier()
+    let pending = Task {
+        await barrier.pause()
+        return try await service.clean(selection, using: .direct(confirmation)).result()
+    }
+    await barrier.waitUntilEntered()
+    pending.cancel()
+    await barrier.release()
+
+    await #expect(throws: CancellationError.self) { try await pending.value }
+    #expect(try String(contentsOf: file, encoding: .utf8) == "abc")
 }
 
 @Test func sweepTrashBatchRetainsOnlyItemsStillNeedingUndo() async throws {
@@ -234,9 +382,11 @@ import Testing
                     .appendingPathComponent(candidate.url.lastPathComponent),
                 identity: candidate.identity, digest: candidate.digest)
         },
-        deleteImmediately: { _, checkCancellation in
-            try checkCancellation()
-            return SweepDirectDeletionResult(deletedCount: 1, failure: nil)
+        prepareDirectDeletion: { candidates, checkCancellation in
+            try sweepFixtureFileActions.prepareDirectDeletion(candidates, checkCancellation: checkCancellation)
+        },
+        deleteImmediately: { plan, checkCancellation, report in
+            try sweepFixtureFileActions.deleteImmediately(plan, checkCancellation: checkCancellation, report: report)
         },
         undo: { _, checkCancellation in try checkCancellation() })
     let service = makeSweepService(actions: actions)
@@ -325,7 +475,16 @@ private func makeSweepService(
         now: now)
 }
 
+private let sweepFixtureFileActions = SweepFileActions(
+    runningBundlePaths: [], supportsTrash: { _ in false },
+    trashItem: { _ in throw SweepFailure.trashUnavailable }
+)
+
 private func fakeSweepActions(
+    prepareDirectDeletion: @escaping @Sendable ([SweepCandidate], SweepCancellationCheck) async throws -> SweepDirectDeletionPlan = {
+        candidates, checkCancellation in
+        try sweepFixtureFileActions.prepareDirectDeletion(candidates, checkCancellation: checkCancellation)
+    },
     undo: @escaping @Sendable (SweepTrashRecord, SweepCancellationCheck) async throws -> Void = {
         _, checkCancellation in
         try checkCancellation()
@@ -341,9 +500,9 @@ private func fakeSweepActions(
                 originalURL: candidate.url, trashURL: trashURL,
                 identity: candidate.identity, digest: candidate.digest)
         },
-        deleteImmediately: { _, checkCancellation in
-            try checkCancellation()
-            return SweepDirectDeletionResult(deletedCount: 1, failure: nil)
+        prepareDirectDeletion: prepareDirectDeletion,
+        deleteImmediately: { plan, checkCancellation, report in
+            try sweepFixtureFileActions.deleteImmediately(plan, checkCancellation: checkCancellation, report: report)
         },
         undo: undo)
 }
@@ -389,17 +548,21 @@ private final class SweepTestClock: @unchecked Sendable {
 }
 
 private actor SweepTestBarrier {
-    private var isEntered = false
+    private(set) var isEntered = false
     private var entryWaiters: [CheckedContinuation<Void, Never>] = []
     private var releaseContinuation: CheckedContinuation<Void, Never>?
 
     func pause() async {
         await withCheckedContinuation { continuation in
             releaseContinuation = continuation
-            isEntered = true
-            for waiter in entryWaiters { waiter.resume() }
-            entryWaiters.removeAll(keepingCapacity: false)
+            markEntered()
         }
+    }
+
+    func markEntered() {
+        isEntered = true
+        for waiter in entryWaiters { waiter.resume() }
+        entryWaiters.removeAll(keepingCapacity: false)
     }
 
     func waitUntilEntered() async {

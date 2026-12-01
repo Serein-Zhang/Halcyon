@@ -1,7 +1,6 @@
 import CryptoKit
 import Darwin
 import Foundation
-import os
 
 package struct SweepTrashRecord: Sendable {
     package let originalURL: URL
@@ -29,13 +28,32 @@ package struct SweepDirectDeletionResult: Sendable {
     }
 }
 
-/// Executes one already-authorized scan candidate. Core owns selection, confirmation, batches,
-/// progress, cancellation state, and persistence of returned trash records.
+package struct SweepDirectDeletionPlan: Sendable {
+    package let itemCount: Int
+    package let usage: SweepUsage
+    fileprivate let roots: [Root]
+
+    fileprivate struct Root: Sendable {
+        let url: URL
+        let identity: SweepIdentity
+        let parentIdentity: SweepIdentity
+        let volume: fsid_t
+        let digest: SHA256Digest?
+    }
+}
+
+package enum SweepDirectDeletionOutcome: Equatable, Sendable {
+    case deleted
+    case failed(SweepFailure)
+    case notStarted
+}
+
+/// Executes the filesystem side of cleanup. Core owns selection, confirmation,
+/// batch state, and persistence of returned trash records.
 package struct SweepFileActions: Sendable {
     private struct Volume {
         let fsid: fsid_t
         let readOnly: Bool
-        let isExFAT: Bool
     }
 
     private struct VolumeCapabilities {
@@ -47,6 +65,7 @@ package struct SweepFileActions: Sendable {
         let parent: Int32
         let name: String
         let identity: SweepIdentity
+        let parentIdentity: SweepIdentity
         let parentVolume: Volume
         let directory: Int32?
     }
@@ -59,9 +78,73 @@ package struct SweepFileActions: Sendable {
         let ownsDescriptor: Bool
     }
 
-    private struct ParallelRemovalState: Sendable {
-        var count = 0
-        var failure: (any Error)?
+    private struct DeletionTotals {
+        var itemCount = 0
+        var usage = SweepUsage.zero
+        private var hardLinks: [SweepFileKey: SweepIdentity] = [:]
+
+        mutating func include(_ identity: SweepIdentity) throws {
+            guard itemCount < .max else { throw sweepErrno(EOVERFLOW) }
+            itemCount += 1
+            if !identity.isDirectory, identity.links > 1 || !hardLinks.isEmpty {
+                if let first = hardLinks[identity.key] {
+                    guard first == identity else { throw SweepFailure.changedSinceScan }
+                    return
+                }
+                if identity.links > 1 { hardLinks[identity.key] = identity }
+            }
+            // Confirmation must not present saturated or unknown sizes as exact.
+            guard identity.blocks >= 0, identity.isDirectory || identity.size >= 0 else {
+                throw sweepErrno(EIO)
+            }
+            let (bytes, blockOverflow) = identity.blocks.multipliedReportingOverflow(by: 512)
+            let (allocated, allocatedOverflow) = usage.allocated.addingReportingOverflow(bytes)
+            let (logical, logicalOverflow) = usage.logical.addingReportingOverflow(identity.isDirectory ? 0 : identity.size)
+            guard !blockOverflow, !allocatedOverflow, !logicalOverflow else { throw sweepErrno(EOVERFLOW) }
+            usage = SweepUsage(allocated: allocated, logical: logical)
+        }
+    }
+
+    /// Only exact post-unlink identities observed through the descriptor we held may
+    /// stand in for the original identity of another name of the same inode.
+    private struct DeletedLinks {
+        private struct Update {
+            let original: SweepIdentity
+            let current: SweepIdentity
+        }
+
+        private var updates: [SweepFileKey: Update] = [:]
+
+        func current(for original: SweepIdentity) -> SweepIdentity {
+            guard let update = updates[original.key], update.original == original else { return original }
+            return update.current
+        }
+
+        func original(for current: SweepIdentity) throws -> SweepIdentity {
+            guard let update = updates[current.key] else { return current }
+            guard update.current == current else { throw SweepFailure.changedSinceScan }
+            return update.original
+        }
+
+        mutating func didUnlink(_ original: SweepIdentity, before: SweepIdentity, descriptor: Int32) throws {
+            let after = try SweepIdentity.read(descriptor)
+            guard Self.unchanged(before, after, links: before.links - 1) else {
+                throw SweepFailure.changedSinceScan
+            }
+            updates[original.key] = Update(original: original, current: after)
+        }
+
+        static func unchanged(_ before: SweepIdentity, _ after: SweepIdentity, links: Int64) -> Bool {
+            before.sameObject(as: after) && before.mode == after.mode && before.flags == after.flags
+                && before.size == after.size && before.blocks == after.blocks && after.links == links
+                && before.modificationSeconds == after.modificationSeconds
+                && before.modificationNanos == after.modificationNanos
+        }
+    }
+
+    private struct RemovalHooks {
+        let beforeValidation: () -> Void
+        let beforeRemoval: () -> Void
     }
 
     private let applications: SweepRunningApplications
@@ -120,21 +203,28 @@ package struct SweepFileActions: Sendable {
         checkCancellation: @Sendable () throws -> Void
     ) throws -> SweepTrashRecord {
         try checkCancellation()
-        let opened = try openCandidate(candidate)
+        let opened = try openCandidate(candidate.url, matching: candidate.identity)
         defer { close(opened.parent); if let directory = opened.directory { close(directory) } }
         try checkCancellation()
-        try validateCandidateTree(candidate, opened: opened, checkCancellation: checkCancellation)
-        try checkCancellation()
-
+        let reuseProof = candidate.reuseProof
+        if opened.directory != nil, candidate.digest == nil, reuseProof == nil {
+            throw SweepFailure.changedSinceScan
+        }
+        try reuseProof?.validate(path: candidate.url.path)
         if try supportsTrash(candidate.url) == false { throw SweepFailure.trashUnavailable }
+        let canUndoInApp = supportsExclusiveRename(opened.parent) == true
 
+        let digest = try validateCandidateTree(candidate, opened: opened, checkCancellation: checkCancellation)
+        try reuseProof?.validate(path: candidate.url.path)
         try requireInactive(at: candidate.url.path, identity: opened.identity, directory: opened.directory)
         // The platform trash operation takes a path, not the descriptor checked above.
         // Reopen the current name immediately before calling it; the remaining race
         // between this check and the system move is not atomic.
-        let verified = try openCandidate(candidate)
+        let verified = try openCandidate(candidate.url, matching: candidate.identity)
         defer { close(verified.parent); if let directory = verified.directory { close(directory) } }
-        let canUndoInApp = supportsExclusiveRename(verified.parent) == true
+        guard verified.parentIdentity.sameObject(as: opened.parentIdentity),
+              Self.sameFileSystem(verified.parentVolume.fsid, opened.parentVolume.fsid)
+        else { throw SweepFailure.changedSinceScan }
         // Do not put a potentially slow workspace/signature query between the final
         // path identity check and the Foundation move.
         try checkCancellation()
@@ -147,14 +237,15 @@ package struct SweepFileActions: Sendable {
         }
 
         var moved = stat()
-        guard trashedURL.isFileURL, trashedURL != candidate.url, lstat(trashedURL.path, &moved) == 0,
-              SweepIdentity(moved).sameObject(as: opened.identity) else {
+        guard trashedURL.isFileURL, trashedURL.path != candidate.url.path, lstat(trashedURL.path, &moved) == 0,
+              SweepIdentity(moved).sameObject(as: opened.identity),
+              noLongerNames(opened.parent, opened.name, identity: opened.identity) else {
             throw SweepFailure.recoveryRequired(location: trashedURL)
         }
         // Register the undo record immediately; a late cancellation must not lose a successful move.
         return SweepTrashRecord(
             originalURL: candidate.url, trashURL: trashedURL,
-            identity: opened.identity, digest: candidate.digest, canUndoInApp: canUndoInApp
+            identity: opened.identity, digest: digest, canUndoInApp: canUndoInApp
         )
     }
 
@@ -170,25 +261,38 @@ package struct SweepFileActions: Sendable {
               !SweepClassification.isProtectedName(record.originalURL.lastPathComponent),
               !SweepScanner.insidePackage(destinationPath)
         else { throw SweepFailure.protectedLocation }
-        try ensureSafeAncestorFlags(for: record.originalURL.deletingLastPathComponent())
+        let destinationName = record.originalURL.lastPathComponent
+        let sourceName = record.trashURL.lastPathComponent
 
         let source = try openParent(record.trashURL)
         defer { close(source.descriptor) }
         let destination = try openParent(record.originalURL)
         defer { close(destination.descriptor) }
-        try ensureWritableDirectory(destination.descriptor)
-        try ensureSameVolume(source.descriptor, destination.descriptor)
+        guard !source.volume.readOnly, !destination.volume.readOnly,
+              Self.sameFileSystem(source.volume.fsid, destination.volume.fsid)
+        else { throw SweepFailure.protectedLocation }
 
-        let current = try readIdentity(source.descriptor, record.trashURL.lastPathComponent)
-        guard current.sameContents(as: record.identity) else { throw SweepFailure.undoUnavailable }
+        let current = try readIdentity(source.descriptor, sourceName)
+        guard current.sameContents(as: record.identity), !current.isRestricted,
+              current.device == source.identity.device, current.device == destination.identity.device
+        else { throw SweepFailure.undoUnavailable }
         try checkCancellation()
-        try validateTrashTree(record, checkCancellation: checkCancellation)
-        try ensureSafeAncestorFlags(for: record.originalURL.deletingLastPathComponent())
-        try requireAbsent(destination.descriptor, record.originalURL.lastPathComponent)
+        let directory = current.isDirectory
+            ? try openVerifiedDirectory(source.descriptor, sourceName, identity: current, volume: source.volume) : nil
+        defer { if let directory { close(directory) } }
+        if let directory {
+            try validateTrashTree(record, directory: directory, identity: current, volume: source.volume,
+                                  checkCancellation: checkCancellation)
+        }
+        try requireInactive(at: destinationPath, identity: current, directory: directory)
+        try verifyParent(of: record.trashURL, identity: source.identity, volume: source.volume)
+        try verifyParent(of: record.originalURL, identity: destination.identity, volume: destination.volume)
+        try requireAbsent(destination.descriptor, destinationName)
         try checkCancellation()
+        guard try readIdentity(source.descriptor, sourceName) == current else { throw SweepFailure.undoUnavailable }
 
-        let result = record.trashURL.lastPathComponent.withCString { sourceName in
-            record.originalURL.lastPathComponent.withCString { destinationName in
+        let result = sourceName.withCString { sourceName in
+            destinationName.withCString { destinationName in
                 renameatx_np(source.descriptor, sourceName, destination.descriptor, destinationName, UInt32(RENAME_EXCL))
             }
         }
@@ -198,43 +302,126 @@ package struct SweepFileActions: Sendable {
             throw sweepErrno(errno)
         }
 
-        let restored = try readIdentity(destination.descriptor, record.originalURL.lastPathComponent)
-        guard restored.sameContents(as: record.identity) else {
-            let movedBack = record.originalURL.lastPathComponent.withCString { destinationName in
-                record.trashURL.lastPathComponent.withCString { sourceName in
-                    renameatx_np(destination.descriptor, destinationName, source.descriptor, sourceName, UInt32(RENAME_EXCL))
-                }
+        // An unverified result may be a concurrent replacement. Do not rename it again.
+        guard let restored = try? readIdentity(destination.descriptor, destinationName),
+              restored.sameContents(as: current),
+              noLongerNames(source.descriptor, sourceName, identity: current)
+        else { throw SweepFailure.recoveryRequired(location: record.originalURL) }
+    }
+
+    package func prepareDirectDeletion(
+        _ candidates: [SweepCandidate], checkCancellation: @Sendable () throws -> Void
+    ) throws -> SweepDirectDeletionPlan {
+        guard !candidates.isEmpty else { throw SweepFailure.emptySelection }
+        var totals = DeletionTotals()
+        var roots: [SweepDirectDeletionPlan.Root] = []
+        roots.reserveCapacity(candidates.count)
+        for candidate in candidates {
+            try checkCancellation()
+            guard !candidate.isTrashOnly else { throw SweepFailure.protectedLocation }
+            let opened = try openCandidate(candidate.url, matching: candidate.identity, allowRootChange: true)
+            defer { close(opened.parent); if let directory = opened.directory { close(directory) } }
+            try ensureDirectPolicy(candidate.url, opened.identity)
+            let digest = try inspectDirectRoot(
+                opened, at: candidate.url, identity: opened.identity, checkCancellation: checkCancellation,
+                count: { try totals.include($0) }
+            )
+            try requireInactive(at: candidate.url.path, identity: opened.identity, directory: opened.directory)
+            try verifyParent(of: candidate.url, identity: opened.parentIdentity, volume: opened.parentVolume)
+            guard try readIdentity(opened.parent, opened.name) == opened.identity else {
+                throw SweepFailure.changedSinceScan
             }
-            if movedBack != 0 { throw SweepFailure.recoveryRequired(location: record.originalURL) }
-            throw SweepFailure.undoUnavailable
+            roots.append(.init(url: candidate.url, identity: opened.identity, parentIdentity: opened.parentIdentity,
+                               volume: opened.parentVolume.fsid, digest: digest))
         }
+        try checkCancellation()
+        return SweepDirectDeletionPlan(itemCount: totals.itemCount, usage: totals.usage, roots: roots)
     }
 
     package func deleteImmediately(
-        _ candidate: SweepCandidate,
-        checkCancellation: @Sendable () throws -> Void
-    ) throws -> SweepDirectDeletionResult {
-        try deleteImmediately(candidate, checkCancellation: checkCancellation, beforeRemoval: {})
+        _ plan: SweepDirectDeletionPlan, checkCancellation: @Sendable () throws -> Void,
+        report: @Sendable (Int) -> Void
+    ) throws -> [SweepDirectDeletionOutcome] {
+        // A changed root anywhere in the selection must not cause another one to
+        // be irreversibly removed first. Recheck again when each root is opened for deletion.
+        if plan.roots.count > 1 {
+            do {
+                for root in plan.roots {
+                    try checkCancellation()
+                    let opened = try openConfirmedRoot(root, identity: root.identity)
+                    defer { close(opened.parent); if let directory = opened.directory { close(directory) } }
+                    try requireInactive(at: root.url.path, identity: opened.identity, directory: opened.directory)
+                    let digest = try inspectDirectRoot(
+                        opened, at: root.url, identity: opened.identity, checkCancellation: checkCancellation
+                    )
+                    guard digest == root.digest,
+                          try readIdentity(opened.parent, opened.name) == opened.identity
+                    else { throw SweepFailure.changedSinceScan }
+                    try verifyParent(of: root.url, identity: opened.parentIdentity, volume: opened.parentVolume)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw Self.confirmationFailure(for: error)
+            }
+        }
+        var links = DeletedLinks()
+        var outcomes: [SweepDirectDeletionOutcome] = []
+        outcomes.reserveCapacity(plan.roots.count)
+        var stop = false
+        for root in plan.roots {
+            if stop {
+                outcomes.append(.notStarted)
+            } else {
+                do {
+                    let result = try deleteConfirmedRoot(
+                        root, links: &links, checkCancellation: checkCancellation
+                    )
+                    if let failure = result.failure {
+                        outcomes.append(.failed(failure))
+                        stop = true
+                    } else {
+                        outcomes.append(.deleted)
+                    }
+                } catch is CancellationError {
+                    outcomes.append(.notStarted)
+                    stop = true
+                } catch {
+                    let failure = Self.confirmationFailure(for: error)
+                    outcomes.append(.failed(failure))
+                    stop = failure == .invalidConfirmation || failure == .protectedLocation
+                }
+            }
+            report(outcomes.count)
+        }
+        return outcomes
     }
 
-    // The release benchmark uses this boundary to time preflight independently.
+    // Fixture and benchmark entry: take a current one-root snapshot and execute
+    // the same confirmed path.
     func deleteImmediately(
         _ candidate: SweepCandidate, checkCancellation: @Sendable () throws -> Void,
-        beforeRemoval: () -> Void
+        beforeValidation: @escaping () -> Void = {}, beforeRemoval: @escaping () -> Void = {}
+    ) throws -> SweepDirectDeletionResult {
+        let plan = try prepareDirectDeletion([candidate], checkCancellation: checkCancellation)
+        var links = DeletedLinks()
+        return try deleteConfirmedRoot(
+            plan.roots[0], links: &links, checkCancellation: checkCancellation,
+            hooks: RemovalHooks(beforeValidation: beforeValidation, beforeRemoval: beforeRemoval)
+        )
+    }
+
+    private func deleteConfirmedRoot(
+        _ root: SweepDirectDeletionPlan.Root, links: inout DeletedLinks,
+        checkCancellation: @Sendable () throws -> Void, hooks: RemovalHooks? = nil
     ) throws -> SweepDirectDeletionResult {
         try checkCancellation()
-        let policy = SweepPathPolicy.evaluate(path: candidate.url.path, isDirectory: candidate.identity.isDirectory, running: applications)
-        guard !candidate.isTrashOnly, !policy.blocked, !policy.trashOnly else { throw SweepFailure.protectedLocation }
-        let opened = try openCandidate(candidate)
+        let url = root.url
+        let opened = try openConfirmedRoot(root, identity: links.current(for: root.identity))
         defer { close(opened.parent); if let directory = opened.directory { close(directory) } }
         let fileFD: Int32?
         if opened.directory == nil {
-            // Darwin O_SYMLINK opens the link itself; adding O_NOFOLLOW
-            // instead rejects links. Neither route follows the leaf.
-            let flags = O_EVTONLY | O_CLOEXEC | (opened.identity.isLink ? O_SYMLINK : O_NOFOLLOW)
-            let descriptor = openat(opened.parent, opened.name, flags)
-            guard descriptor >= 0 else { throw Self.failure(forErrno: errno) }
-            fileFD = descriptor
+            fileFD = try openLeaf(opened.parent, opened.name, identity: opened.identity)
         } else {
             fileFD = nil
         }
@@ -242,15 +429,15 @@ package struct SweepFileActions: Sendable {
         guard let rootFD = opened.directory ?? fileFD,
               try SweepIdentity.read(rootFD) == opened.identity
         else { throw SweepFailure.changedSinceScan }
-        try requireInactive(at: candidate.url.path, identity: opened.identity, directory: opened.directory)
+        try requireInactive(at: url.path, identity: opened.identity, directory: opened.directory)
         try checkCancellation()
         if supportsExclusiveRename(opened.parent) == false {
-            return try deleteInPlace(candidate, opened: opened, rootFD: rootFD, checkCancellation: checkCancellation,
-                                     beforeRemoval: beforeRemoval)
+            return try deleteInPlace(root, opened: opened, rootFD: rootFD, links: &links,
+                                     checkCancellation: checkCancellation, hooks: hooks)
         }
 
         let quarantineName = "拂尘未完成的删除-\(UUID().uuidString.lowercased())"
-        let quarantineURL = candidate.url.deletingLastPathComponent()
+        let quarantineURL = url.deletingLastPathComponent()
             .appendingPathComponent(quarantineName, isDirectory: true)
         guard mkdirat(opened.parent, quarantineName, S_IRWXU) == 0 else { throw sweepErrno(errno) }
         let quarantineFD = quarantineName.withCString { openat(opened.parent, $0, sweepAbsoluteDirectoryFlags) }
@@ -263,6 +450,18 @@ package struct SweepFileActions: Sendable {
         }
         defer { close(quarantineFD) }
 
+        do {
+            try verifyParent(of: url, identity: opened.parentIdentity, volume: opened.parentVolume)
+            try checkCancellation()
+            guard try readIdentity(opened.parent, opened.name) == opened.identity else {
+                throw SweepFailure.changedSinceScan
+            }
+        } catch {
+            guard unlinkat(opened.parent, quarantineName, AT_REMOVEDIR) == 0 else {
+                throw SweepFailure.recoveryRequired(location: quarantineURL)
+            }
+            throw error
+        }
         let movedName = opened.name
         let movedURL = quarantineURL.appendingPathComponent(movedName, isDirectory: opened.identity.isDirectory)
         let renameResult = opened.name.withCString { sourceName in
@@ -278,8 +477,8 @@ package struct SweepFileActions: Sendable {
                 throw SweepFailure.recoveryRequired(location: quarantineURL)
             }
             if code == ENOTSUP {
-                return try deleteInPlace(candidate, opened: opened, rootFD: rootFD, checkCancellation: checkCancellation,
-                                         beforeRemoval: beforeRemoval)
+                return try deleteInPlace(root, opened: opened, rootFD: rootFD, links: &links,
+                                         checkCancellation: checkCancellation, hooks: hooks)
             }
             throw Self.failure(forErrno: code)
         }
@@ -287,21 +486,24 @@ package struct SweepFileActions: Sendable {
         var deletedCount = 0
         do {
             let movedIdentity = try readIdentity(quarantineFD, movedName)
-            guard movedIdentity.sameContents(as: opened.identity) else { throw SweepFailure.changedSinceScan }
+            guard DeletedLinks.unchanged(opened.identity, movedIdentity, links: opened.identity.links),
+                  try SweepIdentity.read(rootFD) == movedIdentity
+            else { throw SweepFailure.changedSinceScan }
             try ensureSameVolume(opened.parent, quarantineFD)
             try ensureWritableDirectory(quarantineFD)
             try checkCancellation()
 
             try removeVerifiedRoot(
-                opened, parentFD: quarantineFD, name: movedName, originalURL: candidate.url, isolated: true,
-                checkCancellation: checkCancellation, beforeRemoval: beforeRemoval, deletedCount: &deletedCount
+                root, opened: opened, parentFD: quarantineFD, rootFD: rootFD, identity: movedIdentity,
+                links: &links, checkCancellation: checkCancellation, hooks: hooks,
+                deletedCount: &deletedCount
             )
             try removeEmptyQuarantine(parentFD: opened.parent, name: quarantineName)
             return SweepDirectDeletionResult(deletedCount: deletedCount, failure: nil)
         } catch {
             let failure = Self.failure(for: error)
             let recovery = restoreQuarantined(
-                parentFD: opened.parent, quarantineFD: quarantineFD, originalName: candidate.url.lastPathComponent,
+                parentFD: opened.parent, quarantineFD: quarantineFD, originalName: opened.name,
                 quarantineName: quarantineName, movedName: movedName, expected: opened.identity, movedURL: movedURL
             )
             if deletedCount == 0, recovery == nil, error is CancellationError { throw error }
@@ -320,153 +522,110 @@ package struct SweepFileActions: Sendable {
     }
 
     private func deleteInPlace(
-        _ candidate: SweepCandidate, opened: OpenedCandidate, rootFD: Int32,
-        checkCancellation: @Sendable () throws -> Void, beforeRemoval: () -> Void
+        _ root: SweepDirectDeletionPlan.Root, opened: OpenedCandidate, rootFD: Int32, links: inout DeletedLinks,
+        checkCancellation: @Sendable () throws -> Void, hooks: RemovalHooks?
     ) throws -> SweepDirectDeletionResult {
         try checkCancellation()
-        let verified = try openCandidate(candidate)
-        defer { close(verified.parent); if let directory = verified.directory { close(directory) } }
-        guard try SweepIdentity.read(rootFD) == verified.identity else { throw SweepFailure.changedSinceScan }
+        try verifyParent(of: root.url, identity: opened.parentIdentity, volume: opened.parentVolume)
         var deletedCount = 0
         do {
             try removeVerifiedRoot(
-                opened, parentFD: verified.parent, name: opened.name, originalURL: candidate.url, isolated: false,
-                checkCancellation: checkCancellation, beforeRemoval: beforeRemoval, deletedCount: &deletedCount
+                root, opened: opened, parentFD: opened.parent, rootFD: rootFD, identity: opened.identity,
+                links: &links, checkCancellation: checkCancellation, hooks: hooks,
+                deletedCount: &deletedCount
             )
             return SweepDirectDeletionResult(deletedCount: deletedCount, failure: nil)
         } catch where deletedCount > 0 {
             var recovery: URL?
-            if let parent = try? openParent(candidate.url) {
+            if let parent = try? openParent(root.url) {
                 defer { close(parent.descriptor) }
                 if let current = try? readIdentity(parent.descriptor, opened.name), current.sameObject(as: opened.identity) {
-                    recovery = candidate.url
+                    recovery = root.url
                 }
             }
             return SweepDirectDeletionResult(deletedCount: deletedCount, failure: .partialRemoval(recoveryLocation: recovery))
         }
     }
 
-    private func openCandidate(_ candidate: SweepCandidate) throws -> OpenedCandidate {
-        let url = candidate.url
+    private func openCandidate(
+        _ url: URL, matching expected: SweepIdentity, allowRootChange: Bool = false
+    ) throws -> OpenedCandidate {
         let path = url.path
         let name = url.lastPathComponent
         guard url.isFileURL, path.hasPrefix("/"), !path.hasSuffix("/"), !name.isEmpty, name != ".", name != "..",
               path == url.standardizedFileURL.path
         else { throw SweepFailure.notScanned }
-        guard !SweepPathPolicy.evaluate(path: path, isDirectory: candidate.identity.isDirectory, running: applications).blocked,
+        guard !SweepPathPolicy.evaluate(path: path, isDirectory: expected.isDirectory, running: applications).blocked,
               !SweepClassification.isProtectedName(name), !SweepScanner.insidePackage(path)
         else { throw SweepFailure.protectedLocation }
-        let parentURL = url.deletingLastPathComponent()
-        try ensureSafeAncestorFlags(for: parentURL)
-        let parent = parentURL.path.withCString { open($0, sweepAbsoluteDirectoryFlags) }
-        guard parent >= 0 else { throw Self.failure(forErrno: errno) }
-        var parentInfo = stat()
-        guard fstat(parent, &parentInfo) == 0 else {
-            let code = errno
-            close(parent)
-            throw sweepErrno(code)
-        }
-        let parentVolume: Volume
-        do { parentVolume = try readVolume(parent) }
-        catch {
-            close(parent)
-            throw error
-        }
-        if parentVolume.readOnly {
-            close(parent)
-            throw SweepFailure.protectedLocation
-        }
-        let identity: SweepIdentity
-        do { identity = try readIdentity(parent, name) }
-        catch {
+        let (parent, parentIdentity, parentVolume) = try openParent(url)
+        do {
+            guard !parentVolume.readOnly else { throw SweepFailure.protectedLocation }
+            let identity = try readIdentity(parent, name)
+            guard allowRootChange ? identity.sameObject(as: expected) : identity == expected else {
+                throw SweepFailure.changedSinceScan
+            }
+            guard identity.device == parentIdentity.device, !identity.isRestricted,
+                  !running.contains(identity.key), !forcedMountPoint(url)
+            else { throw SweepFailure.protectedLocation }
+            let directory = identity.isDirectory
+                ? try openVerifiedDirectory(parent, name, identity: identity, volume: parentVolume) : nil
+            return OpenedCandidate(parent: parent, name: name, identity: identity, parentIdentity: parentIdentity,
+                                   parentVolume: parentVolume, directory: directory)
+        } catch {
             close(parent)
             throw error
         }
-        guard identity == candidate.identity else {
-            close(parent)
-            throw SweepFailure.changedSinceScan
-        }
-        guard identity.device == Int64(parentInfo.st_dev), !identity.isRestricted,
-              identity.isDirectory || identity.isRegular || identity.isLink,
-              !running.contains(identity.key)
-        else {
-            close(parent)
-            throw SweepFailure.protectedLocation
-        }
+    }
 
-        var directory: Int32?
-        if identity.isDirectory {
-            let descriptor = name.withCString { openat(parent, $0, sweepAbsoluteDirectoryFlags) }
-            guard descriptor >= 0 else {
-                let code = errno
-                close(parent)
-                throw Self.failure(forErrno: code)
-            }
-            do {
-                let opened = try SweepIdentity.read(descriptor)
-                guard opened == identity else { throw SweepFailure.changedSinceScan }
-                try ensureSameFilesystem(descriptor, identity: opened, rootVolume: parentVolume, rootDevice: identity.device)
-                let targetURL = url
-                guard !forcedMountPoint(targetURL) else { throw SweepFailure.protectedLocation }
-                directory = descriptor
-            } catch {
-                close(descriptor)
-                close(parent)
-                throw error
-            }
-        } else if forcedMountPoint(url) {
-            close(parent)
-            throw SweepFailure.protectedLocation
+    private func openVerifiedDirectory(
+        _ parent: Int32, _ name: String, identity: SweepIdentity, volume: Volume
+    ) throws -> Int32 {
+        let descriptor = name.withCString { openat(parent, $0, sweepAbsoluteDirectoryFlags) }
+        guard descriptor >= 0 else { throw Self.failure(forErrno: errno) }
+        do {
+            guard try SweepIdentity.read(descriptor) == identity else { throw SweepFailure.changedSinceScan }
+            try ensureSameFilesystem(descriptor, identity: identity, rootVolume: volume, rootDevice: identity.device)
+            return descriptor
+        } catch {
+            close(descriptor)
+            throw error
         }
-        return OpenedCandidate(parent: parent, name: name, identity: identity, parentVolume: parentVolume, directory: directory)
     }
 
     private func validateCandidateTree(
         _ candidate: SweepCandidate, opened: OpenedCandidate,
         checkCancellation: @Sendable () throws -> Void
-    ) throws {
-        guard let directory = opened.directory else { return }
+    ) throws -> SHA256Digest? {
+        guard let directory = opened.directory else { return nil }
         let (manifest, entry) = try checkedManifest(
             directory: directory, identity: opened.identity, originalURL: candidate.url,
             checkCancellation: checkCancellation
         )
-        guard entry.complete else { throw SweepFailure.changedSinceScan }
         guard !entry.protected else { throw SweepFailure.protectedLocation }
-        guard entry.digest == candidate.digest else { throw SweepFailure.changedSinceScan }
+        guard entry.complete, let digest = entry.digest else { throw SweepFailure.changedSinceScan }
+        if let expected = candidate.digest, digest != expected { throw SweepFailure.changedSinceScan }
         try validateManifestVolumes(
             manifest, rootFD: directory, rootIdentity: opened.identity,
             rootURL: candidate.url, rootVolume: opened.parentVolume,
             checkCancellation: checkCancellation
         )
+        return digest
     }
 
     private func validateTrashTree(
-        _ record: SweepTrashRecord, checkCancellation: @escaping @Sendable () throws -> Void
+        _ record: SweepTrashRecord, directory: Int32, identity: SweepIdentity, volume: Volume,
+        checkCancellation: @Sendable () throws -> Void
     ) throws {
-        let source = try openParent(record.trashURL)
-        defer { close(source.descriptor) }
-        let current = try readIdentity(source.descriptor, record.trashURL.lastPathComponent)
-        guard current.sameContents(as: record.identity) else { throw SweepFailure.undoUnavailable }
-        guard record.identity.isDirectory else { return }
         guard let expectedDigest = record.digest else { throw SweepFailure.undoUnavailable }
-
-        let descriptor = record.trashURL.lastPathComponent.withCString {
-            openat(source.descriptor, $0, sweepAbsoluteDirectoryFlags)
-        }
-        guard descriptor >= 0 else { throw Self.failure(forErrno: errno) }
-        defer { close(descriptor) }
-        let identity = try SweepIdentity.read(descriptor)
-        guard identity.sameContents(as: record.identity) else { throw SweepFailure.undoUnavailable }
-        try ensureWritableDirectory(descriptor)
-        try ensureSameVolume(source.descriptor, descriptor)
         let (manifest, entry) = try checkedManifest(
-            directory: descriptor, identity: identity, originalURL: record.originalURL,
+            directory: directory, identity: identity, originalURL: record.originalURL,
             checkCancellation: checkCancellation
         )
-        guard entry.complete, entry.digest == expectedDigest else { throw SweepFailure.undoUnavailable }
         guard !entry.protected else { throw SweepFailure.protectedLocation }
-        try validateManifestVolumes(manifest, rootFD: descriptor, rootIdentity: identity,
-                                    rootURL: record.originalURL, rootVolume: source.volume,
+        guard entry.complete, entry.digest == expectedDigest else { throw SweepFailure.undoUnavailable }
+        try validateManifestVolumes(manifest, rootFD: directory, rootIdentity: identity,
+                                    rootURL: record.originalURL, rootVolume: volume,
                                     checkCancellation: checkCancellation)
     }
 
@@ -550,9 +709,11 @@ package struct SweepFileActions: Sendable {
                         ? SweepFailure.protectedLocation : SweepFailure.changedSinceScan
                 }
             case .leave:
-                guard let frame = stack.popLast(), frame.name == record.name,
-                      frame.identity.sameObject(as: record.identity)
+                guard let frame = stack.last, frame.name == record.name,
+                      frame.identity.sameObject(as: record.identity),
+                      try SweepIdentity.read(frame.descriptor) == record.identity
                 else { throw SweepFailure.changedSinceScan }
+                stack.removeLast()
                 if frame.ownsDescriptor { close(frame.descriptor) }
             }
         }
@@ -579,212 +740,246 @@ package struct SweepFileActions: Sendable {
         }
     }
 
-    private func removeVerifiedRoot(
-        _ opened: OpenedCandidate, parentFD: Int32, name: String, originalURL: URL, isolated: Bool,
-        checkCancellation: @Sendable () throws -> Void, beforeRemoval: () -> Void, deletedCount: inout Int
-    ) throws {
-        if let directory = opened.directory {
-            // Reject already-protected trees before the first unlink.
-            try visitDeletionTree(
-                directory, path: originalURL.path, depth: 0, root: opened, deleting: false, isolated: false,
-                checkCancellation: checkCancellation, deletedCount: &deletedCount
-            )
-        }
-        try ensureSafeAncestorFlags(for: originalURL.deletingLastPathComponent())
-        try checkCancellation()
-        let current = try readIdentity(parentFD, name)
-        guard current.sameContents(as: opened.identity) else { throw SweepFailure.changedSinceScan }
-        beforeRemoval()
-        try requireInactive(at: originalURL.path, identity: opened.identity, directory: opened.directory)
-        let nextRefresh = OSAllocatedUnfairLock(initialState: ContinuousClock.now + .milliseconds(250))
-        @Sendable func checkDuringRemoval() throws {
-            try checkCancellation()
-            guard refreshApplications != nil else { return }
-            let due = nextRefresh.withLock { deadline in
-                let now = ContinuousClock.now
-                guard now >= deadline else { return false }
-                deadline = now + .milliseconds(250)
-                return true
-            }
-            if due { try requireInactive(at: originalURL.path, identity: opened.identity, directory: opened.directory) }
-        }
-        try checkCancellation()
-        if let directory = opened.directory {
-            let path = originalURL.path
-            if isolated || opened.parentVolume.isExFAT {
-                try removeParallelSubtrees(directory, path: path, root: opened, isolated: isolated,
-                                           checkCancellation: checkDuringRemoval, deletedCount: &deletedCount)
-            }
-            // A final walk handles root files and any unassigned top-level directories.
-            try visitDeletionTree(directory, path: path, depth: 0, root: opened, deleting: true, isolated: isolated,
-                                  checkCancellation: checkDuringRemoval, deletedCount: &deletedCount)
-            try checkCancellation()
-            let current = try readIdentity(parentFD, name)
-            guard current.sameObject(as: opened.identity), !current.isRestricted else {
-                throw SweepFailure.changedSinceScan
-            }
-        }
-        try name.withCString { try unlinkEntry(parentFD, $0, directory: opened.identity.isDirectory) }
-        deletedCount += 1
+    private func ensureDirectPolicy(_ url: URL, _ identity: SweepIdentity) throws {
+        let policy = SweepPathPolicy.evaluate(path: url.path, isDirectory: identity.isDirectory, running: applications)
+        guard !policy.blocked, !policy.trashOnly else { throw SweepFailure.protectedLocation }
     }
 
-    private func visitDeletionTree(
-        _ descriptor: Int32, path: String, depth: Int, root: OpenedCandidate, deleting: Bool, isolated: Bool,
-        checkCancellation: @Sendable () throws -> Void, deletedCount: inout Int
-    ) throws {
-        try checkCancellation()
-        guard depth < SweepWalker.maxDepth else { throw SweepFailure.fileSystem(code: ELOOP) }
-        guard try !SweepIdentity.read(descriptor).isRestricted else { throw SweepFailure.protectedLocation }
-        let listing = openat(descriptor, ".", sweepDirectoryFlags)
-        guard listing >= 0 else { throw Self.failure(forErrno: errno) }
-        guard let stream = fdopendir(listing) else {
-            let code = errno
-            close(listing)
-            throw sweepErrno(code)
+    private func openConfirmedRoot(_ root: SweepDirectDeletionPlan.Root, identity: SweepIdentity) throws -> OpenedCandidate {
+        try ensureDirectPolicy(root.url, identity)
+        let opened = try openCandidate(root.url, matching: identity)
+        guard opened.parentIdentity.sameObject(as: root.parentIdentity),
+              Self.sameFileSystem(opened.parentVolume.fsid, root.volume)
+        else {
+            close(opened.parent)
+            if let directory = opened.directory { close(directory) }
+            throw SweepFailure.changedSinceScan
         }
-        defer { closedir(stream) }
-
-        while true {
-            try checkCancellation()
-            errno = 0
-            guard let raw = readdir(stream) else {
-                if errno != 0 { throw sweepErrno(errno) }
-                return
-            }
-            let type = Int32(raw.pointee.d_type)
-            let capacity = Int(raw.pointee.d_namlen) + 1
-            try withUnsafePointer(to: &raw.pointee.d_name) { tuple in
-                try tuple.withMemoryRebound(to: CChar.self, capacity: capacity) { filename in
-                    try visitDeletionEntry(
-                        descriptor, filename, type: type, path: path, depth: depth, root: root,
-                        deleting: deleting, isolated: isolated, checkCancellation: checkCancellation,
-                        deletedCount: &deletedCount
-                    )
-                }
-            }
-        }
+        return opened
     }
 
-    private func visitDeletionEntry(
-        _ descriptor: Int32, _ filename: UnsafePointer<CChar>, type: Int32,
-        path: String, depth: Int, root: OpenedCandidate, deleting: Bool, isolated: Bool,
-        checkCancellation: @Sendable () throws -> Void, deletedCount: inout Int
-    ) throws {
-        if filename[0] == 46 {
-            if filename[1] == 0 || (filename[1] == 46 && filename[2] == 0) { return }
-            guard !SweepClassification.isProtectedName(String(cString: filename)) else {
+    private func verifyParent(of url: URL, identity: SweepIdentity, volume: Volume) throws {
+        let (descriptor, current, currentVolume) = try openParent(url)
+        defer { close(descriptor) }
+        guard current.sameObject(as: identity), Self.sameFileSystem(currentVolume.fsid, volume.fsid) else {
+            throw SweepFailure.changedSinceScan
+        }
+        guard !currentVolume.readOnly else { throw SweepFailure.protectedLocation }
+    }
+
+    private func inspectDirectRoot(
+        _ opened: OpenedCandidate, at url: URL, identity: SweepIdentity, links: DeletedLinks = DeletedLinks(),
+        manifest: SweepManifest? = nil, checkCancellation: @Sendable () throws -> Void,
+        count: ((SweepIdentity) throws -> Void)? = nil
+    ) throws -> SHA256Digest? {
+        try count?(identity)
+        guard let directory = opened.directory else { return nil }
+        let path = url.path
+        let policy = SweepPathPolicy.evaluate(path: path, isDirectory: true, running: applications)
+        return try inspectDirectTree(
+            directory, name: opened.name, identity: identity, path: path, depth: 0, policy: policy,
+            volume: opened.parentVolume, links: links, manifest: manifest, checkCancellation: checkCancellation, count: count
+        )
+    }
+
+    private func inspectDirectTree(
+        _ descriptor: Int32, name: String, identity: SweepIdentity, path: String, depth: Int, policy: SweepPathPolicy,
+        volume: Volume, links: DeletedLinks, manifest: SweepManifest?,
+        checkCancellation: @Sendable () throws -> Void, count: ((SweepIdentity) throws -> Void)?
+    ) throws -> SHA256Digest {
+        try checkCancellation()
+        guard depth < SweepWalker.maxDepth else { throw sweepErrno(ELOOP) }
+        let listing = try SweepDirectoryListing(borrowing: descriptor)
+        try manifest?.write(.enter, name: name, identity: identity)
+        var hash = SHA256()
+        while try listing.next({ filename, length, _, _ -> Void in
+            try checkCancellation()
+            let current = try SweepIdentity.read(descriptor, filename)
+            guard current.device == identity.device, !current.isRestricted, !running.contains(current.key) else {
                 throw SweepFailure.protectedLocation
             }
-        }
-        if isolated && (type == DT_REG || type == DT_LNK) {
-            // These leaves were preflighted. unlinkat does not follow a replacement
-            // symlink, and cannot remove a directory without AT_REMOVEDIR.
-            try unlinkEntry(descriptor, filename, directory: false)
-            deletedCount += 1
-            return
-        }
-        let identity = try SweepIdentity.read(descriptor, filename)
-        guard identity.device == root.identity.device, !identity.isRestricted, !running.contains(identity.key)
-        else { throw SweepFailure.protectedLocation }
-        if identity.isDirectory {
-            let childPath = path + "/" + String(cString: filename)
-            let policy = SweepPathPolicy.evaluate(path: childPath, isDirectory: true, running: applications)
-            guard !policy.blocked, !policy.trashOnly,
-                  !forcedMountPoint(URL(fileURLWithPath: childPath, isDirectory: true))
-            else { throw SweepFailure.protectedLocation }
-            let child = openat(descriptor, filename, sweepDirectoryFlags)
-            guard child >= 0 else { throw Self.failure(forErrno: errno) }
-            defer { close(child) }
-            let current = try SweepIdentity.read(child)
-            guard current.sameObject(as: identity), !current.isRestricted else { throw SweepFailure.changedSinceScan }
-            try ensureSameFilesystem(child, identity: current, rootVolume: root.parentVolume, rootDevice: root.identity.device)
-            try visitDeletionTree(
-                child, path: childPath, depth: depth + 1, root: root, deleting: deleting, isolated: isolated,
-                checkCancellation: checkCancellation, deletedCount: &deletedCount
-            )
-            if deleting {
+            // Counting and comparing ordinary leaves need names only for policy-sensitive paths.
+            let childName = current.isDirectory || manifest != nil || policy.inspectChildren || filename[0] == 46
+                ? String(cString: filename) : nil
+            let childPolicy = childName.map {
+                policy.child($0, parent: path, isDirectory: current.isDirectory, running: applications)
+            } ?? policy
+            guard !childPolicy.blocked, !childPolicy.trashOnly else { throw SweepFailure.protectedLocation }
+            let original = try links.original(for: current)
+            try count?(current)
+            var encodedLength = length.littleEndian
+            withUnsafeBytes(of: &encodedLength) { hash.update(bufferPointer: $0) }
+            hash.update(bufferPointer: UnsafeRawBufferPointer(start: filename, count: Int(length)))
+            withUnsafeBytes(of: original) { hash.update(bufferPointer: $0) }
+            if current.isDirectory, let childName {
+                let childPath = path + "/" + childName
+                guard !forcedMountPoint(URL(fileURLWithPath: childPath, isDirectory: true)) else {
+                    throw SweepFailure.protectedLocation
+                }
+                let child = openat(descriptor, filename, sweepDirectoryFlags)
+                guard child >= 0 else { throw Self.failure(forErrno: errno) }
+                defer { close(child) }
+                guard try SweepIdentity.read(child) == current else { throw SweepFailure.changedSinceScan }
+                try ensureSameFilesystem(child, identity: current, rootVolume: volume, rootDevice: identity.device)
+                let digest = try inspectDirectTree(
+                    child, name: childName, identity: current, path: childPath, depth: depth + 1, policy: childPolicy,
+                    volume: volume, links: links, manifest: manifest, checkCancellation: checkCancellation, count: count
+                )
+                digest.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            } else if let childName {
+                try manifest?.write(.file, name: childName, identity: original)
+            }
+        }) != nil {}
+        try checkCancellation()
+        guard try SweepIdentity.read(descriptor) == identity else { throw SweepFailure.changedSinceScan }
+        try manifest?.write(.leave, name: name, identity: identity)
+        return hash.finalize()
+    }
+
+    private func removeVerifiedRoot(
+        _ root: SweepDirectDeletionPlan.Root, opened: OpenedCandidate, parentFD: Int32, rootFD: Int32,
+        identity: SweepIdentity, links: inout DeletedLinks, checkCancellation: @Sendable () throws -> Void,
+        hooks: RemovalHooks?, deletedCount: inout Int
+    ) throws {
+        hooks?.beforeValidation()
+        try checkCancellation()
+        let manifest = try opened.directory.map { _ in try SweepManifest() }
+        let digest = try inspectDirectRoot(
+            opened, at: root.url, identity: identity, links: links, manifest: manifest, checkCancellation: checkCancellation
+        )
+        guard digest == root.digest else { throw SweepFailure.changedSinceScan }
+        hooks?.beforeRemoval()
+        try requireInactive(at: root.url.path, identity: identity, directory: opened.directory)
+        try verifyParent(of: root.url, identity: opened.parentIdentity, volume: opened.parentVolume)
+        try checkCancellation()
+        guard try readIdentity(parentFD, opened.name) == identity,
+              try SweepIdentity.read(rootFD) == identity
+        else { throw SweepFailure.changedSinceScan }
+
+        if let manifest, let directory = opened.directory {
+            var nextRefresh = ContinuousClock.now + .milliseconds(250)
+            func checkDuringRemoval() throws {
                 try checkCancellation()
-                guard try SweepIdentity.read(descriptor, filename).sameObject(as: current) else {
-                    throw SweepFailure.changedSinceScan
+                guard refreshApplications != nil else { return }
+                let now = ContinuousClock.now
+                if now >= nextRefresh {
+                    nextRefresh = now + .milliseconds(250)
+                    try requireInactive(at: root.url.path, identity: identity, directory: directory)
                 }
             }
-        }
-        if deleting {
-            try unlinkEntry(descriptor, filename, directory: identity.isDirectory)
+            try removeManifest(
+                manifest, rootFD: directory, rootIdentity: identity, rootURL: root.url, volume: opened.parentVolume,
+                links: &links, checkCancellation: checkDuringRemoval, deletedCount: &deletedCount
+            )
+            try checkDuringRemoval()
+            let current = try readIdentity(parentFD, opened.name)
+            guard current.sameObject(as: identity), current.mode == identity.mode, current.flags == identity.flags else {
+                throw SweepFailure.changedSinceScan
+            }
+            try opened.name.withCString { try unlinkEntry(parentFD, $0, directory: true) }
             deletedCount += 1
+        } else {
+            try unlinkConfirmedLeaf(
+                parentFD, name: opened.name, original: root.identity, expected: identity, rootFD: rootFD,
+                links: &links, deletedCount: &deletedCount
+            )
         }
     }
 
-    private func removeParallelSubtrees(
-        _ descriptor: Int32, path: String, root: OpenedCandidate, isolated: Bool,
-        checkCancellation: @Sendable () throws -> Void, deletedCount: inout Int
+    /// Use only entries from the freshly verified snapshot, not another unrestricted listing.
+    /// Additions remain unlinked; replacements and edits are checked at the individual unlink.
+    private func removeManifest(
+        _ manifest: SweepManifest, rootFD: Int32, rootIdentity: SweepIdentity, rootURL: URL, volume: Volume,
+        links: inout DeletedLinks, checkCancellation: () throws -> Void, deletedCount: inout Int
     ) throws {
-        let listing = openat(descriptor, ".", sweepDirectoryFlags)
-        guard listing >= 0 else { throw Self.failure(forErrno: errno) }
-        guard let stream = fdopendir(listing) else {
-            let code = errno
-            close(listing)
-            throw sweepErrno(code)
-        }
-        defer { closedir(stream) }
-        var branchNames: [String] = []
-        while true {
+        try manifest.rewindForReading()
+        var stack: [DirectoryFrame] = []
+        defer { for frame in stack where frame.ownsDescriptor { close(frame.descriptor) } }
+        while let record = try manifest.next() {
             try checkCancellation()
-            errno = 0
-            guard let raw = readdir(stream) else {
-                if errno != 0 { throw sweepErrno(errno) }
-                break
-            }
-            guard Int32(raw.pointee.d_type) == DT_DIR else { continue }
-            let capacity = Int(raw.pointee.d_namlen) + 1
-            let name = withUnsafePointer(to: &raw.pointee.d_name) { tuple in
-                tuple.withMemoryRebound(to: CChar.self, capacity: capacity) { String(validatingCString: $0) }
-            }
-            guard let name else { return } // Keep raw directory names on the streaming path.
-            if name == "." || name == ".." { continue }
-            // Very wide roots stay streaming instead of allocating one task per child.
-            guard branchNames.count < 64 else { return }
-            branchNames.append(name)
-        }
-        let workers = 4
-        guard branchNames.count >= workers else { return }
-        try checkCancellation()
-        let branches = branchNames
-        let state = OSAllocatedUnfairLock(initialState: ParallelRemovalState())
-        let group = DispatchGroup()
-        let queue = DispatchQueue.global(qos: .userInitiated)
-        for worker in 0..<workers {
-            queue.async(group: group) {
-                var count = 0
-                do {
-                    let checkStop: @Sendable () throws -> Void = {
-                        if state.withLock({ $0.failure != nil }) { throw CancellationError() }
+            switch record.event {
+            case .enter:
+                if let parent = stack.last {
+                    let url = parent.policyURL.appendingPathComponent(record.name, isDirectory: true)
+                    guard !forcedMountPoint(url) else { throw SweepFailure.protectedLocation }
+                    let descriptor = record.name.withCString { openat(parent.descriptor, $0, sweepDirectoryFlags) }
+                    guard descriptor >= 0 else { throw Self.failure(forErrno: errno) }
+                    do {
+                        let current = try SweepIdentity.read(descriptor)
+                        guard current == record.identity else { throw SweepFailure.changedSinceScan }
+                        try ensureSameFilesystem(descriptor, identity: current, rootVolume: volume, rootDevice: rootIdentity.device)
+                    } catch {
+                        close(descriptor)
+                        throw error
                     }
-                    for index in stride(from: worker, to: branches.count, by: workers) {
-                        try checkStop()
-                        try branches[index].withCString { name in
-                            try visitDeletionEntry(
-                                descriptor, name, type: DT_DIR, path: path, depth: 0, root: root,
-                                deleting: true, isolated: isolated, checkCancellation: checkStop, deletedCount: &count
-                            )
-                        }
-                    }
-                } catch {
-                    state.withLock { if $0.failure == nil { $0.failure = error } }
+                    stack.append(.init(descriptor: descriptor, name: record.name, identity: record.identity,
+                                       policyURL: url, ownsDescriptor: true))
+                } else {
+                    guard record.name == rootURL.lastPathComponent, record.identity == rootIdentity,
+                          try SweepIdentity.read(rootFD) == rootIdentity
+                    else { throw SweepFailure.changedSinceScan }
+                    stack.append(.init(descriptor: rootFD, name: record.name, identity: rootIdentity,
+                                       policyURL: rootURL, ownsDescriptor: false))
                 }
-                state.withLock { [count] in $0.count += count }
+            case .file:
+                guard let parent = stack.last else { throw SweepFailure.changedSinceScan }
+                try unlinkConfirmedLeaf(
+                    parent.descriptor, name: record.name, original: record.identity,
+                    expected: links.current(for: record.identity), links: &links, deletedCount: &deletedCount
+                )
+            case .leave:
+                guard let directory = stack.popLast(), directory.name == record.name,
+                      directory.identity == record.identity
+                else { throw SweepFailure.changedSinceScan }
+                defer { if directory.ownsDescriptor { close(directory.descriptor) } }
+                if let parent = stack.last {
+                    let current = try readIdentity(parent.descriptor, record.name)
+                    guard current.sameObject(as: record.identity), current.mode == record.identity.mode,
+                          current.flags == record.identity.flags
+                    else { throw SweepFailure.changedSinceScan }
+                    try record.name.withCString { try unlinkEntry(parent.descriptor, $0, directory: true) }
+                    deletedCount += 1
+                }
             }
         }
-        // Task cancellation belongs to the caller, not to dispatch workers.
-        // Keep the descriptors alive until every worker stops, even on failure.
-        while group.wait(timeout: .now() + .milliseconds(10)) == .timedOut {
-            do { try checkCancellation() }
-            catch { state.withLock { if $0.failure == nil { $0.failure = error } } }
+        guard stack.isEmpty else { throw SweepFailure.changedSinceScan }
+    }
+
+    private func openLeaf(_ parent: Int32, _ name: String, identity: SweepIdentity) throws -> Int32 {
+        let flags = O_EVTONLY | O_CLOEXEC | (identity.isLink ? O_SYMLINK : O_NOFOLLOW)
+        let descriptor = name.withCString { openat(parent, $0, flags) }
+        guard descriptor >= 0 else { throw Self.failure(forErrno: errno) }
+        return descriptor
+    }
+
+    private func unlinkConfirmedLeaf(
+        _ parent: Int32, name: String, original: SweepIdentity, expected: SweepIdentity, rootFD: Int32? = nil,
+        links: inout DeletedLinks, deletedCount: inout Int
+    ) throws {
+        // Hold multiply-linked leaves to observe the precise metadata of our own unlink.
+        let descriptor: Int32?
+        if expected.links > 1 {
+            if let rootFD {
+                descriptor = rootFD
+            } else {
+                descriptor = try openLeaf(parent, name, identity: expected)
+            }
+        } else {
+            descriptor = nil
         }
-        let result = state.withLock { $0 }
-        deletedCount += result.count
-        if let failure = result.failure { throw failure }
-        try checkCancellation()
+        defer { if rootFD == nil, let descriptor { close(descriptor) } }
+        if let descriptor, try SweepIdentity.read(descriptor) != expected { throw SweepFailure.changedSinceScan }
+        guard try readIdentity(parent, name) == expected else { throw SweepFailure.changedSinceScan }
+        try name.withCString { try unlinkEntry(parent, $0, directory: false) }
+        deletedCount += 1
+        if let descriptor { try links.didUnlink(original, before: expected, descriptor: descriptor) }
+    }
+
+    private static func confirmationFailure(for error: any Error) -> SweepFailure {
+        switch failure(for: error) {
+        case .changedSinceScan, .fileSystem(code: ENOENT): .invalidConfirmation
+        case let failure: failure
+        }
     }
 
     private func unlinkEntry(_ parent: Int32, _ name: UnsafePointer<CChar>, directory: Bool) throws {
@@ -819,26 +1014,33 @@ package struct SweepFileActions: Sendable {
     }
 
 
-    private func ensureSafeAncestorFlags(for url: URL) throws {
-        let path = url.standardizedFileURL.path
-        guard url.isFileURL, path.hasPrefix("/") else { throw SweepFailure.invalidScope }
+    private func openParent(_ url: URL) throws -> (descriptor: Int32, identity: SweepIdentity, volume: Volume) {
+        guard url.isFileURL, url.path.hasPrefix("/"), url.path == url.standardizedFileURL.path,
+              !url.lastPathComponent.isEmpty
+        else { throw SweepFailure.invalidScope }
+        let path = url.deletingLastPathComponent().path
         let isDataVolumePath = path == SweepClassification.dataPath
             || path.hasPrefix(SweepClassification.dataPath + "/")
         let root = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw sweepErrno(errno) }
         var current = root
+        var identity: SweepIdentity?
         var prefix = ""
-        defer { close(current) }
+        var transferred = false
+        defer { if !transferred { close(current) } }
         for component in path.split(separator: "/") {
-            prefix.append("/")
-            prefix.append(contentsOf: component)
+            if isDataVolumePath {
+                prefix.append("/")
+                prefix.append(contentsOf: component)
+            }
             let name = String(component)
             let child = name.withCString { openat(current, $0, sweepDirectoryFlags) }
             guard child >= 0 else { throw Self.failure(forErrno: errno) }
             do {
                 if !(isDataVolumePath && (prefix == "/System" || prefix == "/System/Volumes")) {
-                    let identity = try SweepIdentity.read(child)
-                    guard !Self.protectsDescendants(identity) else { throw SweepFailure.protectedLocation }
+                    let opened = try SweepIdentity.read(child)
+                    guard !opened.protectsDescendants else { throw SweepFailure.protectedLocation }
+                    identity = opened
                 }
             } catch {
                 close(child)
@@ -847,26 +1049,13 @@ package struct SweepFileActions: Sendable {
             close(current)
             current = child
         }
+        let parent = try identity ?? SweepIdentity.read(current)
+        let volume = try readVolume(current)
+        transferred = true
+        return (current, parent, volume)
     }
     private func readIdentity(_ parent: Int32, _ name: String) throws -> SweepIdentity {
         try name.withCString { try SweepIdentity.read(parent, $0) }
-    }
-    private func openParent(_ url: URL) throws -> (descriptor: Int32, volume: Volume) {
-        guard url.isFileURL, url.path.hasPrefix("/"), url.path == url.standardizedFileURL.path,
-              !url.lastPathComponent.isEmpty
-        else { throw SweepFailure.invalidScope }
-        try ensureSafeAncestorFlags(for: url.deletingLastPathComponent())
-        let descriptor = url.deletingLastPathComponent().path.withCString {
-            open($0, sweepAbsoluteDirectoryFlags)
-        }
-        guard descriptor >= 0 else { throw Self.failure(forErrno: errno) }
-        let volume: Volume
-        do { volume = try readVolume(descriptor) }
-        catch {
-            close(descriptor)
-            throw error
-        }
-        return (descriptor, volume)
     }
 
     private func requireAbsent(_ parent: Int32, _ name: String) throws {
@@ -876,14 +1065,18 @@ package struct SweepFileActions: Sendable {
         guard errno == ENOENT else { throw sweepErrno(errno) }
     }
 
+    /// A hard link at the destination does not prove a move if the source still names the object.
+    private func noLongerNames(_ parent: Int32, _ name: String, identity: SweepIdentity) -> Bool {
+        var remaining = stat()
+        let status = name.withCString { fstatat(parent, $0, &remaining, AT_SYMLINK_NOFOLLOW) }
+        return status == 0 ? !SweepIdentity(remaining).sameObject(as: identity) : errno == ENOENT
+    }
+
     @inline(never)
     private func readVolume(_ descriptor: Int32) throws -> Volume {
         var info = statfs()
         guard fstatfs(descriptor, &info) == 0 else { throw sweepErrno(errno) }
-        let isExFAT = withUnsafeBytes(of: &info.f_fstypename) { name in
-            strncmp(name.baseAddress!.assumingMemoryBound(to: CChar.self), "exfat", 6) == 0
-        }
-        return Volume(fsid: info.f_fsid, readOnly: info.f_flags & UInt32(MNT_RDONLY) != 0, isExFAT: isExFAT)
+        return Volume(fsid: info.f_fsid, readOnly: info.f_flags & UInt32(MNT_RDONLY) != 0)
     }
 
     private func supportsExclusiveRename(_ descriptor: Int32) -> Bool? {
@@ -922,9 +1115,6 @@ package struct SweepFileActions: Sendable {
         if volume.readOnly { throw SweepFailure.protectedLocation }
     }
 
-    private static func protectsDescendants(_ identity: SweepIdentity) -> Bool {
-        identity.protectsDescendants
-    }
     private static func sameFileSystem(_ left: fsid_t, _ right: fsid_t) -> Bool {
         var left = left
         var right = right

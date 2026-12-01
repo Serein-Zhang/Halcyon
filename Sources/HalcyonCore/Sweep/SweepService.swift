@@ -56,7 +56,10 @@ typealias SweepScanOperation = @Sendable (
 
 struct SweepActionOperations: Sendable {
     let trash: @Sendable (SweepCandidate, SweepCancellationCheck) async throws -> SweepTrashRecord
-    let deleteImmediately: @Sendable (SweepCandidate, SweepCancellationCheck) async throws -> SweepDirectDeletionResult
+    let prepareDirectDeletion: @Sendable ([SweepCandidate], SweepCancellationCheck) async throws -> SweepDirectDeletionPlan
+    let deleteImmediately: @Sendable (
+        SweepDirectDeletionPlan, SweepCancellationCheck, SweepBatchProgressReporter
+    ) async throws -> [SweepDirectDeletionOutcome]
     let undo: @Sendable (SweepTrashRecord, @escaping SweepCancellationCheck) async throws -> Void
 
     static var live: Self {
@@ -65,9 +68,13 @@ struct SweepActionOperations: Sendable {
                 let actions = await SweepFileActions.live()
                 return try actions.trash(candidate, checkCancellation: checkCancellation)
             },
-            deleteImmediately: { candidate, checkCancellation in
+            prepareDirectDeletion: { candidates, checkCancellation in
                 let actions = await SweepFileActions.live()
-                return try actions.deleteImmediately(candidate, checkCancellation: checkCancellation)
+                return try actions.prepareDirectDeletion(candidates, checkCancellation: checkCancellation)
+            },
+            deleteImmediately: { plan, checkCancellation, report in
+                let actions = await SweepFileActions.live()
+                return try actions.deleteImmediately(plan, checkCancellation: checkCancellation, report: report)
             },
             undo: { record, checkCancellation in
                 let actions = await SweepFileActions.live()
@@ -79,7 +86,13 @@ struct SweepActionOperations: Sendable {
 private struct SweepConfirmationRecord: Sendable {
     let id: UUID
     let selection: SweepSelection
+    let plan: SweepDirectDeletionPlan
     let expiresAt: ContinuousClock.Instant
+}
+
+private enum SweepConfirmationState: Sendable {
+    case preparing(UUID)
+    case ready(SweepConfirmationRecord)
 }
 
 private struct SweepUndoRecordSet: Sendable {
@@ -94,7 +107,7 @@ private struct SweepServiceState {
     var inventory: SweepInventory?
     var scope: SweepScope?
     var operationID: UUID?
-    var confirmation: SweepConfirmationRecord?
+    var confirmation: SweepConfirmationState?
     var undoRecords: [UUID: SweepUndoRecordSet] = [:]
     var undoOrder: [UUID] = []
 }
@@ -246,16 +259,44 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     }
 
     package func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
-        let currentTime = now()
-        return try state.withLock { current in
+        try cancellationCheck()
+        let id = UUID()
+        let (candidates, scopedFolder) = try state.withLock { current -> ([SweepCandidate], URL?) in
             let candidates = try Self.validatedCandidates(scanID: selection.scanID, paths: selection.paths, state: current)
             guard !candidates.contains(where: \.isTrashOnly) else { throw SweepFailure.protectedLocation }
             let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
             guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
-            let id = UUID()
-            current.confirmation = SweepConfirmationRecord(
-                id: id, selection: verified, expiresAt: currentTime.advanced(by: Self.confirmationLifetime))
-            return SweepConfirmation(id: id)
+            current.confirmation = .preparing(id)
+            return (candidates, Self.folderURL(in: current.scope))
+        }
+        defer {
+            state.withLock { current in
+                if case .preparing(let pending)? = current.confirmation, pending == id {
+                    current.confirmation = nil
+                }
+            }
+        }
+        let startedScope = scopedFolder?.startAccessingSecurityScopedResource() ?? false
+        defer { if startedScope { scopedFolder?.stopAccessingSecurityScopedResource() } }
+
+        // The walk can block on filesystem I/O; do not keep the state lock or caller's executor.
+        let prepare = actions.prepareDirectDeletion
+        let worker = Task.detached(priority: .userInitiated) { try await prepare(candidates, cancellationCheck) }
+        let plan = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        let expiresAt = now().advanced(by: Self.confirmationLifetime)
+        return try state.withLock { current in
+            try cancellationCheck()
+            guard case .preparing(let pending)? = current.confirmation, pending == id else {
+                throw SweepFailure.invalidConfirmation
+            }
+            current.confirmation = .ready(SweepConfirmationRecord(
+                id: id, selection: selection, plan: plan, expiresAt: expiresAt
+            ))
+            return SweepConfirmation(id: id, itemCount: plan.itemCount, usage: plan.usage)
         }
     }
 
@@ -263,39 +304,46 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         _ selection: SweepSelection, using method: SweepCleanupMethod
     ) throws -> SweepBatch {
         let operationID = UUID()
-        let begin = try state.withLock { current -> (candidates: [SweepCandidate], scope: SweepScope?) in
+        let begin = try state.withLock { current -> (candidates: [SweepCandidate], scope: SweepScope?, plan: SweepDirectDeletionPlan?) in
+            // The batch is detached. Do not start it for a caller already cancelled.
+            try cancellationCheck()
             guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
             let candidates = try Self.validatedCandidates(
                 scanID: selection.scanID, paths: selection.paths, state: current)
             let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
             guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
 
+            let plan: SweepDirectDeletionPlan?
             switch method {
             case .trash:
-                break
+                plan = nil
             case .direct(let confirmation):
                 guard !candidates.contains(where: \.isTrashOnly) else { throw SweepFailure.protectedLocation }
-                guard let saved = current.confirmation,
+                guard case .ready(let saved)? = current.confirmation,
                       saved.id == confirmation.id,
+                      saved.plan.itemCount == confirmation.itemCount,
+                      saved.plan.usage == confirmation.usage,
                       Self.currentTimeIsValid(saved, now: now()),
                       Self.matches(saved.selection, verified)
                 else { throw SweepFailure.invalidConfirmation }
+                plan = saved.plan
             }
 
             current.operationID = operationID
             current.confirmation = nil
-            return (candidates, current.scope)
+            return (candidates, current.scope, plan)
         }
         return SweepBatch(total: begin.candidates.count) { [self] report in
             await runCleanup(
                 operationID: operationID, candidates: begin.candidates,
-                scope: begin.scope, method: method, report: report)
+                scope: begin.scope, directPlan: begin.plan, report: report)
         }
     }
 
     package func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
         let operationID = UUID()
         let (urls, undoSet) = try state.withLock { current -> ([URL], SweepUndoRecordSet) in
+            try cancellationCheck()
             guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
             guard let saved = current.undoRecords[receipt.id], !saved.records.isEmpty else {
                 throw SweepFailure.undoUnavailable
@@ -312,13 +360,34 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
 
     private func runCleanup(
         operationID: UUID, candidates: [SweepCandidate],
-        scope: SweepScope?, method: SweepCleanupMethod, report: SweepBatchProgressReporter
+        scope: SweepScope?, directPlan: SweepDirectDeletionPlan?, report: SweepBatchProgressReporter
     ) async -> SweepBatchResult {
         let scopedFolder = Self.folderURL(in: scope)
         let startedScope = scopedFolder?.startAccessingSecurityScopedResource() ?? false
         defer {
             if startedScope { scopedFolder?.stopAccessingSecurityScopedResource() }
             endOperation(operationID)
+        }
+
+        if let directPlan {
+            let outcomes: [SweepDirectDeletionOutcome]
+            do {
+                outcomes = try await actions.deleteImmediately(directPlan, cancellationCheck, report)
+            } catch {
+                let outcome: SweepDirectDeletionOutcome
+                if error is CancellationError {
+                    outcome = .notStarted
+                } else {
+                    outcome = .failed(error as? SweepFailure ?? Self.failure(for: error))
+                }
+                let items = candidates.map { SweepBatchItemResult(url: $0.url, outcome: Self.directOutcome(outcome)) }
+                report(candidates.count)
+                return SweepBatchResult(items: items, undoReceipt: nil)
+            }
+            let items = zip(candidates, outcomes).map {
+                SweepBatchItemResult(url: $0.url, outcome: Self.directOutcome($1))
+            }
+            return SweepBatchResult(items: items, undoReceipt: nil)
         }
 
         var outcomes: [SweepBatchItemResult] = []
@@ -334,23 +403,13 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             } else {
                 do {
                     try Task<Never, Never>.checkCancellation()
-                    switch method {
-                    case .trash:
-                        let record = try await actions.trash(candidate, cancellationCheck)
-                        if record.canUndoInApp {
-                            trashed[record.originalURL] = record
-                        } else {
-                            canRestoreInFinderOnly = true
-                        }
-                        outcome = .trashed
-                    case .direct:
-                        let result = try await actions.deleteImmediately(candidate, cancellationCheck)
-                        if let failure = result.failure {
-                            outcome = .failed(failure)
-                        } else {
-                            outcome = .deleted
-                        }
+                    let record = try await actions.trash(candidate, cancellationCheck)
+                    if record.canUndoInApp {
+                        trashed[record.originalURL] = record
+                    } else {
+                        canRestoreInFinderOnly = true
                     }
+                    outcome = .trashed
                 } catch is CancellationError {
                     cancellationReached = true
                     outcome = .notStarted
@@ -368,6 +427,14 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
 
         let receipt = trashed.isEmpty ? nil : storeUndoRecords(trashed, scope: scope)
         return SweepBatchResult(items: outcomes, undoReceipt: receipt)
+    }
+
+    private static func directOutcome(_ outcome: SweepDirectDeletionOutcome) -> SweepItemOutcome {
+        switch outcome {
+        case .deleted: .deleted
+        case .failed(let failure): .failed(failure)
+        case .notStarted: .notStarted
+        }
     }
 
     private func runUndo(

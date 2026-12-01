@@ -1,84 +1,103 @@
-import Darwin
-import Dispatch
-
-/// A bounded read-ahead window for wide directories on local APFS. All names come from
-/// the same verified listing; only fstatat is parallel. The caller consumes the original
-/// order, so hard-link attribution, digests and candidate selection remain deterministic.
+/// Read a small window of sibling names. Completed walks and errors are consumed
+/// in the directory's original order, irrespective of worker completion order.
 final class SweepMetadataWindow {
-    enum Metadata: Sendable {
-        case available(SweepIdentity), unavailable(SweepFailure)
+    private static let rowLimit = 16
+
+    private struct Row {
+        let offset: Int
+        let length: UInt16
+        let identity: SweepIdentity?
+        let isDirectory: Bool
+        var ticket: SweepPrefetch.Ticket? = nil
     }
 
-    private struct Row: Sendable {
-        let name: String
-        var metadata: Metadata?
+    private enum Head<Value> {
+        case direct(Value)
+        case queued
     }
 
-    /// Each worker owns a disjoint range; concurrentPerform joins within the buffer's lifetime.
-    private struct Rows: @unchecked Sendable {
-        let buffer: UnsafeMutableBufferPointer<Row>
-    }
-
-    private let directory: SweepDirectoryListing
-    private let fd: Int32
+    private let listing: SweepDirectoryListing
+    private let prefetch: SweepPrefetch
+    private let work: SweepPrefetch.Work?
+    private let checkCancellation: @Sendable () throws -> Void
+    private var names: [CChar] = []
     private var rows: [Row] = []
-    private var offset = 0
-    private var end = false
-    private var listingError: SweepFailure?
+    private var cursor = 0
+    private var pendingError: Error?
 
-    init(directory: SweepDirectoryListing, fd: Int32) {
-        self.directory = directory
-        self.fd = fd
-        rows.reserveCapacity(64)
+    init(listing: SweepDirectoryListing, prefetch: SweepPrefetch, work: SweepPrefetch.Work?,
+         checkCancellation: @escaping @Sendable () throws -> Void) {
+        self.listing = listing
+        self.prefetch = prefetch
+        self.work = work
+        self.checkCancellation = checkCancellation
     }
 
-    func next<R>(_ body: (UnsafePointer<CChar>, UInt16, Metadata?) throws -> R) throws -> R? {
-        if offset == rows.count {
-            if let error = listingError {
-                listingError = nil
-                throw error
+    private func append(_ name: UnsafePointer<CChar>, length: UInt16, identity: SweepIdentity?,
+                        isDirectory: Bool) {
+        rows.append(Row(offset: names.count, length: length, identity: identity, isDirectory: isDirectory))
+        names.append(contentsOf: UnsafeBufferPointer(start: name, count: Int(length) + 1))
+    }
+
+    func next<R>(
+        _ body: (UnsafePointer<CChar>, UInt16, SweepIdentity?, SweepPrefetch.Directory?) throws -> R
+    ) throws -> R? {
+        if cursor == rows.count {
+            if let pendingError {
+                self.pendingError = nil
+                throw pendingError
             }
-            guard !end else { return nil }
             rows.removeAll(keepingCapacity: true)
-            offset = 0
-            for _ in 0..<64 {
+            names.removeAll(keepingCapacity: true)
+            cursor = 0
+
+            let head: Head<R>? = try listing.next { name, length, identity, isDirectory in
+                guard isDirectory else { return .direct(try body(name, length, identity, nil)) }
+                append(name, length: length, identity: identity, isDirectory: true)
+                return .queued
+            }
+            switch head {
+            case nil:
+                return nil
+            case .direct(let value):
+                return .some(value)
+            case .queued:
+                break
+            }
+
+            for _ in 1..<Self.rowLimit {
                 do {
-                    guard let name = try directory.next({ filename, _ in String(cString: filename) }) else {
-                        end = true
-                        break
+                    let next: Void? = try listing.next { name, length, identity, isDirectory in
+                        append(name, length: length, identity: identity, isDirectory: isDirectory)
                     }
-                    rows.append(Row(name: name))
-                } catch let error as SweepFailure {
-                    if rows.isEmpty { throw error }
-                    listingError = error
+                    if next == nil { break }
+                } catch {
+                    pendingError = error
                     break
                 }
             }
-            guard !rows.isEmpty else { return nil }
-            if rows.count >= 16 {
-                let descriptor = fd
-                rows.withUnsafeMutableBufferPointer { buffer in
-                    let entries = Rows(buffer: buffer)
-                    let count = buffer.count
-                    let workers = min(4, (count + 7) / 8)
-                    DispatchQueue.concurrentPerform(iterations: workers) { worker in
-                        let lower = worker * count / workers
-                        let upper = (worker + 1) * count / workers
-                        for i in lower..<upper {
-                            entries.buffer[i].metadata = entries.buffer[i].name.withCString { filename in
-                                var info = stat()
-                                guard fstatat(descriptor, filename, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
-                                    return .unavailable(sweepErrno(errno))
-                                }
-                                return .available(SweepIdentity(info))
-                            }
-                        }
-                    }
+            var directoryCount = 0
+            for row in rows where row.isDirectory { directoryCount += 1 }
+            let siblings = directoryCount > 1 ? work : nil
+            names.withUnsafeBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                for i in rows.indices where rows[i].isDirectory {
+                    rows[i].ticket = prefetch.schedule(parentFD: listing.fd, name: base.advanced(by: rows[i].offset), work: siblings)
                 }
             }
         }
-        let row = rows[offset]
-        offset += 1
-        return .some(try row.name.withCString { try body($0, UInt16(row.name.utf8.count), row.metadata) })
+
+        let row = rows[cursor]
+        rows[cursor].ticket = nil
+        cursor += 1
+        let prepared: SweepPrefetch.Directory?
+        if let ticket = row.ticket {
+            prepared = try ticket.take(checking: checkCancellation)
+        } else {
+            prepared = nil
+        }
+        return .some(try names.withUnsafeBufferPointer {
+            try body($0.baseAddress!.advanced(by: row.offset), row.length, row.identity, prepared)
+        })
     }
 }

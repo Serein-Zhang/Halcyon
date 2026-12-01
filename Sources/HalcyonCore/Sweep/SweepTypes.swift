@@ -34,7 +34,9 @@ package enum SweepScanEvent: Equatable, Sendable {
 package struct SweepSelection: Sendable {
     package let scanID: UUID
     package let paths: Set<URL>
+    /// Scan-time estimate for the selected roots, not authorization or a live total.
     package let usage: SweepUsage
+    /// Number of selected roots, for selection and batch progress.
     package let count: Int
 
     init(scanID: UUID, paths: Set<URL>, usage: SweepUsage) {
@@ -45,12 +47,18 @@ package struct SweepSelection: Sendable {
     }
 }
 
-/// A single-use authorization issued for the exact selection it represents.
+/// A single-use authorization for a live snapshot of the selected roots and their descendants.
 package struct SweepConfirmation: Sendable {
     let id: UUID
+    /// Counts directory entries, including each selected root and each hard-link name.
+    package let itemCount: Int
+    /// Allocated and logical bytes, with multiply linked files counted once across all roots.
+    package let usage: SweepUsage
 
-    init(id: UUID) {
+    init(id: UUID, itemCount: Int = 0, usage: SweepUsage = SweepUsage(allocated: 0, logical: 0)) {
         self.id = id
+        self.itemCount = itemCount
+        self.usage = usage
     }
 }
 
