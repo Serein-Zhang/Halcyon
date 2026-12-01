@@ -560,6 +560,7 @@
 "连续 3 次读不到风扇状态、20 秒内未达到允许的目标误差、稳定后实际转速连续 5 次低于最低转速的 50%，或一分钟内再次被其他软件改动时也会交回。曲线使用的传感器连续 10 秒不可读时会交回。" = "Control also returns if fan status cannot be read for three consecutive checks, a target is not reached within its permitted tolerance in 20 seconds, actual speed remains below 50% of minimum for five consecutive checks after stabilizing, or another app changes it again within one minute. For a curve, control returns if its sensor is unreadable for 10 consecutive seconds.";
 "连续 30 秒无法读取风扇转速，请检查风扇状态。" = "Fan speed could not be read for 30 seconds. Check the fans.";
 "退出清晏" = "Quit Halcyon";
+"收起到菜单栏" = "Minimize to Menu Bar";
 "退出清晏、Mac 睡眠或芯片温度过高时，后台助手会把风扇交回系统自动。" = "The helper returns fans to System Auto when you quit Halcyon, your Mac sleeps, or the chip gets too hot.";
 "退出清晏、应用连接中断或 Mac 睡眠时，后台助手会尝试交回；睡眠唤醒后，若原连接仍在，会尝试恢复。" = "The helper tries to return control when you quit Halcyon, the app disconnects or your Mac sleeps. After waking, it tries to restore control if the original connection remains active.";
 "选择传感器" = "Select Sensor";
@@ -1349,7 +1350,9 @@
 "拂尘只统计你选择的范围，而且只在同一卷内统计；显示的是分配大小，不等于 APFS 去重后的实际占用。" = "Sweep measures only the area you select and stays within the same volume. It shows allocated size, which isn’t the same as actual space used after APFS deduplication.";
 "没有读取权限的位置会如实记为未读，而不是当成空的；在系统设置中给清晏「完全磁盘访问」可以扩大可读范围。系统保护目录只读展示。" = "Locations without read permission are marked as unread, not counted as empty. Give Halcyon “Full Disk Access” in System Settings to let it read more locations. System-protected folders are shown as read-only.";
 "关闭窗口后清晏还在运行吗？" = "Does Halcyon keep running after I close the window?";
-"在。关闭主窗口后，菜单栏照常显示读数，风扇保持当前模式。要完全停止，请点侧栏或菜单栏面板里的「退出清晏」，或按 ⌘Q；退出时风扇交回系统自动。" = "Yes. After you close the main window, the menu bar still shows readings and the fans stay in their current mode. To stop Halcyon, click “Quit Halcyon” in the sidebar or menu bar panel, or press ⌘Q. The fans return to System Auto when Halcyon quits.";
+"在。关闭主窗口（红色关闭按钮或 ⌘W）后，清晏会隐藏 Dock 图标，只在菜单栏运行；菜单栏照常显示读数，风扇保持当前模式。" = "Yes. Closing the main window with the red close button or ⌘W hides the Dock icon and keeps Halcyon running in the menu bar. Readings remain available and the fans stay in their current mode.";
+"按 ⌘Q 会执行「收起到菜单栏」，同样不会完全退出。要重新打开主窗口，可点菜单栏面板的「显示主窗口」，或在「文件」菜单选择「显示主窗口」；也可以从 Dock 打开清晏。" = "Pressing ⌘Q selects “Minimize to Menu Bar,” so Halcyon does not fully quit. Reopen the main window with “Show Main Window” in the menu bar panel or under File, or open Halcyon from the Dock.";
+"要完全退出清晏，可在「清晏」菜单选择「退出清晏」（无快捷键）、点侧栏或菜单栏面板的「退出清晏」，或从 Dock 菜单选择退出。完全退出时风扇会交回系统自动。" = "To quit Halcyon completely, choose “Quit Halcyon” from the app menu (no keyboard shortcut), click “Quit Halcyon” in the sidebar or menu bar panel, or choose Quit from the Dock menu. On a full quit, the fans return to System Auto.";
 "如何调整菜单栏里显示的读数？" = "How do I change the readings shown in the menu bar?";
 "在「设置 › 菜单栏」中添加或移除菜单栏项目；选中一个项目后按 ⌥↑ 或 ⌥↓ 调整顺序。" = "Add or remove menu bar items in “Settings › Menu bar.” To reorder an item, select it and press ⌥↑ or ⌥↓.";
 "如何让清晏在登录时自动打开？" = "How do I open Halcyon automatically at login?";

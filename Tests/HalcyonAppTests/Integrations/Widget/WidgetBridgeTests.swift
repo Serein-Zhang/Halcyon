@@ -249,6 +249,11 @@ struct WidgetDeepLinkTests {
         }
     }
 
+    @Test func theBareSchemeReopensWithoutSelectingAPage() throws {
+        let url = try #require(URL(string: "halcyon://"))
+        #expect(MainWindowDeepLink(url: url, isVisible: { _ in true }) == .currentPage)
+    }
+
     @Test
     func aPageWhoseModuleIsOffFallsBackToTheOverview() {
         #expect(destination("halcyon://page/fanControl", hidden: [.fanControl]) == .overview)

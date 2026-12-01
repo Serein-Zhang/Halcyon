@@ -41,10 +41,28 @@ extension AppDelegate: NSMenuItemValidation {
 
     func showMainWindow(_ page: SidebarPage?) {
         if let page { model.selection = model.isVisible(page) ? page : .overview }
+        guard mainWindowPresentation.show() == .present, let mainWindow else { return }
+        presentMainWindow(mainWindow)
+    }
+
+    private func presentMainWindow(_ mainWindow: NSWindow) {
         if popover.isShown { popover.performClose(nil) }
-        guard let mainWindow else { return }
-        // 与置前放在同一轮运行循环里，窗口的第一帧就带上详情页内容。
-        if !model.mainWindowIsOpen { model.mainWindowIsOpen = true }
+        syncWindowActivationPolicy()
+        if !model.mainWindowIsOpen {
+            let pointer = NSEvent.mouseLocation
+            let screens = NSScreen.screens
+            let current = screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+            if let frame = mainWindowFrames.restoredFrame(
+                visibleFrames: screens.map(\.visibleFrame), current: current?.visibleFrame)
+            {
+                mainWindow.minSize = NSSize(
+                    width: min(frame.width, MainWindowFrameStore.minimumSize.width),
+                    height: min(frame.height, MainWindowFrameStore.minimumSize.height))
+                mainWindow.setFrame(frame, display: false)
+            }
+            // 在置前的同一轮挂载详情页，不先显示空白页。
+            model.mainWindowIsOpen = true
+        }
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
         if #available(macOS 14.0, *) {
@@ -54,6 +72,67 @@ extension AppDelegate: NSMenuItemValidation {
         }
         mainWindow.makeKeyAndOrderFront(nil)
         updateMainWindowVisibility()
+    }
+
+    @objc func hideToMenuBarFromMenu(_ sender: Any?) {
+        guard NSApp.modalWindow == nil else { return }
+        if let action = mainWindowPresentation.hide() {
+            performWindowAction(action)
+        } else if !model.mainWindowIsOpen {
+            finishHidingWindows()
+        }
+    }
+
+    @objc func closeWindowFromMenu(_ sender: Any?) {
+        guard let keyWindow = NSApp.keyWindow else { return }
+        if keyWindow === mainWindow {
+            hideToMenuBarFromMenu(sender)
+        } else {
+            keyWindow.performClose(sender)
+        }
+    }
+
+    func performWindowAction(_ action: MainWindowPresentation.Action) {
+        guard let mainWindow else { return }
+        switch action {
+        case .present:
+            guard mainWindowPresentation.wantsWindow else { return }
+            presentMainWindow(mainWindow)
+        case .close:
+            guard !mainWindowPresentation.wantsWindow, model.mainWindowIsOpen else { return }
+            dismissSheet(on: mainWindow)
+            mainWindow.close()
+        case .leaveFullScreen:
+            mainWindow.toggleFullScreen(nil)
+        }
+    }
+
+    func finishHidingWindows() {
+        if popover.isShown { popover.performClose(nil) }
+        for window in NSApp.windows where window !== mainWindow && window.sheetParent == nil
+            && window.styleMask.contains(.titled) && (window.isVisible || window.isMiniaturized)
+        {
+            dismissSheet(on: window)
+            window.close()
+        }
+        // windowWillClose is sent before AppKit actually orders the main window out.
+        Task { @MainActor [weak self] in
+            guard let self, !mainWindowPresentation.wantsWindow else { return }
+            syncWindowActivationPolicy()
+        }
+    }
+
+    private func dismissSheet(on window: NSWindow) {
+        if let panel = window.attachedSheet as? NSSavePanel {
+            panel.cancel(nil)
+        } else if let sheet = window.attachedSheet {
+            window.endSheet(sheet, returnCode: .cancel)
+        }
+    }
+
+    private func syncWindowActivationPolicy() {
+        let policy = mainWindowPresentation.activationPolicy
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
     @objc func showMainWindowFromMenu(_ sender: Any?) {
@@ -78,6 +157,10 @@ extension AppDelegate: NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
+        case #selector(hideToMenuBarFromMenu(_:)):
+            return NSApp.modalWindow == nil && NSApp.activationPolicy() == .regular
+        case #selector(closeWindowFromMenu(_:)):
+            return NSApp.keyWindow?.styleMask.contains(.closable) == true
         case #selector(showMainWindowFromMenu(_:)), #selector(showHelpFromMenu(_:)):
             return navigableMainWindow != nil
         case #selector(showPageFromMenu(_:)):
@@ -103,6 +186,7 @@ extension AppDelegate: NSMenuItemValidation {
         guard let window = navigableMainWindow, NSApp.keyWindow === window, !window.isMiniaturized else {
             return nil
         }
+        guard !mainWindowPresentation.isTransitioning else { return nil }
         return window
     }
 
@@ -122,6 +206,8 @@ extension AppDelegate: NSMenuItemValidation {
 
     func performHotkey(_ action: HotkeyAction) {
         switch action {
+        case .showMainWindow:
+            showMainWindow(nil)
         case .togglePanel:
             togglePanel()
         case .toggleKeepAwake:
@@ -151,7 +237,7 @@ extension AppDelegate: NSMenuItemValidation {
                     }
                     requested = previous
                 }
-            case .togglePanel, .toggleKeepAwake:
+            case .showMainWindow, .togglePanel, .toggleKeepAwake:
                 return
             }
             Task {

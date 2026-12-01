@@ -27,9 +27,72 @@ extension AppDelegate {
         updateMainWindowVisibility()
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === mainWindow else { return true }
+        let action = mainWindowPresentation.hide()
+        if action == .close { return true }
+        if let action { performWindowAction(action) }
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        saveMainWindowFrame()
+        mainWindowPresentation.windowClosed()
         // AppKit 在实际 order-out 之前送出通知；之后的可见性回调不能重新挂载详情页。
         model.mainWindowIsOpen = false
+        finishHidingWindows()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        saveMainWindowFrame()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        if mainWindow?.inLiveResize != true { saveMainWindowFrame() }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        saveMainWindowFrame()
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        saveMainWindowFrame()
+        mainWindowPresentation.willEnterFullScreen()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        finishFullScreenTransition(isFullScreen: true)
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        finishFullScreenTransition(isFullScreen: false)
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        mainWindowPresentation.willLeaveFullScreen()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        finishFullScreenTransition(isFullScreen: false)
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        finishFullScreenTransition(isFullScreen: true)
+    }
+
+    private func finishFullScreenTransition(isFullScreen: Bool) {
+        guard let action = mainWindowPresentation.finishedFullScreenTransition(isFullScreen: isFullScreen)
+        else { return }
+        // The notification is delivered while AppKit is unwinding its full-screen transition.
+        Task { @MainActor [weak self] in self?.performWindowAction(action) }
+    }
+
+    private func saveMainWindowFrame() {
+        guard let window = mainWindow, model.mainWindowIsOpen,
+            mainWindowPresentation.isWindowed, !window.styleMask.contains(.fullScreen)
+        else { return }
+        mainWindowFrames.save(window.frame)
     }
 
     func applicationDidHide(_ notification: Notification) {
@@ -50,7 +113,6 @@ extension AppDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard mainWindow != nil else { return true }
         showMainWindow(nil)
         return false
     }

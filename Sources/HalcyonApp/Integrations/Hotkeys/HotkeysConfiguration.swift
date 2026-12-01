@@ -2,6 +2,7 @@ import Carbon.HIToolbox
 import Foundation
 
 enum HotkeyAction: String, CaseIterable, Codable, Identifiable, Sendable {
+    case showMainWindow
     case togglePanel
     case automatic
     case fullSpeed
@@ -12,6 +13,7 @@ enum HotkeyAction: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .showMainWindow: String(localized: "显示主窗口")
         case .togglePanel: String(localized: "打开或关闭菜单栏面板")
         case .automatic: String(localized: "切换到系统自动")
         case .fullSpeed: String(localized: "切换到全速模式")
@@ -22,6 +24,7 @@ enum HotkeyAction: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var carbonID: UInt32 {
         switch self {
+        case .showMainWindow: 6
         case .togglePanel: 1
         case .automatic: 2
         case .fullSpeed: 3

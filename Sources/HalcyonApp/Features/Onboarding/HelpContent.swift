@@ -486,7 +486,9 @@ struct HelpContent: Sendable {
                 id: "everyday-close", topic: .everyday,
                 question: String(localized: "关闭窗口后清晏还在运行吗？"),
                 answer: [
-                    String(localized: "在。关闭主窗口后，菜单栏照常显示读数，风扇保持当前模式。要完全停止，请点侧栏或菜单栏面板里的「退出清晏」，或按 ⌘Q；退出时风扇交回系统自动。"),
+                    String(localized: "在。关闭主窗口（红色关闭按钮或 ⌘W）后，清晏会隐藏 Dock 图标，只在菜单栏运行；菜单栏照常显示读数，风扇保持当前模式。"),
+                    String(localized: "按 ⌘Q 会执行「收起到菜单栏」，同样不会完全退出。要重新打开主窗口，可点菜单栏面板的「显示主窗口」，或在「文件」菜单选择「显示主窗口」；也可以从 Dock 打开清晏。"),
+                    String(localized: "要完全退出清晏，可在「清晏」菜单选择「退出清晏」（无快捷键）、点侧栏或菜单栏面板的「退出清晏」，或从 Dock 菜单选择退出。完全退出时风扇会交回系统自动。"),
                 ]),
             HelpQuestion(
                 id: "everyday-menu-bar", topic: .everyday,
@@ -558,7 +560,8 @@ struct HelpContent: Sendable {
                 id: "window-hide-others", group: .window, title: String(localized: "隐藏其他"),
                 combinations: [["⌥", "⌘", "H"]]),
             HelpShortcut(
-                id: "window-quit", group: .window, title: String(localized: "退出清晏"),
+                id: "window-minimize-to-menu-bar", group: .window,
+                title: String(localized: "收起到菜单栏"),
                 combinations: [["⌘", "Q"]]),
             HelpShortcut(
                 id: "edit-undo", group: .editing, title: String(localized: "撤销"),

@@ -102,9 +102,9 @@ struct MenuBarPanel: View {
             Button {
                 actions.showMainWindow(nil)
             } label: {
-                Label("打开清晏", systemImage: "macwindow")
+                Label("显示主窗口", systemImage: "macwindow")
             }
-            .accessibilityLabel("打开主窗口")
+            .accessibilityLabel("显示主窗口")
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Button {
                 themeManager.toggleDayNight(currentIsDark: colorScheme == .dark)

@@ -23,8 +23,13 @@ struct MainMenuTests {
         #expect(settings.representedObject as? SidebarPage == .settings)
         try expectShortcut("h", for: #selector(NSApplication.hide(_:)), in: app)
         try expectShortcut("h", [.command, .option], for: #selector(NSApplication.hideOtherApplications(_:)), in: app)
-        try expectShortcut("q", for: #selector(NSApplication.terminate(_:)), in: app)
-        try expectShortcut("w", for: #selector(NSWindow.performClose(_:)), in: file)
+        let hide = try expectShortcut("q", for: #selector(AppDelegate.hideToMenuBarFromMenu(_:)), in: app)
+        #expect(hide.title == String(localized: "收起到菜单栏"))
+        #expect(hide.target === target)
+        let quit = try expectShortcut("", for: #selector(NSApplication.terminate(_:)), in: app)
+        #expect(quit.title == String(localized: "退出清晏"))
+        #expect(quit.target === NSApplication.shared)
+        try expectShortcut("w", for: #selector(AppDelegate.closeWindowFromMenu(_:)), in: file)
         try expectShortcut("z", for: Selector(("undo:")), in: edit)
         try expectShortcut("z", [.command, .shift], for: Selector(("redo:")), in: edit)
         try expectShortcut("x", for: #selector(NSText.cut(_:)), in: edit)
@@ -43,6 +48,21 @@ struct MainMenuTests {
         #expect(app.items.contains { $0.submenu === menu.services })
         #expect(menu.main.items.contains { $0.submenu === menu.windows })
         #expect(menu.main.items.contains { $0.submenu === menu.help })
+    }
+
+    @Test func commandQIsDeliveredOnlyToTheMenuBarCommand() throws {
+        let target = MenuCommandRecorder()
+        let menu = makeMenu(target: target)
+        let app = try #require(menu.main.items.first?.submenu)
+        let matches = app.items.filter { $0.keyEquivalent == "q" && $0.keyEquivalentModifierMask == .command }
+        try #require(matches.count == 1 && matches.first?.target === target)
+        let commandQ = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+            isARepeat: false, keyCode: 12))
+
+        #expect(app.performKeyEquivalent(with: commandQ))
+        #expect(target.menuBarRequests == 1)
     }
 
     @Test func staticShortcutsDoNotConflictAcrossMenus() {
@@ -151,6 +171,11 @@ struct MainMenuTests {
 @MainActor
 private final class MenuCommandRecorder: NSObject {
     private(set) var openedPages: [SidebarPage] = []
+    private(set) var menuBarRequests = 0
+
+    @objc func hideToMenuBarFromMenu(_ sender: Any?) {
+        menuBarRequests += 1
+    }
 
     @objc func showPageFromMenu(_ sender: NSMenuItem) {
         if let page = sender.representedObject as? SidebarPage {
