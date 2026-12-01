@@ -106,6 +106,13 @@ final class ChartPlaybackView: NSView {
 
     var mayAnimate: Bool { isSurfaceVisible && !reduceMotion && !finalSample }
 
+    func pixelsPerSecond(at right: Double) -> Double {
+        let span = max(1e-6, domain.upperBound.timeIntervalSince(domain.lowerBound))
+        let first = domain.lowerBound.timeIntervalSinceReferenceDate
+        let visibleSpan = fitsDataSpan ? max(span, right - first) : span
+        return Double(bounds.width - 12) / visibleSpan
+    }
+
     /// Narrow inspection API for tests and real-window verification. It visits masks as well as
     /// ordinary sublayers; no debug clock or production polling is installed.
     var playbackAnimationKeys: [String] {
@@ -116,7 +123,9 @@ final class ChartPlaybackView: NSView {
         return layer.map(keys) ?? []
     }
 
-    var playbackDisplayTime: Double? { presentationTime() ?? scheduler.displayedTime(at: Date.timeIntervalSinceReferenceDate) }
+    var playbackDisplayTime: Double? {
+        scheduler.displayedTime(at: Date.timeIntervalSinceReferenceDate) ?? presentationTime()
+    }
 
     func configure(lines: [ChartPlaybackLine], domain: ClosedRange<Date>, range: ClosedRange<Double>,
                    interval: Double, active: Bool, reduceMotion: Bool, finalSample: Bool,

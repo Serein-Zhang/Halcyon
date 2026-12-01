@@ -46,36 +46,53 @@ extension ChartPlaybackView {
         return result
     }
 
-    func setEndpoint(_ trace: Trace, plan: ChartPlaybackPlan, animate: Bool) {
-        func location(_ right: Double) -> CGPoint? {
+    func setEndpoint(_ trace: Trace, plan: ChartPlaybackPlan, animate: Bool,
+                     now: Double, axisRange: ClosedRange<Double>?) {
+        func location(at wall: Double) -> CGPoint? {
+            let right = plan.time(at: wall)
             let visibleTime = min(right, plan.lastSample)
             guard let sample = trace.geometry.samples.last(where: { $0.time <= visibleTime })
                 ?? (trace.geometry.samples.count == 1 ? trace.geometry.samples.first : nil) else { return nil }
-            let time: Double
-            let value: Double
-            if let interpolated = trace.geometry.value(at: visibleTime) { time = visibleTime; value = interpolated }
-            else { time = sample.time; value = sample.value }
-            let span = max(1e-6, domain.upperBound.timeIntervalSince(domain.lowerBound))
-            let first = domain.lowerBound.timeIntervalSinceReferenceDate
-            let scale = Double(bounds.width - 12) / (fitsDataSpan ? max(span, right - first) : span)
-            return CGPoint(x: bounds.width - 6 - (right - time) * scale, y: point(time: time, value: value).y)
+            let value = trace.geometry.value(at: visibleTime) ?? sample.value
+            let currentY = point(time: visibleTime, value: value).y
+            let y: CGFloat
+            if let axisRange {
+                let oldY = point(time: visibleTime, value: value, in: axisRange).y
+                let progress = min(1, max(0, (wall - now) / 0.25))
+                let eased = 1 - (1 - progress) * (1 - progress)
+                y = oldY + (currentY - oldY) * CGFloat(eased)
+            } else {
+                y = currentY
+            }
+            let x = bounds.width - 6
+                - CGFloat((right - visibleTime) * pixelsPerSecond(at: right))
+            return CGPoint(x: x, y: y)
         }
+
         trace.endpoint.removeAnimation(forKey: "endpointPlayback")
-        guard let final = location(plan.end) else { trace.endpoint.opacity = 0; return }
+        guard let final = location(at: plan.endsAt) else { trace.endpoint.opacity = 0; return }
         trace.endpoint.opacity = 1
         trace.endpoint.position = final
-        guard animate && plan.animates else { return }
-        let count = max(16, min(128, Int(ceil(plan.duration * 16))))
+        guard animate && plan.animates && plan.endsAt > now else { return }
+        let duration = plan.endsAt - now
+        let step = max(1 / 20, duration / 128)
+        let count = max(1, Int(ceil(duration / step)))
         var positions: [NSValue] = []
+        var keyTimes: [NSNumber] = []
         for index in 0...count {
-            let time = plan.start + (plan.end - plan.start) * Double(index) / Double(count)
-            positions.append(NSValue(point: location(time) ?? final))
+            let fraction = Double(index) / Double(count)
+            let wall = now + duration * fraction
+            positions.append(NSValue(point: location(at: wall) ?? final))
+            keyTimes.append(NSNumber(value: fraction))
         }
+        let fps = ChartPlaybackPlan.frameRate(
+            pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)))
         let animation = CAKeyframeAnimation(keyPath: "position")
         animation.values = positions
-        animation.duration = plan.duration
+        animation.keyTimes = keyTimes
+        animation.duration = duration
         animation.calculationMode = .linear
-        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: fps, preferred: fps)
         trace.endpoint.add(animation, forKey: "endpointPlayback")
     }
 
