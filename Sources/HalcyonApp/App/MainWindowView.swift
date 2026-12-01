@@ -223,40 +223,55 @@ private struct SidebarBrand: View {
         let title = assessment?.title ?? String(localized: "等待采样")
         let statusLabel = String(localized: "状态：\(title)")
         let showsWord = level != .clear
+        let brandName = String(localized: "清晏")
+        let showsSubtitle = brandName.caseInsensitiveCompare("HALCYON") != .orderedSame
+        let subtitle = Text(verbatim: "HALCYON")
+            .font(.system(size: 10, weight: .medium))
+            .tracking(1.6)
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
+        let badge = HStack(spacing: DesignTokens.Spacing.x1) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            if showsWord {
+                Text(title)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(statusLabel)
+        .help(
+            statusLabel + "\n"
+                + (assessment?.reason ?? String(localized: "等待首次有效采样")))
+
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
-                // Brand-only sizes: the wordmark is not a page title or a readout.
-                Text("清晏")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                Spacer(minLength: 0)
-                HStack(spacing: DesignTokens.Spacing.x1) {
-                    Circle()
-                        .fill(color)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                    if showsWord {
-                        Text(title)
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(color)
+            // Brand-only sizes: the wordmark is not a page title or a readout.
+            Text(verbatim: brandName)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if showsSubtitle {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesignTokens.Spacing.x3) {
+                        subtitle
+                        badge
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                        subtitle
+                        badge
                     }
                 }
-                // A badge, not running text: centre it on the wordmark's ideographic middle
-                // (0.38 em above the baseline) whether or not the word is shown.
-                .alignmentGuide(.firstTextBaseline) { dimensions in
-                    dimensions[VerticalAlignment.center] + DesignTokens.Spacing.x2
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(statusLabel)
-                .help(
-                    statusLabel + "\n"
-                        + (assessment?.reason ?? String(localized: "等待首次有效采样")))
+            } else {
+                badge
             }
-            Text(verbatim: "HALCYON")
-                .font(.system(size: 10, weight: .medium))
-                .tracking(1.6)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, DesignTokens.Spacing.x6)
         .padding(.top, DesignTokens.Spacing.pagePadding)
         .padding(.bottom, DesignTokens.Spacing.x3)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HalcyonCore
 import HalcyonPlatform
@@ -93,6 +94,17 @@ struct SweepTileLabel: Equatable {
     private static let twoLineHeight: CGFloat = 42
     private static let oneLineHeight: CGFloat = 22
 
+    /// The same system fonts used by the tile labels, including their actual line heights.
+    static let nameLineHeight: CGFloat = {
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        return ceil(font.ascender - font.descender + font.leading)
+    }()
+    static let sizeLineHeight: CGFloat = {
+        let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        return ceil(font.ascender - font.descender + font.leading)
+    }()
+    static let previewHeaderHeight = max(42, padding * 2 + nameLineHeight * 2 + 2 + sizeLineHeight)
+
     static func layout(for size: CGSize, reservesBadge: Bool) -> Self {
         let fullWidth = size.width - padding * 2
         let besideBadge = fullWidth - (reservesBadge ? badgeReserve : 0)
@@ -154,7 +166,7 @@ enum SweepTileGeometry {
     /// Folders big enough to show their contents keep a header band for their own label.
     static func previewRect(in size: CGSize) -> CGRect? {
         guard size.width >= 128, size.height >= 104 else { return nil }
-        let header: CGFloat = 42
+        let header = SweepTileLabel.previewHeaderHeight
         let rect = CGRect(x: 4, y: header, width: size.width - 8, height: size.height - header - 4)
         return rect.height >= 40 ? rect : nil
     }

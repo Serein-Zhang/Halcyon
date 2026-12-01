@@ -100,7 +100,7 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
             nil, configuration: configuration, unit: .celsius, locale: statusLocale, previous: higher)
 
         #expect(missing.text == initial.text && missing != initial)
-        #expect(rated.lines[0][0].reading == "-20°C")
+        #expect(rated.lines[0][0].reading == "−20°C")
         #expect(higher.text.contains("CPU 100%"))
         let width = StatusItemsRenderer.image(rated).size.width
         #expect(width < StatusItemsRenderer.image(initial).size.width)
@@ -160,6 +160,27 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
             }
         }
     }
+}
+
+@Test @MainActor
+func networkDirectionIsShownAsEitherAnIconOrATextArrow() {
+    let download = StatusItemsText.make(
+        statusSnapshot(),
+        configuration: .init(items: [.init(kind: .networkDownload)], showIcons: true),
+        unit: .celsius, locale: statusLocale)
+    let downloadPart = download.lines[0][0]
+    #expect(downloadPart.symbol == "arrow.down")
+    #expect(StatusItemsRenderer.labelText(for: downloadPart, iconVisible: true).isEmpty)
+    #expect(StatusItemsRenderer.labelText(for: downloadPart, iconVisible: false) == "↓")
+
+    let upload = StatusItemsText.make(
+        statusSnapshot(),
+        configuration: .init(items: [.init(kind: .networkUpload)], showIcons: true),
+        unit: .celsius, locale: statusLocale)
+    let uploadPart = upload.lines[0][0]
+    #expect(uploadPart.symbol == "arrow.up")
+    #expect(StatusItemsRenderer.labelText(for: uploadPart, iconVisible: true).isEmpty)
+    #expect(StatusItemsRenderer.labelText(for: uploadPart, iconVisible: false) == "↑")
 }
 
 @Test @MainActor func panelHighestTemperatureUsesAllAvailableSensorsWithoutInventingZero() {

@@ -42,10 +42,11 @@ final class FanMenuBarFixture {
 
     init(
         _ variant: FanSnapshotState, fanCount: Int = 2, hasSample: Bool = true,
-        favorites: Bool = false, fanControlEnabled: Bool = true
+        favorites: Bool = false, fanControlEnabled: Bool = true, curveSensorName: String? = nil
     ) async throws {
-        let curve = variant == .controllingCurve
+        var curve = variant == .controllingCurve
             ? FanCurve.template(name: "Quiet airflow under sustained CPU load") : nil
+        if curveSensorName != nil { curve?.sensorID = "hid:PMU tdie1" }
         let mode: FanMode
         let reply: HelperControlState
         switch variant {
@@ -118,7 +119,8 @@ final class FanMenuBarFixture {
             for index in 0..<90 {
                 let sample = Self.sample(
                     fanCount: fanCount, at: end.addingTimeInterval(Double(index - 89) * 2), index: index,
-                    model: variant == .controllingBeta ? "Mac15,7" : FanController.verifiedModel)
+                    model: variant == .controllingBeta ? "Mac15,7" : FanController.verifiedModel,
+                    sensorName: curveSensorName ?? "PMU tdie1")
                 model.record(sample)
                 if index == 89 { state.snapshot = sample }
             }
@@ -183,7 +185,8 @@ final class FanMenuBarFixture {
     static func sample(
         fanCount: Int = 2, fanRPM: Double = 1995, cpu: Double = 0.32,
         at date: Date = Date(timeIntervalSince1970: 1_800_000_000), index: Int = 0,
-        fanReadings: FanReadings? = nil, model: String = FanController.verifiedModel
+        fanReadings: FanReadings? = nil, model: String = FanController.verifiedModel,
+        sensorName: String = "PMU tdie1"
     ) -> HardwareSnapshot {
         let wave = sin(Double(index) / 13) * 0.8 + sin(Double(index) / 5) * 0.2
         var system = SystemMetrics()
@@ -203,7 +206,7 @@ final class FanMenuBarFixture {
                 })),
             sensors: [
                 TemperatureSensor(
-                    id: "hid:PMU tdie1", name: "PMU tdie1", source: "PMU tdie1", group: .soc,
+                    id: "hid:PMU tdie1", name: sensorName, source: "PMU tdie1", group: .soc,
                     celsius: 61 + wave * 3),
                 TemperatureSensor(
                     id: "hid:NAND", name: "NAND CH0 temp", source: "NAND CH0 temp", group: .storage,

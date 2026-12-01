@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -57,5 +58,20 @@ import Testing
         #expect(node("Group Containers", 1).nameTruncation == .tail)
         #expect(node("Installer.dmg", 1, kind: .file).nameTruncation == .middle)
         #expect(node("Final Cut Backups.fcpbundle", 1, kind: .package).nameTruncation == .middle)
+    }
+
+    @Test @MainActor func tileNamesBreakOnlyBetweenWords() throws {
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let applicationWidth = ceil(("Application" as NSString).size(withAttributes: [.font: font]).width) + 1
+        let lines = try #require(SweepWrappedTileName.split("Application Support", width: applicationWidth, font: font))
+        #expect(lines.0 == "Application")
+        #expect(lines.1 == "Support")
+
+        let longWord = "Downloads"
+        let narrow = ("Down" as NSString).size(withAttributes: [.font: font]).width
+        #expect(SweepWrappedTileName.split(longWord, width: narrow, font: font).map { _ in true } == nil)
+        let withLongWord = try #require(SweepWrappedTileName.split("Downloads Archive.dmg", width: narrow, font: font))
+        #expect(withLongWord.0 == "Downloads")
+        #expect(withLongWord.1 == "Archive.dmg")
     }
 }

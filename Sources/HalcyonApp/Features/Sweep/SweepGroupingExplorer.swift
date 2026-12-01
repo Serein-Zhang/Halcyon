@@ -186,7 +186,7 @@ struct SweepGroupRow: View {
                                 .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(String(localized: "\(SweepFormat.count(group.nodes.count)) 处位置"))
+                            Text(String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
                                 .font(DesignTokens.TypeSize.metadataFont)
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
@@ -216,7 +216,7 @@ struct SweepGroupRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "\(group.title)，\(SweepFormat.count(group.nodes.count)) 处位置，\(groupSizeAccessibility)"))
+                .accessibilityLabel(String(localized: "\(group.title)，\(group.nodes.count) 处位置，\(groupSizeAccessibility)", locale: SweepFormat.pluralLocale()))
                 .accessibilityHint((isExpanded ? String(localized: "收起位置") : String(localized: "展开位置")))
             }
             .padding(.horizontal, DesignTokens.Spacing.x2)

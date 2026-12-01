@@ -9,17 +9,18 @@ enum DailyToolsCompactAction: Equatable {
     var title: String {
         switch self {
         case .enableKeepAwake: String(localized: "启用")
-        case .stop: String(localized: "停止")
-        case .restore: String(localized: "尝试恢复")
+        case .stop(let tool), .restore(let tool): tool.deactivationTitle
         }
     }
 
     var accessibilityTitle: String {
-        let tool: DailyTool = switch self {
-        case .enableKeepAwake: .keepAwake
-        case .stop(let tool), .restore(let tool): tool
+        switch self {
+        case .enableKeepAwake:
+            String(localized: "\(title) \(DailyTool.keepAwake.title)")
+        case .stop(let tool), .restore(let tool):
+            tool == .cleanKeyboard
+                ? String(localized: "\(title) \(tool.title)") : title
         }
-        return String(localized: "\(title) \(tool.title)")
     }
 }
 

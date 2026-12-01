@@ -196,7 +196,7 @@ struct ThermalHistoryCard: View {
                     } ?? DesignTokens.Colors.textTertiary, points: points)],
                 domain: window.domain,
                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                axisFormat: { MonitoringFormat.axis($0) },
+                axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
                 threshold: unit.value(fromCelsius: 75), height: 120,
                 startLabel: window.startLabel)

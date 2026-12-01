@@ -50,8 +50,8 @@ struct SweepOperationPanel: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if hasUndo, !model.isBusy {
-                    let count = SweepFormat.count(recoverySummary.trashedItemCount - recoverySummary.finderOnlyRestoreCount)
-                    Text(String(localized: "撤销会把 \(count) 项放回原处"))
+                    let count = recoverySummary.trashedItemCount - recoverySummary.finderOnlyRestoreCount
+                    Text(String(localized: "撤销会把 \(count) 项放回原处", locale: SweepFormat.pluralLocale()))
                         .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -116,7 +116,7 @@ struct SweepOperationPanel: View {
                     } label: {
                         HStack(spacing: DesignTokens.Spacing.x2) {
                             Image(systemName: showsAllCompleted ? "chevron.up" : "chevron.down")
-                            Text(showsAllCompleted ? String(localized: "收起已完成项目") : String(localized: "以及 \(SweepFormat.count(completed.count - 5)) 项已完成"))
+                            Text(showsAllCompleted ? String(localized: "收起已完成项目") : String(localized: "以及 \(completed.count - 5) 项已完成", locale: SweepFormat.pluralLocale()))
                         }
                     }
                     .buttonStyle(QuietButtonStyle())
@@ -144,25 +144,25 @@ struct SweepOperationPanel: View {
     private func completionTitle(for result: SweepBatchResult) -> String {
         let completed = result.items.filter { isCompleted($0.outcome) }.count
         let unfinished = result.items.filter { isUnfinished($0.outcome) }.count
-        let completedCount = SweepFormat.count(completed)
-        let unfinishedCount = SweepFormat.count(unfinished)
+        let completedCount = completed
+        let unfinishedCount = unfinished
         switch model.lastBatchKind {
         case .some(.trash):
             return unfinished == 0
-                ? String(localized: "已移入废纸篓 \(completedCount) 项")
-                : String(localized: "已移入废纸篓 \(completedCount) 项，\(unfinishedCount) 项未完成")
+                ? String(localized: "已移入废纸篓 \(completedCount) 项", locale: SweepFormat.pluralLocale())
+                : String(localized: "已移入废纸篓 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
         case .some(.direct):
             return unfinished == 0
-                ? String(localized: "直接删除完成 \(completedCount) 项")
-                : String(localized: "直接删除完成 \(completedCount) 项，\(unfinishedCount) 项未完成")
+                ? String(localized: "直接删除完成 \(completedCount) 项", locale: SweepFormat.pluralLocale())
+                : String(localized: "直接删除完成 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
         case .some(.undo):
             return unfinished == 0
-                ? String(localized: "已恢复 \(completedCount) 项")
-                : String(localized: "已恢复 \(completedCount) 项，\(unfinishedCount) 项未完成")
+                ? String(localized: "已恢复 \(completedCount) 项", locale: SweepFormat.pluralLocale())
+                : String(localized: "已恢复 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
         case .none:
             return unfinished == 0
-                ? String(localized: "已完成 \(completedCount) 项")
-                : String(localized: "已完成 \(completedCount) 项，\(unfinishedCount) 项未完成")
+                ? String(localized: "已完成 \(completedCount) 项", locale: SweepFormat.pluralLocale())
+                : String(localized: "已完成 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
         }
     }
 
@@ -203,7 +203,7 @@ struct SweepOperationPanel: View {
     private func trashRecoveryMessage(for summary: SweepViewModel.TrashRecoverySummary) -> String {
         summary.allTrashedItemsRequireFinderRestore
             ? String(localized: "只能在访达废纸篓中恢复")
-            : String(localized: "其中 \(SweepFormat.count(summary.finderOnlyRestoreCount)) 项只能在访达废纸篓中恢复")
+            : String(localized: "其中 \(summary.finderOnlyRestoreCount) 项只能在访达废纸篓中恢复", locale: SweepFormat.pluralLocale())
     }
 
     private func hasUnfinishedItems(in result: SweepBatchResult) -> Bool {

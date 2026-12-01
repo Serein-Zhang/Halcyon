@@ -1,6 +1,55 @@
 import Foundation
 import HalcyonPlatform
 
+/// Joins sentence fragments with punctuation appropriate to their script.
+public enum DisplayText {
+    private static let sentenceStops: Set<Character> = [".", "。"]
+    private static let terminalQuestionOrExclamation: Set<Character> = ["?", "!", "？", "！"]
+
+    public static func sentences(_ parts: String...) -> String {
+        var result = ""
+        var previousContainsHan = false
+        var hasPrevious = false
+
+        for part in parts {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            var end = trimmed.endIndex
+            while end > trimmed.startIndex {
+                let last = trimmed.index(before: end)
+                guard sentenceStops.contains(trimmed[last]) else { break }
+                end = last
+            }
+            let content = String(trimmed[..<end])
+            guard !content.isEmpty else { continue }
+            let containsHan = containsHanCharacter(in: content)
+            let sentence: String
+            if let last = content.last, terminalQuestionOrExclamation.contains(last) {
+                sentence = content
+            } else {
+                sentence = content + (containsHan ? "。" : ".")
+            }
+            if hasPrevious && !previousContainsHan && !containsHan {
+                result.append(" ")
+            }
+            result.append(contentsOf: sentence)
+            previousContainsHan = containsHan
+            hasPrevious = true
+        }
+        return result
+    }
+
+    private static func containsHanCharacter(in text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x323AF:
+                true
+            default:
+                false
+            }
+        }
+    }
+}
+
 /// User-selected display unit. Readings are stored, compared and alerted on in °C.
 package enum TemperatureUnit: String, CaseIterable, Identifiable, Sendable {
     case celsius
@@ -42,7 +91,11 @@ package enum DisplayFormat {
     package static let unavailable = "—"
 
     package static func number(_ value: Double, fractionDigits: Int, locale: Locale = .current) -> String {
-        value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
+        let formatted = value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
+        guard let first = formatted.first,
+            first == "-" || first == "−" || first == "–"
+        else { return formatted }
+        return "−" + String(formatted.dropFirst())
     }
 
     package static func temperatureValue(
@@ -96,12 +149,36 @@ package enum DisplayFormat {
         return value == unavailable ? unavailable : "\(value)%"
     }
 
-    /// Each fan's target in fan order, e.g. “5,100 / 4,800 RPM”.
-    package static func targets(_ targets: [Int: Int], locale: Locale = .current) -> String {
-        guard !targets.isEmpty else { return unavailable }
-        return targets.sorted { $0.key < $1.key }
-            .map { rpm($0.value, locale: locale) }
-            .joined(separator: " / ") + " RPM"
+    /// One fan keeps the compact RPM form; multiple fans are named in target order.
+    package static func targets(
+        _ targets: [Int: Int], locale: Locale = .current, bundle: Bundle = .main
+    ) -> String {
+        let ordered = targets.sorted { $0.key < $1.key }
+        guard !ordered.isEmpty else { return unavailable }
+        guard ordered.count > 1 else { return "\(rpm(ordered[0].value, locale: locale)) RPM" }
+
+        var fans: [String] = []
+        fans.reserveCapacity(ordered.count)
+        for target in ordered {
+            let speed = rpm(target.value, locale: locale)
+            fans.append(String(localized: "风扇 \(target.key + 1)：\(speed)", bundle: bundle))
+        }
+        return fans.joined(separator: " · ") + " RPM"
+    }
+
+    /// Three or more fans fit as their target RPM range; shorter lists keep their named form.
+    package static func compactTargets(
+        _ targets: [Int: Int], locale: Locale = .current, bundle: Bundle = .main
+    ) -> String {
+        guard targets.count >= 3 else {
+            return Self.targets(targets, locale: locale, bundle: bundle)
+        }
+        guard let minimum = targets.values.min(), let maximum = targets.values.max() else {
+            return unavailable
+        }
+        let lower = rpm(minimum, locale: locale)
+        guard minimum != maximum else { return "\(lower) RPM" }
+        return "\(lower)–\(rpm(maximum, locale: locale)) RPM"
     }
 }
 

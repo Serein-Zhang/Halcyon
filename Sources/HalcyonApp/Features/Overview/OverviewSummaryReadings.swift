@@ -39,15 +39,22 @@ struct SummaryReadings: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
             ForEach(readings) { reading in
-                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
-                    Text(reading.label)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: DesignTokens.Spacing.x2)
-                    value(reading)
-                        .lineLimit(1)
-                        .fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
+                        Text(reading.label)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: DesignTokens.Spacing.x2)
+                        value(reading)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                        Text(reading.label)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        value(reading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .font(DesignTokens.TypeSize.bodyFont)
                 .modifier(SummaryReadingAccessibility(reading: reading))

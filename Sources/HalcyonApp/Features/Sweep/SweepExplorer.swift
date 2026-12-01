@@ -276,7 +276,7 @@ private struct SweepLevelSummary: View {
                 .fixedSize()
                 .accessibilityLabel(size.accessibilityText)
             Text("·").accessibilityHidden(true)
-            Text(String(localized: "\(SweepFormat.count(level.children.count)) 项"))
+            Text(String(localized: "\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
                 .monospacedDigit()
                 .fixedSize()
         }

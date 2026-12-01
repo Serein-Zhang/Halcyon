@@ -158,7 +158,15 @@ struct SettingsSnapshotTests {
         }
         if wants("english") {
             try EnglishMainBundle.rendering {
-                try renderPass([("light", .aqua)], suffix: "-en")
+                try renderPass([("light", .aqua), ("dark", .darkAqua)], suffix: "-en")
+                if wants("select") {
+                    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                        try render(
+                            SelectGallery(), size: NSSize(width: 520, height: 460),
+                            appearance: appearance,
+                            to: directory.appendingPathComponent("select-menu-\(name)-en.png"))
+                    }
+                }
             }
         }
     }
@@ -490,23 +498,25 @@ private struct SelectGallery: View {
     @State private var value = "b"
 
     private let sections: [SelectMenu<String>.Section] = [
-        .init(id: 0, options: [.init("未选择", value: "")]),
+        .init(id: 0, options: [.init(String(localized: "未选择"), value: "")]),
         .init(
-            "芯片", id: 1,
+            String(localized: "芯片"), id: 1,
             options: [
                 .init("PMU tdie1", value: "a"), .init("PMU tdie2", value: "b"),
                 .init("PMU tdie3", value: "c"),
             ]),
-        .init("存储", id: 2, options: [.init("NAND CH0 temp", value: "d", detail: "IOHID")]),
+        .init(
+            String(localized: "存储"), id: 2,
+            options: [.init("NAND CH0 temp", value: "d", detail: "IOHID")]),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                SelectMenu("传感器", selection: $value, sections: sections).frame(width: 170)
-                SelectMenu("传感器", selection: $value, sections: sections)
+                SelectMenu(String(localized: "传感器"), selection: $value, sections: sections).frame(width: 170)
+                SelectMenu(String(localized: "传感器"), selection: $value, sections: sections)
                     .controlSize(.small).frame(width: 140)
-                SelectMenu("传感器", selection: $value, sections: sections)
+                SelectMenu(String(localized: "传感器"), selection: $value, sections: sections)
                     .disabled(true).frame(width: 120)
             }
             HStack(spacing: 12) {
@@ -516,7 +526,7 @@ private struct SelectGallery: View {
                     .frame(width: 200)
             }
             SelectMenuList(
-                title: "传感器", sections: sections, selection: "b", width: 260,
+                title: String(localized: "传感器"), sections: sections, selection: "b", width: 260,
                 initialHighlight: "c", choose: { _ in }, dismiss: {})
         }
         .padding(24)

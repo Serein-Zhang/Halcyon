@@ -72,6 +72,18 @@ package enum ControlStatus: Equatable {
         }
     }
 
+    /// The failed reason and restart advice remain distinct so compact surfaces can prioritize the action.
+    package var failureParts: (reason: String, suggestion: String)? {
+        guard case .failed(let fullText) = self else { return nil }
+        let suggestion = String(localized: "建议重启 Mac")
+        let renderedSuggestion = DisplayText.sentences(suggestion)
+        let reason = fullText.hasSuffix(renderedSuggestion)
+            ? String(fullText.dropLast(renderedSuggestion.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            : fullText
+        return (reason: reason, suggestion: suggestion)
+    }
+
     /// True while Halcyon has asked the helper to hold the fans.
     package var isHalcyonControlling: Bool {
         switch self {
@@ -96,7 +108,7 @@ package final class PanelState: ObservableObject {
     package static let unreachableMessage = String(
         localized: "无法连接后台助手。请在「系统设置 › 通用 › 登录项与扩展」中允许「清晏」在后台运行。")
     static let curveSensorUnreadableMessage = String(localized: "曲线使用的传感器读不到，暂时无法切换。")
-    static let curveSensorLostMessage = String(localized: "曲线使用的传感器读不到，已交回系统自动。")
+    static let curveSensorLostMessage = String(localized: "曲线使用的传感器读不到。")
     private static let recheckInterval: TimeInterval = 10
 
     package let snapshotUpdates = SampledValue<HardwareSnapshot?>(nil)
@@ -180,8 +192,9 @@ package final class PanelState: ObservableObject {
         case .applying(let targets):
             mode.curveID == nil ? .applying(mode) : .controlling(mode, targets: targets)
         case .holding(let targets): .controlling(mode, targets: targets)
-        case .fallback(let reason): .fallback(HelperReason.localized(reason))
-        case .failed(let reason): .failed(String(localized: "\(HelperReason.localized(reason)) 建议重启 Mac。"))
+        case .fallback(let reason): .fallback(HelperReason.localized(reason, fallbackCauseOnly: true))
+        case .failed(let reason):
+            .failed(DisplayText.sentences(HelperReason.localized(reason), String(localized: "建议重启 Mac")))
         case .unsupported(let reason): .unavailable(HelperReason.localized(reason))
         }
     }
@@ -749,7 +762,9 @@ package enum HelperReason {
         #"^此 Mac 报告了 ([0-9]+) 台风扇，超出已知的机型，暂不支持风扇控制。$"#, // localization-ignore: helper wire pattern
     ].map { try! NSRegularExpression(pattern: $0) }
 
-    package static func localized(_ reason: String, bundle: Bundle = .main) -> String {
+    package static func localized(
+        _ reason: String, bundle: Bundle = .main, fallbackCauseOnly: Bool = false
+    ) -> String {
         switch reason {
         case "风扇控制不可用。": return String(localized: "风扇控制不可用。", bundle: bundle) // localization-ignore: helper wire match
         case "后台助手无法识别这个请求。": return String(localized: "后台助手无法识别这个请求。", bundle: bundle) // localization-ignore: helper wire match
@@ -758,6 +773,9 @@ package enum HelperReason {
         case "没有指定要控制的风扇。": return String(localized: "没有指定要控制的风扇。", bundle: bundle) // localization-ignore: helper wire match
         case "无法读取风扇状态": return String(localized: "无法读取风扇状态", bundle: bundle) // localization-ignore: helper wire match
         case "风扇模式被系统或其他风扇软件改动，已交回系统自动": // localization-ignore: helper wire match
+            if fallbackCauseOnly {
+                return String(localized: "风扇模式被 macOS 或其他风扇应用改动。", bundle: bundle)
+            }
             return String(localized: "风扇模式被系统或其他风扇软件改动，已交回系统自动", bundle: bundle)
         case "风扇控制只支持 Apple 芯片的 Mac，监测功能不受影响。": // localization-ignore: helper wire match
             return String(localized: "风扇控制只支持 Apple 芯片的 Mac，监测功能不受影响。", bundle: bundle)
@@ -795,9 +813,23 @@ package enum HelperReason {
                 return String(localized: "风扇 \(values[0]) 的模式为未知值（\(values[1])=\(values[2])），未覆盖该模式。", bundle: bundle)
             case 5: return String(localized: "风扇 \(values[0]) 未能交回系统自动", bundle: bundle)
             case 6: return String(localized: "风扇 \(values[0]) 未能进入手动模式", bundle: bundle)
-            case 7: return String(localized: "系统热压力升高（\(pressure(values[0], bundle: bundle))），已交回系统自动", bundle: bundle)
-            case 8: return String(localized: "芯片温度持续达到 \(values[0]) °C，已交回系统自动", bundle: bundle)
-            case 9: return String(localized: "未能重新设定风扇转速（\(localized(values[0], bundle: bundle))），已交回系统自动", bundle: bundle)
+            case 7:
+                let localizedPressure = pressure(values[0], bundle: bundle)
+                if fallbackCauseOnly {
+                    return String(localized: "系统热压力升高（\(localizedPressure)）。", bundle: bundle)
+                }
+                return String(localized: "系统热压力升高（\(localizedPressure)），已交回系统自动", bundle: bundle)
+            case 8:
+                if fallbackCauseOnly {
+                    return String(localized: "芯片温度持续达到 \(values[0]) °C。", bundle: bundle)
+                }
+                return String(localized: "芯片温度持续达到 \(values[0]) °C，已交回系统自动", bundle: bundle)
+            case 9:
+                let localizedReason = localized(values[0], bundle: bundle)
+                if fallbackCauseOnly {
+                    return String(localized: "未能重新设定风扇转速（\(localizedReason)）。", bundle: bundle)
+                }
+                return String(localized: "未能重新设定风扇转速（\(localizedReason)），已交回系统自动", bundle: bundle)
             case 10: return String(localized: "风扇 \(values[0]) 未能在 \(values[1]) 秒内达到 \(values[2]) RPM（实测 \(values[3])）", bundle: bundle)
             case 11: return String(localized: "风扇 \(values[0]) 转速异常（实测 \(values[1]) RPM）", bundle: bundle)
             case 12: return String(localized: "风扇 \(values[0]) 仍为手动模式（\(values[1])=\(values[2])）", bundle: bundle)

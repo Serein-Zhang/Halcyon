@@ -70,17 +70,24 @@ package struct SelectMenu<Value: Hashable>: View {
             isPresented.toggle()
         } label: {
             SelectMenuTrigger(
-                text: selectedTitle, isOpen: isPresented, isHovered: isHovered && isEnabled,
+                text: selectedTitle, isOpen: isPresented && isEnabled,
+                isHovered: isHovered && isEnabled,
                 compact: controlSize == .small || controlSize == .mini)
         }
         .buttonStyle(.plain)
         .focused($triggerFocused)
-        .opacity(isEnabled ? 1 : 0.4)
         .onHover { inside in
+            guard isEnabled else { return }
             withAnimation(
                 DesignTokens.Motion.animation(
                     for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
             ) { isHovered = inside }
+        }
+        .onChange(of: isEnabled) { enabled in
+            if !enabled {
+                isHovered = false
+                isPresented = false
+            }
         }
         .background {
             SelectMenuPanelAnchor(
@@ -105,6 +112,14 @@ struct SelectMenuTrigger: View {
     let isOpen: Bool
     let isHovered: Bool
     let compact: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(text: String, isOpen: Bool, isHovered: Bool, compact: Bool) {
+        self.text = text
+        self.isOpen = isOpen
+        self.isHovered = isHovered
+        self.compact = compact
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
@@ -112,7 +127,9 @@ struct SelectMenuTrigger: View {
             Text(text)
                 .font(.system(size: DesignTokens.TypeSize.body, weight: .regular))
                 .foregroundStyle(
-                    text == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                    !isEnabled ? DesignTokens.Colors.textSecondary
+                        : (text == "—"
+                            ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
@@ -127,12 +144,13 @@ struct SelectMenuTrigger: View {
             shape
                 .fill(DesignTokens.Colors.hoverFill)
                 .overlay {
-                    shape.fill(DesignTokens.Colors.hoverFill).opacity(isHovered ? 1 : 0)
+                    shape.fill(DesignTokens.Colors.hoverFill).opacity(isEnabled && isHovered ? 1 : 0)
                 }
         }
         .overlay {
             shape.strokeBorder(
-                isOpen ? DesignTokens.Colors.accentFill.opacity(0.7) : DesignTokens.Colors.hairline,
+                isEnabled && isOpen
+                    ? DesignTokens.Colors.accentFill.opacity(0.7) : DesignTokens.Colors.hairline,
                 lineWidth: 1)
         }
         .contentShape(shape)

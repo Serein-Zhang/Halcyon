@@ -29,6 +29,13 @@ extension DailyTool {
         case .cleanKeyboard: "keyboard"
         }
     }
+    var deactivationTitle: String {
+        switch self {
+        case .keepAwake: String(localized: "关闭保持唤醒")
+        case .hideDesktopIcons: String(localized: "显示桌面图标")
+        case .cleanKeyboard: String(localized: "停止")
+        }
+    }
 }
 
 enum KeepAwakeDuration: Int, CaseIterable, Identifiable {
@@ -149,7 +156,7 @@ struct DailyToolsContent: View {
                         .padding(.top, DesignTokens.Spacing.x2)
                     actionsCard
                     Text(String(localized: "持续工具在退出清晏时结束；即时操作不会自动撤销。"))
-                        .font(DesignTokens.TypeSize.metadataFont)
+                        .font(DesignTokens.TypeSize.bodyFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -371,23 +378,21 @@ struct DailyToolsContent: View {
 
     private func toolButtonTitle(_ tool: DailyTool) -> String {
         if model.pendingTools.contains(tool) { return String(localized: "处理中…") }
-        if case .failed(_, true)? = model.states[tool] { return String(localized: "尝试恢复") }
-        if canRestore(tool) {
-            return tool == .cleanKeyboard ? String(localized: "停止") : String(localized: "恢复")
-        }
+        if canRestore(tool) { return tool.deactivationTitle }
         if case .failed? = model.states[tool] { return String(localized: "重试启用") }
         return String(localized: "启用")
     }
 
     private func toolButtonAccessibilityLabel(_ tool: DailyTool) -> String {
         let action = toolButtonTitle(tool)
+        if canRestore(tool), !model.pendingTools.contains(tool), tool != .cleanKeyboard {
+            return action
+        }
         return String(localized: "\(action) \(tool.title)")
     }
 
     private var actionsCard: some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "一次性动作"), symbol: "bolt")
-        } content: {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(DailyToolAction.allCases.enumerated()), id: \.element) { index, action in
                     if index > 0 { HairlineDivider() }
@@ -532,31 +537,17 @@ private struct DailyToolsCountdown: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1, paused: !surfaceIsActive)) { _ in
-            let remaining = deadline.timeIntervalSince(now())
-            if remaining <= 0 {
-                Text(String(localized: "正在确认恢复"))
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            } else {
-                Text(remainingLabel(seconds: Int(ceil(remaining))))
-                    .font(DesignTokens.TypeSize.cardReadoutFont.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            let seconds = Int(ceil(deadline.timeIntervalSince(now())))
+            Text(DailyToolsCountdownFormatter.label(seconds: seconds))
+                .font(
+                    seconds > 0
+                        ? DesignTokens.TypeSize.cardReadoutFont.monospacedDigit()
+                        : DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(
+                    seconds > 0
+                        ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func remainingLabel(seconds: Int) -> String {
-        let hours = seconds / 3_600
-        let minutes = seconds % 3_600 / 60
-        let remainder = seconds % 60
-        if hours > 0 {
-            return String(localized: "剩余 \(hours) 小时 \(minutes) 分 \(remainder) 秒")
-        }
-        if minutes > 0 {
-            return String(localized: "剩余 \(minutes) 分 \(remainder) 秒")
-        }
-        return String(localized: "剩余 \(remainder) 秒")
     }
 }
 

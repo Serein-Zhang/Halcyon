@@ -62,7 +62,9 @@ enum StatusItemsRenderer {
         let lines = presentation.lines.map { line in
             var lineWidth: CGFloat = 0
             let slots = line.enumerated().map { column, part in
-                let label = NSAttributedString(string: part.label, attributes: attributes)
+                let symbol = symbols[part.symbol]
+                let label = NSAttributedString(
+                    string: labelText(for: part, iconVisible: symbol != nil), attributes: attributes)
                 let reading = NSAttributedString(string: part.reading, attributes: attributes)
                 let measured = reading.size().width
                 let template: CGFloat
@@ -75,7 +77,6 @@ enum StatusItemsRenderer {
                     }
                 }
                 let reserved = max(template, measured)
-                let symbol = symbols[part.symbol]
                 let lead = (symbol == nil ? 0 : iconSize + iconGap) + label.size().width
                 let width = lead + reserved
                 lineWidth += (column == 0 ? 0 : horizontalGap) + width
@@ -114,5 +115,14 @@ enum StatusItemsRenderer {
         }
         result.isTemplate = true
         return result
+    }
+
+    static func labelText(
+        for part: StatusItemsPresentation.Part, iconVisible: Bool
+    ) -> String {
+        guard iconVisible && (part.symbol == "arrow.down" || part.symbol == "arrow.up") else {
+            return part.label
+        }
+        return ""
     }
 }

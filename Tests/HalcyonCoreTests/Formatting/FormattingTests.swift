@@ -15,7 +15,25 @@ private let english = Locale(identifier: "en_US")
     #expect(TemperatureUnit.celsius.celsius(fromValue: 51) == 51)
 }
 
-@Test func unknownValuesFormatAsADashNeverAsZero() {
+@Test func displayTextNormalizesPunctuationAndJoinsByLanguage() {
+    #expect(DisplayText.sentences("  Reason. ", " Advice ") == "Reason. Advice.")
+    #expect(DisplayText.sentences("原因。", "建议") == "原因。建议。")
+    #expect(DisplayText.sentences("原因", "建议。") == "原因。建议。")
+}
+
+@Test func displayTextPreservesQuestionAndExclamationEndings() {
+    #expect(DisplayText.sentences("Really?", "Stop!") == "Really? Stop!")
+    #expect(DisplayText.sentences("继续？") == "继续？")
+    #expect(DisplayText.sentences("注意！") == "注意！")
+}
+
+@Test func negativeNumbersUseTheChartMinusSign() {
+    #expect(DisplayFormat.number(-19.8, fractionDigits: 1, locale: posix) == "−19.8")
+    #expect(DisplayFormat.number(19.8, fractionDigits: 1, locale: posix) == "19.8")
+}
+
+
+@Test func unknownValuesFormatAsADashNeverAsZero() throws {
     #expect(DisplayFormat.temperature(nil, unit: .celsius) == "—")
     #expect(DisplayFormat.temperature(Double.nan, unit: .fahrenheit) == "—")
     #expect(DisplayFormat.temperature(84.56, unit: .celsius, locale: posix) == "84.6 °C")
@@ -31,8 +49,45 @@ private let english = Locale(identifier: "en_US")
     #expect(DisplayFormat.watts(62.44, locale: posix) == "62.4 W")
     #expect(DisplayFormat.percent(0.346, locale: posix) == "35%")
     #expect(DisplayFormat.percent(nil) == "—")
-    #expect(DisplayFormat.targets([1: 4701, 0: 4100], locale: english) == "4,100 / 4,701 RPM")
+    let project = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let englishBundle = try #require(
+        Bundle(url: project.appendingPathComponent("Resources/App/Localization/en.lproj")))
+    #expect(
+        DisplayFormat.targets([1: 4701, 0: 4100], locale: english, bundle: englishBundle)
+            == "Fan 1: 4,100 · Fan 2: 4,701 RPM")
+    #expect(
+        DisplayFormat.targets([3: 4701, 1: 4100], locale: english, bundle: englishBundle)
+            == "Fan 2: 4,100 · Fan 4: 4,701 RPM")
+    #expect(
+        DisplayFormat.targets([1: 4701, 0: 4100], locale: english)
+            == "风扇 1：4,100 · 风扇 2：4,701 RPM")
+    #expect(DisplayFormat.targets([0: 4100], locale: english) == "4,100 RPM")
     #expect(DisplayFormat.targets([:]) == "—")
+}
+
+@Test func compactTargetsSummarizeThreeFansAndNameShorterLists() throws {
+    let chinese = Locale(identifier: "zh_CN")
+    let distinct: [Int: Int] = [2: 4650, 0: 4100, 1: 4350]
+    let equal: [Int: Int] = [0: 4500, 1: 4500, 2: 4500]
+    #expect(DisplayFormat.compactTargets(distinct, locale: chinese) == "4,100–4,650 RPM")
+    #expect(DisplayFormat.compactTargets(equal, locale: chinese) == "4,500 RPM")
+
+    let project = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let englishBundle = try #require(
+        Bundle(url: project.appendingPathComponent("Resources/App/Localization/en.lproj")))
+    #expect(
+        DisplayFormat.compactTargets(distinct, locale: english, bundle: englishBundle)
+            == "4,100–4,650 RPM")
+    #expect(
+        DisplayFormat.compactTargets(equal, locale: english, bundle: englishBundle)
+            == "4,500 RPM")
+    #expect(
+        DisplayFormat.compactTargets([1: 4700, 0: 4100], locale: english, bundle: englishBundle)
+            == "Fan 1: 4,100 · Fan 2: 4,700 RPM")
 }
 
 private func reading(_ celsius: Double?) -> TemperatureReading? {

@@ -83,6 +83,7 @@ private struct PerformancePageContent: View {
                             snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
                             historyWindowCache: historyWindowCache,
                             chartRange: chartRange, historyLength: historyLength)
+                        MemoryCardCompactHeaderProbe()
                     }
                 }
             }
@@ -163,13 +164,13 @@ private struct PerformanceCardsLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? minimumColumnWidth
-        let columns = width >= minimumColumnWidth * 2 + spacing ? 2 : 1
+        let columns = columnCount(width: width, subviews: subviews)
         let cellWidth = (width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
         let cellProposal = ProposedViewSize(width: cellWidth, height: nil)
         var leading: CGFloat = 0
         var trailing: CGFloat = 0
-        for index in subviews.indices {
-            let height = subviews[index].sizeThatFits(cellProposal).height + spacing
+        for (index, card) in subviews.dropLast().enumerated() {
+            let height = card.sizeThatFits(cellProposal).height + spacing
             if index % columns == 0 { leading += height } else { trailing += height }
         }
         return CGSize(width: width, height: max(0, max(leading, trailing) - spacing))
@@ -178,20 +179,28 @@ private struct PerformanceCardsLayout: Layout {
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        let columns = bounds.width >= minimumColumnWidth * 2 + spacing ? 2 : 1
+        let columns = columnCount(width: bounds.width, subviews: subviews)
         let width = (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
         let cellProposal = ProposedViewSize(width: width, height: nil)
         var leading = bounds.minY
         var trailing = bounds.minY
-        for index in subviews.indices {
+        for (index, card) in subviews.dropLast().enumerated() {
             let isLeading = index % columns == 0
-            subviews[index].place(
+            card.place(
                 at: CGPoint(
                     x: bounds.minX + (isLeading ? 0 : width + spacing),
                     y: isLeading ? leading : trailing),
                 anchor: .topLeading, proposal: cellProposal)
-            let height = subviews[index].sizeThatFits(cellProposal).height + spacing
+            let height = card.sizeThatFits(cellProposal).height + spacing
             if isLeading { leading += height } else { trailing += height }
         }
+    }
+
+    private func columnCount(width: CGFloat, subviews: Subviews) -> Int {
+        // Two columns are possible only when every compact pressure header fits on one line.
+        // A narrower card can then wrap its header without misaligning a neighbouring card.
+        let headerWidth = subviews.last?.sizeThatFits(.unspecified).width ?? 0
+        let minimumWidth = max(minimumColumnWidth, headerWidth + 2 * DesignTokens.Spacing.cardPadding)
+        return width >= minimumWidth * 2 + spacing ? 2 : 1
     }
 }

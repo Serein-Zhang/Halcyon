@@ -108,20 +108,17 @@ struct ControlStatusContent: View {
                 }
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                     statusDetails
-                    statusAction.padding(.leading, 32)
+                    statusAction.padding(.leading, ModeRowIcon.width + DesignTokens.Spacing.x2)
                 }
             }
+            .padding(.horizontal, DesignTokens.Spacing.x3)
             if let hint { hintRow(hint) }
         }
     }
 
     private var statusDetails: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 20)
-                .accessibilityHidden(true)
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+            ModeRowIcon(symbol: symbol, tint: tint)
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 Text(title)
                     .font(DesignTokens.TypeSize.cardTitleFont)

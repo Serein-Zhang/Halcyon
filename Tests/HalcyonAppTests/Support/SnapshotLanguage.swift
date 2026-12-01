@@ -69,6 +69,11 @@ private final class LocalizedMainBundle: Bundle, @unchecked Sendable {
     nonisolated(unsafe) private static var table: Bundle?
     nonisolated(unsafe) private static var entryPointsInstalled = false
 
+    override var preferredLocalizations: [String] {
+        guard let table = Self.table else { return super.preferredLocalizations }
+        return [table.bundleURL.deletingPathExtension().lastPathComponent]
+    }
+
     /// Switches `Bundle.main` to `language` and returns the closure that switches it back.
     /// Nested passes restore whatever class and table the enclosing pass had installed.
     @MainActor

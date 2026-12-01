@@ -22,6 +22,7 @@ struct EnglishUISnapshots {
             try PerformancePageSnapshots().renderPerformancePage()
             try SensorsPageSnapshots().renderSensorsPage()
             try await FanControlSnapshots().renderFanControlPagesAndInstallSheets()
+            try await FanControlSnapshots().renderLongSensorNarrow()
             try await SweepSnapshotTests().renderSweepStates()
             try SettingsSnapshotTests().renderSettings()
             try HelpSnapshotTests().renderHelpAndOnboarding()

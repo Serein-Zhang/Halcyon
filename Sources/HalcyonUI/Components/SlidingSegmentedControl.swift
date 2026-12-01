@@ -39,7 +39,6 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     let options: [SegmentedControl<Value>.Option]
     @Binding var selection: Value
     let contentWidth: Bool
-    var visibleBounds: CGRect? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
@@ -59,7 +58,9 @@ struct SlidingSelectionRail<Value: Hashable>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-        HStack(spacing: 0) {
+        let layout = contentWidth
+            ? AnyLayout(CategoryTabsFlow()) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             ForEach(options.indices, id: \.self) { index in
                 let option = options[index]
                 Button {
@@ -71,14 +72,17 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                     Text(option.title)
                         .font(.system(size: DesignTokens.TypeSize.body, weight: .medium))
                         .foregroundStyle(
-                            option.id == selection || (isEnabled && hovered == option.id)
-                                ? DesignTokens.Colors.textPrimary
-                                : DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                            !isEnabled
+                                ? DesignTokens.Colors.textSecondary
+                                : (option.id == selection || hovered == option.id
+                                    ? DesignTokens.Colors.textPrimary
+                                    : DesignTokens.Colors.textSecondary))
+                        .lineLimit(contentWidth ? nil : 1)
+                        .fixedSize(horizontal: !contentWidth, vertical: contentWidth)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: contentWidth ? nil : .infinity)
-                        .frame(height: height - 4)
+                        .frame(minHeight: contentWidth ? height - 4 : nil)
+                        .frame(height: contentWidth ? nil : height - 4)
                         .background {
                             // Hover only brightens the label: one surface — the slider — marks
                             // the selection, so two options never look selected at once.
@@ -96,6 +100,7 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .onHover { inside in
+                    guard isEnabled else { return }
                     withAnimation(
                         surfaceIsActive
                             ? (inside ? DesignTokens.Motion.hoverIn : DesignTokens.Motion.hoverOut)
@@ -116,7 +121,8 @@ struct SlidingSelectionRail<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .frame(height: height)
+        .frame(minHeight: contentWidth ? height : nil)
+        .frame(height: contentWidth ? nil : height)
         .coordinateSpace(name: slider)
         .onPreferenceChange(SelectionOptionFramesKey.self) { optionFrames = $0 }
         .background(DesignTokens.Colors.hoverFill, in: shape)
@@ -132,11 +138,13 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                     isFocused: nativeFocus.isFocused, isEnabled: isEnabled) ? 1 : 0)
                 .allowsHitTesting(false)
         }
-        .opacity(isEnabled ? 1 : 0.4)
         .animation(
             surfaceIsActive
                 ? DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion) : nil,
             value: selection)
+        .onChange(of: isEnabled) { enabled in
+            if !enabled { hovered = nil }
+        }
         .onChange(of: nativeFocus.isFocused) { focused in
             focusRing.focusDidChange(isFocused: focused)
         }
@@ -148,7 +156,7 @@ struct SlidingSelectionRail<Value: Hashable>: View {
         .overlay {
             SelectionAccessibilityBridge(
                 title: title, options: options, selection: $selection,
-                optionFrames: optionFrames, visibleBounds: visibleBounds,
+                optionFrames: optionFrames,
                 isEnabled: isEnabled, isRightToLeft: layoutDirection == .rightToLeft,
                 focus: nativeFocus)
                 .allowsHitTesting(false)
@@ -158,16 +166,68 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     private var selectedSurface: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule, style: .continuous)
         return shape
-            // Dark: one more hoverFill layer on the track, so the thumb reads lighter than the
-            // groove (a solid surfaceRaised thumb read darker than the 8% white track).
-            .fill(colorScheme == .dark ? DesignTokens.Colors.hoverFill : DesignTokens.Colors.surface)
+            // Disabled choices remain readable but lose the raised, interactive thumb.
+            .fill(
+                !isEnabled ? DesignTokens.Colors.surfaceRaised
+                    : (colorScheme == .dark
+                        ? DesignTokens.Colors.hoverFill : DesignTokens.Colors.surface))
             .overlay(alignment: .top) {
-                shape
-                    .strokeBorder(DesignTokens.Colors.edgeHighlight, lineWidth: 1)
+                if isEnabled {
+                    shape.strokeBorder(DesignTokens.Colors.edgeHighlight, lineWidth: 1)
+                }
             }
             .shadow(
-                color: colorScheme == .light ? DesignTokens.Colors.lightShadow : .clear,
+                color: isEnabled && colorScheme == .light
+                    ? DesignTokens.Colors.lightShadow : .clear,
                 radius: 2, x: 0, y: 1)
+    }
+}
+
+/// Keep each category together, wrapping at the same zero gap as the single-row rail.
+private struct CategoryTabsFlow: Layout {
+    typealias Cache = ()
+
+    func sizeThatFits(
+        proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache
+    ) -> CGSize {
+        arrange(subviews: subviews, width: proposal.width)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache
+    ) {
+        _ = arrange(subviews: subviews, width: bounds.width, in: bounds)
+    }
+
+    private func arrange(
+        subviews: Subviews, width: CGFloat?, in bounds: CGRect? = nil
+    ) -> CGSize {
+        let availableWidth = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let idealSize = subview.sizeThatFits(.unspecified)
+            let size = idealSize.width > availableWidth
+                ? subview.sizeThatFits(ProposedViewSize(width: availableWidth, height: nil))
+                : idealSize
+            if x > 0 && x + size.width > availableWidth {
+                x = 0
+                y += rowHeight + DesignTokens.Spacing.x1
+                rowHeight = 0
+            }
+            if let bounds {
+                subview.place(
+                    at: CGPoint(x: bounds.minX + x, y: bounds.minY + y),
+                    anchor: .topLeading, proposal: ProposedViewSize(size))
+            }
+            x += size.width
+            usedWidth = max(usedWidth, x)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: usedWidth, height: y + rowHeight)
     }
 }
 

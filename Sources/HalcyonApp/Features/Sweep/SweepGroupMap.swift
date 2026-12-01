@@ -320,7 +320,10 @@ private struct SweepGroupTile: View {
                     }
                     labels(
                         label.content,
-                        showsIcon: size.width - SweepTileLabel.padding * 2 - trailingReserve >= 64)
+                        showsIcon: size.width - SweepTileLabel.padding * 2 - trailingReserve >= 64,
+                        availableWidth: max(0, size.width - SweepTileLabel.padding * 2 - trailingReserve),
+                        availableHeight: max(0, size.height - SweepTileLabel.padding * 2
+                            - (label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)))
                         .padding(SweepTileLabel.padding)
                         .padding(.trailing, trailingReserve)
                         .padding(.top, label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)
@@ -349,31 +352,35 @@ private struct SweepGroupTile: View {
             .buttonStyle(.plain)
             .focusable(false)
             .onHover(perform: onHover)
-            .help(String(localized: "\(group.title) · \(sizeText) · \(SweepFormat.count(group.nodes.count)) 处位置"))
+            .help(String(localized: "\(group.title) · \(sizeText) · \(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(String(localized: "\(group.title)，\(SweepFormat.count(group.nodes.count)) 处位置"))
+            .accessibilityLabel(String(localized: "\(group.title)，\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
             .accessibilityValue(sizeText)
             .accessibilityHint(isExpanded ? String(localized: "收起位置") : String(localized: "展开位置"))
         }
     }
 
     @ViewBuilder
-    private func labels(_ content: SweepTileLabel.Content, showsIcon: Bool) -> some View {
+    private func labels(
+        _ content: SweepTileLabel.Content, showsIcon: Bool, availableWidth: CGFloat, availableHeight: CGFloat
+    ) -> some View {
         switch content {
         case .nameAndSize:
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     if showsIcon, let owner = group.owner {
                         SweepOwnerIcon(
                             owner: owner, size: 14, trailingGap: 5,
                             fallbackSymbol: group.nodes.first?.kindSymbol ?? "folder.fill")
-                    } else if let category = group.category {
+                    } else if showsIcon, let category = group.category {
                         Image(systemName: category.symbol)
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .frame(width: 14)
                             .padding(.trailing, 5)
                     }
-                    title(size: 12)
+                    title(size: 12, width: max(0, availableWidth - (showsIcon ? 19 : 0)),
+                          height: max(0, availableHeight - SweepTileLabel.sizeLineHeight - 2))
                 }
                 ViewThatFits(in: .horizontal) {
                     Text(sizeText)
@@ -384,7 +391,7 @@ private struct SweepGroupTile: View {
                 }
             }
         case .name:
-            title(size: 11)
+            title(size: 11, width: availableWidth, height: availableHeight)
         case .size:
             ViewThatFits(in: .horizontal) {
                 Text(sizeText)
@@ -398,12 +405,10 @@ private struct SweepGroupTile: View {
         }
     }
 
-    private func title(size: CGFloat) -> some View {
-        Text(group.title)
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(DesignTokens.Colors.textPrimary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+    private func title(size: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+        SweepWrappedTileName(
+            name: group.title, fontSize: size, color: DesignTokens.Colors.textPrimary,
+            availableWidth: width, availableHeight: height)
     }
 }
 
@@ -421,8 +426,8 @@ private struct SweepGroupRestTile: View {
 
     private var title: String {
         byOwner
-            ? String(localized: "其余 \(SweepFormat.count(count)) 个应用")
-            : String(localized: "其余 \(SweepFormat.count(count)) 类")
+            ? String(localized: "其余 \(count) 个应用", locale: SweepFormat.pluralLocale())
+            : String(localized: "其余 \(count) 类", locale: SweepFormat.pluralLocale())
     }
 
     private var sizeText: String {
@@ -503,7 +508,7 @@ struct SweepGroupReadout: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: DesignTokens.Spacing.x2)
-                Text(String(localized: "\(SweepFormat.count(group.nodes.count)) 处位置"))
+                Text(String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .fixedSize()
                 Text(group.allocated == 0 && group.unknownCount > 0
@@ -527,8 +532,8 @@ struct SweepGroupReadout: View {
                 let size = SweepFormat.bytes(amount)
                 ViewThatFits(in: .horizontal) {
                     Text(byOwner
-                        ? String(localized: "其余 \(SweepFormat.count(rest.count)) 个应用")
-                        : String(localized: "其余 \(SweepFormat.count(rest.count)) 类"))
+                        ? String(localized: "其余 \(rest.count) 个应用", locale: SweepFormat.pluralLocale())
+                        : String(localized: "其余 \(rest.count) 类", locale: SweepFormat.pluralLocale()))
                         .fixedSize()
                     Text(String(localized: "其余")).fixedSize()
                 }

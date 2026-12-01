@@ -28,7 +28,7 @@ struct SweepDeletionSheet: View {
                 }
                 .font(.system(size: 15, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-                Text("将永久删除 \(SweepFormat.count(prompt.count)) 项，分配大小共 \(allocatedSizeLabel)。这些项目不会进入废纸篓，删除后无法撤销。")
+                Text(String(localized: "将永久删除 \(prompt.count) 项，分配大小共 \(allocatedSizeLabel)。这些项目不会进入废纸篓，删除后无法撤销。", locale: SweepFormat.pluralLocale()))
                     .monospacedDigit()
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -44,7 +44,7 @@ struct SweepDeletionSheet: View {
                     deletionRow(for: item)
                 }
                 if prompt.unlistedRootCount > 0 {
-                    Text("以及另外 \(SweepFormat.count(prompt.unlistedRootCount)) 个所选项目")
+                    Text(String(localized: "以及另外 \(prompt.unlistedRootCount) 个所选项目", locale: SweepFormat.pluralLocale()))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(metadataTint)
                 }
@@ -62,7 +62,7 @@ struct SweepDeletionSheet: View {
                 Button("取消", action: onCancel)
                     .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                Button("永久删除 \(SweepFormat.count(prompt.count)) 项", role: .destructive, action: onConfirm)
+                Button(String(localized: "永久删除 \(prompt.count) 项", locale: SweepFormat.pluralLocale()), role: .destructive, action: onConfirm)
                     .buttonStyle(PrimaryButtonStyle(tint: DesignTokens.Colors.statusCritical))
             }
         }

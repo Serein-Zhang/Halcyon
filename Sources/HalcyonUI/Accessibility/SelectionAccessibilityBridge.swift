@@ -26,7 +26,6 @@ struct SelectionAccessibilityBridge<Value: Hashable>: NSViewRepresentable {
     let options: [SegmentedControl<Value>.Option]
     @Binding var selection: Value
     let optionFrames: [Int: CGRect]
-    let visibleBounds: CGRect?
     let isEnabled: Bool
     let isRightToLeft: Bool
     let focus: SelectionControlFocus
@@ -49,7 +48,7 @@ struct SelectionAccessibilityBridge<Value: Hashable>: NSViewRepresentable {
                     guard let index, options.indices.contains(index) else { return }
                     binding.wrappedValue = options[index].id
                 }),
-            optionFrames: optionFrames, visibleBounds: visibleBounds,
+            optionFrames: optionFrames,
             isEnabled: isEnabled, isRightToLeft: isRightToLeft)
     }
 
@@ -66,7 +65,6 @@ final class SelectionRadioGroup: NSControl {
     private(set) var radioButtons: [SelectionRadioButton] = []
     private var selection: Binding<Int?> = .constant(nil)
     private var optionFrames: [Int: CGRect] = [:]
-    private var viewport: CGRect?
     private var isRightToLeft = false
     private var lastReportedSelection: Int?
     private var focusedIndex: Int?
@@ -89,14 +87,13 @@ final class SelectionRadioGroup: NSControl {
 
     func update(
         title: String, optionCount: Int, labelAt: (Int) -> String, selection: Binding<Int?>,
-        optionFrames: [Int: CGRect], visibleBounds: CGRect?,
+        optionFrames: [Int: CGRect],
         isEnabled: Bool, isRightToLeft: Bool
     ) {
-        var layoutChanged = self.optionFrames != optionFrames || viewport != visibleBounds
+        var layoutChanged = self.optionFrames != optionFrames
         setAccessibilityLabel(title)
         self.selection = selection
         self.optionFrames = optionFrames
-        viewport = visibleBounds
         self.isRightToLeft = isRightToLeft
         self.isEnabled = isEnabled
         if radioButtons.count != optionCount
@@ -146,14 +143,13 @@ final class SelectionRadioGroup: NSControl {
     }
 
     override func accessibilityFrame() -> NSRect {
-        screenFrame(for: bounds.intersection(viewport ?? bounds))
+        screenFrame(for: bounds)
     }
 
-    // AppKit assumes the point already lies inside the receiver; options scrolled out of the
-    // category viewport must not answer. Only a Sendable fact crosses the isolation boundary.
+    // AppKit assumes the point already lies inside the receiver.
     nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        let inViewport = MainActor.assumeIsolated { accessibilityFrame().contains(point) }
-        return inViewport ? super.accessibilityHitTest(point) : nil
+        let inside = MainActor.assumeIsolated { accessibilityFrame().contains(point) }
+        return inside ? super.accessibilityHitTest(point) : nil
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -228,7 +224,7 @@ final class SelectionRadioGroup: NSControl {
 
     private func isVisible(index: Int) -> Bool {
         guard let frame = optionFrames[index] else { return false }
-        return !frame.intersection(bounds).intersection(viewport ?? bounds).isEmpty
+        return !frame.intersection(bounds).isEmpty
     }
 
     private func screenFrame(for rect: NSRect) -> NSRect {

@@ -202,7 +202,7 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
         let result = StatusItemsText.make(snapshot, configuration: configuration, unit: .celsius, locale: locale)
         let parts = result.lines[0]
         #expect(parts.map(\.label) == ["", "CPU "])
-        #expect(parts.map(\.reading) == ["-12°C", "9%"])
+        #expect(parts.map(\.reading) == ["−12°C", "9%"])
         #expect(parts.map(\.reservation) == [.sample("125.0°C"), .sample("100%")])
     }
 

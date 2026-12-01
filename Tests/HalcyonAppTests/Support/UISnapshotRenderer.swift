@@ -292,22 +292,28 @@ struct UISnapshotRenderer {
         @State private var refusedRequest: Int?
 
         private let modeOptions: [SegmentedControl<Int>.Option] = [
-            .init("自动", value: 0), .init("自定", value: 1), .init("全速", value: 2),
-        ]
-        private let englishModes: [SegmentedControl<Int>.Option] = [
-            .init("System automatic", value: 0), .init("Custom curve", value: 1),
-            .init("Full speed", value: 2),
+            .init(String(localized: "系统自动"), value: 0),
+            .init(String(localized: "均衡"), value: 1),
+            .init(String(localized: "强劲"), value: 2),
+            .init(String(localized: "全速"), value: 3),
         ]
         private let categories: [SegmentedControl<Int>.Option] = [
-            .init("通用", value: 0), .init("外观", value: 1), .init("模块", value: 2),
-            .init("菜单栏", value: 3), .init("快捷键", value: 4), .init("通知", value: 5),
-            .init("助手", value: 6), .init("关于", value: 7),
+            .init(String(localized: "通用"), value: 0), .init(String(localized: "外观"), value: 1),
+            .init(String(localized: "模块"), value: 2), .init(String(localized: "菜单栏"), value: 3),
+            .init(String(localized: "快捷键"), value: 4), .init(String(localized: "通知"), value: 5),
+            .init(String(localized: "助手"), value: 6), .init(String(localized: "关于"), value: 7),
+        ]
+        // Long English labels below are deliberate layout-pressure samples, not localized UI text.
+        private let englishModeOptions: [SegmentedControl<Int>.Option] = [
+            .init(String("System automatic"), value: 0),
+            .init(String("Custom curve"), value: 1),
+            .init(String("Full speed"), value: 2),
         ]
         private let englishCategories: [SegmentedControl<Int>.Option] = [
-            .init("General preferences", value: 0), .init("Appearance", value: 1),
-            .init("Enabled modules", value: 2), .init("Menu bar items", value: 3),
-            .init("Keyboard shortcuts", value: 4), .init("Notifications", value: 5),
-            .init("System helper", value: 6), .init("About Halcyon", value: 7),
+            .init(String("General preferences"), value: 0), .init(String("Appearance"), value: 1),
+            .init(String("Enabled modules"), value: 2), .init(String("Menu bar items"), value: 3),
+            .init(String("Keyboard shortcuts"), value: 4), .init(String("Notifications"), value: 5),
+            .init(String("System helper"), value: 6), .init(String("About Halcyon"), value: 7),
         ]
 
         var body: some View {
@@ -316,8 +322,9 @@ struct UISnapshotRenderer {
                     .font(DesignTokens.TypeSize.pageTitleFont)
                 Text("Isolated fixture · no hardware actions")
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                row("Fan mode · AX name: 风扇模式") {
-                    SegmentedControl("风扇模式", options: modeOptions, selection: $mode)
+                row("Fan Mode · AX name: \(String(localized: "风扇模式"))") {
+                    SegmentedControl(
+                        String(localized: "风扇模式"), options: modeOptions, selection: $mode)
                 }
                 row("Small") {
                     SegmentedControl("Small mode", options: modeOptions, selection: $mode)
@@ -331,26 +338,28 @@ struct UISnapshotRenderer {
                 }
                 row("Long English labels") {
                     SegmentedControl(
-                        "English mode", options: englishModes, selection: $englishMode)
+                        "English mode", options: englishModeOptions, selection: $englishMode)
                 }
                 row("Rejected setter · selection must remain Automatic") {
                     SegmentedControl(
-                        "Confirmation fixture", options: englishModes,
+                        "Confirmation fixture", options: modeOptions,
                         selection: Binding(get: { 0 }, set: { refusedRequest = $0 }))
                     Text(refusedRequest.map { "Rejected request: \($0)" } ?? "No request")
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 row("Categories · intrinsic width, left aligned") {
-                    CategoryTabs("设置分类", options: categories, selection: $category)
-                }
-                row("English overflow · selected item starts offscreen") {
                     CategoryTabs(
-                        "Settings categories", options: englishCategories,
+                        String(localized: "设置分类"), options: categories, selection: $category)
+                }
+                row("English wrapping · long selected label spans multiple lines") {
+                    CategoryTabs(
+                        String("Settings categories"), options: englishCategories,
                         selection: $englishCategory)
+                        .frame(width: 320)
                 }
                 row("Disabled categories") {
                     CategoryTabs(
-                        "Disabled categories", options: englishCategories, selection: .constant(0)
+                        "Disabled categories", options: categories, selection: .constant(0)
                     )
                     .disabled(true)
                 }
@@ -436,11 +445,15 @@ struct UISnapshotRenderer {
                                 LoadIntensityBar(fraction: nil, tint: DesignTokens.Colors.cpu)
                             }
                             HStack(spacing: 12) {
-                                StatusCapsule(title: "清晏", color: DesignTokens.Colors.accent)
                                 StatusCapsule(
-                                    title: "微澜", color: DesignTokens.Colors.statusAttention)
+                                    title: String(localized: "清晏"),
+                                    color: DesignTokens.Colors.accent)
                                 StatusCapsule(
-                                    title: "风起", color: DesignTokens.Colors.statusElevated)
+                                    title: String(localized: "微澜"),
+                                    color: DesignTokens.Colors.statusAttention)
+                                StatusCapsule(
+                                    title: String(localized: "风起"),
+                                    color: DesignTokens.Colors.statusElevated)
                                 StatusCapsule(
                                     title: "Critical", color: DesignTokens.Colors.statusCritical)
                             }

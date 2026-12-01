@@ -38,4 +38,21 @@ struct FanControlSnapshots {
             }
         }
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderLongSensorNarrow() async throws {
+        let directory = try fanMenuBarSnapshotDirectory()
+        let fixture = try await FanMenuBarFixture(
+            .controllingCurve, curveSensorName: "CPU performance core temperature sensor 01, package 0")
+        defer { fixture.removeDefaults() }
+        try await fixture.captureWhileInFlight {
+            for appearance in FanMenuBarAppearance.allCases {
+                try appearance.render(
+                    fixture.hosted(FanControlView()), size: NSSize(width: 460, height: 3000),
+                    to: directory.appendingPathComponent(
+                        "fan-curve-long-sensor-\(appearance.rawValue)-narrow.png"))
+            }
+        }
+    }
 }

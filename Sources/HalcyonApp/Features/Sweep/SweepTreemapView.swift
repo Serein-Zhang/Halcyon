@@ -100,7 +100,7 @@ struct SweepTreemapView: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(String(localized: "空间分布图"))
-                    .accessibilityValue(String(localized: "\(level.displayName)，\(SweepFormat.count(level.children.count)) 项"))
+                    .accessibilityValue(String(localized: "\(level.displayName)，\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
 
                     map.modifier(SweepMapKeyboardHandling { key in
                         perform(key, tiles: tiles, size: geometry.size)
@@ -474,9 +474,13 @@ private struct SweepTreemapTile: View {
             let trailingReserve = label.clearance == .trailing && showsBadge
                 ? (reservesBadge ? SweepTileLabel.badgeReserve : 0) + riskReserve : 0
             let besideMark = size.width - SweepTileLabel.padding * 2 - trailingReserve
+            let labelWidth = max(0, size.width - SweepTileLabel.padding * 2 - trailingReserve)
+            let labelHeight = max(0, (preview?.minY ?? size.height) - SweepTileLabel.padding * 2
+                - (label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0))
             SweepTileLabels(
                 node: node, sizeText: sizeLabel.text, content: label.content,
-                strikes: isRemoved, showsOwnerIcon: besideMark >= 64)
+                strikes: isRemoved, showsOwnerIcon: besideMark >= 64,
+                availableWidth: labelWidth, availableHeight: labelHeight)
                 .padding(SweepTileLabel.padding)
                 .padding(.trailing, trailingReserve)
                 .padding(.top, label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)
@@ -672,16 +676,19 @@ private struct SweepTileLabels: View {
     let strikes: Bool
     /// The app icon costs 19 pt of the name line, so narrow tiles keep the name instead.
     let showsOwnerIcon: Bool
+    let availableWidth: CGFloat
+    let availableHeight: CGFloat
 
     var body: some View {
         switch content {
         case .nameAndSize:
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     if showsOwnerIcon, let owner = node.owner {
                         SweepMapOwnerIcon(owner: owner, fallbackSymbol: node.kindSymbol)
                     }
-                    name(size: 12)
+                    name(size: 12, reservesSize: true,
+                         reservesIcon: showsOwnerIcon && node.owner != nil)
                 }
                 // A size is never truncated: the category glyph gives way first, then the line.
                 ViewThatFits(in: .horizontal) {
@@ -729,10 +736,12 @@ private struct SweepTileLabels: View {
             .fixedSize()
     }
 
-    private func name(size: CGFloat) -> some View {
+    private func name(size: CGFloat, reservesSize: Bool = false, reservesIcon: Bool = false) -> some View {
         SweepNodeName(
             node: node, fontSize: size, color: DesignTokens.Colors.textPrimary,
-            strikes: strikes, fallbackSize: content == .name ? sizeText : nil)
+            strikes: strikes, fallbackSize: content == .name ? sizeText : nil,
+            availableWidth: max(0, availableWidth - (reservesIcon ? 19 : 0)),
+            availableHeight: max(0, availableHeight - (reservesSize ? SweepTileLabel.sizeLineHeight + 2 : 0)))
     }
 }
 
@@ -780,15 +789,20 @@ private struct SweepTreemapPreview: View {
                 let tileSize = SweepTileGeometry.visualFrame(of: tile.rect).size
                 let shape = RoundedRectangle(
                     cornerRadius: min(4, SweepTileGeometry.cornerRadius(for: tileSize)), style: .continuous)
-                let selected = isSelected(tile.node)
+                let state = model.selectionState(for: tile.node)
+                let selected = state == .selected
+                let covered = state == .coveredByAncestor
                 ZStack(alignment: .topLeading) {
                     shape.fill(DesignTokens.Colors.surface)
                     shape.fill(fill(for: tile.node, index: entry.offset))
+                    if covered {
+                        shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.18 : 0.10))
+                    }
                     if tile.node.safety == .protectedReadOnly, !SweepMapPalette.isNeutral(tile.node) {
                         SweepHatch().stroke(
                             DesignTokens.Colors.surface.opacity(contrast == .increased ? 0.48 : 0.28), lineWidth: 1)
                     }
-                    label(for: tile.node, size: tileSize)
+                    label(for: tile.node, size: tileSize, reservesSelection: selected)
                         .padding(.trailing, selected ? 14 : 0)
                     if selected, tileSize.width >= 34, tileSize.height >= 22 {
                         Image(systemName: "checkmark.circle.fill")
@@ -812,8 +826,9 @@ private struct SweepTreemapPreview: View {
                 .overlay {
                     if selected {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 1.5)
+                    } else if covered {
+                        shape.strokeBorder(DesignTokens.Colors.accentFill.opacity(0.65), lineWidth: 1)
                     } else if pointedChild == tile.id {
-                        shape.strokeBorder(hue, lineWidth: 1.5)
                     }
                 }
                 .frame(width: tileSize.width, height: tileSize.height)
@@ -834,12 +849,8 @@ private struct SweepTreemapPreview: View {
         return hue.opacity(SweepMapTone.previewFill(index, colorScheme, contrast: contrast) + hovered)
     }
 
-    private func isSelected(_ node: SweepNode) -> Bool {
-        if case .selected = model.selectionState(for: node) { true } else { false }
-    }
-
     @ViewBuilder
-    private func label(for node: SweepNode, size: CGSize) -> some View {
+    private func label(for node: SweepNode, size: CGSize, reservesSelection: Bool) -> some View {
         let style = SweepTileLabel.previewContent(for: size)
         let isRemoved = model.selectionState(for: node) == .removed
         if style != .none {
@@ -848,7 +859,9 @@ private struct SweepTreemapPreview: View {
                     node: node, fontSize: 11, color: DesignTokens.Colors.textPrimary, strikes: isRemoved,
                     fallbackSize: style == .name
                         ? (isRemoved ? String(localized: "已移除") : SweepFormat.size(node.usage, isComplete: node.isComplete).text)
-                        : nil)
+                        : nil,
+                    availableWidth: max(0, size.width - 10 - (reservesSelection ? 14 : 0)),
+                    availableHeight: max(0, size.height - 6 - (style == .nameAndSize ? SweepTileLabel.sizeLineHeight + 1 : 0)))
                 if style == .nameAndSize {
                     ViewThatFits(in: .horizontal) {
                         Text(isRemoved ? String(localized: "已移除") : SweepFormat.size(node.usage, isComplete: node.isComplete).text)
@@ -865,13 +878,15 @@ private struct SweepTreemapPreview: View {
     }
 }
 
-/// One-line item name. Aggregates never cut their count: they drop to a bare 「其余」 instead.
+/// Aggregates never cut their count: they drop to a bare 「其余」 instead.
 struct SweepNodeName: View {
     let node: SweepNode
     let fontSize: CGFloat
     let color: Color
     var strikes = false
     var fallbackSize: String? = nil
+    var availableWidth: CGFloat = 0
+    var availableHeight: CGFloat = 0
 
     var body: some View {
         if case .aggregate = node.kind {
@@ -881,38 +896,96 @@ struct SweepNodeName: View {
                 Color.clear.frame(width: 0, height: 0)
             }
         } else {
-            let name = node.displayName
-            let fileName = name as NSString
-            let ext = fileName.pathExtension
-            let stem = fileName.deletingPathExtension
-            if (node.kind == .file || node.kind == .package || node.kind == .symbolicLink),
-               !ext.isEmpty, !stem.isEmpty {
-                let suffix = "." + ext
-                ViewThatFits(in: .horizontal) {
-                    text(name).fixedSize()
-                    text(String(stem.prefix(1)) + "…" + suffix)
-                        .fixedSize()
-                        .hidden()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .leading) {
-                            HStack(spacing: 0) {
-                                text(stem)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                text(suffix).fixedSize()
-                            }
-                        }
-                    if let fallbackSize {
-                        text(fallbackSize)
-                            .font(.system(size: fontSize, weight: .medium).monospacedDigit())
-                            .fixedSize()
-                    }
-                    Color.clear.frame(width: 0, height: 0)
-                }
-            } else {
-                text(name).lineLimit(1).truncationMode(.tail)
+            SweepWrappedTileName(
+                name: node.displayName, fontSize: fontSize, color: color, strikes: strikes,
+                preservesExtension: node.kind == .file || node.kind == .package || node.kind == .symbolicLink,
+                fallbackSize: fallbackSize, availableWidth: availableWidth, availableHeight: availableHeight)
+        }
+    }
+
+    private func text(_ value: String) -> Text {
+        Text(value)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundColor(color)
+            .strikethrough(strikes)
+    }
+}
+
+/// Explicit word-boundary splitting avoids the system breaking an oversized word across lines.
+struct SweepWrappedTileName: View {
+    let name: String
+    let fontSize: CGFloat
+    let color: Color
+    var strikes = false
+    var preservesExtension = false
+    var fallbackSize: String? = nil
+    let availableWidth: CGFloat
+    let availableHeight: CGFloat
+
+    var body: some View {
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        if availableHeight >= lineHeight * 2,
+           let lines = Self.split(name, width: availableWidth, font: font) {
+            VStack(alignment: .leading, spacing: 0) {
+                line(lines.0, preservesExtension: false)
+                line(lines.1, preservesExtension: preservesExtension)
             }
+        } else {
+            line(name, preservesExtension: preservesExtension)
+        }
+    }
+
+    static func split(_ name: String, width: CGFloat, font: NSFont) -> (String, String)? {
+        guard width > 0, name.contains(where: \.isWhitespace),
+              (name as NSString).size(withAttributes: [.font: font]).width > width else { return nil }
+        var splitAt: String.Index?
+        for index in name.indices where name[index].isWhitespace {
+            let first = name[..<index].trimmingCharacters(in: .whitespacesAndNewlines)
+            let second = name[name.index(after: index)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !first.isEmpty, !second.isEmpty else { continue }
+            if (first as NSString).size(withAttributes: [.font: font]).width <= width {
+                splitAt = index
+            } else {
+                splitAt = splitAt ?? index
+                break
+            }
+        }
+        guard let splitAt else { return nil }
+        return (name[..<splitAt].trimmingCharacters(in: .whitespacesAndNewlines),
+                name[name.index(after: splitAt)...].trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    @ViewBuilder
+    private func line(_ value: String, preservesExtension: Bool) -> some View {
+        let fileName = value as NSString
+        let ext = fileName.pathExtension
+        let stem = fileName.deletingPathExtension
+        if preservesExtension, !ext.isEmpty, !stem.isEmpty {
+            let suffix = "." + ext
+            ViewThatFits(in: .horizontal) {
+                text(value).fixedSize()
+                text(String(stem.prefix(1)) + "…" + suffix)
+                    .fixedSize()
+                    .hidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .leading) {
+                        HStack(spacing: 0) {
+                            text(stem).lineLimit(1).truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            text(suffix).fixedSize()
+                        }
+                    }
+                if let fallbackSize {
+                    Text(fallbackSize)
+                        .font(.system(size: fontSize, weight: .medium).monospacedDigit())
+                        .foregroundColor(color)
+                        .fixedSize()
+                }
+                Color.clear.frame(width: 0, height: 0)
+            }
+        } else {
+            text(value).lineLimit(1).truncationMode(.tail)
         }
     }
 

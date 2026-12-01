@@ -303,7 +303,7 @@ private struct BatteryPowerSection: View {
                     if hasBatteryElectricalDetails, let battery = power?.battery {
                         if hasAdapterDetails { HairlineDivider() }
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("电池")
+                            Text("电池电压与电流")
                                 .font(DesignTokens.TypeSize.cardTitleFont)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                             FactRow(label: String(localized: "电压"),

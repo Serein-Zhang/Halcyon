@@ -128,35 +128,35 @@ func selectionAXFocusIsNativeAndDoesNotSelectTheFocusedOption() {
 }
 
 @Test @MainActor
-func selectionAXFramesFollowActualLabelGeometryAndCategoryViewport() throws {
+func selectionAXFramesFollowWrappedLabelGeometry() throws {
     let fixture = SelectionAXFixture()
+    fixture.group.frame.size = NSSize(width: 240, height: 64)
     let window = fixture.attachToWindow()
     let group = fixture.group
     fixture.frames = [
         0: CGRect(x: 2, y: 2, width: 45, height: 28),
         1: CGRect(x: 47, y: 2, width: 120, height: 28),
-        2: CGRect(x: 167, y: 2, width: 71, height: 28),
+        2: CGRect(x: 2, y: 34, width: 71, height: 28),
     ]
-    fixture.viewport = CGRect(x: 35, y: 0, width: 120, height: 32)
     fixture.update()
     let firstFrame = window.convertToScreen(group.convert(try #require(fixture.frames[0]), to: nil))
     #expect(group.radioButtons[0].accessibilityFrame() == firstFrame)
+    let lastFrame = window.convertToScreen(group.convert(try #require(fixture.frames[2]), to: nil))
     #expect(group.radioButtons[1].accessibilityFrame().width == 120)
+    #expect(group.radioButtons[2].accessibilityFrame() == lastFrame)
     let visible = try #require(group.accessibilityVisibleChildren() as? [SelectionRadioButton])
-    #expect(visible.map(\.index) == [0, 1])
-    #expect(group.accessibilityChildren()?.count == 3) // Offscreen items remain navigable.
+    #expect(visible.map(\.index) == [0, 1, 2])
+    #expect(group.accessibilityChildren()?.count == 3)
     #expect(group.hitTest(NSPoint(x: 80, y: 12)) == nil) // Never steals a visible button's mouse.
+    let right = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, characters: "\u{F703}",
+        charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124))
+    group.keyDown(with: right)
+    group.keyDown(with: right)
+    #expect(fixture.selected == 2)
+    #expect(group.radioButtons[2].isAccessibilitySelected())
     #expect(group.accessibilityHitTest(NSPoint(x: firstFrame.minX + 1, y: firstFrame.midY)) == nil)
-
-    group.frame.size.width = 420
-    fixture.frames[1] = CGRect(x: 47, y: 2, width: 230, height: 28)
-    fixture.frames[2] = CGRect(x: 277, y: 2, width: 141, height: 28)
-    fixture.viewport = CGRect(x: 200, y: 0, width: 220, height: 32)
-    fixture.update()
-    #expect(group.radioButtons[1].accessibilityFrame().width == 230)
-    #expect(group.radioButtons[2].accessibilityFrame().width == 141)
-    let resizedVisible = try #require(group.accessibilityVisibleChildren() as? [SelectionRadioButton])
-    #expect(resizedVisible.map(\.index) == [1, 2])
 }
 
 @Test @MainActor
@@ -186,7 +186,6 @@ private final class SelectionAXFixture {
         1: CGRect(x: 80, y: 2, width: 80, height: 28),
         2: CGRect(x: 160, y: 2, width: 78, height: 28),
     ]
-    var viewport: CGRect?
 
     init() { update() }
 
@@ -200,7 +199,7 @@ private final class SelectionAXFixture {
                     self.requests.append(value)
                     if self.acceptsRequests { self.selected = value }
                 }),
-            optionFrames: frames, visibleBounds: viewport,
+            optionFrames: frames,
             isEnabled: isEnabled, isRightToLeft: isRightToLeft)
     }
 
