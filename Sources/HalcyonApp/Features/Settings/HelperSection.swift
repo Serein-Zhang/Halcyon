@@ -1,115 +1,163 @@
 import HalcyonCore
-import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
-/// Install state of the resident helper, with install, update and uninstall.
 struct HelperSection: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
-    @State private var confirmingUninstall = false
 
     var body: some View {
-        let helper = state.helper
-        let busy = state.isBusy || helper == .installing
-        let primaryTitle = installTitle(helper)
-        let uninstallable = helper == .outdated || helper == .unreachable || helper == .ready
+        HelperCard(
+            helper: state.helper,
+            busy: state.isBusy || state.helper == .installing,
+            message: state.message,
+            install: { state.installRequest = InstallRequest(mode: state.mode) },
+            openLoginItems: { launchAtLogin.openLoginItemsSettings() },
+            uninstall: { Task { await state.uninstallHelper() } })
+    }
+}
+
+struct HelperCard: View {
+    private let helper: HelperAvailability
+    private let busy: Bool
+    private let message: String?
+    private let install: () -> Void
+    private let openLoginItems: () -> Void
+    private let uninstall: () -> Void
+    @State private var confirmingUninstall = false
+
+    init(
+        helper: HelperAvailability, busy: Bool, message: String?,
+        install: @escaping () -> Void,
+        openLoginItems: @escaping () -> Void,
+        uninstall: @escaping () -> Void
+    ) {
+        self.helper = helper
+        self.busy = busy
+        self.message = message
+        self.install = install
+        self.openLoginItems = openLoginItems
+        self.uninstall = uninstall
+    }
+
+    var body: some View {
+        let (title, color) = status
         SettingsCard(
             String(localized: "后台助手"), symbol: "lock.shield",
-            note: String(localized: "后台助手以管理员身份运行，只负责切换风扇模式。")
+            note: String(localized: "以管理员身份运行，只负责切换风扇模式；监测不需要它。")
         ) {
-            SettingsRow(String(localized: "状态")) {
-                HStack(spacing: 8) {
-                    if helper == .checking || helper == .installing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityHidden(true)
-                    }
-                    if helper == .checking {
-                        Text(statusText(helper))
-                            .font(.system(size: 13))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    } else {
-                        StatusCapsule(title: statusText(helper), color: statusColor(helper))
-                    }
-                }
+            StatusCapsule(title: title, color: color)
                 .animation(DesignTokens.Motion.standard, value: helper)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("状态")
-                .accessibilityValue(statusText(helper))
-            }
-            if primaryTitle != nil || uninstallable {
-                HStack(spacing: 8) {
-                    if let primaryTitle {
-                        installButton(primaryTitle, prominent: helper != .ready)
-                            .disabled(busy)
-                    }
-                    if helper == .unreachable {
-                        Button("打开登录项设置") { launchAtLogin.openLoginItemsSettings() }
-                            .buttonStyle(SoftButtonStyle())
-                    }
-                    Spacer(minLength: 8)
-                    if uninstallable {
-                        Button("卸载…", role: .destructive) { confirmingUninstall = true }
-                            .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
-                            .disabled(busy)
-                    }
+                .accessibilityValue(title)
+        } content: {
+            switch helper {
+            case .checking:
+                SettingsRow(String(localized: "正在检查后台助手")) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 14)
+            case .installing:
+                SettingsRow(
+                    String(localized: "正在安装后台助手"),
+                    detail: String(localized: "请在系统弹出的窗口中输入管理员密码。")
+                ) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                }
+            case .notInstalled:
+                SettingsRow(
+                    String(localized: "安装后台助手"),
+                    detail: String(localized: "需要输入一次管理员密码；之后切换风扇模式不再询问。")
+                ) {
+                    Button("安装…", action: install)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .fixedSize()
+                        .disabled(busy)
+                }
+            case .outdated:
+                SettingsRow(
+                    String(localized: "更新后台助手"),
+                    detail: String(localized: "清晏已更新，助手也需要同步更新；需要管理员密码。")
+                ) {
+                    Button("更新…", action: install)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .fixedSize()
+                        .disabled(busy)
+                }
+                SettingsDivider()
+                uninstallRow
+            case .unreachable:
+                SettingsRow(
+                    String(localized: "助手没有响应"),
+                    detail: String(localized: "可在「系统设置 › 通用 › 登录项」中确认已允许清晏的后台项目，或重新安装（需要管理员密码）。")
+                ) {
+                    HStack(spacing: 8) {
+                        Button("打开登录项设置", action: openLoginItems)
+                            .buttonStyle(SoftButtonStyle())
+                        Button("重新安装…", action: install)
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
+                    .fixedSize()
+                    .disabled(busy)
+                }
+                SettingsDivider()
+                uninstallRow
+            case .ready:
+                SettingsRow(
+                    String(localized: "重新安装"),
+                    detail: String(localized: "助手工作正常时无需重新安装；需要管理员密码。")
+                ) {
+                    Button("重新安装…", action: install)
+                        .buttonStyle(SoftButtonStyle())
+                        .fixedSize()
+                        .disabled(busy)
+                }
+                SettingsDivider()
+                uninstallRow
             }
-            if let message = state.message {
-                SettingsMessage(message, tint: DesignTokens.Colors.textSecondary)
+            if busy && helper != .installing && helper != .checking {
+                SettingsMessage(
+                    String(localized: "风扇控制正在执行操作，完成后才能管理后台助手。"),
+                    tint: DesignTokens.Colors.textSecondary, symbol: "hourglass")
+            }
+            if let message, !message.isEmpty {
+                SettingsMessage(message, tint: DesignTokens.Colors.textSecondary, symbol: "info.circle.fill")
             }
         }
-        .confirmationDialog("卸载后台助手？", isPresented: $confirmingUninstall) {
-            Button("卸载…", role: .destructive) {
-                Task { await state.uninstallHelper() }
-            }
+        .controlSize(.small)
+        .confirmationDialog("卸载后台助手？", isPresented: $confirmingUninstall, titleVisibility: .visible) {
+            Button("卸载…", role: .destructive, action: uninstall)
+                .controlSize(.small)
+                .disabled(busy)
         } message: {
             Text("风扇会交回系统自动；之后切换到非自动模式需要重新安装并输入密码。")
         }
     }
 
-    /// Installing, updating or repairing is what the card is for; reinstalling a working helper
-    /// is not, so it stays secondary.
-    @ViewBuilder
-    private func installButton(_ title: String, prominent: Bool) -> some View {
-        let button = Button(title) { state.installRequest = InstallRequest(mode: state.mode) }
-        if prominent {
-            button.buttonStyle(PrimaryButtonStyle())
-        } else {
-            button.buttonStyle(SoftButtonStyle())
+    private var uninstallRow: some View {
+        SettingsRow(
+            String(localized: "卸载后台助手"),
+            detail: String(localized: "风扇会先交回系统自动；需要管理员密码。")
+        ) {
+            Button("卸载…", role: .destructive) { confirmingUninstall = true }
+                .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
+                .fixedSize()
+                .disabled(busy)
         }
     }
 
-    private func statusText(_ helper: HelperAvailability) -> String {
+    private var status: (String, Color) {
         switch helper {
-        case .checking: String(localized: "正在检查…")
-        case .notInstalled: String(localized: "未安装")
-        case .outdated: String(localized: "需要更新（清晏已更新）")
-        case .unreachable: String(localized: "已安装，但无法连接")
-        case .ready: String(localized: "已安装，正在运行")
-        case .installing: String(localized: "正在安装…")
-        }
-    }
-
-    private func statusColor(_ helper: HelperAvailability) -> Color {
-        switch helper {
-        case .checking, .notInstalled: DesignTokens.Colors.textTertiary
-        case .outdated: DesignTokens.Colors.statusAttention
-        case .unreachable: DesignTokens.Colors.statusCritical
-        case .ready: DesignTokens.Colors.textSecondary
-        case .installing: DesignTokens.Colors.accent
-        }
-    }
-
-    private func installTitle(_ helper: HelperAvailability) -> String? {
-        switch helper {
-        case .notInstalled: String(localized: "安装…")
-        case .outdated: String(localized: "更新…")
-        case .unreachable, .ready: String(localized: "重新安装…")
-        case .checking, .installing: nil
+        case .checking: (String(localized: "正在检查…"), DesignTokens.Colors.textTertiary)
+        case .notInstalled: (String(localized: "未安装"), DesignTokens.Colors.textTertiary)
+        case .outdated: (String(localized: "需要更新"), DesignTokens.Colors.statusAttention)
+        case .unreachable: (String(localized: "无法连接"), DesignTokens.Colors.statusCritical)
+        case .ready: (String(localized: "运行中"), DesignTokens.Colors.textSecondary)
+        case .installing: (String(localized: "正在安装…"), DesignTokens.Colors.accentText)
         }
     }
 }

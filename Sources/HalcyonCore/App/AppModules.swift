@@ -17,7 +17,7 @@ package enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .batteryPower: String(localized: "整机功耗、适配器与电池")
         case .fanControl: String(localized: "风扇模式、预设、曲线与自动规则")
         case .sweep: String(localized: "磁盘空间扫描、按大小浏览目录与受保护标记")
-        case .dailyTools: String(localized: "保持唤醒、隐藏桌面图标与显示隐藏文件")
+        case .dailyTools: String(localized: "保持唤醒、临时隐藏桌面图标与一次性系统动作")
         }
     }
 
