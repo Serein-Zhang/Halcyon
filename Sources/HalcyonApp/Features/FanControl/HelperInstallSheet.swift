@@ -8,7 +8,25 @@ struct HelperInstallSheet: View {
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @State private var openAtLogin = true
+    @State private var initialHelper: HelperAvailability?
 
+    private var helper: HelperAvailability { initialHelper ?? state.helper }
+
+    private var title: String {
+        switch helper {
+        case .outdated: String(localized: "更新后台助手")
+        case .unreachable: String(localized: "重新安装后台助手")
+        default: String(localized: "安装后台助手")
+        }
+    }
+
+    private var actionTitle: String {
+        switch helper {
+        case .outdated: String(localized: "更新…")
+        case .unreachable: String(localized: "重新安装…")
+        default: String(localized: "安装…")
+        }
+    }
     var body: some View {
         let installing = state.helper == .installing
         VStack(alignment: .leading, spacing: 0) {
@@ -18,10 +36,15 @@ struct HelperInstallSheet: View {
                         .font(.system(size: 28, weight: .light))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .accessibilityHidden(true)
-                    Text("安装后台助手")
+                    Text(title)
                         .font(DesignTokens.TypeSize.pageTitleFont)
                 }
                 VStack(alignment: .leading, spacing: 14) {
+                    if helper == .outdated {
+                        point("清晏已更新，后台助手需要随之更新。", symbol: "arrow.triangle.2.circlepath")
+                    } else if helper == .unreachable {
+                        point("清晏连不上后台助手，重新安装通常可以修复。", symbol: "bolt.horizontal.circle")
+                    }
                     point(
                         "只有切换风扇模式需要系统级权限。清晏会安装一个后台助手，首次安装时由 macOS 请求一次管理员授权；日常监测无需授权，之后切换风扇模式也无需重复输入密码。",
                         symbol: "person.badge.key")
@@ -60,7 +83,7 @@ struct HelperInstallSheet: View {
                     .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.cancelAction)
                     .disabled(installing)
-                Button("安装…") {
+                Button(actionTitle) {
                     if openAtLogin, !launchAtLogin.isEnabled { launchAtLogin.setEnabled(true) }
                     Task { await state.confirmInstall(presets: draft.presets) }
                 }
@@ -75,6 +98,7 @@ struct HelperInstallSheet: View {
         .foregroundStyle(DesignTokens.Colors.textPrimary)
         .background(DesignTokens.Colors.canvas)
         .tint(DesignTokens.Colors.accent)
+        .onAppear { if initialHelper == nil { initialHelper = state.helper } }
         .interactiveDismissDisabled(installing)
     }
 

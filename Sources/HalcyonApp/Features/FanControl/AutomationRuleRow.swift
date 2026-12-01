@@ -20,6 +20,8 @@ struct AutomationRuleRow: View {
     let delete: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+    private enum FocusedControl: Hashable { case toggle, up, down, edit, remove }
+    @FocusState private var focused: FocusedControl?
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -38,13 +40,18 @@ struct AutomationRuleRow: View {
             .controlSize(.mini)
             .labelsHidden()
             .disabled(!canEdit)
+            .focused($focused, equals: .toggle)
             .padding(.top, 2)
             .accessibilityLabel(String(localized: "启用规则 \(String(index + 1))"))
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: conditionSymbol(rule.condition))
                         .foregroundStyle(
-                            holding ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
+                            holding && rule.isEnabled
+                                ? DesignTokens.Colors.accentText
+                                : (rule.isEnabled
+                                    ? DesignTokens.Colors.textSecondary
+                                    : DesignTokens.Colors.textTertiary))
                         .accessibilityHidden(true)
                     Text(conditionTitle)
                         .font(.system(size: 13, weight: .medium))
@@ -73,14 +80,20 @@ struct AutomationRuleRow: View {
             HStack(spacing: 2) {
                 iconButton("chevron.up", label: String(localized: "上移（提高优先级）"), action: moveUp)
                     .disabled(!canEdit || index == 0)
+                    .focused($focused, equals: .up)
                 iconButton("chevron.down", label: String(localized: "下移（降低优先级）"), action: moveDown)
                     .disabled(!canEdit || index == count - 1)
+                    .focused($focused, equals: .down)
                 iconButton("pencil", label: String(localized: "编辑规则"), action: edit)
                     .disabled(!canEdit)
-                RemoveButton(label: Text("删除规则"), visible: hovered, action: delete)
+                    .focused($focused, equals: .edit)
+                RemoveButton(label: Text("删除规则"), visible: hovered || focused != nil, action: delete)
                     .disabled(!canEdit)
+                    .focused($focused, equals: .remove)
             }
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .foregroundStyle(
+                hovered || focused != nil
+                    ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 14)

@@ -4,6 +4,39 @@ import HalcyonUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum StatusItemsOrdering {
+    static func moving(
+        _ items: [StatusItemsConfiguration.Item], id: UUID, by offset: Int
+    ) -> [StatusItemsConfiguration.Item]? {
+        guard let (source, destination) = indices(of: id, in: items, offset: offset) else { return nil }
+        var reordered = items
+        reordered.swapAt(source, destination)
+        return reordered
+    }
+
+    static func neighbor(
+        of id: UUID, in items: [StatusItemsConfiguration.Item], offset: Int
+    ) -> UUID? {
+        guard let (_, destination) = indices(of: id, in: items, offset: offset) else { return nil }
+        return items[destination].id
+    }
+
+    private static func indices(
+        of id: UUID, in items: [StatusItemsConfiguration.Item], offset: Int
+    ) -> (Int, Int)? {
+        guard offset != 0, let source = items.firstIndex(where: { $0.id == id }),
+            offset >= -source, offset < items.count - source
+        else { return nil }
+        return (source, source + offset)
+    }
+}
+
+enum StatusItemFocusRing {
+    static func isVisible(focusedID: UUID?, rowID: UUID, keyboardFocused: Bool) -> Bool {
+        focusedID == rowID && keyboardFocused
+    }
+}
+
 /// The section owns no observable model: UserDefaults is its single source of configuration.
 struct MenuBarItemsSection: View {
     @EnvironmentObject private var state: PanelState
@@ -59,7 +92,7 @@ struct MenuBarItemsSection: View {
 
             SettingsCard(
                 String(localized: "菜单栏项目"), symbol: "list.bullet",
-                note: String(localized: "拖动项目调整顺序；指针移到项目上时可以删除。"),
+                note: String(localized: "拖动项目，或选中后按 ⌥↑ / ⌥↓ 调整顺序；指向项目点 ×，或选中后按 ⌫ 删除。"),
                 details: String(localized: "顺序与菜单栏一致；无风扇和读数不可用分别显示。原始 SMC 温度键会在后台持续读取。")
             ) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -82,11 +115,13 @@ struct MenuBarItemsSection: View {
                     if let focusedItemID { move(focusedItemID, -1) }
                 }
                 .keyboardShortcut(.upArrow, modifiers: .option)
+                .focusable(false)
                 .disabled(focusedItemID == nil)
                 Button("下移") {
                     if let focusedItemID { move(focusedItemID, 1) }
                 }
                 .keyboardShortcut(.downArrow, modifiers: .option)
+                .focusable(false)
                 .disabled(focusedItemID == nil)
             }
             .frame(width: 0, height: 0)
@@ -110,20 +145,15 @@ struct MenuBarItemsSection: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                .strokeBorder(
-                    DesignTokens.Colors.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        }
     }
 
     private func itemList(_ configuration: StatusItemsConfiguration) -> some View {
         let items = configuration.items
         return VStack(spacing: 2) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            ForEach(items) { item in
                 StatusItemRow(
                     item: item, snapshot: state.snapshot, isDragging: dragging == item.id,
-                    canMoveUp: index > 0, canMoveDown: index + 1 < items.count,
+                    canMoveUp: items.first?.id != item.id, canMoveDown: items.last?.id != item.id,
                     update: update, move: move, remove: remove,
                     focusedItemID: $focusedItemID, moveFocus: moveFocus)
                     .onDrag {
@@ -183,20 +213,17 @@ struct MenuBarItemsSection: View {
     }
 
     private func move(_ id: UUID, _ offset: Int) {
-        change { configuration in
-            guard let index = configuration.items.firstIndex(where: { $0.id == id }) else { return }
-            let destination = index + offset
-            guard configuration.items.indices.contains(destination) else { return }
-            configuration.items.swapAt(index, destination)
-        }
+        var configuration = StatusItemsConfiguration.load()
+        guard let items = StatusItemsOrdering.moving(configuration.items, id: id, by: offset) else { return }
+        configuration.items = items
+        configuration.save()
+        focusedItemID = id
     }
 
     private func moveFocus(_ id: UUID, _ offset: Int) {
-        let items = configuration.items
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        let destination = index + offset
-        guard items.indices.contains(destination) else { return }
-        focusedItemID = items[destination].id
+        guard let next = StatusItemsOrdering.neighbor(of: id, in: configuration.items, offset: offset)
+        else { return }
+        focusedItemID = next
     }
 
     /// Puts the dragged item where `target` is now; the rows between shift by one.
@@ -253,9 +280,9 @@ private struct MenuBarPreview: View {
 
     var body: some View {
         let dark = colorScheme == .dark
-        let ink = dark ? Color.white : Color.black
+        let ink = DesignTokens.Colors.textPrimary
         let statusImage = Image(nsImage: StatusItemsRenderer.image(presentation, brandImage: AppDelegate.statusImage))
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
 
         ZStack(alignment: .top) {
             dark ? DesignTokens.Colors.canvas : DesignTokens.Colors.surfaceRaised
@@ -277,9 +304,9 @@ private struct MenuBarPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
-                .background(dark ? Color.black.opacity(0.34) : Color.white.opacity(0.64))
+                .background(DesignTokens.Colors.floatingSurface.opacity(dark ? 0.72 : 0.84))
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(ink.opacity(0.08)).frame(height: 1)
+                    Rectangle().fill(DesignTokens.Colors.hairline).frame(height: 1)
                 }
                 Spacer(minLength: 0)
             }
@@ -407,13 +434,13 @@ private struct StatusItemRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let row = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .frame(width: 14)
-                    .opacity(isHovered ? 1 : 0.55)
+                    .opacity(isHovered || isDragging ? 1 : 0.65)
                     .accessibilityHidden(true)
                 HStack(spacing: 10) {
                     Image(systemName: item.kind.symbol)
@@ -431,23 +458,16 @@ private struct StatusItemRow: View {
                 }
                 Spacer(minLength: 8)
                 if item.kind == .sensor {
-                    RemoveButton(
-                        label: Text("删除 \(item.kind.title)"),
-                        visible: isHovered || focusedItemID == item.id
-                    ) { remove(item.id) }
                     sensorChoice
                 } else if item.kind == .fan {
-                    RemoveButton(
-                        label: Text("删除 \(item.kind.title)"),
-                        visible: isHovered || focusedItemID == item.id
-                    ) { remove(item.id) }
                     fanChoice
-                } else {
-                    RemoveButton(
-                        label: Text("删除 \(item.kind.title)"),
-                        visible: isHovered || focusedItemID == item.id
-                    ) { remove(item.id) }
                 }
+                // Tab skips it: a focused row deletes with ⌫, and the mark shows that it can.
+                RemoveButton(
+                    label: Text("删除 \(item.kind.title)"),
+                    visible: isHovered || focusedItemID == item.id
+                ) { remove(item.id) }
+                .focusable(false)
             }
             if item.kind == .sensor { rawKeyEditor }
         }
@@ -461,36 +481,35 @@ private struct StatusItemRow: View {
         .overlay {
             RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                 .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
-                .opacity(isKeyboardFocused && focusedItemID == item.id ? 1 : 0)
+                .opacity(StatusItemFocusRing.isVisible(
+                    focusedID: focusedItemID, rowID: item.id, keyboardFocused: isKeyboardFocused
+                ) ? 1 : 0)
                 .allowsHitTesting(false)
         }
         .opacity(isDragging ? 0.55 : 1)
         .contentShape(Rectangle())
-        .focusable()
+
+        focusableRow(row)
         .focused($focusedItemID, equals: item.id)
         .onMoveCommand { direction in
             switch direction {
-            case .up:
-                if canMoveUp { moveFocus(item.id, -1) }
-            case .down:
-                if canMoveDown { moveFocus(item.id, 1) }
+            case .up: moveFocus(item.id, -1)
+            case .down: moveFocus(item.id, 1)
             default:
                 break
             }
         }
+        // Only the row itself: ⌫ in its sensor menu or raw-key field must not remove the item.
+        .onDeleteCommand { if focusedItemID == item.id { remove(item.id) } }
         .onChange(of: focusedItemID) { focusedItemID in
             isKeyboardFocused = focusedItemID == item.id
         }
-        .onHover { inside in
-            isHovered = inside
-            if inside { isKeyboardFocused = false }
-        }
+        .simultaneousGesture(TapGesture().onEnded { isKeyboardFocused = false })
+        .onHover { isHovered = $0 }
         .contextMenu {
             Button("上移") { move(item.id, -1) }
-                .keyboardShortcut(.upArrow, modifiers: .option)
                 .disabled(!canMoveUp)
             Button("下移") { move(item.id, 1) }
-                .keyboardShortcut(.downArrow, modifiers: .option)
                 .disabled(!canMoveDown)
             Divider()
             Button("删除", role: .destructive) { remove(item.id) }
@@ -506,6 +525,16 @@ private struct StatusItemRow: View {
         .accessibilityAction(named: Text("删除 \(item.kind.title)")) { remove(item.id) }
         .onAppear { syncRawKey() }
         .onChange(of: item.sensorID) { _ in syncRawKey() }
+    }
+
+    @ViewBuilder
+    private func focusableRow<Content: View>(_ content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            // Click and Tab both focus the row (⌥↑/⌥↓ then move it); only Tab draws the ring.
+            content.focusable().focusEffectDisabled()
+        } else {
+            content.focusable()
+        }
     }
 
     private var sensorChoice: some View {
@@ -647,29 +676,22 @@ private struct AddItemChip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let shape = Capsule(style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule, style: .continuous)
         let active = isHovered && !added
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: added ? "checkmark" : "plus")
                     .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(
-                        added ? DesignTokens.Colors.textTertiary
-                            : (active ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary))
+                    .foregroundStyle(active ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
                 Text(kind.title)
                     .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(added ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
             }
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: 28)
             .background(
                 shape.fill(active ? DesignTokens.Colors.accentSurface : DesignTokens.Colors.hoverFill)
                     .opacity(added ? 0.48 : 1))
-            .overlay(
-                shape.strokeBorder(
-                    active ? DesignTokens.Colors.accentFill.opacity(0.6)
-                        : DesignTokens.Colors.hairline.opacity(added ? 0.55 : 1),
-                    lineWidth: 1))
             .contentShape(shape)
         }
         .buttonStyle(PressScaleButtonStyle())

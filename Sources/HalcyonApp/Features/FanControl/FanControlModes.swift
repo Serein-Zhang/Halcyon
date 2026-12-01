@@ -5,16 +5,9 @@ import SwiftUI
 
 // MARK: - Modes
 
-/// Why the modes are dimmed, shown beside the section title.
-struct LockNote {
-    let text: String
-    let inProgress: Bool
-}
-
 struct ModeList: View {
     let fans: [FanReading]
     let locked: Bool
-    let lockNote: LockNote?
     @Binding var naming: PresetNaming?
     @Binding var editing: Bool
     @EnvironmentObject private var state: PanelState
@@ -23,18 +16,7 @@ struct ModeList: View {
     var body: some View {
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "风扇模式"), symbol: "slider.horizontal.3") {
-                if let lockNote {
-                    HStack(spacing: DesignTokens.Spacing.x1) {
-                        if lockNote.inProgress {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "lock.fill")
-                        }
-                        Text(lockNote.text)
-                    }
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
+                HelperStatusIndicator()
             }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
@@ -47,12 +29,7 @@ struct ModeList: View {
                         .init(BoostLevel.full.title, value: .boost(.full)),
                     ],
                     selection: Binding(
-                        get: {
-                            switch state.mode {
-                            case .automatic, .boost: state.mode
-                            case .preset, .custom, .curve: nil
-                            }
-                        },
+                        get: { state.status.highlightedSegment },
                         set: { mode in
                             guard let mode else { return }
                             Task { await state.select(mode, presets: draft.presets) }
@@ -64,81 +41,27 @@ struct ModeList: View {
                             return "\(level.title) · \(level.rawValue)% · \(targets)"
                         }.joined(separator: "\n"))
                     .disabled(locked)
-                if state.mode != .automatic || state.status == .applying(state.mode) {
-                    currentDetail
-                }
+                ControlStatusContent()
                 HairlineDivider()
                 CustomSection(fans: fans, locked: locked, naming: $naming, editing: $editing)
             }
         }
     }
+}
 
-    private var currentDetail: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
-            if state.mode != .automatic {
-                Image(systemName: state.mode.symbol)
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(DesignTokens.Colors.accent)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
+extension ControlStatus {
+    /// The fan-mode segment to highlight: only a mode the helper is applying or holding. After a
+    /// hand-back, a failure, or while the helper cannot be reached, the requested mode is not in
+    /// effect, so no segment is, and choosing any segment (System Auto included) still acts.
+    var highlightedSegment: FanMode? {
+        switch self {
+        case .automatic: .automatic
+        case .applying(let mode), .controlling(let mode, _):
+            switch mode {
+            case .automatic, .boost: mode
+            case .preset, .custom, .curve: nil
             }
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                if state.mode != .automatic || state.status == .applying(state.mode) {
-                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
-                        Text(state.mode.title(presets: draft.presets, curves: state.curves))
-                            .font(DesignTokens.TypeSize.cardTitleFont)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if state.status == .applying(state.mode) {
-                            ProgressView().controlSize(.mini)
-                        }
-                    }
-                }
-                switch state.mode {
-                case .automatic:
-                    Text("macOS 根据温度和负载调节")
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                case .boost(let level):
-                    Text(level.targets(for: fans).map { DisplayFormat.targets($0) } ?? DisplayFormat.unavailable)
-                        .monospacedDigit()
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    HStack(spacing: DesignTokens.Spacing.x2) {
-                        LoadIntensityBar(
-                            fraction: Double(level.rawValue) / 100,
-                            tint: DesignTokens.Colors.fan1, height: 4)
-                            .frame(maxWidth: 180)
-                        Text(verbatim: "\(level.rawValue)%")
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .monospacedDigit()
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    }
-                    Text("按每台风扇的转速范围计算")
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                case .custom(let targets):
-                    Text(DisplayFormat.targets(targets))
-                        .monospacedDigit()
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                case .preset(let id):
-                    Text(draft.presets.first { $0.id == id }.map { DisplayFormat.targets($0.targets) }
-                         ?? DisplayFormat.unavailable)
-                        .monospacedDigit()
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                case .curve(let id):
-                    if let curve = state.curves.first(where: { $0.id == id }) {
-                        Text(FanCurve.sensorName(curve.sensorID, in: state.snapshot))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Button("编辑…") {
-                            if draft.curveDraft?.id != curve.id { draft.curveDraft = curve }
-                        }
-                        .buttonStyle(SoftButtonStyle())
-                        .controlSize(.small)
-                    }
-                }
-            }
-            .font(DesignTokens.TypeSize.bodyFont)
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+        case .fallback, .failed, .unavailable: nil
         }
     }
 }
@@ -251,7 +174,7 @@ struct PresetList: View {
         } content: {
             if draft.presets.isEmpty {
                 EmptyListNote(
-                    symbol: "tray", text: String(localized: "尚无预设。可在自定义中设定转速并存储。"))
+                    symbol: "tray", text: String(localized: "尚无预设。可在「固定转速」中设定后存为预设。"))
             } else {
                 VStack(spacing: DesignTokens.Spacing.x1) {
                     ForEach(draft.presets) { preset in presetRow(preset) }

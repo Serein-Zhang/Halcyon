@@ -109,6 +109,7 @@ struct AutomationRuleEditor: View {
     private let original: AutomationRule
     @State private var form: RuleForm
     @State private var saveFailed = false
+    @State private var secondsInput: String
 
     init(
         rule: AutomationRule, isNew: Bool, sensors: [SensorChoice], presets: [FixedRPMPreset],
@@ -125,6 +126,7 @@ struct AutomationRuleEditor: View {
         self.unit = unit
         self.save = save
         self.cancel = cancel
+        _secondsInput = State(initialValue: String(Int(rule.condition.duration ?? 30)))
         _form = State(initialValue: RuleForm(rule))
     }
 
@@ -139,12 +141,15 @@ struct AutomationRuleEditor: View {
                     .foregroundStyle(DesignTokens.Colors.accent)
             }
             .font(DesignTokens.TypeSize.cardTitleFont)
-            SegmentedControl(
-                String(localized: "条件"),
-                options: RuleForm.Kind.allCases.map {
-                    SegmentedControl<RuleForm.Kind>.Option($0.title, value: $0)
-                },
-                selection: $form.kind)
+            HStack(spacing: 10) {
+                Text("条件")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityHidden(true)
+                SelectMenu(
+                    String(localized: "条件"), selection: $form.kind,
+                    options: RuleForm.Kind.allCases.map { .init($0.title, value: $0) })
+                    .controlSize(.small)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 conditionFields
             }
@@ -176,11 +181,14 @@ struct AutomationRuleEditor: View {
                     saveFailed = !save(edited)
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(!AutomationRuleEditing.isValid(edited))
+                .disabled(!AutomationRuleEditing.isValid(edited) || !durationInputValid)
             }
         }
         .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
         .tint(DesignTokens.Colors.accentFill)
+        .onChange(of: form.seconds) { value in
+            secondsInput = String(Int(value))
+        }
     }
 
     @ViewBuilder private var conditionFields: some View {
@@ -225,14 +233,35 @@ struct AutomationRuleEditor: View {
     }
 
     private var durationPicker: some View {
-        HStack {
-            Stepper(value: $form.seconds, in: AutomationRuleEditing.durationRange, step: 1) {
-                Text("持续 \(AutomationFormat.duration(form.seconds))")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Stepper(value: $form.seconds, in: AutomationRuleEditing.durationRange, step: 1) {
+                    Text("持续 \(AutomationFormat.duration(form.seconds))")
+                }
+                TextField("秒", text: $secondsInput)
+                    .frame(width: 81)
+                    .accessibilityLabel("持续秒数")
+                    .onChange(of: secondsInput) { input in
+                        if let value = Int(input), AutomationRuleEditing.durationRange.contains(Double(value)) {
+                            form.seconds = Double(value)
+                        }
+                    }
+                Text("秒")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            TextField("秒", value: $form.seconds, format: .number.precision(.fractionLength(0)))
-                .frame(width: 81)
-                .accessibilityLabel("持续秒数")
+            if !durationInputValid {
+                Text("请输入 0–86,400 之间的整数秒数。")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.statusCritical)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private var durationInputValid: Bool {
+        guard form.kind == .cpu || form.kind == .temperature else { return true }
+        guard let value = Int(secondsInput) else { return false }
+        return AutomationRuleEditing.durationRange.contains(Double(value))
     }
 
     private var actionSections: [SelectMenu<FanMode>.Section] {
