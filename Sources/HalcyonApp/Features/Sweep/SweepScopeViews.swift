@@ -1,8 +1,6 @@
-import AppKit
 import HalcyonCore
 import HalcyonUI
 import SwiftUI
-
 
 enum SweepScanTarget: String, CaseIterable {
     case startupVolume
@@ -14,6 +12,13 @@ struct SweepIdleScopeCard: View {
     let folder: URL?
     let availability: ModuleBackendAvailability
     let folderError: String?
+    @State private var volumeCapacity: SweepVolumeCapacity.Measurement?
+
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var detailColor: Color {
+        contrast == .increased ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary
+    }
 
     var body: some View {
         DesignCard(hoverable: false) {
@@ -24,16 +29,8 @@ struct SweepIdleScopeCard: View {
                     .accessibilityValue(availability.statusDetail)
             }
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
                 scopeDescription
-
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                    notice("lock.fill", text: String(localized: "系统保护目录只展示，不可清理。"))
-                    notice("trash", text: String(localized: "清理默认移入废纸篓，可撤销。"))
-                    notice("hand.raised.fill", text: String(localized: "完全磁盘访问只扩大可读范围；无权读取的位置会如实标出，不会当作空。"))
-                }
-
-                SweepFullDiskAccessLink()
 
                 if availability != .ready {
                     Label(availability.statusDetail, systemImage: "exclamationmark.triangle")
@@ -41,148 +38,116 @@ struct SweepIdleScopeCard: View {
                         .foregroundStyle(availability.statusColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-
                 if let folderError {
                     Text(folderError)
                         .font(DesignTokens.TypeSize.bodyFont)
                         .foregroundStyle(DesignTokens.Colors.statusAttention)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                HairlineDivider()
+
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                    Text(String(localized: "扫描与清理的边界"))
+                        .font(DesignTokens.TypeSize.cardTitleFont)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
+                            promises
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                            promises
+                        }
+                    }
+                }
+
+                HairlineDivider()
+
+                if case .needsPermission = availability {
+                    SweepPermissionGuide()
+                } else {
+                    SweepPermissionGuide(isCompact: true)
+                }
             }
+        }
+        .task(id: target) {
+            guard target == .startupVolume else {
+                volumeCapacity = nil
+                return
+            }
+            let value = await SweepVolumeCapacity.load()
+            guard !Task.isCancelled else { return }
+            volumeCapacity = value
         }
     }
 
     @ViewBuilder
     private var scopeDescription: some View {
-        switch target {
-        case .startupVolume:
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text(String(localized: "启动卷 · /System/Volumes/Data"))
-                    .font(DesignTokens.TypeSize.cardTitleFont)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                Text(String(localized: "只统计这一卷，不含系统只读快照和其他磁盘。分配大小不等于 APFS 去重后的实际占用。"))
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .folder:
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            Text(String(localized: "所选范围"))
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(detailColor)
+
+            switch target {
+            case .startupVolume:
+                if let volumeCapacity {
+                    SweepVolumeCapacity(measurement: volumeCapacity)
+                }
+            case .folder:
                 Text(String(localized: "文件夹"))
                     .font(DesignTokens.TypeSize.cardTitleFont)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Text(folder?.path ?? String(localized: "尚未选择文件夹"))
                     .font(DesignTokens.TypeSize.bodyFont.monospaced())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .foregroundStyle(detailColor)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
 
-    private func notice(_ symbol: String, text: String) -> some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                .frame(width: 16)
-                .accessibilityHidden(true)
-            Text(text)
+            Text(target == .startupVolume
+                ? String(localized: "只统计启动卷，不含系统只读快照和其他挂载点。分配大小不等于 APFS 去重后的实际占用。")
+                : String(localized: "只统计文件夹内与其同卷的项目，不含其他挂载点。分配大小不等于 APFS 去重后的实际占用。"))
                 .font(DesignTokens.TypeSize.bodyFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .foregroundStyle(detailColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
-}
 
-struct SweepScanningCard: View {
-    let progress: SweepScanProgress?
+    @ViewBuilder
+    private var promises: some View {
+        promise(
+            "lock.fill",
+            title: String(localized: "受保护位置只读"),
+            detail: String(localized: "展示占用，不允许清理。"))
+        promise(
+            "trash",
+            title: String(localized: "默认移入废纸篓"),
+            detail: String(localized: "可以恢复；直接删除不可撤销。"))
+        promise(
+            "eye.slash",
+            title: String(localized: "读不到会如实标出"),
+            detail: String(localized: "不会把不可读位置当成空。"))
+    }
 
-    var body: some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "正在扫描"), symbol: "magnifyingglass")
-        } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                SweepIndeterminateProgressBar()
-                    .accessibilityLabel(String(localized: "扫描进行中"))
-
-                HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
-                    metric(
-                        title: String(localized: "已发现项目"),
-                        value: progress.map { SweepFormat.count($0.items) } ?? "—",
-                        numericValue: Double(progress?.items ?? 0))
-                    metric(
-                        title: String(localized: "已计量分配大小"),
-                        value: progress.map { SweepFormat.bytes($0.usage.allocated) } ?? "—",
-                        numericValue: Double(progress?.usage.allocated ?? 0))
-                    metric(
-                        title: String(localized: "逻辑大小"),
-                        value: progress.map { SweepFormat.bytes($0.usage.logical) } ?? "—",
-                        numericValue: Double(progress?.usage.logical ?? 0))
-                }
-
-                Text(String(localized: "完成前不能清理；取消后不保留任何部分结果。"))
+    private func promise(_ symbol: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(detailColor)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                Text(title)
+                    .font(DesignTokens.TypeSize.cardTitleFont)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text(detail)
                     .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .foregroundStyle(detailColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private func metric(title: String, value: String, numericValue: Double) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-            Text(title)
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-            Group {
-                if #available(macOS 14.0, *) {
-                    Text(verbatim: value).contentTransition(.numericText(value: numericValue))
-                } else {
-                    Text(verbatim: value)
-                }
-            }
-            .font(DesignTokens.TypeSize.cardReadoutFont.monospacedDigit())
-            .foregroundStyle(value == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct SweepIndeterminateProgressBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isAnimating = false
-
-    var body: some View {
-        GeometryReader { geometry in
-            let segmentWidth = max(geometry.size.width * 0.3, 28)
-            ZStack(alignment: .leading) {
-                Capsule().fill(DesignTokens.Colors.hoverFill)
-                if reduceMotion {
-                    Capsule()
-                        .fill(DesignTokens.Colors.accentFill)
-                        .opacity(isAnimating ? 0.5 : 1)
-                } else {
-                    Capsule()
-                        .fill(DesignTokens.Colors.accentFill)
-                        .frame(width: segmentWidth)
-                        .offset(x: isAnimating ? geometry.size.width - segmentWidth : -segmentWidth)
-                }
-            }
-            .clipShape(Capsule())
-        }
-        .frame(height: 4)
-        .onAppear(perform: beginAnimation)
-        .onChange(of: reduceMotion) { _ in beginAnimation() }
-    }
-
-    private func beginAnimation() {
-        isAnimating = false
-        let animation = reduceMotion
-            ? Animation.easeInOut(duration: 1.2).repeatForever(autoreverses: true)
-            : Animation.linear(duration: 1.35).repeatForever(autoreverses: false)
-        withAnimation(animation) { isAnimating = true }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -194,19 +159,19 @@ struct SweepFailureCard: View {
     var body: some View {
         DesignCard(hoverable: false) {
             CardHeaderRow(
-                String(localized: "扫描失败"), symbol: "exclamationmark.triangle.fill",
+                String(localized: "扫描结果"), symbol: "exclamationmark.triangle",
                 tint: DesignTokens.Colors.statusAttention)
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                Text(message)
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(String(localized: "重试"), action: onRetry)
+            VStack(spacing: DesignTokens.Spacing.x3) {
+                EmptyStateView(
+                    symbol: "exclamationmark.triangle",
+                    title: String(localized: "扫描失败"),
+                    message: message)
+                Button(String(localized: "重试扫描"), action: onRetry)
                     .buttonStyle(SoftButtonStyle())
-                    .frame(height: 30)
                     .disabled(!canRetry)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -217,58 +182,66 @@ struct SweepCancelledCard: View {
 
     var body: some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "扫描已取消"), symbol: "stop.circle")
+            CardHeaderRow(String(localized: "扫描结果"), symbol: "stop.circle")
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                Text(String(localized: "未完成的扫描不会保留为结果。"))
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            VStack(spacing: DesignTokens.Spacing.x3) {
+                EmptyStateView(
+                    symbol: "stop.circle",
+                    title: String(localized: "扫描已取消"),
+                    message: String(localized: "未完成的扫描不会保留为结果。"))
                 Button(String(localized: "重新扫描"), action: onRetry)
                     .buttonStyle(SoftButtonStyle())
-                    .frame(height: 30)
                     .disabled(!canRetry)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 }
 
 struct SweepEmptyResultCard: View {
     let coverage: SweepScanCoverage
+    let isRootComplete: Bool
+    let canRetry: Bool
+    let onRetry: () -> Void
+
+    private var isComplete: Bool {
+        isRootComplete && coverage.permissionDenied == 0
+            && coverage.otherUnreadable == 0 && coverage.skippedMounts == 0
+    }
+
+    private var message: String {
+        if coverage.isPermissionLimited {
+            return String(localized: "读取权限受限，无法判断这里是否为空。")
+        }
+        if !isComplete {
+            return String(localized: "部分位置未读取或已跳过，无法判断这里是否为空。")
+        }
+        return String(localized: "这个位置没有可展示的子项目。")
+    }
 
     var body: some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "没有可展示项目"), symbol: "folder")
+            CardHeaderRow(String(localized: "扫描结果"), symbol: "folder")
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                Text(String(localized: "扫描根目录没有可展示的子项。"))
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                if coverage.permissionDenied > 0 || coverage.otherUnreadable > 0 || coverage.skippedMounts > 0 {
-                    Text(coverage.summary)
-                        .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.statusAttention)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: DesignTokens.Spacing.x3) {
+                    EmptyStateView(
+                        symbol: isComplete ? "folder" : "questionmark.folder",
+                        title: isComplete ? String(localized: "这里是空的")
+                            : (coverage.isPermissionLimited
+                                ? String(localized: "部分内容无法读取") : String(localized: "内容未完全扫描")),
+                        message: message)
+                    Button(String(localized: "重新扫描"), action: onRetry)
+                        .buttonStyle(SoftButtonStyle())
+                        .disabled(!canRetry)
                 }
+                .frame(maxWidth: .infinity)
+
                 if coverage.isPermissionLimited {
-                    Text(String(localized: "结果可能受读取权限限制。"))
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    SweepFullDiskAccessLink()
+                    HairlineDivider()
+                    SweepPermissionGuide()
                 }
             }
         }
-    }
-}
-
-struct SweepFullDiskAccessLink: View {
-    var body: some View {
-        Button {
-            guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-            else { return }
-            NSWorkspace.shared.open(url)
-        } label: {
-            Label(String(localized: "打开完全磁盘访问设置"), systemImage: "arrow.up.forward.square")
-        }
-        .buttonStyle(QuietButtonStyle(isLink: true))
     }
 }

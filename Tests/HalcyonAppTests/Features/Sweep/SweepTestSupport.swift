@@ -9,9 +9,11 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var root: SweepNode?
 
     var availability: ModuleBackendAvailability = .ready
+    var supportsScanIndex = false
     var scanEvents: [SweepScanEvent] = []
     var holdsScanOpen = false
     var scanFailure: Error?
+    var clearScanIndexFailure: Error?
     var cleanOutcomes: ((URL) -> SweepItemOutcome)?
     var finderOnlyRestore: ((URL) -> Bool)?
     var undoOutcome: SweepItemOutcome = .restored
@@ -19,12 +21,14 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     private var _prepareCalls: [Set<URL>] = []
     private var _cleanCalls: [(SweepSelection, SweepCleanupMethod)] = []
     private var _undoCalls: [SweepUndoReceipt] = []
+    private var _clearScanIndexCalls = 0
     private var _continuations: [AsyncThrowingStream<SweepScanEvent, Error>.Continuation] = []
     private var trashRecords: [UUID: [URL]] = [:]
 
     var prepareCalls: [Set<URL>] { lock.withLock { _prepareCalls } }
     var cleanCalls: [(SweepSelection, SweepCleanupMethod)] { lock.withLock { _cleanCalls } }
     var undoCalls: [SweepUndoReceipt] { lock.withLock { _undoCalls } }
+    var clearScanIndexCalls: Int { lock.withLock { _clearScanIndexCalls } }
 
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
         AsyncThrowingStream { continuation in
@@ -61,6 +65,14 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
 
     func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
         SweepConfirmation(id: UUID())
+    }
+
+    func clearScanIndex() async throws {
+        let failure = lock.withLock { () -> Error? in
+            _clearScanIndexCalls += 1
+            return clearScanIndexFailure
+        }
+        if let failure { throw failure }
     }
 
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
@@ -170,7 +182,7 @@ enum SweepFixtures {
 
     static func realisticURL(_ relative: String) -> URL { url(relative) }
 
-    static func realisticResult() -> SweepScanResult {
+    static func realisticResult(markSlackTrashOnly: Bool = false, markWeChatRunning: Bool = false) -> SweepScanResult {
         func owner(_ identifier: String, _ name: String) -> SweepOwner {
             SweepOwner(identifier: identifier, name: name)
         }
@@ -195,7 +207,8 @@ enum SweepFixtures {
             _ path: String, _ name: String, _ kind: SweepNode.Kind = .folder,
             _ bytes: Int64?, _ category: SweepCategory, _ safety: SweepSafety = .safe,
             _ complete: Bool = true, _ owner: SweepOwner? = nil,
-            children: [SweepNode] = [], _ count: Int = 1
+            children: [SweepNode] = [], _ count: Int = 1,
+            isTrashOnly: Bool = false, protectionReason: SweepProtectionReason? = nil
         ) -> SweepNode {
             let ordered = children.sorted {
                 if ($0.kind == .aggregate) != ($1.kind == .aggregate) { return $1.kind == .aggregate }
@@ -205,7 +218,8 @@ enum SweepFixtures {
                 id: .item(url(path)), name: name, kind: kind,
                 usage: bytes.map { SweepUsage(allocated: $0, logical: $0) },
                 isComplete: complete, itemCount: count, children: ordered,
-                owner: owner, category: category, safety: safety)
+                owner: owner, category: category, safety: safety,
+                isTrashOnly: isTrashOnly, protectionReason: protectionReason)
         }
 
         let derived = node("Users/serein/Library/Developer/Xcode/DerivedData", "DerivedData", .folder, 34_000_000_000, .developerArtifact, .safe, true, xcode)
@@ -240,14 +254,16 @@ enum SweepFixtures {
                 node("Users/serein/Library/Caches/Maps", "Maps", .folder, 100_000_000, .cache),
                 aggregate("Users/serein/Library/Caches", 2_300_000_000, 214),
             ])
+        let slackSafety: SweepSafety = markSlackTrashOnly ? .safe : .resetsApplicationState
+        let wechatSafety: SweepSafety = markWeChatRunning ? .protectedReadOnly : .resetsApplicationState
         let support = node(
             "Users/serein/Library/Application Support", "Application Support", .folder, 21_000_000_000,
             .applicationData, children: [
                 node("Users/serein/Library/Application Support/Adobe", "Adobe", .folder, 7_000_000_000, .applicationData, .resetsApplicationState, true, adobe),
                 node("Users/serein/Library/Application Support/Google", "Google", .folder, 4_000_000_000, .applicationData, .resetsApplicationState, true, google),
-                node("Users/serein/Library/Application Support/Slack", "Slack", .folder, 3_200_000_000, .applicationData, .resetsApplicationState, true, slack),
+                node("Users/serein/Library/Application Support/Slack", "Slack", .folder, 3_200_000_000, .applicationData, slackSafety, true, slack, isTrashOnly: markSlackTrashOnly),
                 node("Users/serein/Library/Application Support/Code", "Code", .folder, 2_800_000_000, .applicationData, .resetsApplicationState, true, code),
-                node("Users/serein/Library/Application Support/com.tencent.xinWeChat", "com.tencent.xinWeChat", .folder, 2_000_000_000, .applicationData, .resetsApplicationState, true, wechat),
+                node("Users/serein/Library/Application Support/WeChat", "WeChat", .folder, 2_000_000_000, .applicationData, wechatSafety, true, wechat, protectionReason: markWeChatRunning ? .runningApplication : nil),
                 node("Users/serein/Library/Application Support/Utilities", "Utilities", .folder, 800_000_000, .applicationData),
                 node("Users/serein/Library/Application Support/Sync", "Sync", .folder, 400_000_000, .applicationData),
             ])
@@ -356,12 +372,127 @@ enum SweepFixtures {
             ], category: .other, safety: .protectedReadOnly)
         return SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
     }
+    static func realisticPreviewRoot() -> SweepNode {
+        let root = realisticResult().root
+        guard let users = node("Users", in: root),
+              let user = node("Users/serein", in: root),
+              let library = node("Users/serein/Library", in: root),
+              let developer = node("Users/serein/Library/Developer", in: root),
+              let derivedData = node("Users/serein/Library/Developer/Xcode/DerivedData", in: root),
+              let simulators = node("Users/serein/Library/Developer/CoreSimulator", in: root),
+              let applications = node("Applications", in: root),
+              let xcode = node("Applications/Xcode.app", in: root)
+        else {
+            return root
+        }
+
+        func partial(_ source: SweepNode, children: [SweepNode], allocated: Int64, itemCount: Int) -> SweepNode {
+            SweepNode(
+                id: source.id, name: source.name, kind: source.kind,
+                usage: SweepUsage(allocated: allocated, logical: allocated),
+                isComplete: false, itemCount: itemCount, children: children,
+                owner: source.owner, category: source.category, safety: source.safety,
+                isTrashOnly: source.isTrashOnly, protectionReason: source.protectionReason)
+        }
+
+        let developerPreview = partial(developer, children: [derivedData, simulators], allocated: 53_000_000_000, itemCount: 2_140)
+        let libraryPreview = partial(library, children: [developerPreview], allocated: 53_000_000_000, itemCount: 2_141)
+        let userPreview = partial(user, children: [libraryPreview], allocated: 53_000_000_000, itemCount: 2_142)
+        let usersPreview = partial(users, children: [userPreview], allocated: 53_000_000_000, itemCount: 2_143)
+        let applicationsPreview = partial(applications, children: [xcode], allocated: 18_000_000_000, itemCount: 1)
+        return partial(root, children: [usersPreview, applicationsPreview], allocated: 71_000_000_000, itemCount: 3_240)
+    }
 
     static func realisticNode(_ relative: String) -> SweepNode? {
         node(relative, in: realisticResult().root)
     }
 
     static let progress = SweepScanProgress(usage: SweepUsage(allocated: 210_000_000_000, logical: 250_000_000_000), items: 8_421)
+
+    /// What a scan without Full Disk Access reports: private Library folders and TCC data refused.
+    static let permissionLimitedCoverage = SweepScanCoverage(
+        permissionDenied: 23, otherUnreadable: 4, skippedMounts: 1,
+        unreadableExamples: [
+            "/Users/serein/Library/Mail", "/Users/serein/Library/Messages", "/Users/serein/Library/Safari",
+            "/Users/serein/Library/Application Support/com.apple.TCC",
+            "/Library/Application Support/com.apple.TCC",
+        ].map { URL(fileURLWithPath: $0) })
+
+    static func permissionLimitedResult() -> SweepScanResult {
+        SweepScanResult(id: UUID(), root: realisticResult().root, coverage: permissionLimitedCoverage)
+    }
+
+    /// The folder scan of an everyday Downloads folder: a few installers and recordings, app
+    /// leftovers, dozens of screenshots, photos and invoices, one download still in progress and
+    /// the scanner's own aggregate of hundreds of tiny files.
+    static let clutteredDownloadsFolder = URL(fileURLWithPath: "/Users/serein/Downloads", isDirectory: true)
+
+    static func clutteredDownloadsResult(coverage: SweepScanCoverage = SweepScanCoverage()) -> SweepScanResult {
+        let base = clutteredDownloadsFolder
+        func file(_ name: String, _ bytes: Int64, _ category: SweepCategory = .download,
+                  _ kind: SweepNode.Kind = .file) -> SweepNode {
+            SweepNode(id: .item(base.appendingPathComponent(name)), name: name, kind: kind,
+                      usage: SweepUsage(allocated: bytes, logical: bytes), category: category, safety: .safe)
+        }
+        func folder(_ name: String, _ bytes: Int64, items: Int, owner: SweepOwner? = nil,
+                    safety: SweepSafety = .safe) -> SweepNode {
+            SweepNode(id: .item(base.appendingPathComponent(name, isDirectory: true)), name: name, kind: .folder,
+                      usage: SweepUsage(allocated: bytes, logical: bytes), itemCount: items, owner: owner,
+                      category: .download, safety: safety)
+        }
+        var children: [SweepNode] = [
+            file("Xcode_26.1.xip", 11_200_000_000, .largeFile),
+            file("DaVinci_Resolve_20.2_Mac.zip", 6_400_000_000, .largeFile),
+            file("毕业设计素材.zip", 4_100_000_000, .largeFile),
+            folder("Telegram Desktop", 2_300_000_000, items: 486,
+                   owner: SweepOwner(identifier: "ru.keepcoder.Telegram", name: "Telegram")),
+            file("屏幕录制 2026-11-28 21.14.03.mov", 1_350_000_000, .largeFile),
+            file("Blender-4.5-arm64.dmg", 980_000_000, .largeFile),
+            file("Docker.dmg", 720_000_000, .largeFile),
+            folder("Zoom", 640_000_000, items: 37, owner: SweepOwner(identifier: "us.zoom.xos", name: "zoom.us")),
+            file("WeChatMac.dmg", 512_000_000),
+            file("Figma.dmg", 310_000_000),
+            file("2026 年度汇报.key", 286_000_000, .other, .package),
+            file("Final Cut 字幕模板.zip", 164_000_000),
+            file("合同-终版-v3.pdf", 2_100_000),
+            file("课程表.xlsx", 96_000),
+            file("README.md", 8_000),
+        ]
+        for day in 1...14 {
+            let stamp = String(format: "2026-11-%02ld 10.%02ld.%02ld", day, 40 + day % 20, (day * 7) % 60)
+            children.append(file("截屏 \(stamp).png", Int64(1_200_000 + day * 260_000)))
+        }
+        for index in 0..<12 {
+            children.append(file("IMG_\(4820 + index).HEIC", Int64(2_100_000 + index * 110_000)))
+        }
+        for month in 1...10 {
+            children.append(file(String(format: "发票-2026%02ld.pdf", month), Int64(180_000 + month * 61_000)))
+        }
+        children.append(SweepNode(
+            id: .item(base.appendingPathComponent("macOS 27 beta.crdownload")), name: "macOS 27 beta.crdownload",
+            kind: .file, usage: nil, isComplete: false, category: .download, safety: .safe))
+        children.append(SweepNode(
+            id: .aggregate(parent: base), name: "", kind: .aggregate,
+            usage: SweepUsage(allocated: 96_000_000, logical: 88_000_000), isComplete: true, itemCount: 312,
+            category: .other, safety: .protectedReadOnly))
+        let allocated = children.reduce(Int64(0)) { $0 + ($1.usage?.allocated ?? 0) }
+        let logical = children.reduce(Int64(0)) { $0 + ($1.usage?.logical ?? 0) }
+        let root = SweepNode(
+            id: .item(base), name: "Downloads", kind: .folder,
+            usage: SweepUsage(allocated: allocated, logical: logical), isComplete: false,
+            itemCount: children.reduce(0) { $0 + $1.itemCount }, children: children,
+            category: .download, safety: .protectedReadOnly)
+        return SweepScanResult(id: UUID(), root: root, coverage: coverage)
+    }
+
+    /// A folder that really is empty, read in full.
+    static func emptyFolderResult() -> SweepScanResult {
+        let folder = URL(fileURLWithPath: "/Users/serein/Desktop/归档", isDirectory: true)
+        let root = SweepNode(
+            id: .item(folder), name: "归档", kind: .folder, usage: SweepUsage(allocated: 0, logical: 0),
+            isComplete: true, itemCount: 1, children: [], category: .other, safety: .protectedReadOnly)
+        return SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
+    }
 
     static func node(_ relative: String, in root: SweepNode) -> SweepNode? {
         if root.url?.path == url(relative).path { return root }

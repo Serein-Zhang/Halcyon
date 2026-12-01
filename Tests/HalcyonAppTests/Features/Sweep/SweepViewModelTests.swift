@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Testing
 
 @testable import HalcyonCore
@@ -10,6 +11,10 @@ import Testing
         let value = result ?? SweepFixtures.result()
         service.scanEvents = [.progress(SweepFixtures.progress), .finished(value)]
         await model.start(.startupVolume, service: service).value
+    }
+    private func progress(root: SweepNode, cachedAt: Date? = nil) -> SweepScanProgress {
+        SweepScanProgress(usage: SweepUsage(allocated: 1, logical: 1), items: 1,
+                          partialRoot: root, cachedAt: cachedAt)
     }
 
     @Test func explorerDrillBackAndBreadcrumbDepth() async throws {
@@ -164,5 +169,270 @@ import Testing
         #expect(model.selectedPaths.isEmpty)
         #expect(model.selectedItems.isEmpty)
         #expect(model.scanResult?.id == newer.id)
+    }
+
+    @Test func goBackReturnsExitedFolderAndStopsAtRoot() async throws {
+        let model = SweepViewModel()
+        await scanned(model, service: FakeSweepService(), result: SweepFixtures.realisticResult())
+        let root = try #require(model.currentNode)
+        let users = try #require(SweepFixtures.node("Users", in: root))
+        let home = try #require(SweepFixtures.node("Users/serein", in: root))
+        model.drill(into: users)
+        model.drill(into: home)
+
+        let exitedHome = model.goBack()
+        #expect(exitedHome == home.id)
+        #expect(model.currentNode == users)
+        let exitedUsers = model.goBack()
+        #expect(exitedUsers == users.id)
+        #expect(model.currentNode == root)
+        #expect(model.goBack() == nil)
+    }
+
+    @Test func breadcrumbReturnsChildThatLeadsBackToOriginalLocation() async throws {
+        let model = SweepViewModel()
+        await scanned(model, service: FakeSweepService(), result: SweepFixtures.realisticResult())
+        let root = try #require(model.currentNode)
+        let users = try #require(SweepFixtures.node("Users", in: root))
+        let home = try #require(SweepFixtures.node("Users/serein", in: root))
+        let library = try #require(SweepFixtures.node("Users/serein/Library", in: root))
+        model.drill(into: users)
+        model.drill(into: home)
+        model.drill(into: library)
+
+        #expect(model.go(toDepth: 2) == nil)
+        #expect(model.currentNode == library)
+        let fromUsers = model.go(toDepth: 0)
+        #expect(fromUsers == home.id)
+        #expect(model.currentNode == users)
+        let fromRoot = model.go(toDepth: -1)
+        #expect(fromRoot == users.id)
+        #expect(model.currentNode == root)
+    }
+
+    @Test func scanTimestampsBracketTheCompletedResult() async throws {
+        let model = SweepViewModel()
+        let service = FakeSweepService()
+        let result = SweepFixtures.realisticResult()
+        service.scanEvents = [.finished(result)]
+        let scan = model.start(.startupVolume, service: service)
+        let started = try #require(model.scanStartedAt)
+        #expect(model.resultDate == nil)
+
+        await scan.value
+
+        #expect(model.scanResult?.id == result.id)
+        #expect(model.scanStartedAt == started)
+        let finished = try #require(model.resultDate)
+        #expect(finished >= started)
+    }
+    @Test func scanPreviewIsReadOnlyUntilScanCompletes() async throws {
+        let result = SweepFixtures.result()
+        let node = try #require(SweepFixtures.node("Users/serein/Downloads/notes.txt", in: result.root))
+        let service = ControlledSweepService()
+        let (clockEvents, clockSignal) = AsyncStream<Void>.makeStream()
+        var clockCalls = clockEvents.makeAsyncIterator()
+        let model = SweepViewModel(now: {
+            _ = clockSignal.yield(())
+            return ContinuousClock.now
+        })
+        let scan = model.start(.startupVolume, service: service)
+
+        service.send(.progress(progress(root: result.root)))
+        _ = await clockCalls.next()
+        #expect(model.scanPreview?.root == result.root)
+        #expect(model.selectionState(for: node) == .unavailable(.preview))
+        model.setSelected(true, node: node)
+        #expect(model.selectedPaths.isEmpty)
+
+        service.send(.finished(result))
+        service.finish()
+        await scan.value
+        #expect(model.scanPreview == nil)
+        #expect(model.selectionState(for: node) == .selectable)
+        model.setSelected(true, node: node)
+        #expect(model.selectedPaths == [try #require(node.url)])
+    }
+
+    @Test func cachedScanPreviewSurvivesRealtimeProgress() async throws {
+        let result = SweepFixtures.result()
+        let cachedRoot = result.root
+        let liveRoot = SweepNode(
+            id: .item(URL(fileURLWithPath: "/preview/live", isDirectory: true)),
+            name: "Live", kind: .folder, usage: SweepUsage(allocated: 2, logical: 2), safety: .safe)
+        let cachedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let service = ControlledSweepService()
+        let (progressEvents, progressSignal) = AsyncStream<Void>.makeStream()
+        var progressCalls = progressEvents.makeAsyncIterator()
+        let model = SweepViewModel()
+        let progressObservation = model.$scanProgress.sink { progress in
+            if progress != nil { _ = progressSignal.yield(()) }
+        }
+        defer { progressObservation.cancel() }
+        let scan = model.start(.startupVolume, service: service)
+
+        service.send(.progress(progress(root: cachedRoot, cachedAt: cachedAt)))
+        _ = await progressCalls.next()
+        #expect(model.scanPreview?.root == cachedRoot)
+        service.send(.progress(progress(root: liveRoot)))
+        _ = await progressCalls.next()
+        #expect(model.scanPreview?.root == cachedRoot)
+        #expect(model.scanPreview?.cachedAt == cachedAt)
+        #expect(model.scanPreview?.generation == 1)
+        #expect(model.isShowingCachedPreview)
+
+        service.send(.finished(result))
+        service.finish()
+        await scan.value
+    }
+
+    @Test func liveScanPreviewIsThrottledByInjectedClock() async throws {
+        let result = SweepFixtures.result()
+        let firstRoot = SweepNode(
+            id: .item(URL(fileURLWithPath: "/preview/first", isDirectory: true)),
+            name: "First", kind: .folder, usage: SweepUsage(allocated: 1, logical: 1), safety: .safe)
+        let secondRoot = SweepNode(
+            id: .item(URL(fileURLWithPath: "/preview/second", isDirectory: true)),
+            name: "Second", kind: .folder, usage: SweepUsage(allocated: 2, logical: 2), safety: .safe)
+        let service = ControlledSweepService()
+        let (clockEvents, clockSignal) = AsyncStream<Void>.makeStream()
+        var clockCalls = clockEvents.makeAsyncIterator()
+        let initialInstant = ContinuousClock.now
+        var instantIndex = 0
+        let model = SweepViewModel(now: {
+            _ = clockSignal.yield(())
+            defer { instantIndex += 1 }
+            return initialInstant.advanced(by: instantIndex == 0 ? .seconds(0) : .milliseconds(500))
+        })
+        let scan = model.start(.startupVolume, service: service)
+
+        service.send(.progress(progress(root: firstRoot)))
+        _ = await clockCalls.next()
+        let firstGeneration = try #require(model.scanPreview?.generation)
+        #expect(model.scanPreview?.root == firstRoot)
+
+        service.send(.progress(progress(root: secondRoot)))
+        _ = await clockCalls.next()
+        #expect(model.scanPreview?.root == firstRoot)
+        #expect(model.scanPreview?.generation == firstGeneration)
+
+        service.send(.finished(result))
+        service.finish()
+        await scan.value
+    }
+
+    @Test func trashOnlySelectionBlocksDirectDeletionButOrdinarySelectionPrompts() async throws {
+        let rootURL = URL(fileURLWithPath: "/sweep-selection-fixture", isDirectory: true)
+        let trashOnly = SweepNode(
+            id: .item(rootURL.appendingPathComponent("app-data")), name: "App Data",
+            usage: SweepUsage(allocated: 10, logical: 10), safety: .safe, isTrashOnly: true)
+        let ordinary = SweepNode(
+            id: .item(rootURL.appendingPathComponent("cache")), name: "Cache",
+            usage: SweepUsage(allocated: 20, logical: 20), safety: .safe)
+        let root = SweepNode(id: .item(rootURL), name: "Fixture", kind: .folder, usage: nil,
+                             children: [trashOnly, ordinary], safety: .protectedReadOnly)
+        let result = SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
+        let service = FakeSweepService()
+        service.root = root
+        service.scanEvents = [.finished(result)]
+        let model = SweepViewModel()
+        await model.start(.startupVolume, service: service).value
+
+        model.setSelected(true, node: trashOnly)
+        #expect(!model.canDeleteDirectly)
+        #expect(model.selectionSummary.trashOnlyCount == 1)
+        await model.requestDirectDeletion(using: service)
+        #expect(model.pendingDirectDeletion == nil)
+
+        model.clearSelection()
+        model.setSelected(true, node: ordinary)
+        #expect(model.canDeleteDirectly)
+        await model.requestDirectDeletion(using: service)
+        #expect(model.pendingDirectDeletion != nil)
+    }
+
+    @Test func directDeletionPromptListsFiveRootsAndMarksUnknownSize() async throws {
+        let rootURL = URL(fileURLWithPath: "/sweep-deletion-prompt-fixture", isDirectory: true)
+        let descendants = (0..<3).map { index in
+            SweepNode(id: .item(rootURL.appendingPathComponent("folder/child-\(index)")),
+                      name: "Child \(index)", usage: nil, safety: .safe)
+        }
+        let folder = SweepNode(id: .item(rootURL.appendingPathComponent("folder", isDirectory: true)),
+                               name: "Folder", kind: .folder, usage: nil, children: descendants, safety: .safe)
+        let otherRoots = (0..<6).map { index in
+            SweepNode(id: .item(rootURL.appendingPathComponent("item-\(index)")),
+                      name: "Item \(index)", usage: nil, safety: .safe)
+        }
+        let roots = [folder] + otherRoots
+        let root = SweepNode(id: .item(rootURL), name: "Fixture", kind: .folder, usage: nil,
+                             children: roots, safety: .protectedReadOnly)
+        let result = SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
+        let service = FakeSweepService()
+        service.root = root
+        service.scanEvents = [.finished(result)]
+        let model = SweepViewModel()
+        await model.start(.startupVolume, service: service).value
+
+        model.setSelected(true, nodes: roots)
+        await model.requestDirectDeletion(using: service)
+        let prompt = try #require(model.pendingDirectDeletion)
+        #expect(prompt.count == 7)
+        #expect(prompt.unlistedRootCount == 2)
+        #expect(prompt.listedItems.count == 5)
+        #expect(!prompt.isSizeKnown)
+    }
+}
+
+private final class ControlledSweepService: SweepService, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncThrowingStream<SweepScanEvent, Error>.Continuation?
+    private var pendingEvents: [SweepScanEvent] = []
+
+    var availability: ModuleBackendAvailability = .ready
+
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let buffered = lock.withLock { () -> [SweepScanEvent] in
+                self.continuation = continuation
+                defer { pendingEvents = [] }
+                return pendingEvents
+            }
+            for event in buffered { _ = continuation.yield(event) }
+        }
+    }
+
+    func send(_ event: SweepScanEvent) {
+        let continuation = lock.withLock { () -> AsyncThrowingStream<SweepScanEvent, Error>.Continuation? in
+            guard let continuation else {
+                pendingEvents.append(event)
+                return nil
+            }
+            return continuation
+        }
+        if let continuation { _ = continuation.yield(event) }
+    }
+
+    func finish() {
+        let continuation = lock.withLock { () -> AsyncThrowingStream<SweepScanEvent, Error>.Continuation? in
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.finish()
+    }
+
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        throw SweepFailure.notScanned
+    }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        throw SweepFailure.notScanned
+    }
+
+    func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
+        throw SweepFailure.notScanned
+    }
+
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        throw SweepFailure.notScanned
     }
 }

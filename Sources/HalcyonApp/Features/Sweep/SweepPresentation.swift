@@ -14,7 +14,17 @@ enum SweepFormat {
     static func bytes(_ value: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
+        // 「0 字节」 rather than 「Zero KB」: a reading, not a word.
+        formatter.allowsNonnumericFormatting = false
         return formatter.string(fromByteCount: max(0, value))
+    }
+    /// Paths as Finder shows them: the startup volume's data half is reached through firmlinks, so
+    /// `/System/Volumes/Data/Users/…` reads as `/Users/…`.
+    static func displayPath(_ url: URL) -> String {
+        let path = url.path
+        let data = "/System/Volumes/Data"
+        guard path.hasPrefix(data + "/") else { return path }
+        return String(path.dropFirst(data.count))
     }
     static func size(_ usage: SweepUsage?, isComplete: Bool) -> SweepSizeLabel {
         guard let usage else {

@@ -1,0 +1,298 @@
+import AppKit
+import HalcyonCore
+import HalcyonPlatform
+import HalcyonUI
+import SwiftUI
+
+struct SweepGroupingExplorer: View {
+    let root: SweepNode
+    @ObservedObject var model: SweepViewModel
+    let byOwner: Bool
+    @State private var expanded: Set<SweepGroup.Key> = []
+    @State private var pointer: SweepGroupPointer?
+    @State private var width: CGFloat = 0
+    @State private var groupCache: GroupCache?
+
+    private struct GroupCacheKey: Equatable {
+        let rootID: SweepNode.ID
+        let resultID: UUID?
+        let removedPaths: Set<URL>
+        let byOwner: Bool
+    }
+
+    private struct GroupCache {
+        let key: GroupCacheKey
+        let groups: [SweepGroupPresentation]
+    }
+
+    private var groupCacheKey: GroupCacheKey {
+        GroupCacheKey(
+            rootID: root.id, resultID: model.scanResult?.id, removedPaths: model.removedPaths, byOwner: byOwner)
+    }
+
+    private var groups: [SweepGroupPresentation] {
+        if let groupCache, groupCache.key == groupCacheKey { return groupCache.groups }
+        let source = byOwner ? SweepGrouping.byOwner(root) : SweepGrouping.byCategory(root)
+        return source.map { group in
+            SweepGroupPresentation(
+                group: group,
+                isProtectedReadOnly: group.nodes.allSatisfy {
+                    model.selectionState(for: $0) == .unavailable(.protected)
+                })
+        }
+    }
+
+
+    var body: some View {
+        let groups = groups
+        let cacheKey = groupCacheKey
+        let plainGroups = groups.map(\.group)
+        let folded = SweepGroupMap.foldedIDs(in: plainGroups)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            if groups.isEmpty {
+                Text((byOwner ? String(localized: "没有可归属的应用项目。") : String(localized: "没有可归类的项目。")))
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                if groups.contains(where: { $0.group.allocated > 0 }) {
+                    SweepGroupMap(groups: groups, model: model, expanded: $expanded, pointer: $pointer)
+                        .frame(height: width >= 760 ? 240 : 200)
+                    SweepGroupReadout(groups: plainGroups, pointer: pointer, total: root.allocated, byOwner: byOwner)
+                        .padding(.bottom, DesignTokens.Spacing.x2)
+                }
+                ForEach(Array(groups.enumerated()), id: \.element.group.id) { entry in
+                    let presentation = entry.element
+                    let group = presentation.group
+                    SweepGroupRow(
+                        group: group, model: model, referenceAllocated: root.allocated,
+                        isExpanded: Binding(
+                            get: { expanded.contains(group.id) },
+                            set: { isExpanded in
+                                if isExpanded {
+                                    expanded.insert(group.id)
+                                } else {
+                                    expanded.remove(group.id)
+                                }
+                            }),
+                        tint: group.allocated > 0 && !folded.contains(group.id)
+                            ? SweepGroupMap.tint(for: group, rank: entry.offset) : DesignTokens.Colors.textTertiary,
+                        isHighlighted: pointer?.target == .group(group.id)
+                            || (pointer?.target == .rest && folded.contains(group.id))
+                    ) { hovering in
+                        if hovering {
+                            pointer = SweepGroupPointer(target: .group(group.id), source: .list)
+                        } else if pointer?.source == .list && pointer?.target == .group(group.id) {
+                            pointer = nil
+                        }
+                    }
+                }
+            }
+            Text(String(localized: "只汇总展示树中可见的最大归属节点；归入「其余项目」的部分不计入。"))
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, DesignTokens.Spacing.x2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear {
+            if groupCache?.key != cacheKey {
+                groupCache = GroupCache(key: cacheKey, groups: groups)
+            }
+        }
+        .onChange(of: cacheKey) { key in
+            groupCache = GroupCache(key: key, groups: groups)
+        }
+        .onChange(of: byOwner) { _ in
+            expanded.removeAll()
+            pointer = nil
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { width = geometry.size.width }
+                    .onChange(of: geometry.size.width) { width = $0 }
+            }
+        }
+    }
+}
+
+struct SweepGroupRow: View {
+    let group: SweepGroup
+    @ObservedObject var model: SweepViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let referenceAllocated: Int64?
+    @Binding var isExpanded: Bool
+    let tint: Color
+    let isHighlighted: Bool
+    let onHoverChange: (Bool) -> Void
+    @State private var isHovering = false
+
+    private var selectableNodes: [SweepNode] {
+        group.nodes.filter {
+            switch model.selectionState(for: $0) {
+            case .selectable, .selected: true
+            case .coveredByAncestor, .removed, .limitReached, .unavailable: false
+            }
+        }
+    }
+
+    private var unavailableTitle: String? {
+        group.nodes.lazy.compactMap { node in
+            let state = model.selectionState(for: node)
+            return SweepSelectionExplanation.reason(for: node, state: state)?.title
+        }.first
+    }
+    var body: some View {
+        let eligibleNodes = selectableNodes
+        let selectedCount = eligibleNodes.filter {
+            if case .selected = model.selectionState(for: $0) { true } else { false }
+        }.count
+        let allSelected = !eligibleNodes.isEmpty && selectedCount == eligibleNodes.count
+        let partiallySelected = selectedCount > 0 && !allSelected
+        let groupUnavailableTitle = eligibleNodes.isEmpty ? unavailableTitle : nil
+        let selectionControlTitle = groupUnavailableTitle
+            ?? (allSelected ? String(localized: "移出清理选择") : String(localized: "全选可清理项"))
+        VStack(spacing: DesignTokens.Spacing.x1) {
+            HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
+                Button {
+                    model.setSelected(!allSelected, nodes: group.nodes)
+                } label: {
+                    if groupUnavailableTitle != nil {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(
+                                contrast == .increased
+                                    ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                            .frame(width: 18, height: 18)
+                            .accessibilityHidden(true)
+                    } else {
+                        SweepSelectionMark(isSelected: allSelected, isPartial: partiallySelected)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(groupUnavailableTitle != nil || model.isBusy)
+                .help(selectionControlTitle)
+                .accessibilityLabel(selectionControlTitle)
+
+                Button {
+                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) { isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        groupIcon
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                            Text(group.title)
+                                .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(String(localized: "\(SweepFormat.count(group.nodes.count)) 处位置"))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        }
+                        Spacer(minLength: DesignTokens.Spacing.x2)
+                        if let groupSafety {
+                            SweepSafetyBadge(safety: groupSafety)
+                        }
+                        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
+                            HStack(spacing: 6) {
+                                SweepSwatch(color: tint)
+                                Text(groupSizeLabel)
+                                    .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                                    .foregroundStyle(groupSizeLabel == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel(groupSizeAccessibility)
+                            }
+                            SweepAllocationBar(
+                                value: group.allocated, total: referenceAllocated,
+                                tint: tint,
+                                height: 3, width: 72)
+                        }
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "\(group.title)，\(SweepFormat.count(group.nodes.count)) 处位置，\(groupSizeAccessibility)"))
+                .accessibilityHint((isExpanded ? String(localized: "收起位置") : String(localized: "展开位置")))
+            }
+            .padding(.horizontal, DesignTokens.Spacing.x2)
+            .padding(.vertical, DesignTokens.Spacing.x2)
+            .onHover { hovering in
+                withAnimation(DesignTokens.Motion.animation(
+                    for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
+                    isHovering = hovering
+                }
+                onHoverChange(hovering)
+            }
+            .background(
+                isHovering || isHighlighted
+                    ? (contrast == .increased ? DesignTokens.Colors.pressFill : DesignTokens.Colors.hoverFill)
+                    : Color.clear,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+
+            if isExpanded {
+                VStack(spacing: DesignTokens.Spacing.x1) {
+                    ForEach(group.nodes) { node in
+                        SweepNodeRow(
+                            node: node, model: model, referenceAllocated: referenceAllocated,
+                            onHoverChange: onHoverChange)
+                    }
+                }
+                .padding(.leading, 28)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var groupIcon: some View {
+        if let owner = group.owner {
+            SweepOwnerIcon(
+                owner: owner, size: 20, fallbackSymbol: group.nodes.first?.kindSymbol ?? "folder.fill")
+        } else if let category = group.category {
+            Image(systemName: category.symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .frame(width: 20, height: 20)
+        } else {
+            Image(systemName: "app")
+                .font(.system(size: 16))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .frame(width: 20, height: 20)
+        }
+    }
+
+    /// The group row shows its riskiest member, so a reset or read-only location is visible collapsed.
+    private var groupSafety: SweepSafetyStyle? {
+        let nodes = group.nodes.filter { $0.url != nil }
+        if let risky = nodes.first(where: { $0.safety == .resetsApplicationState }) {
+            return risky.safetyStyle
+        }
+        if nodes.contains(where: { !$0.isComplete }) {
+            return SweepSafetyStyle(
+                title: String(localized: "内容不完整"), symbol: "circle.dashed",
+                tint: DesignTokens.Colors.textTertiary)
+        }
+        if let first = nodes.first, nodes.allSatisfy({ $0.safety == .protectedReadOnly }) {
+            return first.safetyStyle
+        }
+        return nil
+    }
+
+    private var groupSizeLabel: String {
+        guard group.allocated > 0 || group.unknownCount == 0 else { return "—" }
+        let value = SweepFormat.bytes(group.allocated)
+        return group.isLowerBound ? "≥ \(value)" : value
+    }
+
+    private var groupSizeAccessibility: String {
+        guard group.allocated > 0 || group.unknownCount == 0 else { return String(localized: "未知大小") }
+        let value = SweepFormat.bytes(group.allocated)
+        return group.isLowerBound ? String(localized: "至少 \(value)") : value
+    }
+}
+
