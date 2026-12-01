@@ -56,7 +56,7 @@ struct FavoritesCard: View {
             SensorRows(sensors: favorites, window: window, open: open)
             ForEach(Array(missing.enumerated()), id: \.element.id) { index, item in
                 if index > 0 || !favorites.isEmpty { RowSeparator() }
-                MissingFavoriteRow(item: item)
+                MissingFavoriteRow(item: item, window: window)
             }
         }
     }
@@ -166,8 +166,8 @@ private struct RowSeparator: View {
     }
 }
 
-/// Count, hottest and mean of the readable sensors. Unreadable readings take no part, and a
-/// group without a readable value shows neither figure rather than a zero.
+/// Count, hottest and mean of the readable sensors. Unreadable readings take no part, and
+/// unavailable summaries use a dash rather than a zero.
 private struct GroupSummary: View {
     let sensors: [TemperatureSensor]
     let unit: TemperatureUnit
@@ -180,17 +180,17 @@ private struct GroupSummary: View {
         let mean = count > 0 ? readable.reduce(0, +) / Double(count) : nil
         HStack(spacing: 6) {
             Text("\(sensors.count) 个")
-            if let hottest {
-                SummaryDot()
-                Text("最高 \(DisplayFormat.temperature(hottest, unit: unit))")
-                    .fontWeight(.medium)
-                    .foregroundStyle(
-                        TemperatureRamp.color(at: hottest, scheme: colorScheme)
-                            ?? DesignTokens.Colors.textTertiary)
-            }
-            if let mean, count > 1 {
+            SummaryDot()
+            Text("最高 \(DisplayFormat.temperature(hottest, unit: unit))")
+                .fontWeight(.medium)
+                .foregroundStyle(
+                    hottest.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                        ?? DesignTokens.Colors.textTertiary)
+            if sensors.count > 1 {
                 SummaryDot()
                 Text("平均 \(DisplayFormat.temperature(mean, unit: unit))")
+                    .foregroundStyle(
+                        mean == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
             }
         }
         .font(DesignTokens.TypeSize.metadataFont)
@@ -246,7 +246,10 @@ struct RawSensorsGroup: View {
                     if loaded {
                         GroupSummary(sensors: sensors, unit: window.unit)
                     } else {
-                        ProgressView().controlSize(.small)
+                        Text(verbatim: DisplayFormat.unavailable)
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .accessibilityHidden(true)
                     }
                     DisclosureChevron(expanded: showsRows)
                 }
@@ -260,9 +263,9 @@ struct RawSensorsGroup: View {
             if showsRows {
                 Group {
                     if !loaded {
-                        Text("正在读取 SMC 原始温度键…")
+                        Text("尚未读到通过校验的 SMC 原始温度键。")
                             .font(DesignTokens.TypeSize.bodyFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
                             .padding(.vertical, 8)
                     } else if sensors.isEmpty {
                         Text(

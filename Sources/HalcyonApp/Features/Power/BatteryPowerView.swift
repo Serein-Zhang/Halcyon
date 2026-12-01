@@ -14,9 +14,8 @@ struct BatteryPowerView: View {
     var body: some View {
         let snapshot = state.snapshot
         let history = model.history
-        let end = history.latest?.date ?? Date()
-        let start = end.addingTimeInterval(-chartRange.seconds(limitedBy: historyLength))
-        let samples = history.samples(since: start)
+        let window = MonitoringChartWindow(history: history, range: chartRange, historyLength: historyLength)
+        let samples = history.samples(since: window.start)
         let gap = history.intervalSeconds * 2
         let battery = snapshot?.power.battery
         let temperature = snapshot?.sensors.first { $0.source == "gas gauge battery" }?.celsius
@@ -36,14 +35,8 @@ struct BatteryPowerView: View {
                 .fixedSize()
             } content: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    if chartRange.rawValue > historyLength.rawValue {
-                        Label {
-                            Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
-                        } icon: {
-                            Image(systemName: "info.circle")
-                        }
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    if window.limitedByHistory {
+                        HistoryLimitNote(historyLength: historyLength)
                     }
                     if let battery {
                         BatteryChargeHero(
@@ -51,15 +44,21 @@ struct BatteryPowerView: View {
                             chargeHistory: points(samples, gap: gap) {
                                 BatteryPresentation.validPercent($0.batteryPercent)
                             },
-                            domain: start...end)
+                            window: window)
                     } else {
                         DesignCard(hoverable: false) {
+                            CardHeaderRow(
+                                String(localized: "电池"), symbol: "battery.0percent",
+                                tint: DesignTokens.Colors.textTertiary)
+                        } content: {
                             EmptyStateView(
                                 symbol: "battery.0percent",
                                 title: snapshot == nil
                                     ? String(localized: "正在读取电池信息…")
                                     : String(localized: "未检测到电池"),
-                                message: String(localized: "此 Mac 可能没有内置电池，或当前无法读取。整机功耗仍会显示。"))
+                                message: snapshot == nil
+                                    ? String(localized: "首次采样完成后显示。")
+                                    : String(localized: "此 Mac 可能没有内置电池，或当前无法读取。整机功耗仍会显示。"))
                         }
                     }
                     BatteryPowerSection(
@@ -70,7 +69,7 @@ struct BatteryPowerView: View {
                         batteryHistory: points(samples, gap: gap) {
                             $0.batteryWatts.flatMap { $0.isFinite ? $0 : nil }
                         },
-                        domain: start...end)
+                        window: window)
                     if let battery {
                         BatteryHealthSection(battery: battery, temperature: temperature, unit: unit)
                     }
@@ -93,7 +92,7 @@ struct BatteryPowerView: View {
 private struct BatteryChargeHero: View {
     let battery: BatteryReadings
     let chargeHistory: [SeriesPoint]
-    let domain: ClosedRange<Date>
+    let window: MonitoringChartWindow
 
     var body: some View {
         let presentation = BatteryPresentation(battery)
@@ -115,11 +114,16 @@ private struct BatteryChargeHero: View {
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 ViewThatFits(in: .horizontal) {
+                    // Three equal columns, the same grid as the power readouts below, so the
+                    // second column lines up across the two cards.
                     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x6) {
                         charge(presentation)
-                            .frame(width: 200, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         remainingTime
-                            .frame(width: 200, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: 0)
+                            .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 16) {
                         charge(presentation)
@@ -128,16 +132,17 @@ private struct BatteryChargeHero: View {
                 }
                 LoadIntensityBar(
                     fraction: presentation.fraction,
-                    tint: DesignTokens.Colors.power, height: 6)
+                    tint: presentation.severity == .normal || presentation.severity == .unknown
+                        ? DesignTokens.Colors.power : presentation.severity.readoutColor, height: 6)
                 LiveChart(
-                    title: String(localized: "电池电量"),
+                    title: String(localized: "电量历史"),
                     series: [.init(
                         id: "batteryPercent", name: String(localized: "电量"),
                         color: DesignTokens.Colors.power, points: chargeHistory)],
-                    domain: domain,
-                    format: { "\(DisplayFormat.number($0, fractionDigits: 0))%" },
+                    domain: window.domain,
+                    format: { DisplayFormat.percent($0 / 100) },
                     scale: .percentage, height: 120,
-                    startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
+                    startLabel: window.startLabel)
             }
         }
     }
@@ -165,7 +170,7 @@ private struct BatteryChargeHero: View {
 
     private var remainingTime: some View {
         DesignReadout(
-            label: String(localized: "剩余时间"),
+            label: BatteryPresentation(battery).chargeStatus.remainingTimeTitle,
             value: PowerValue.remainingTime(battery.timeRemainingMinutes),
             size: DesignTokens.TypeSize.cardReadout)
     }
@@ -177,7 +182,7 @@ private struct BatteryPowerSection: View {
     let power: PowerReadings?
     let systemHistory: [SeriesPoint]
     let batteryHistory: [SeriesPoint]
-    let domain: ClosedRange<Date>
+    let window: MonitoringChartWindow
 
     var body: some View {
         DesignCard(hoverable: false) {
@@ -205,64 +210,60 @@ private struct BatteryPowerSection: View {
                         }, unit: "W")
                         .help(String(localized: "SMC PDTR · 外接电源输入功率"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    DesignReadout(
-                        label: String(localized: "电池功率"),
-                        value: PowerValue.number(power?.battery?.watts, signed: true),
-                        numericValue: power?.battery?.watts.flatMap { $0.isFinite ? $0 : nil }, unit: "W")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if power?.battery != nil {
+                        DesignReadout(
+                            label: String(localized: "电池功率"),
+                            value: PowerValue.number(power?.battery?.watts, signed: true),
+                            numericValue: power?.battery?.watts.flatMap { $0.isFinite ? $0 : nil }, unit: "W")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 LiveChart(
-                    title: String(localized: "功耗趋势"),
+                    title: String(localized: "功耗历史"),
                     series: chartSeries,
-                    domain: domain,
-                    format: { "\(PowerValue.number($0, signed: true) ?? DisplayFormat.unavailable) W" },
+                    domain: window.domain,
+                    format: { "\(PowerValue.number($0) ?? DisplayFormat.unavailable) W" },
+                    axisFormat: { "\(MonitoringFormat.axis($0)) W" },
                     scale: .automatic(minimumSpan: 5), height: 120,
-                    startLabel: String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分"))
+                    startLabel: window.startLabel)
                 if hasAdapterDetails || hasBatteryElectricalDetails {
                     HairlineDivider()
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 260), spacing: 32, alignment: .top)],
-                        alignment: .leading, spacing: 20
-                    ) {
-                        if hasAdapterDetails {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("电源适配器")
-                                    .font(DesignTokens.TypeSize.cardTitleFont)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                BatteryDetailRow(
-                                    label: String(localized: "额定功率"),
+                    if hasAdapterDetails {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("电源适配器（额定规格，非实时）")
+                                .font(DesignTokens.TypeSize.cardTitleFont)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            FactRow(label: String(localized: "额定功率"),
                                     value: PowerValue.number(power?.adapter?.ratedWatts, digits: 0), unit: "W")
-                                BatteryDetailRow(
-                                    label: String(localized: "电压"),
+                            HairlineDivider()
+                            FactRow(label: String(localized: "电压"),
                                     value: PowerValue.number(power?.adapter?.voltage), unit: "V")
-                                BatteryDetailRow(
-                                    label: String(localized: "电流"),
+                            HairlineDivider()
+                            FactRow(label: String(localized: "电流"),
                                     value: PowerValue.number(power?.adapter?.current, digits: 2), unit: "A")
-                            }
-                        }
-                        if hasBatteryElectricalDetails, let battery = power?.battery {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("电池")
-                                    .font(DesignTokens.TypeSize.cardTitleFont)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                BatteryDetailRow(
-                                    label: String(localized: "电压"),
-                                    value: PowerValue.number(battery.voltage, digits: 2), unit: "V")
-                                BatteryDetailRow(
-                                    label: String(localized: "电流"),
-                                    value: PowerValue.number(battery.amperage, digits: 2, signed: true), unit: "A")
-                            }
                         }
                     }
-                    Text("电池功率和电流为带符号读数：负值表示放电。")
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("适配器与电池的电压、电流明细当前不可读；电池功率负值表示放电。")
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if hasBatteryElectricalDetails, let battery = power?.battery {
+                        if hasAdapterDetails { HairlineDivider() }
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("电池")
+                                .font(DesignTokens.TypeSize.cardTitleFont)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            FactRow(label: String(localized: "电压"),
+                                    value: PowerValue.number(battery.voltage, digits: 2), unit: "V")
+                            FactRow(label: String(localized: "电流"),
+                                    value: PowerValue.number(battery.amperage, digits: 2, signed: true), unit: "A")
+                        }
+                    }
+                }
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                Text("整机功耗来自 SMC PSTR；实际输入来自 SMC PDTR。")
+                    .monitoringFootnote()
+                if power?.battery != nil {
+                    Text("电池功率为 AppleSmartBattery 电压乘以电流，正值表示充电，负值表示放电。")
+                        .monitoringFootnote()
                 }
             }
         }
@@ -285,7 +286,7 @@ private struct BatteryPowerSection: View {
         var series = [LiveChartSeries(
             id: "systemPower", name: String(localized: "整机功耗"),
             color: DesignTokens.Colors.power, points: systemHistory)]
-        if power?.battery != nil || !batteryHistory.isEmpty {
+        if power?.battery != nil {
             series.append(.init(
                 id: "batteryPower", name: String(localized: "电池功率"),
                 color: DesignTokens.Colors.power, points: batteryHistory, dashed: true))
@@ -307,42 +308,39 @@ private struct BatteryHealthSection: View {
             CardHeaderRow(String(localized: "电池健康"), symbol: "heart")
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                BatteryDetailRow(
-                    label: String(localized: "最大容量"),
+                FactRow(
+                    label: String(localized: "容量保持率"),
                     value: PowerValue.number(battery.healthPercent, digits: 0), unit: "%",
                     color: healthColor)
-                    .help(String(localized: "满充容量与设计容量之比"))
                 HairlineDivider()
-                BatteryDetailRow(
+                FactRow(
                     label: String(localized: "循环次数"),
                     value: battery.cycleCount.map { String($0) })
                 HairlineDivider()
-                HStack(spacing: 16) {
-                    Text("温度")
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Spacer(minLength: 12)
-                    temperatureBand
-                        .frame(width: 80, height: 4)
-                    DesignReadout(
-                        value: temperature.flatMap {
-                            $0.isFinite ? DisplayFormat.temperatureValue($0, unit: unit) : nil
-                        },
-                        numericValue: temperature, unit: unit.symbol, size: 14,
-                        color: temperature.flatMap {
-                            TemperatureRamp.color(at: $0, scheme: colorScheme)
-                        } ?? DesignTokens.Colors.textTertiary)
-                }
-                .accessibilityElement(children: .combine)
-                .help(String(localized: "gas gauge battery 温度传感器"))
+                FactRow(
+                    label: String(localized: "温度"),
+                    value: temperature.flatMap {
+                        $0.isFinite ? DisplayFormat.temperatureValue($0, unit: unit) : nil
+                    },
+                    unit: unit.symbol,
+                    color: temperature.flatMap {
+                        TemperatureRamp.color(at: $0, scheme: colorScheme)
+                    } ?? DesignTokens.Colors.textTertiary)
                 HairlineDivider()
-                BatteryDetailRow(
+                FactRow(
                     label: String(localized: "满充容量"),
                     value: PowerValue.number(battery.fullChargeCapacitymAh, digits: 0), unit: "mAh")
                 HairlineDivider()
-                BatteryDetailRow(
+                FactRow(
                     label: String(localized: "设计容量"),
                     value: PowerValue.number(battery.designCapacitymAh, digits: 0), unit: "mAh")
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                Text("容量保持率 = 满充容量 ÷ 设计容量（取自 AppleSmartBattery 的 AppleRawMaxCapacity 与 DesignCapacity），可能与系统设置里的「最大容量」不同。")
+                    .monitoringFootnote()
+                Text("电池温度取自电量计传感器。")
+                    .monitoringFootnote()
             }
         }
     }
@@ -356,45 +354,8 @@ private struct BatteryHealthSection: View {
         return DesignTokens.Colors.textPrimary
     }
 
-    private var temperatureBand: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(DesignTokens.Colors.hairline)
-                if let temperature,
-                    let fraction = TemperatureRamp.fraction(temperature, in: 0...100)
-                {
-                    Capsule()
-                        .fill(LinearGradient(
-                            stops: TemperatureRamp.stops(
-                                through: temperature, in: 0...100, scheme: colorScheme),
-                            startPoint: .leading, endPoint: .trailing))
-                        .frame(width: geometry.size.width * fraction)
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
 }
 
-private struct BatteryDetailRow: View {
-    let label: String
-    let value: String?
-    var unit: String? = nil
-    var color: Color = DesignTokens.Colors.textPrimary
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label)
-                .font(DesignTokens.TypeSize.bodyFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 12)
-            DesignReadout(value: value, unit: unit, size: 14, color: color)
-                .fixedSize()
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
 
 private enum PowerValue {
     static func number(_ value: Double?, digits: Int = 1, signed: Bool = false) -> String? {

@@ -83,6 +83,14 @@ enum ChargeStatus: Equatable {
         }
     }
 
+    var remainingTimeTitle: String {
+        switch self {
+        case .charging: String(localized: "充满还需")
+        case .onBattery: String(localized: "可用时间")
+        case .full, .pluggedInNotCharging, .unknown: String(localized: "剩余时间")
+        }
+    }
+
     var color: Color {
         switch self {
         case .charging: DesignTokens.Colors.statusNormal

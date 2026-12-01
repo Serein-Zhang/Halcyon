@@ -915,12 +915,12 @@
 "自定义概览" = "Customize Overview";
 "打开「性能」" = "Open Performance";
 "打开「散热」" = "Open Thermal";
-"打开「折扇」" = "Open Fanfold";
+"打开「折扇」" = "Open Fans";
 "打开「电源」" = "Open Power";
 "网络速率" = "Network Rate";
 "重点传感器" = "Key Sensors";
 "性能摘要" = "Performance Summary";
-"折扇概览" = "Fanfold Summary";
+"折扇概览" = "Fans Summary";
 "电源与功耗" = "Power & Battery";
 "当前模式" = "Current Mode";
 "风扇状态" = "Fan Status";
@@ -931,7 +931,7 @@
 "模块已关" = "Module Off";
 "后台助手已就绪" = "Helper Ready";
 "系统未报告性能级别。" = "Performance levels are not reported by macOS.";
-"关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。" = "Disabled modules are hidden from the sidebar, Overview, menu bar panel, and View menu, and data read exclusively for them stops. Data still used by menu bar items, alerts, fan curves, and automation rules continues to be read. Disabling Fanfold returns fans to System Auto first, and fan shortcuts and Shortcuts actions will stop working.";
+"关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏，并停止只为它读取的数据；菜单栏显示项、提醒、风扇曲线和自动规则仍在使用的数据照常读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。" = "Disabled modules are hidden from the sidebar, Overview, menu bar panel, and View menu, and data read exclusively for them stops. Data still used by menu bar items, alerts, fan curves, and automation rules continues to be read. Disabling Fans returns fans to System Auto first, and fan shortcuts and Shortcuts actions will stop working.";
 "应用内历史与统计保存在内存中，退出后清除；小组件共享容器可能保留最近的读数摘要。原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则引用的键，以及散热模块开启时收藏的键会持续读取。" = "In-app history and statistics stay in memory and are cleared on quit; the shared widget container may keep a recent reading summary. Raw SMC temperature keys are read in full only while the Thermal page is open; keys referenced by menu bar items, alerts, fan curves, and automation rules, plus favorites while the Thermal module is enabled, continue to be read.";
 "切换日间 / 夜间主题" = "Toggle Day / Night Theme";
 "主题外观" = "Theme Appearance";
@@ -1172,6 +1172,38 @@
 "自动下载更新" = "Automatically download updates";
 "尚未检查" = "Not checked yet";
 "上次检查：%@" = "Last checked: %@";
+
+/* 监测三页 */
+"整体占用是全部逻辑核心的平均值，逐核心占用分别为 0–100%；平均负载是运行或等待运行的线程数的平均值，不是百分比。" = "Overall usage is the average across all logical cores; each core ranges from 0–100%. Load average is the average number of running or waiting threads, not a percentage.";
+"已用内存" = "Memory used";
+"联动内存" = "Wired memory";
+"被压缩" = "Compressed";
+"已缓存文件" = "Cached files";
+"已用内存包括 App 内存、联动和被压缩内存；已缓存文件可回收，不计入已用。" = "Memory used includes app, wired and compressed memory. Cached files are reclaimable and are not counted as used.";
+"正在读取性能信息…" = "Reading performance information…";
+"电量历史" = "Battery charge history";
+"功耗历史" = "Power history";
+"电源适配器（额定规格，非实时）" = "Power adapter (rated, not live)";
+"整机功耗来自 SMC PSTR；实际输入来自 SMC PDTR。" = "Total system power comes from SMC PSTR; actual input comes from SMC PDTR.";
+"电池功率为 AppleSmartBattery 电压乘以电流，正值表示充电，负值表示放电。" = "Battery power is AppleSmartBattery voltage times current; positive values mean charging, negative values mean discharging.";
+"容量保持率" = "Capacity retention";
+"容量保持率 = 满充容量 ÷ 设计容量（取自 AppleSmartBattery 的 AppleRawMaxCapacity 与 DesignCapacity），可能与系统设置里的「最大容量」不同。" = "Capacity retention = full charge capacity ÷ design capacity (AppleSmartBattery AppleRawMaxCapacity and DesignCapacity) and may differ from Maximum Capacity in System Settings.";
+"电池温度取自电量计传感器。" = "Battery temperature comes from the fuel gauge sensor.";
+"充满还需" = "Time to full";
+"可用时间" = "Time left on battery";
+"温度历史" = "Temperature history";
+"正在请求通知权限…" = "Requesting notification permission…";
+"尚未读到通过校验的 SMC 原始温度键。" = "No validated raw SMC temperature keys have been read yet.";
+"散热概况" = "Thermal overview";
+"芯片平均" = "Chip average";
+"启动以来最低" = "Low since launch";
+"启动以来最高" = "High since launch";
+"注意阈值 %@，曲线接近时以虚线标出。" = "Attention threshold %@; drawn as a dashed line when the curve comes near it.";
+"能效" = "Efficiency";
+"已使用的交换" = "Swap used";
+"主温度即「%@」；上方「当前最高温度」取全部传感器中的最高值，两者可能不同。" = "Primary temperature is “%@”. Current highest temperature above is the hottest of all sensors, so the two can differ.";
+"虚线为该传感器的提醒阈值 %@，曲线接近时显示。" = "The dashed line is this sensor’s alert threshold, %@, shown when the curve comes near it.";
+"虚线为注意阈值 %@，与提醒无关，曲线接近时显示。" = "The dashed line is the attention threshold, %@, unrelated to alerts and shown when the curve comes near it.";
 
 /* 折扇与菜单栏打磨 */
 "macOS 根据温度和负载调节风扇" = "macOS adjusts the fans based on temperature and load";

@@ -31,22 +31,21 @@ struct MemoryCard: View {
                 ByteReadout(
                     label: String(localized: "已用"), bytes: metrics?.memoryUsedBytes,
                     style: .memory)
-                    .accessibilityLabel("已用内存与总内存")
-                FactRow(label: String(localized: "总量"), value: SystemValue.memory(metrics?.memoryTotalBytes))
+                    .accessibilityLabel("已用内存")
+                FactRow(label: String(localized: "总量"), bytes: metrics?.memoryTotalBytes, style: .memory)
                 composition.bar(statusColor: pressureColor)
                 composition.legend
             }
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-                GridRow {
-                    stat(String(localized: "有线"), SystemValue.memory(metrics?.memoryWiredBytes))
-                    stat(String(localized: "压缩"), SystemValue.memory(metrics?.memoryCompressedBytes))
-                }
-                GridRow {
-                    stat(String(localized: "缓存"), SystemValue.memory(metrics?.memoryCachedBytes))
-                    stat(
-                        String(localized: "交换已用 / 总量"),
-                        "\(SystemValue.memory(metrics?.swapUsedBytes)) / \(SystemValue.memory(metrics?.swapTotalBytes))")
-                }
+            // Activity Monitor's terms. Swap shows only what is used: macOS grows its swap files
+            // on demand, so their current size is not a capacity and is not shown as a total.
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                FactRow(label: String(localized: "联动内存"), bytes: metrics?.memoryWiredBytes, style: .memory)
+                HairlineDivider()
+                FactRow(label: String(localized: "被压缩"), bytes: metrics?.memoryCompressedBytes, style: .memory)
+                HairlineDivider()
+                FactRow(label: String(localized: "已缓存文件"), bytes: metrics?.memoryCachedBytes, style: .memory)
+                HairlineDivider()
+                FactRow(label: String(localized: "已使用的交换"), bytes: metrics?.swapUsedBytes, style: .memory)
             }
             LiveChart(
                 title: String(localized: "内存占用历史"),
@@ -57,21 +56,12 @@ struct MemoryCard: View {
                 ],
                 domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
                 scale: .percentage, height: 120, startLabel: charts.startLabel)
+                // Whitespace, not another hairline, parts the chart from the rows above.
+                .padding(.top, DesignTokens.Spacing.x2)
+        } footer: {
+            Text("已用内存包括 App 内存、联动和被压缩内存；已缓存文件可回收，不计入已用。")
+                .monitoringFootnote()
         }
-    }
-
-    private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-            Text(label)
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-            Text(verbatim: value)
-                .font(DesignTokens.TypeSize.bodyFont)
-                .monospacedDigit()
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -106,7 +96,7 @@ private struct MemoryComposition {
     var legend: some View {
         HStack(spacing: DesignTokens.Spacing.x4) {
             legendItem(String(localized: "已用"), fraction: usedFraction, opacity: 1)
-            legendItem(String(localized: "缓存"), fraction: cachedFraction, opacity: 0.3)
+            legendItem(String(localized: "已缓存文件"), fraction: cachedFraction, opacity: 0.3)
         }
         .font(DesignTokens.TypeSize.metadataFont)
     }
@@ -118,7 +108,8 @@ private struct MemoryComposition {
             Text(title).foregroundStyle(DesignTokens.Colors.textSecondary)
             Text(verbatim: DisplayFormat.percent(fraction))
                 .monospacedDigit()
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .foregroundStyle(fraction == nil
+                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }

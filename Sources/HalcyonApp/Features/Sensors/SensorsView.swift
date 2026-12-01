@@ -28,7 +28,7 @@ struct SensorsView: View {
             matches.first { $0.id == id }
         }
         let missingFavorites = sensorPreferences.favoriteSensorIDs.filter { id in
-            !sensors.contains { $0.id == id } && query.isEmpty
+            state.snapshot != nil && !sensors.contains { $0.id == id } && !isSearching
         }
         let rawSensors = matches.filter { $0.group == .smcRaw }
         let showsSensorCards =
@@ -39,7 +39,8 @@ struct SensorsView: View {
                 compact: proxy.size.width < Self.compactWidth)
             ScrollView {
                 PageScaffold(
-                    title: String(localized: "散热"), subtitle: subtitle(sensors),
+                    title: String(localized: "散热"),
+                    subtitle: state.snapshot == nil ? String(localized: "正在读取传感器…") : subtitle(sensors),
                     actions: {
                         HStack(spacing: DesignTokens.Spacing.x2) {
                             SensorSearchField(query: $query)
@@ -115,7 +116,7 @@ struct SensorsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                 }
             }
@@ -144,7 +145,6 @@ struct SensorsView: View {
     private func subtitle(_ sensors: [TemperatureSensor]) -> String {
         let labeled = sensors.filter { $0.group != .smcRaw }.count
         let raw = sensors.count - labeled
-        guard labeled + raw > 0 else { return String(localized: "温度传感器") }
         return raw > 0
             ? String(localized: "\(labeled) 个已标注 · \(raw) 个 SMC 原始键")
             : String(localized: "\(labeled) 个已标注的温度传感器")
@@ -187,6 +187,7 @@ private struct SensorSearchField: View {
     @Binding var query: String
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
@@ -209,10 +210,8 @@ private struct SensorSearchField: View {
         }
         .padding(.horizontal, 10)
         .frame(width: 220, height: ExportMenuButton.height)
-        .background(
-            DesignTokens.Colors.surfaceRaised,
-            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-        )
+        .background(shape.fill(DesignTokens.Colors.hoverFill))
+        .overlay(shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1).allowsHitTesting(false))
     }
 }
 
@@ -242,10 +241,11 @@ private struct ExportMenuButton: View {
         .frame(height: Self.height)
         .background {
             ZStack {
-                shape.fill(DesignTokens.Colors.surfaceRaised)
+                shape.fill(DesignTokens.Colors.hoverFill)
                 shape.fill(DesignTokens.Colors.hoverFill).opacity(isHovered ? 1 : 0)
             }
         }
+        .overlay(shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1).allowsHitTesting(false))
         .contentShape(shape)
         .onHover { inside in
             withAnimation(DesignTokens.Motion.animation(
@@ -288,6 +288,9 @@ struct SensorTemperatureReadout: View {
             numericValue: value.map(unit.value(fromCelsius:)), unit: unit.symbol, size: size,
             color: color ?? value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                 ?? DesignTokens.Colors.textTertiary)
+        .accessibilityValue(
+            value.map { DisplayFormat.temperature($0, unit: unit) }
+                ?? String(localized: "不可用"))
     }
 }
 

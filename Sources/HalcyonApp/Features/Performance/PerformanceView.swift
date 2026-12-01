@@ -13,15 +13,15 @@ struct PerformanceView: View {
 
     var body: some View {
         let history = model.history
-        let end = history.latest?.date ?? Date()
-        let start = end.addingTimeInterval(-chartRange.seconds(limitedBy: historyLength))
+        let window = MonitoringChartWindow(history: history, range: chartRange, historyLength: historyLength)
         let charts = SystemCharts(
-            samples: history.samples(since: start), domain: start...end,
+            samples: history.samples(since: window.start), domain: window.domain, startLabel: window.startLabel,
             gap: history.intervalSeconds * 2)
         let metrics = state.snapshot?.system
         ScrollView {
             PageScaffold(
-                title: String(localized: "性能"), subtitle: state.snapshot?.model,
+                title: String(localized: "性能"),
+                subtitle: state.snapshot?.model ?? String(localized: "正在读取性能信息…"),
                 actions: {
                     SegmentedControl(
                         String(localized: "时间范围"),
@@ -33,10 +33,8 @@ struct PerformanceView: View {
                 }
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    if chartRange.rawValue > historyLength.rawValue {
-                        Label("图表受设置中的历史长度限制。", systemImage: "info.circle")
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    if window.limitedByHistory {
+                        HistoryLimitNote(historyLength: historyLength)
                     }
                     CPUCard(metrics: metrics, charts: charts)
                     PerformanceCardsLayout(minimumColumnWidth: 260) {
@@ -56,11 +54,8 @@ struct PerformanceView: View {
 struct SystemCharts {
     let samples: [TelemetrySample]
     let domain: ClosedRange<Date>
+    let startLabel: String
     let gap: TimeInterval
-
-    var startLabel: String {
-        String(localized: "−\(Int(domain.upperBound.timeIntervalSince(domain.lowerBound) / 60)) 分")
-    }
 
     /// Keep original timestamps: decimating before LiveChart would turn valid samples into gaps.
     func points(_ value: KeyPath<TelemetrySample, Double?>, multiplier: Double = 1) -> [SeriesPoint] {

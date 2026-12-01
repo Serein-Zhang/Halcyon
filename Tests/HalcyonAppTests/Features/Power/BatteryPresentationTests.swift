@@ -1,3 +1,4 @@
+import Foundation
 import HalcyonUI
 import HalcyonPlatform
 import Testing
@@ -92,4 +93,12 @@ import Testing
     #expect(ChargeStatus(battery).color == DesignTokens.Colors.textPrimary)
     battery.externalConnected = false
     #expect(ChargeStatus(battery) == .onBattery)
+}
+
+@Test func remainingTimeLabelFollowsChargeStatus() {
+    #expect(ChargeStatus.charging.remainingTimeTitle == String(localized: "充满还需"))
+    #expect(ChargeStatus.onBattery.remainingTimeTitle == String(localized: "可用时间"))
+    for status in [ChargeStatus.full, .pluggedInNotCharging, .unknown] {
+        #expect(status.remainingTimeTitle == String(localized: "剩余时间"))
+    }
 }

@@ -27,7 +27,10 @@ struct CPUCard: View {
             }
             HairlineDivider()
             CoreGrid(cores: metrics?.cpuCoreUsage ?? [])
-            PerformanceLevels(levels: metrics?.cpuPerformanceLevels)
+            PerformanceLevels(levels: metrics?.cpuPerformanceLevels, loaded: metrics != nil)
+        } footer: {
+            Text("整体占用是全部逻辑核心的平均值，逐核心占用分别为 0–100%；平均负载是运行或等待运行的线程数的平均值，不是百分比。")
+                .monitoringFootnote()
         }
     }
 
@@ -64,15 +67,20 @@ private struct CPUSummary: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
+            let loads = [metrics?.loadAverage1, metrics?.loadAverage5, metrics?.loadAverage15]
+                .map { SystemValue.load($0) }
+            let loadsKnown = loads.contains { $0 != DisplayFormat.unavailable }
+            let loadText = loadsKnown ? loads.joined(separator: " / ") : DisplayFormat.unavailable
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 Text("平均负载（1 / 5 / 15 分钟）")
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
-                Text(verbatim: [metrics?.loadAverage1, metrics?.loadAverage5, metrics?.loadAverage15]
-                    .map { SystemValue.load($0) }.joined(separator: " / "))
+                Text(verbatim: loadText)
                     .font(DesignTokens.TypeSize.bodyFont)
                     .monospacedDigit()
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .foregroundStyle(
+                        loadsKnown ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textTertiary)
+                    .accessibilityLabel(loadsKnown ? Text(verbatim: loadText) : Text("不可用"))
             }
             .accessibilityElement(children: .combine)
         }
@@ -87,7 +95,11 @@ private struct CoreGrid: View {
             HStack {
                 Text("逐逻辑核心占用")
                 Spacer()
-                if cores.isEmpty { Text(verbatim: DisplayFormat.unavailable) }
+                if cores.isEmpty {
+                    Text(verbatim: DisplayFormat.unavailable)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .accessibilityLabel(Text("不可用"))
+                }
             }
             .font(DesignTokens.TypeSize.metadataFont)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -124,13 +136,15 @@ private struct CoreMeter: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("CPU \(index)"))
-        .accessibilityValue(Text(verbatim: percent))
+        .accessibilityValue(Text(verbatim: valid == nil ? String(localized: "不可用") : percent))
     }
 }
 
 /// The OS does not expose a reliable core-index-to-tier mapping; never invent P/E usage.
 private struct PerformanceLevels: View {
     let levels: [CPUPerformanceLevel]?
+    /// False until the first sample: nothing has been reported yet, so nothing is “missing”.
+    let loaded: Bool
 
     var body: some View {
         if let levels, !levels.isEmpty {
@@ -143,14 +157,34 @@ private struct PerformanceLevels: View {
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) { levelLabels(levels) }
                 }
                 Text("核心编号与性能级别的对应关系不可读，因此不推断分组。")
-                    .performanceFootnote()
+                    .monitoringFootnote()
             }
-        } else {
+        } else if loaded {
             Text("系统未报告性能级别。")
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .accessibilityLabel("系统报告的性能级别")
-                .accessibilityValue(DisplayFormat.unavailable)
+                .accessibilityValue(String(localized: "不可用"))
+        } else {
+            HStack {
+                Text("系统报告的性能级别")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Spacer()
+                Text(verbatim: DisplayFormat.unavailable)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .accessibilityLabel(Text("不可用"))
+            }
+            .font(DesignTokens.TypeSize.metadataFont)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// The tiers macOS names in English get their Chinese names; any other name stays as reported.
+    private func tierName(_ name: String) -> String {
+        switch name {
+        case "Performance": String(localized: "性能")
+        case "Efficiency": String(localized: "能效")
+        default: name
         }
     }
 
@@ -158,7 +192,7 @@ private struct PerformanceLevels: View {
         ForEach(levels, id: \.index) { level in
             HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
                 if let name = level.name, !name.isEmpty {
-                    Text(verbatim: name)
+                    Text(verbatim: tierName(name))
                 } else {
                     Text("级别 \(level.index)")
                 }

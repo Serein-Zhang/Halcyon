@@ -40,9 +40,11 @@ struct SensorHeatCell: View {
     var body: some View {
         let value = sensor.celsius.isFinite ? sensor.celsius : nil
         let favorite = sensorPreferences.isFavorite(sensor.id)
+        let spokenValue = value.map { DisplayFormat.temperature($0, unit: unit) }
+            ?? String(localized: "不可用")
         Button(action: open) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
                     if favorite {
                         Image(systemName: "star.fill")
                             .font(.system(size: 9, weight: .semibold))
@@ -56,7 +58,8 @@ struct SensorHeatCell: View {
                                 : DesignTokens.TypeSize.metadataFont
                         )
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .truncationMode(.middle)
                 }
                 SensorTemperatureReadout(celsius: value, unit: unit, size: 17)
@@ -75,8 +78,8 @@ struct SensorHeatCell: View {
         .accessibilityLabel(Text(verbatim: sensor.name))
         .accessibilityValue(
             favorite
-                ? String(localized: "\(DisplayFormat.temperature(value, unit: unit))，已收藏")
-                : DisplayFormat.temperature(value, unit: unit)
+                ? String(localized: "\(spokenValue)，已收藏")
+                : spokenValue
         )
         .accessibilityHint("打开传感器详情")
     }
