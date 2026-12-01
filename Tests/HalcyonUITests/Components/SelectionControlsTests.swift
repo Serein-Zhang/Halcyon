@@ -1,4 +1,5 @@
-import CoreGraphics
+import AppKit
+import SwiftUI
 import Testing
 
 @testable import HalcyonUI
@@ -26,26 +27,39 @@ import Testing
     #expect(SelectionNavigation.targetIndex(count: 3, selectedIndex: -1, step: -1, isEnabled: true) == 2)
 }
 
-@Test func categoryFadesOnlyTheClippedPhysicalEdges() {
-    let fits = CategoryTabOverflow(contentFrame: CGRect(x: 0, y: 0, width: 180, height: 32), viewportWidth: 400)
-    #expect(!fits.clippedLeft && !fits.clippedRight)
-    let start = CategoryTabOverflow(contentFrame: CGRect(x: 0, y: 0, width: 900, height: 32), viewportWidth: 400)
-    #expect(!start.clippedLeft && start.clippedRight)
-    let middle = CategoryTabOverflow(contentFrame: CGRect(x: -200, y: 0, width: 900, height: 32), viewportWidth: 400)
-    #expect(middle.clippedLeft && middle.clippedRight)
-    let end = CategoryTabOverflow(contentFrame: CGRect(x: -500, y: 0, width: 900, height: 32), viewportWidth: 400)
-    #expect(end.clippedLeft && !end.clippedRight)
-    #expect(middle.fadeFraction == 0.04)
+@Test @MainActor
+func categoryTabsWrapAtTheAvailableWidthWithoutDependingOnSelection() {
+    let labels = [
+        "General", "Appearance", "Modules", "Menu Bar",
+        "Notifications", "Shortcuts", "Fans", "About",
+    ]
+    let options: [SegmentedControl<Int>.Option] = labels.enumerated().map {
+        .init($0.element, value: $0.offset)
+    }
+    let narrowFirst = NSHostingView(rootView: CategoryTabs(
+        "Settings Categories", options: options, selection: .constant(0)
+    ).frame(width: 572))
+    let narrowLast = NSHostingView(rootView: CategoryTabs(
+        "Settings Categories", options: options, selection: .constant(7)
+    ).frame(width: 572))
+    let wide = NSHostingView(rootView: CategoryTabs(
+        "Settings Categories", options: options, selection: .constant(0)
+    ).frame(width: 800))
+
+    #expect(narrowFirst.fittingSize.width == 572)
+    #expect(narrowFirst.fittingSize.height > 32)
+    #expect(narrowLast.fittingSize.height == narrowFirst.fittingSize.height)
+    #expect(wide.fittingSize.height == 32)
 }
 
-@Test func categoryFadeToleratesPixelRoundingAndUnlaidOutViews() {
-    let rounding = CategoryTabOverflow(contentFrame: CGRect(x: -0.25, y: 0, width: 400.5, height: 32), viewportWidth: 400)
-    #expect(!rounding.clippedLeft && !rounding.clippedRight)
-    for width: CGFloat in [0, -1, .infinity, .nan] {
-        let empty = CategoryTabOverflow(contentFrame: .zero, viewportWidth: width)
-        #expect(!empty.clippedLeft && !empty.clippedRight)
-        #expect(empty.fadeFraction == 0)
-    }
-    let narrow = CategoryTabOverflow(contentFrame: CGRect(x: 0, y: 0, width: 100, height: 32), viewportWidth: 20)
-    #expect(narrow.fadeFraction == 0.5)
+@Test @MainActor
+func categoryTabTallerThanOneRowKeepsItsWholeLabel() {
+    let view = NSHostingView(rootView: CategoryTabs(
+        "Settings Categories",
+        options: [.init("An exceptionally long settings category name", value: 0)],
+        selection: .constant(0)
+    ).frame(width: 100))
+
+    #expect(view.fittingSize.width == 100)
+    #expect(view.fittingSize.height > 32)
 }

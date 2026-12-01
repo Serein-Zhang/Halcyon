@@ -69,10 +69,25 @@ extension ControlStatus {
     }
 }
 
+struct ModeRowIcon: View {
+    static let width: CGFloat = 18
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: Self.width, height: Self.width)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Saved selections use inline radio rows, with a separate, always-visible actions menu.
 struct ModeRow: View {
     let title: String
     let detail: String
+    var detailSuffix: String? = nil
     var selected = false
     var applying = false
     var symbol: String?
@@ -82,18 +97,10 @@ struct ModeRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-                Group {
-                    if let symbol {
-                        Image(systemName: symbol)
-                    } else {
-                        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    }
-                }
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(selected || symbol != nil
-                    ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
-                .frame(width: 18, height: 18)
-                .accessibilityHidden(true)
+                ModeRowIcon(
+                    symbol: symbol ?? (selected ? "largecircle.fill.circle" : "circle"),
+                    tint: selected || symbol != nil
+                        ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                     HStack(spacing: DesignTokens.Spacing.x2) {
                         Text(title)
@@ -107,7 +114,7 @@ struct ModeRow: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    Text(detail)
+                    detailContent
                         .font(DesignTokens.TypeSize.metadataFont)
                         .monospacedDigit()
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -120,8 +127,26 @@ struct ModeRow: View {
         }
         .buttonStyle(SidebarRowButtonStyle(selected: selected))
         .accessibilityLabel(title)
-        .accessibilityValue(applying ? String(localized: "正在切换") : detail)
+        .accessibilityValue(
+            applying ? String(localized: "正在切换") : detail + (detailSuffix.map { " \($0)" } ?? ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var detailContent: some View {
+        if let detailSuffix {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+                    Text(verbatim: detail).fixedSize(horizontal: true, vertical: false)
+                    Text(verbatim: detailSuffix).fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: detail).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: detailSuffix).fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        } else {
+            Text(verbatim: detail)
+        }
     }
 }
 
@@ -271,7 +296,7 @@ struct CurveList: View {
         }
         return HStack(spacing: DesignTokens.Spacing.x1) {
             ModeRow(
-                title: curve.name, detail: "\(sensor) · \(reading ?? DisplayFormat.unavailable)",
+                title: curve.name, detail: "\(sensor) ·", detailSuffix: reading ?? DisplayFormat.unavailable,
                 selected: state.mode == mode, applying: state.status == .applying(mode),
                 editing: draft.curveDraft?.id == curve.id
             ) {

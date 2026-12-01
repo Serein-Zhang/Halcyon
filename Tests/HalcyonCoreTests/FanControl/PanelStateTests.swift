@@ -254,7 +254,8 @@ func fallbackKeepsTheModeAndSelectingAgainResends() async throws {
     let reason = "芯片温度持续达到 95 °C，已交回系统自动"
     await client.setState(.fallback(reason))
     await state.refresh(presets: [])
-    #expect(state.status == .fallback(HelperReason.localized(reason)))
+    let temperature = "95"
+    #expect(state.status == .fallback(String(localized: "芯片温度持续达到 \(temperature) °C。")))
     #expect(!state.status.isHalcyonControlling)
     #expect(state.mode == .boost(.full))
 
@@ -487,7 +488,13 @@ func helperStatesMapToControlStatus() {
     #expect(mapped(.applying(targets)) == .applying(mode))
     #expect(mapped(.holding(targets)) == .controlling(mode, targets: targets))
     #expect(mapped(.fallback("已交回")) == .fallback("已交回"))
-    #expect(mapped(.failed("未能确认。")) == .failed(String(localized: "\("未能确认。") 建议重启 Mac。")))
+    let automaticFallback = mapped(.fallback("系统热压力升高（严重），已交回系统自动"))
+    #expect(automaticFallback == .fallback(String(localized: "系统热压力升高（严重）。")))
+    let suggestion = String(localized: "建议重启 Mac")
+    let failed = mapped(.failed("未能确认。"))
+    #expect(failed == .failed(DisplayText.sentences("未能确认。", suggestion)))
+    #expect(failed.failureParts?.reason == "未能确认。")
+    #expect(failed.failureParts?.suggestion == suggestion)
     #expect(mapped(.unsupported("不支持")) == .unavailable("不支持"))
 
     let preset = FixedRPMPreset(id: UUID(), name: "安静", targets: targets)
@@ -611,6 +618,22 @@ func helperStatesMapToControlStatus() {
     ]
     for (wire, expected) in cases {
         #expect(HelperReason.localized(wire, bundle: english) == expected)
+    }
+
+    let fallbackCases: [(String, String)] = [
+        (
+            "风扇模式被系统或其他风扇软件改动，已交回系统自动",
+            "The fan mode was changed by macOS or another fan app."
+        ),
+        ("系统热压力升高（严重），已交回系统自动", "Thermal pressure rose (Serious)."),
+        ("芯片温度持续达到 95 °C，已交回系统自动", "The chip remained at or above 95 °C."),
+        (
+            "未能重新设定风扇转速（无法写入 F0Tg：vendor detail），已交回系统自动",
+            "Fan speeds couldn’t be reapplied (Can’t write F0Tg: vendor detail)."
+        ),
+    ]
+    for (wire, expected) in fallbackCases {
+        #expect(HelperReason.localized(wire, bundle: english, fallbackCauseOnly: true) == expected)
     }
 }
 
@@ -747,7 +770,7 @@ func aCurveWaitsForReapplyingAfterTheHelperHandsBack() async throws {
     clock.advance(to: 20)
     sample(state, celsius: 95)
     await state.refresh(presets: [])
-    #expect(state.status == .fallback(HelperReason.localized(reason)))
+    #expect(state.status == .fallback(HelperReason.localized(reason, fallbackCauseOnly: true)))
     #expect(state.mode == .curve(curve.id))
 
     // 「重新应用」 evaluates the curve at the current reading: 92.5 % at 95 °C.

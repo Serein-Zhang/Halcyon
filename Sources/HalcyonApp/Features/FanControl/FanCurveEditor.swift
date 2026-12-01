@@ -41,12 +41,13 @@ struct FanCurveEditor: View {
                 HStack(spacing: 16) {
                     curveName
                     SensorPicker(sensorID: $curve.sensorID, snapshotUpdates: snapshotUpdates)
-                    Spacer(minLength: 0)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 12) {
                     curveName
                     SensorPicker(sensorID: $curve.sensorID, snapshotUpdates: snapshotUpdates)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 12) {
                 FanCurveLiveContent(
@@ -261,16 +262,35 @@ private struct SensorPicker: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text("选择传感器")
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .accessibilityHidden(true)
-            SelectMenu(
-                String(localized: "选择传感器"), selection: $sensorID, sections: sensorSections)
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let sections = sensorSections
+        let selectedTitle = SelectMenuLogic.selectedTitle(
+            selection: sensorID, sections: sections, placeholder: nil)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                label
+                picker(sections, selectedTitle: selectedTitle)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                label
+                picker(sections, selectedTitle: selectedTitle)
+                    .frame(maxWidth: .infinity)
+            }
         }
-        .frame(maxWidth: 360, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var label: some View {
+        Text("选择传感器")
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .accessibilityHidden(true)
+    }
+
+    private func picker(_ sections: [SelectMenu<String>.Section], selectedTitle: String) -> some View {
+        SelectMenu(
+            String(localized: "选择传感器"), selection: $sensorID, sections: sections)
+            .controlSize(.small)
+            .help(selectedTitle)
     }
 }
 

@@ -36,7 +36,7 @@ struct PerformancePageSnapshots {
                 }
             }
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                for width in [1180, 660] {
+                for width in [1180, 660, 584, 260] {
                     let size = NSSize(width: width, height: 1800)
                     let view = PerformanceView()
                         .font(DesignTokens.TypeSize.bodyFont)

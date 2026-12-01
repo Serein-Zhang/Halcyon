@@ -128,7 +128,7 @@ struct SweepOverviewCard: View {
                 } label: {
                     HStack(spacing: DesignTokens.Spacing.x1) {
                         Image(systemName: showsUnreadableExamples ? "chevron.down" : "chevron.right")
-                        Text(String(localized: "不可读路径示例（\(result.coverage.unreadableExamples.count)）"))
+                        Text(String(localized: "不可读路径示例（\(result.coverage.unreadableExamples.count)）", locale: SweepFormat.pluralLocale()))
                     }
                 }
                 .buttonStyle(QuietButtonStyle(isLink: true))
@@ -155,16 +155,13 @@ struct SweepOverviewCard: View {
     private var coverageSummary: String {
         var parts: [String] = []
         if result.coverage.permissionDenied > 0 {
-            let count = SweepFormat.count(result.coverage.permissionDenied)
-            parts.append(String(localized: "权限拒绝 \(count) 处"))
+            parts.append(String(localized: "权限拒绝 \(result.coverage.permissionDenied) 处", locale: SweepFormat.pluralLocale()))
         }
         if result.coverage.otherUnreadable > 0 {
-            let count = SweepFormat.count(result.coverage.otherUnreadable)
-            parts.append(String(localized: "其他不可读 \(count) 处"))
+            parts.append(String(localized: "其他不可读 \(result.coverage.otherUnreadable) 处", locale: SweepFormat.pluralLocale()))
         }
         if result.coverage.skippedMounts > 0 {
-            let count = SweepFormat.count(result.coverage.skippedMounts)
-            parts.append(String(localized: "跳过挂载点 \(count) 处"))
+            parts.append(String(localized: "跳过挂载点 \(result.coverage.skippedMounts) 处", locale: SweepFormat.pluralLocale()))
         }
         return parts.joined(separator: " · ")
     }

@@ -90,6 +90,22 @@ import Testing
     }
 }
 
+@Test func disabledSelectionTextIsReadableOnItsTrackAndThumb() throws {
+    for name in [
+        NSAppearance.Name.aqua, .darkAqua,
+        .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ] {
+        let palette = DesignTokens.Colors.palette(matching: name)
+        let text = palette.nsColor(palette.textSecondary)
+        let thumb = palette.nsColor(palette.surfaceRaised)
+        #expect(try foundationContrast(text, thumb) >= 4.5)
+        for surface in [palette.canvas, palette.surface] {
+            let track = try foundationComposite(palette.hoverFillNSColor, over: palette.nsColor(surface))
+            #expect(try foundationContrast(text, track) >= 4.5)
+        }
+    }
+}
+
 private func foundationComposite(_ foreground: NSColor, over background: NSColor) throws -> NSColor {
     let front = try #require(foreground.usingColorSpace(.sRGB))
     let back = try #require(background.usingColorSpace(.sRGB))

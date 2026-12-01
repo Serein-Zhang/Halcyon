@@ -86,6 +86,13 @@ struct SensorsPageSnapshots {
             for (appearanceName, appearance) in [
                 ("light", NSAppearance.Name.aqua), ("dark", .darkAqua),
             ] {
+                if unit == .fahrenheit {
+                    defaults.set(folded.rawValue, forKey: SensorGroupDisclosure.storageKey)
+                    try Self.render(
+                        page(), size: NSSize(width: 660, height: 1700), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "sensors-folded-narrow-fahrenheit-\(appearanceName).png"))
+                }
                 let detail = SensorDetailView(sensor: sensor)
                     .font(DesignTokens.TypeSize.bodyFont)
                     .environmentObject(state)
@@ -238,7 +245,8 @@ struct SensorsPageSnapshots {
         return HardwareSnapshot(
             model: "MacBook Pro · Apple M3 Pro", pressure: .nominal,
             // Like HardwareMonitor, the primary reading is the hottest PMU die (PMU2 tdie2 here).
-            temperature: TemperatureReading(label: "PMU tdie 最高读数", celsius: 83 + wave * 2),
+            temperature: TemperatureReading(
+                label: String(localized: "PMU tdie 最高读数"), celsius: 83 + wave * 2),
             fans: .available([
                 FanReading(id: 0, rpm: 1800 + wave * 100, minimumRPM: 1200, maximumRPM: 6000)
             ]),

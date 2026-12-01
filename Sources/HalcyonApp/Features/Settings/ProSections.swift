@@ -318,8 +318,8 @@ private struct ProStatePill: View {
         case .licensed(let owner): String(localized: "已授权给 \(owner)")
         case .trial(let daysLeft):
             daysLeft == 1
-                ? String(localized: "试用剩余 1 天")
-                : String(localized: "试用剩余 \(String(daysLeft)) 天")
+                ? String(localized: "试用可用 1 天")
+                : String(localized: "试用可用 \(String(daysLeft)) 天")
         case .expired: String(localized: "试用已结束")
         }
     }

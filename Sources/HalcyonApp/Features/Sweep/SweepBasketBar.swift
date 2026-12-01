@@ -91,7 +91,7 @@ struct SweepBasketBar: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             let trashOnlyCount = model.selectionSummary.trashOnlyCount
             let directNote = trashOnlyCount > 0
-                ? Text(String(localized: "其中 \(SweepFormat.count(trashOnlyCount)) 项是应用数据，只能移入废纸篓，所以不能直接删除"))
+                ? Text(String(localized: "其中 \(trashOnlyCount) 项是应用数据，只能移入废纸篓，所以不能直接删除", locale: SweepFormat.pluralLocale()))
                     .foregroundStyle(DesignTokens.Colors.statusAttention)
                 : Text(String(localized: "直接删除：不可撤销"))
                     .foregroundStyle(DesignTokens.Colors.statusCritical)
@@ -147,7 +147,7 @@ struct SweepBasketBar: View {
         let sizeLabel = totals.allocated == nil
             ? String(localized: "共 —") : String(localized: "共 \(size.text)")
         let countReadout = animatedText(
-            String(localized: "已选 \(SweepFormat.count(totals.count)) 项"), value: Double(totals.count))
+            String(localized: "已选 \(totals.count) 项", locale: SweepFormat.pluralLocale()), value: Double(totals.count))
             .font(DesignTokens.TypeSize.cardTitleFont.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
         let sizeReadout = animatedText(sizeLabel, value: totals.allocated.map(Double.init))
@@ -175,7 +175,7 @@ struct SweepBasketBar: View {
             if resetsStateCount > 0 {
                 Label {
                     animatedText(
-                        String(localized: "其中 \(SweepFormat.count(resetsStateCount)) 项会重置应用状态"),
+                        String(localized: "其中 \(resetsStateCount) 项会重置应用状态", locale: SweepFormat.pluralLocale()),
                         value: Double(resetsStateCount))
                 } icon: {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -250,11 +250,11 @@ struct SweepBasketBar: View {
     }
 
     private func selectionAnnouncement(for totals: SelectionTotals, size: SweepSizeLabel) -> String {
-        let count = SweepFormat.count(totals.count)
+        let count = totals.count
         if totals.count == 0 {
-            return String(localized: "已选 \(count) 项，共 —")
+            return String(localized: "已选 \(count) 项，共 —", locale: SweepFormat.pluralLocale())
         }
-        return String(localized: "已选 \(count) 项，共 \(size.accessibilityText)")
+        return String(localized: "已选 \(count) 项，共 \(size.accessibilityText)", locale: SweepFormat.pluralLocale())
     }
 
     private func announceSelection(_ totals: SelectionTotals) {
@@ -316,7 +316,7 @@ struct SweepBasketBar: View {
         guard let progress = model.batchProgress, progress.total > 0 else {
             return String(localized: "\(label)…")
         }
-        return String(localized: "\(label) \(SweepFormat.count(progress.completed)) / \(SweepFormat.count(progress.total))")
+        return String(localized: "\(label) \(progress.completed) / \(progress.total)")
     }
 
     private func errorMessage(_ message: String) -> some View {

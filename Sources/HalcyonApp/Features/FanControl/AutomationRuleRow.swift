@@ -46,6 +46,7 @@ struct AutomationRuleRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: conditionSymbol(rule.condition))
+                        .frame(width: ModeRowIcon.width)
                         .foregroundStyle(
                             holding && rule.isEnabled
                                 ? DesignTokens.Colors.accentText

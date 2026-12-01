@@ -27,8 +27,15 @@ struct MemoryCard: View {
             used: metrics?.memoryUsedBytes, cached: metrics?.memoryCachedBytes,
             total: metrics?.memoryTotalBytes)
         DesignCard {
-            CardHeaderRow(String(localized: "内存"), symbol: "memorychip", tint: DesignTokens.Colors.memory) {
-                MemoryPressurePill(pressure: metrics?.memoryPressure)
+            ViewThatFits(in: .horizontal) {
+                MemoryCardInlineHeader(pressure: metrics?.memoryPressure, short: false)
+                MemoryCardInlineHeader(pressure: metrics?.memoryPressure, short: true)
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    MemoryCardHeading()
+                    MemoryPressurePill(pressure: metrics?.memoryPressure, short: true)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
@@ -125,8 +132,54 @@ private struct MemoryComposition {
     }
 }
 
+private struct MemoryCardHeading: View {
+    var body: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: "memorychip")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.memory)
+                .accessibilityHidden(true)
+            Text("内存")
+                .font(DesignTokens.TypeSize.cardTitleFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
+private struct MemoryCardInlineHeader: View {
+    let pressure: MemoryPressure?
+    let short: Bool
+
+    var body: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            MemoryCardHeading()
+            Spacer(minLength: DesignTokens.Spacing.x2)
+            MemoryPressurePill(pressure: pressure, short: short)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Measure every short status so changing pressure never changes the number of columns.
+struct MemoryCardCompactHeaderProbe: View {
+    var body: some View {
+        ZStack {
+            MemoryCardInlineHeader(pressure: .normal, short: true)
+            MemoryCardInlineHeader(pressure: .warning, short: true)
+            MemoryCardInlineHeader(pressure: .critical, short: true)
+            MemoryCardInlineHeader(pressure: nil, short: true)
+        }
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
+    }
+}
+
 private struct MemoryPressurePill: View {
     let pressure: MemoryPressure?
+    let short: Bool
 
     var body: some View {
         let (title, color): (String, Color) =
@@ -136,9 +189,12 @@ private struct MemoryPressurePill: View {
             case .critical: (String(localized: "严重"), DesignTokens.Colors.statusCritical)
             case nil: (DisplayFormat.unavailable, DesignTokens.Colors.textTertiary)
             }
-        StatusCapsule(title: String(localized: "内存压力 \(title)"), color: color)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("内存压力")
-            .accessibilityValue(title)
+        let fullTitle = String(localized: "内存压力 · \(title)")
+        let visibleTitle = short ? String(localized: "压力 · \(title)") : fullTitle
+        StatusCapsule(title: visibleTitle, color: color)
+        .help(fullTitle)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("内存压力")
+        .accessibilityValue(title == DisplayFormat.unavailable ? String(localized: "不可用") : title)
     }
 }

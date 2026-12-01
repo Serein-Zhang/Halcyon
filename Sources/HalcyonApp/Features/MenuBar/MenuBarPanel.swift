@@ -441,8 +441,22 @@ private struct QuickControl: View {
     private func statusLine(_ status: ControlStatus) -> some View {
         let title = status.title(presets: draft.presets, curves: state.curves)
         let message = state.message.flatMap { $0.isEmpty ? nil : $0 }
-        let detail = message ?? statusDetail(status)
-        let fullText = "\(title) · \(detail)"
+        let failure = status.failureParts
+        let detail: String
+        let completeDetail: String
+        if let failure {
+            detail = DisplayText.sentences(failure.suggestion, failure.reason)
+            completeDetail = DisplayText.sentences(failure.reason, failure.suggestion)
+        } else {
+            let fullDetail = message ?? statusDetail(status)
+            completeDetail = fullDetail
+            if message == nil, let compactDetail = compactStatusDetail(status) {
+                detail = compactDetail
+            } else {
+                detail = fullDetail
+            }
+        }
+        let fullText = "\(title) · \(completeDetail)"
         let dotColor: Color = switch status {
         case .failed: DesignTokens.Colors.statusCritical
         case .unavailable: DesignTokens.Colors.textTertiary
@@ -484,6 +498,13 @@ private struct QuickControl: View {
         case .outdated: return String(localized: "需要更新后台助手")
         default: return String(localized: "macOS 根据温度和负载调节风扇")
         }
+    }
+
+    private func compactStatusDetail(_ status: ControlStatus) -> String? {
+        guard case .controlling(_, let targets) = status, targets.count >= 3 else {
+            return nil
+        }
+        return String(localized: "清晏正在控制 · \(DisplayFormat.compactTargets(targets))")
     }
 
     private var options: [SegmentedControl<FanMode?>.Option] {

@@ -48,6 +48,21 @@ enum SweepFormat {
         formatter.locale = Locale.current
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
+
+    /// Plural rules follow the displayed language, while numbers retain the user's regional format.
+    static func pluralLocale(
+        for bundle: Bundle = .main, formattingLocale: Locale = .current
+    ) -> Locale {
+        let localization = bundle.bundleURL.pathExtension == "lproj"
+            ? bundle.bundleURL.deletingPathExtension().lastPathComponent
+            : bundle.preferredLocalizations.first ?? formattingLocale.identifier
+        let language = Locale.Language.Components(identifier: localization)
+        var components = Locale.Components(locale: formattingLocale)
+        components.languageComponents.languageCode = language.languageCode
+        components.languageComponents.script = language.script
+        components.numberingSystem = formattingLocale.numberingSystem
+        return Locale(components: components)
+    }
 }
 
 extension SweepCategory {
@@ -116,7 +131,7 @@ extension SweepSafety {
 extension SweepNode {
     var displayName: String {
         if case .aggregate = id {
-            return itemCount == 0 ? String(localized: "其余项目") : String(localized: "其余 \(itemCount) 项")
+            return itemCount == 0 ? String(localized: "其余项目") : String(localized: "其余 \(itemCount) 项", locale: SweepFormat.pluralLocale())
         }
         return name.isEmpty ? String(localized: "未命名项目") : name
     }
@@ -160,6 +175,7 @@ struct SweepSafetyStyle {
 extension SweepScanCoverage {
     var summary: String {
         String(localized:
-            "权限拒绝 \(SweepFormat.count(permissionDenied)) 处 · 其他不可读 \(SweepFormat.count(otherUnreadable)) 处 · 跳过挂载点 \(SweepFormat.count(skippedMounts)) 处")
+            "权限拒绝 \(permissionDenied) 处 · 其他不可读 \(otherUnreadable) 处 · 跳过挂载点 \(skippedMounts) 处",
+            locale: SweepFormat.pluralLocale())
     }
 }

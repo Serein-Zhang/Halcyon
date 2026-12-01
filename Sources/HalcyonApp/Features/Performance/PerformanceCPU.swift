@@ -163,8 +163,22 @@ private struct PerformanceLevels: View {
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DesignTokens.Spacing.x4) { levelLabels(levels) }
-                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) { levelLabels(levels) }
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        ForEach(Array(levels.enumerated()), id: \.element.index) { index, level in
+                            if index > 0 {
+                                Text("·")
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            levelLabel(level)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                        ForEach(levels, id: \.index) { level in
+                            levelLabel(level)
+                        }
+                    }
                 }
                 Text("核心编号与性能级别的对应关系不可读，因此不推断分组。")
                     .monitoringFootnote()
@@ -189,36 +203,40 @@ private struct PerformanceLevels: View {
         }
     }
 
-    /// The tiers macOS names in English get their Chinese names; any other name stays as reported.
-    private func tierName(_ name: String) -> String {
-        switch name {
-        case "Performance": String(localized: "性能")
-        case "Efficiency": String(localized: "能效")
-        default: name
+    /// macOS can also report tier names other than Performance and Efficiency.
+    private func levelName(_ level: CPUPerformanceLevel) -> String {
+        if let name = level.name, !name.isEmpty {
+            switch name {
+            case "Performance": return String(localized: "性能核")
+            case "Efficiency": return String(localized: "能效核")
+            default: return name
+            }
         }
+        return String(localized: "级别 \(level.index)")
     }
 
-    private func levelLabels(_ levels: [CPUPerformanceLevel]) -> some View {
-        ForEach(levels, id: \.index) { level in
-            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
-                if let name = level.name, !name.isEmpty {
-                    Text(verbatim: tierName(name))
-                } else {
-                    Text("级别 \(level.index)")
-                }
+    private func levelLabel(_ level: CPUPerformanceLevel) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+            if let count = level.logicalCPUCount, level.name == "Performance" {
+                Text("性能核 \(count) 个")
+            } else if let count = level.logicalCPUCount, level.name == "Efficiency" {
+                Text("能效核 \(count) 个")
+            } else {
+                Text(verbatim: levelName(level))
                 if let count = level.logicalCPUCount {
                     Text("\(count) 个逻辑核心")
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 } else {
                     Text(verbatim: DisplayFormat.unavailable)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .accessibilityLabel("不可用")
                 }
             }
-            .font(DesignTokens.TypeSize.bodyFont)
-            .monospacedDigit()
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
         }
+        .font(DesignTokens.TypeSize.bodyFont)
+        .monospacedDigit()
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -20,6 +20,13 @@ struct SweepSnapshotTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = NSApplication.shared
 
+        if try SnapshotLanguage.requested() == .english {
+            let one = 1
+            let two = 2
+            #expect(String(localized: "\(one) 处位置", locale: SweepFormat.pluralLocale()) == "1 location")
+            #expect(String(localized: "\(two) 处位置", locale: SweepFormat.pluralLocale()) == "2 locations")
+        }
+
         let appearances: [(name: String, appearance: NSAppearance.Name)] = [
             ("light", .aqua), ("dark", .darkAqua),
         ]
@@ -77,6 +84,16 @@ struct SweepSnapshotTests {
                     width: 900, height: 470, appearance: appearance.appearance, service: drilled.service,
                     to: directory.appendingPathComponent("sweep-pointer-\(suffix)-\(appearance.name).png"))
             }
+            let developer = try #require(SweepFixtures.node("Users/serein/Library/Developer", in: drilledRoot))
+            let derived = try #require(
+                SweepFixtures.node("Users/serein/Library/Developer/Xcode/DerivedData", in: drilledRoot))
+            #expect(drilled.model.selectionState(for: derived) == .coveredByAncestor)
+            try Self.render(
+                Self.pointedExplorer(
+                    drilled.model, root: drilledRoot,
+                    pointer: SweepMapPointer(node: developer.id, child: derived.id, source: .keyboard)),
+                width: 900, height: 470, appearance: appearance.appearance, service: drilled.service,
+                to: directory.appendingPathComponent("sweep-pointer-covered-\(appearance.name).png"))
             let clutter = try await Self.makeState(named: "folder-clutter")
             let clutterRoot = try #require(clutter.model.scanResult?.root)
             try Self.render(

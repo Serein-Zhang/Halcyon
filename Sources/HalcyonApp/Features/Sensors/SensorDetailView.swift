@@ -120,13 +120,17 @@ struct SensorDetailView: View {
                     }
                 } label: {
                     if shownInMenuBar {
-                        Label("已在菜单栏显示", systemImage: "checkmark")
+                        Label("已显示", systemImage: "checkmark")
                     } else {
-                        Label("显示在菜单栏", systemImage: "menubar.rectangle")
+                        Label(
+                            String(localized: "显示（菜单栏操作）", defaultValue: "显示"), // localization-ignore: 中文回退值
+                            systemImage: "menubar.rectangle")
                     }
                 }
                 .buttonStyle(PressScaleButtonStyle())
                 .controlSize(.small)
+                .accessibilityLabel("显示在菜单栏")
+                .accessibilityValue(shownInMenuBar ? String(localized: "已在菜单栏显示") : "")
             }
             OptionDivider(section: true)
             OptionRow {
@@ -281,7 +285,7 @@ private struct SensorDetailHistoryCard: View {
                     points: points)],
                 domain: window.domain,
                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                axisFormat: { MonitoringFormat.axis($0) },
+                axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
                 threshold: unit.value(fromCelsius: effectiveThreshold),
                 height: 200, startLabel: window.startLabel)
