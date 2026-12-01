@@ -52,8 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     let popover = NSPopover()
     var settings: AppSettings
     var statusItems = StatusItemsConfiguration.load()
-    var renderedStatusItems: StatusItemsConfiguration?
-    var renderedStatusText: String?
+    var renderedStatusPresentation: StatusItemsPresentation?
+    var renderedStatusAccessibilityText: String?
     var mainWindow: NSWindow?
     var statusItem: NSStatusItem?
     var statusItemShowsControl: Bool?

@@ -1,53 +1,32 @@
 import AppKit
 import HalcyonCore
 
-@MainActor
-final class StatusItemsWidthMemory {
-    static let shared = StatusItemsWidthMemory()
-
-    struct Key: Hashable {
-        let row: Int
-        let column: Int
-        let symbol: String
-        let compact: Bool
-        let showIcons: Bool
-        private let shape: String
-
-        init(row: Int, column: Int, part: StatusItemsPresentation.Part, compact: Bool, showIcons: Bool) {
-            self.row = row
-            self.column = column
-            symbol = part.symbol
-            self.compact = compact
-            self.showIcons = showIcons
-            var shape = part.value.filter { character in
-                switch character {
-                case ",", ".", " ", "\u{00A0}", "\u{202F}": false
-                default: !character.isNumber
-                }
-            }
-            if shape.hasSuffix("B/s"),
-                let prefix = shape.index(shape.endIndex, offsetBy: -4, limitedBy: shape.startIndex),
-                "KMGT".contains(shape[prefix])
-            {
-                shape.remove(at: prefix)
-            }
-            self.shape = shape
-        }
-    }
-
-    private var maximums: [Key: CGFloat] = [:]
-
-    func reserve(_ key: Key, width: CGFloat) -> CGFloat {
-        if let previous = maximums[key], previous >= width { return previous }
-        maximums[key] = width
-        return width
-    }
-}
-
 /// Produces a real multi-line template image rather than relying on NSStatusBarButton's single-line
 /// title. All drawing is monochrome so AppKit adapts it to the menu bar's appearance and highlight.
 @MainActor
 enum StatusItemsRenderer {
+    private static let standardFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    private static let compactFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
+
+    private struct SampleKey: Hashable {
+        let font: NSFont
+        let sample: String
+    }
+
+    private static var sampleWidths: [SampleKey: CGFloat] = [:]
+
+    private static func sampleWidth(
+        _ sample: String, font: NSFont, attributes: [NSAttributedString.Key: Any]
+    ) -> CGFloat {
+        let key = SampleKey(font: font, sample: sample)
+        if let width = sampleWidths[key] { return width }
+        let width = NSAttributedString(string: sample, attributes: attributes).size().width
+        // Cache only the deterministic templates, never measurements of live readings.
+        if sampleWidths.count >= 128 { sampleWidths.removeAll(keepingCapacity: true) }
+        sampleWidths[key] = width
+        return width
+    }
+
     private struct Slot {
         let label: NSAttributedString
         let reading: NSAttributedString
@@ -57,35 +36,11 @@ enum StatusItemsRenderer {
         let readingInset: CGFloat
     }
 
-    /// Splits a value into the label that stays beside its icon and the reading that keeps a
-    /// stable, right-aligned width: "CPU 9%" → ("CPU ", "9%"), "F1 1,995 RPM" → ("F1 ",
-    /// "1,995 RPM"), "↓2.4 MB/s" → ("↓", "2.4 MB/s"), "61°C" → ("", "61°C").
-    static func split(_ value: String) -> (label: Substring, reading: Substring) {
-        var index = value.startIndex
-        // Leading words that carry a letter, such as "CPU " or "F1 ".
-        while let space = value[index...].firstIndex(of: " "),
-            value[index..<space].contains(where: \.isLetter)
-        {
-            index = value.index(after: space)
-        }
-        // A leading mark, such as the network arrows; the unavailable dash is a reading.
-        while index < value.endIndex {
-            let character = value[index]
-            guard !character.isNumber, !character.isLetter, !character.isWhitespace,
-                character != "—"
-            else { break }
-            index = value.index(after: index)
-        }
-        return (value[..<index], value[index...])
-    }
-
     static func image(
-        _ presentation: StatusItemsPresentation, brandImage: NSImage? = nil,
-        widths: StatusItemsWidthMemory = .shared
+        _ presentation: StatusItemsPresentation, brandImage: NSImage? = nil
     ) -> NSImage {
         let compact = presentation.lines.count > 1
-        let font = NSFont.monospacedDigitSystemFont(
-            ofSize: compact ? 9 : 12, weight: compact ? .semibold : .medium)
+        let font = compact ? compactFont : standardFont
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
         let lineHeight = ceil(NSAttributedString(string: "0", attributes: attributes).size().height)
         let iconSize: CGFloat = compact ? 8 : 11
@@ -104,16 +59,22 @@ enum StatusItemsRenderer {
         let logoWidth = brandImage?.size.width ?? 0
         let logoGap: CGFloat = brandImage != nil && !presentation.lines.isEmpty ? 6 : 0
         var widestLine: CGFloat = 0
-        let lines = presentation.lines.enumerated().map { row, line in
+        let lines = presentation.lines.map { line in
             var lineWidth: CGFloat = 0
             let slots = line.enumerated().map { column, part in
-                let (labelText, readingText) = split(part.value)
-                let label = NSAttributedString(string: String(labelText), attributes: attributes)
-                let reading = NSAttributedString(string: String(readingText), attributes: attributes)
+                let label = NSAttributedString(string: part.label, attributes: attributes)
+                let reading = NSAttributedString(string: part.reading, attributes: attributes)
                 let measured = reading.size().width
-                let key = StatusItemsWidthMemory.Key(
-                    row: row, column: column, part: part, compact: compact, showIcons: presentation.showIcons)
-                let reserved = widths.reserve(key, width: measured)
+                let template: CGFloat
+                switch part.reservation {
+                case .sample(let sample):
+                    template = sampleWidth(sample, font: font, attributes: attributes)
+                case .alternatives(let samples):
+                    template = samples.reduce(0) {
+                        max($0, sampleWidth($1, font: font, attributes: attributes))
+                    }
+                }
+                let reserved = max(template, measured)
                 let symbol = symbols[part.symbol]
                 let lead = (symbol == nil ? 0 : iconSize + iconGap) + label.size().width
                 let width = lead + reserved

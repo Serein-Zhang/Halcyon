@@ -9,6 +9,7 @@ extension AppDelegate {
     /// what enabled modules, menu-bar items and alerts need, plus what curves and rules read while
     /// Fan Control is on.
     func restartSampling() {
+        model.observeFanControl(state)
         samples?.cancel()
         samples = Task { [weak self] in
             while !Task.isCancelled {
@@ -18,8 +19,10 @@ extension AppDelegate {
                     modules: model.enabledModules, settings: settings, statusItems: statusItems,
                     fanControl: automationRules.samplingGroups(curves: state.curves)
                         .union(state.curveSamplingGroups))
+                let includingRawSMC = model.wantsRawSensors
+                model.beginSample(includingRawSMC: includingRawSMC)
                 let snapshot = await sampler.read(
-                    groups: groups, includeSMCSensors: model.wantsRawSensors,
+                    groups: groups, includeSMCSensors: includingRawSMC,
                     smcSensorKeys: settings.referencedSMCKeys(
                         includingFavorites: model.isEnabled(.sensors)
                     )
@@ -29,7 +32,7 @@ extension AppDelegate {
                             ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []))
                 guard !Task.isCancelled else { return }
                 state.snapshot = snapshot
-                model.record(snapshot)
+                model.record(snapshot, includedRawSMC: includingRawSMC)
                 alerts.evaluate(snapshot.temperature, settings: settings)
                 alerts.evaluateSensorsAndFans(snapshot, settings: settings)
                 if model.isEnabled(.fanControl) {
@@ -98,7 +101,8 @@ extension AppDelegate {
     func updateStatusItem() {
         guard let button = statusItem?.button else { return }
         let presentation = StatusItemsText.make(
-            state.snapshot, configuration: statusItems, unit: settings.temperatureUnit)
+            state.snapshot, configuration: statusItems, unit: settings.temperatureUnit,
+            previous: renderedStatusPresentation)
         let controlling = state.status.isHalcyonControlling
         if statusItemShowsControl != controlling {
             statusItemShowsControl = controlling
@@ -107,17 +111,18 @@ extension AppDelegate {
                 ? String(localized: "清晏 · Halcyon — 正在控制风扇")
                 : String(localized: "清晏 · Halcyon")
         }
-        if renderedStatusText != presentation.text || renderedStatusItems != statusItems {
-            button.image = StatusItemsRenderer.image(presentation, brandImage: Self.statusImage)
-            button.imagePosition = .imageOnly
-            button.title = ""
-            renderedStatusText = presentation.text
-            renderedStatusItems = statusItems
-        }
+        guard renderedStatusPresentation != presentation else { return }
+        button.image = StatusItemsRenderer.image(presentation, brandImage: Self.statusImage)
+        button.imagePosition = .imageOnly
+        button.title = ""
+        renderedStatusPresentation = presentation
         let spoken = presentation.accessibilityText
-        button.setAccessibilityLabel(
-            spoken.isEmpty
-                ? String(localized: "清晏 · Halcyon")
-                : String(localized: "清晏 · Halcyon, \(spoken)"))
+        if renderedStatusAccessibilityText != spoken {
+            renderedStatusAccessibilityText = spoken
+            button.setAccessibilityLabel(
+                spoken.isEmpty
+                    ? String(localized: "清晏 · Halcyon")
+                    : String(localized: "清晏 · Halcyon, \(spoken)"))
+        }
     }
 }

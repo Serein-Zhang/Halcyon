@@ -40,9 +40,19 @@ enum StatusItemFocusRing {
 /// The section owns no observable model: UserDefaults is its single source of configuration.
 struct MenuBarItemsSection: View {
     @EnvironmentObject private var state: PanelState
+
+    var body: some View {
+        MenuBarItemsContent(snapshotUpdates: state.snapshotUpdates)
+    }
+}
+
+private struct MenuBarItemsContent: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     @AppStorage(StatusItemsConfiguration.defaultsKey) private var storedConfiguration = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @State private var previousFanPresentation: StatusItemsPresentation?
     /// The row being dragged, so the list can reorder live as it passes over other rows.
     @State private var dragging: UUID?
     @FocusState private var focusedItemID: UUID?
@@ -54,7 +64,10 @@ struct MenuBarItemsSection: View {
 
     var body: some View {
         let configuration = configuration
-        let presentation = StatusItemsText.make(state.snapshot, configuration: configuration, unit: unit)
+        let presentation = StatusItemsText.make(
+            snapshotUpdates.value, configuration: configuration, unit: unit, locale: locale,
+            language: locale.identifier == Locale.current.identifier ? nil : locale,
+            previous: previousFanPresentation)
         VStack(alignment: .leading, spacing: 28) {
             SettingsCard(
                 String(localized: "菜单栏"), symbol: "menubar.rectangle",
@@ -128,7 +141,13 @@ struct MenuBarItemsSection: View {
             .clipped()
             .accessibilityHidden(true)
         }
-        .onAppear { _ = StatusItemsConfiguration.load() }
+        .onAppear {
+            _ = StatusItemsConfiguration.load()
+            if presentation.fanRatings != nil { previousFanPresentation = presentation }
+        }
+        .onChange(of: presentation.fanRatings) { ratings in
+            previousFanPresentation = ratings == nil ? nil : presentation
+        }
     }
 
     private var emptyList: some View {
@@ -152,7 +171,7 @@ struct MenuBarItemsSection: View {
         return VStack(spacing: 2) {
             ForEach(items) { item in
                 StatusItemRow(
-                    item: item, snapshot: state.snapshot, isDragging: dragging == item.id,
+                    item: item, snapshot: snapshotUpdates.value, isDragging: dragging == item.id,
                     canMoveUp: items.first?.id != item.id, canMoveDown: items.last?.id != item.id,
                     update: update, move: move, remove: remove,
                     focusedItemID: $focusedItemID, moveFocus: moveFocus)
@@ -199,7 +218,7 @@ struct MenuBarItemsSection: View {
 
     private func add(_ kind: StatusItemsConfiguration.Kind) {
         let selectedSensor = UserDefaults.standard.string(forKey: SettingsKey.menuBarSensorID) ?? ""
-        let firstFan = state.snapshot?.fanList.first?.id ?? 0
+        let firstFan = snapshotUpdates.value?.fanList.first?.id ?? 0
         change {
             $0.items.append(.init(kind: kind, sensorID: kind == .sensor ? selectedSensor : "", fanID: firstFan))
         }

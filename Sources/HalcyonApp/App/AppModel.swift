@@ -1,3 +1,4 @@
+import Combine
 import HalcyonCore
 import HalcyonUI
 import HalcyonPlatform
@@ -119,14 +120,27 @@ enum SidebarSection: CaseIterable, Identifiable {
     }
 }
 
+/// Coverage of the latest accepted snapshot, or the first full read currently in flight.
+enum RawSMCReadState: Equatable {
+    case notRequested
+    case reading
+    case completed
+}
+
 /// Navigation, visibility, enabled modules and telemetry history shared by the window and the
 /// menu-bar panel.
 @MainActor
 final class AppModel: ObservableObject {
     @Published var selection: SidebarPage = .overview
-    private(set) var history: TelemetryHistory
-    /// Overview and menu-bar status word (清晏／微澜／风起), re-evaluated on every recorded sample.
-    private(set) var statusAssessment: StatusWordAssessment?
+    @Published private(set) var settingsCategory: SettingsCategory = .general
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let statusAssessmentUpdates = SampledValue<StatusWordAssessment?>(nil)
+    let rawSMCReadUpdates = SampledValue<RawSMCReadState>(.notRequested)
+
+    var history: TelemetryHistory { _read { yield historyUpdates.value } }
+    var statusAssessment: StatusWordAssessment? { statusAssessmentUpdates.value }
+    /// Completed means a full read was attempted for the latest accepted sample, not that it returned keys.
+    var rawSMCReadState: RawSMCReadState { rawSMCReadUpdates.value }
     @Published private(set) var enabledModules: Set<AppModule>
     @Published var mainWindowVisible = false
     /// 主窗口已打开（可能被遮挡或最小化）。关闭时卸载详情页，否则每次采样都会继续重算并布局
@@ -139,11 +153,24 @@ final class AppModel: ObservableObject {
     @Published var popoverVisible = false
     @Published var showOnboarding = false
 
+    private var latestSnapshot: HardwareSnapshot?
+    private var fanControlStatus: ControlStatus = .automatic
+    private var fanControlObservation: AnyCancellable?
+
     init(settings: AppSettings) {
-        history = TelemetryHistory(
+        historyUpdates = SampledValue(TelemetryHistory(
             historyMinutes: settings.historyLength.rawValue,
-            intervalSeconds: settings.samplingInterval.seconds)
+            intervalSeconds: settings.samplingInterval.seconds))
         enabledModules = settings.enabledModules
+    }
+
+    func selectSettingsCategory(_ category: SettingsCategory) {
+        if settingsCategory != category { settingsCategory = category }
+    }
+
+    func openSettings(_ category: SettingsCategory) {
+        selectSettingsCategory(category)
+        if selection != .settings { selection = .settings }
     }
 
     func updateMainWindowActivity(
@@ -185,19 +212,93 @@ final class AppModel: ObservableObject {
         applyModules(modules)
     }
 
+    func observeFanControl(_ state: PanelState) {
+        guard fanControlObservation == nil else { return }
+        fanControlObservation = state.$status
+            .map { status -> ControlStatus in
+                switch status {
+                case .failed, .fallback: status
+                default: .automatic
+                }
+            }
+            .removeDuplicates()
+            .sink { [weak self] status in
+                // PanelState is main-actor isolated, including all of its status writes.
+                MainActor.assumeIsolated {
+                    guard let self, self.fanControlStatus != status else { return }
+                    self.fanControlStatus = status
+                    self.updateStatusAssessment()
+                }
+            }
+    }
+
+    /// Call before awaiting the sampler. A previous full result stays valid until superseded.
+    func beginSample(includingRawSMC: Bool) {
+        guard rawSMCReadState != .completed else { return }
+        updateRawSMCState(includingRawSMC ? .reading : .notRequested)
+    }
+
     func record(_ snapshot: HardwareSnapshot) {
-        // Publish before the in-place write so observers can safely read the old history.
-        objectWillChange.send()
-        history.record(snapshot)
-        statusAssessment = StatusWordCalculator.evaluate(
-            snapshot: snapshot, history: history, previous: statusAssessment)
+        record(snapshot, includedRawSMC: false)
+    }
+
+    func record(_ snapshot: HardwareSnapshot, includedRawSMC: Bool) {
+        notifyLegacyObservers()
+        historyUpdates.modify { $0.record(snapshot) }
+        latestSnapshot = snapshot
+        updateStatusAssessment(acceptingSample: true)
+        updateRawSMCState(includedRawSMC ? .completed : .notRequested, notifyLegacy: false)
     }
 
     func configureHistory(_ settings: AppSettings) {
-        objectWillChange.send()
-        history.configure(
-            historyMinutes: settings.historyLength.rawValue,
-            intervalSeconds: settings.samplingInterval.seconds)
+        let minutes = settings.historyLength.rawValue
+        let interval = settings.samplingInterval.seconds
+        guard history.historyMinutes != minutes || history.intervalSeconds != interval else { return }
+        notifyLegacyObservers()
+        historyUpdates.modify { $0.configure(historyMinutes: minutes, intervalSeconds: interval) }
+    }
+
+    private func updateStatusAssessment(acceptingSample: Bool = false) {
+        let previous = statusAssessment
+        let next: StatusWordAssessment?
+        if let latestSnapshot {
+            let assessment = StatusWordCalculator.evaluate(
+                snapshot: latestSnapshot, history: history, previous: previous,
+                fanControlStatus: fanControlStatus)
+            if !acceptingSample, previous?.recoveryStartedAt == nil,
+                assessment.recoveryStartedAt != nil
+            {
+                // The last sample may predate the hand-back. Only a new sample starts recovery.
+                next = .init(word: assessment.word, holdsClearUntilStable: true)
+            } else {
+                next = assessment
+            }
+        } else if let word = StatusWordCalculator.fanControlWord(fanControlStatus) {
+            next = .init(
+                word: word, holdsClearUntilStable: word.level >= .elevated
+                    || previous?.holdsClearUntilStable == true)
+        } else if previous?.holdsClearUntilStable == true {
+            next = .init(
+                word: .attention(reason: String(localized: "异常信号已消退，正在确认状态稳定。")),
+                holdsClearUntilStable: true)
+        } else {
+            next = nil
+        }
+        guard next != previous else { return }
+        if !acceptingSample { notifyLegacyObservers() }
+        statusAssessmentUpdates.update(to: next)
+    }
+
+    private func updateRawSMCState(_ next: RawSMCReadState, notifyLegacy: Bool = true) {
+        guard next != rawSMCReadState else { return }
+        if notifyLegacy { notifyLegacyObservers() }
+        rawSMCReadUpdates.update(to: next)
+    }
+
+    private func notifyLegacyObservers() {
+        // On macOS 14+ SwiftUI tracks reads of the individual values; on 13 the old getters
+        // still refresh via the original EnvironmentObject subscription.
+        if #unavailable(macOS 14) { objectWillChange.send() }
     }
 }
 

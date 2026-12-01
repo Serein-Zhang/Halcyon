@@ -169,6 +169,12 @@ package struct SeriesPoint: Equatable, Sendable, Identifiable {
     package let segment: Int
 
     package var id: Date { date }
+
+    package init(date: Date, value: Double, segment: Int) {
+        self.date = date
+        self.value = value
+        self.segment = segment
+    }
 }
 
 /// In-memory telemetry for charts, sparklines and session extremes. Nothing is persisted.
