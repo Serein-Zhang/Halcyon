@@ -61,8 +61,8 @@ struct SweepSelectionExplanation: Equatable {
         case .specialFolder: String(localized: "系统维护目录 · 只读")
         case .protectedLocation: String(localized: "受保护 · 只读")
         case .incomplete: String(localized: "内容不完整")
-        case .scannerAggregate: String(localized: "汇总项 · 不可选")
-        case .foldedRest: String(localized: "其余项目")
+        case .scannerAggregate: String(localized: "扫描器汇总 · 不可选")
+        case .foldedRest: String(localized: "地图聚合 · 不可选")
         case .removed: String(localized: "已移除")
         case .limitReached: String(localized: "已达选择上限")
         case .coveredByAncestor: String(localized: "已包含在上级选择中")
@@ -89,9 +89,9 @@ struct SweepSelectionExplanation: Equatable {
         case .incomplete:
             String(localized: "有部分内容读不到，大小只是下限；为避免误删，不能整体清理。")
         case .scannerAggregate:
-            String(localized: "扫描器把数量太多、单个太小的项目合成这一项，只统计大小，不能选择。")
+            String(localized: "扫描器为限制结果树大小，把尚未展开的项目折叠为汇总项；它没有可供逐项选择的路径。")
         case .foldedRest:
-            String(localized: "这些项目单个太小，图上合为一块；在列表中展开后可逐项选择。")
+            String(localized: "为保持地图易读，当前层的较小项目被临时合并为纯展示项；可在列表展开后逐项选择。")
         case .removed:
             String(localized: "已在本次清理中移除；扫描结果不会自动刷新。")
         case .limitReached:

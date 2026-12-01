@@ -14,11 +14,15 @@ struct SweepNodeRow: View {
     var isRestExpanded: Bool?
     var onRevealRest: (() -> Void)?
     var onHoverChange: ((Bool) -> Void)?
+    var isPreview = false
+    @Environment(\.sweepService) private var service
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovering = false
 
-    private var selectionState: SweepViewModel.NodeSelectionState { model.selectionState(for: node) }
+    private var selectionState: SweepViewModel.NodeSelectionState {
+        isPreview ? .unavailable(.preview) : model.selectionState(for: node)
+    }
     private var explanation: SweepSelectionExplanation? {
         SweepSelectionExplanation.reason(for: node, state: selectionState)
     }
@@ -102,6 +106,7 @@ struct SweepNodeRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(isPreview)
             .accessibilityLabel(node.displayName)
             .accessibilityValue(accessibilityValue)
             .accessibilityHint(Text(rowHint))
@@ -123,7 +128,7 @@ struct SweepNodeRow: View {
             onHoverChange?(hovering)
         }
         .contextMenu {
-            if node.isDrillable {
+            if node.isDrillable && !isPreview {
                 Button {
                     activateRow()
                 } label: {
@@ -140,11 +145,11 @@ struct SweepNodeRow: View {
                         isSelected ? String(localized: "移出清理") : String(localized: "加入清理"),
                         systemImage: isSelected ? "checkmark.circle" : "plus.circle")
                 }
-                .disabled(model.isBusy)
+                .disabled(model.isBusy || isPreview)
             default:
                 EmptyView()
             }
-            if let url = node.url {
+            if !isPreview, let url = node.url {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 } label: {
@@ -247,6 +252,7 @@ struct SweepNodeRow: View {
     }
 
     private var rowHint: String {
+        if isPreview { return String(localized: "只读预览") }
         if let isRestExpanded {
             return isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目")
         }
@@ -256,12 +262,14 @@ struct SweepNodeRow: View {
     }
 
     private func activateRow() {
-        guard !model.isBusy else { return }
+        guard !model.isBusy, !isPreview else { return }
         let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
         if let onRevealRest {
             withAnimation(animation) { onRevealRest() }
         } else if node.isDrillable {
-            withAnimation(animation) { model.drill(into: node) }
+            withAnimation(animation) {
+                _ = model.drill(into: node, using: service)
+            }
         } else {
             withAnimation(animation) {
                 switch selectionState {

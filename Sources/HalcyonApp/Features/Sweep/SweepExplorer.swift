@@ -7,6 +7,8 @@ import SwiftUI
 struct SweepExplorer: View {
     @ObservedObject var model: SweepViewModel
     let root: SweepNode
+    private var displayedRoot: SweepNode { model.scanResult?.root ?? root }
+
 
     var body: some View {
         DesignCard(hoverable: false) {
@@ -17,11 +19,11 @@ struct SweepExplorer: View {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 switch model.explorerMode {
                 case .space:
-                    SweepSpaceExplorer(root: root, model: model)
+                    SweepSpaceExplorer(root: displayedRoot, model: model)
                 case .owner:
-                    SweepGroupingExplorer(root: root, model: model, byOwner: true)
+                    SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: true)
                 case .category:
-                    SweepGroupingExplorer(root: root, model: model, byOwner: false)
+                    SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: false)
                 }
             }
         }
@@ -30,10 +32,23 @@ struct SweepExplorer: View {
 
 /// What the scan has measured so far, or what an earlier scan measured. Read-only: the map shows
 /// sizes and explains items, but nothing can be selected until the scan finishes.
-struct SweepScanPreviewCard: View {
+/// A preview is deliberately backed by its own quiet model so scan counters never invalidate its
+/// read-only subtree. Its generation changes only when the preview root is replaced.
+struct SweepScanPreviewCard: View, Equatable {
     let preview: SweepViewModel.ScanPreview
-    @ObservedObject var model: SweepViewModel
+    @StateObject private var previewModel: SweepViewModel
     @Environment(\.colorSchemeContrast) private var contrast
+
+    init(preview: SweepViewModel.ScanPreview) {
+        self.preview = preview
+        _previewModel = StateObject(wrappedValue: SweepViewModel())
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.preview.generation == rhs.preview.generation
+            && lhs.preview.root.id == rhs.preview.root.id
+            && lhs.preview.cachedAt == rhs.preview.cachedAt
+    }
 
     var body: some View {
         DesignCard(hoverable: false) {
@@ -49,7 +64,9 @@ struct SweepScanPreviewCard: View {
                     .foregroundStyle(contrast == .increased
                         ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                SweepSpaceExplorer(root: preview.root, model: model, isPreview: true)
+                SweepSpaceExplorer(
+                    root: preview.root, model: previewModel, isPreview: true,
+                    previewGeneration: preview.generation)
             }
         }
     }
@@ -86,25 +103,18 @@ private struct SweepExplorerModeControl: View {
 
 private struct SweepBreadcrumbs: View {
     let root: SweepNode
-    let mapSize: CGSize
     @ObservedObject var model: SweepViewModel
     @Binding var pointer: SweepMapPointer?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.x2) {
-            Button {
-                let fromKeyboard = NSApp.currentEvent?.type == .keyDown
-                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                    let left = model.goBack()
-                    pointer = fromKeyboard ? keyboardPointer(for: left) : nil
-                }
-            } label: {
+            Button(action: navigateBack) {
                 Label(String(localized: "返回"), systemImage: "chevron.left")
                     .font(DesignTokens.TypeSize.metadataFont)
             }
             .buttonStyle(QuietButtonStyle())
-            .disabled(model.path.isEmpty || model.isBusy)
+            .disabled(!model.canNavigate)
             .help(String(localized: "返回上一级（esc）"))
             .accessibilityLabel(String(localized: "返回上一级"))
 
@@ -144,11 +154,7 @@ private struct SweepBreadcrumbs: View {
                 .accessibilityAddTraits(.isHeader)
         } else {
             Button {
-                let fromKeyboard = NSApp.currentEvent?.type == .keyDown
-                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                    let left = model.go(toDepth: depth)
-                    pointer = fromKeyboard ? keyboardPointer(for: left) : nil
-                }
+                navigate(toDepth: depth)
             } label: {
                 Text(title)
                     .font(DesignTokens.TypeSize.metadataFont)
@@ -156,18 +162,26 @@ private struct SweepBreadcrumbs: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(QuietButtonStyle())
-            .disabled(model.isBusy)
+            .disabled(!model.canNavigate)
             .accessibilityLabel(title)
         }
     }
 
-    private func keyboardPointer(for id: SweepNode.ID?) -> SweepMapPointer? {
-        guard let id else { return nil }
-        let layout = SweepMapCompaction.layout(for: model.currentNode ?? root, in: mapSize)
-        if let rest = layout.rest, rest.children.contains(where: { $0.id == id }) {
-            return SweepMapPointer(node: rest.id, child: id, source: .keyboard)
+    private func navigateBack() {
+        navigate { model.goBack() }
+    }
+
+    private func navigate(toDepth depth: Int) {
+        navigate { model.go(toDepth: depth) }
+    }
+
+    private func navigate(_ action: () -> SweepNode.ID?) {
+        let fromKeyboard = NSApp.currentEvent?.type == .keyDown
+        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+            pointer = action().map {
+                SweepMapPointer(node: $0, source: fromKeyboard ? .keyboard : .pointer)
+            }
         }
-        return SweepMapPointer(node: id, source: .keyboard)
     }
 }
 
@@ -175,44 +189,72 @@ private struct SweepSpaceExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
     var isPreview = false
+    var previewGeneration: Int? = nil
+    @Environment(\.sweepService) private var service
     @State private var width: CGFloat = 0
     @State private var mapSize: CGSize = .zero
     @State private var pointer: SweepMapPointer?
     @State private var revealRestRequest = 0
+    @State private var mapSnapshot: SweepMapSnapshot?
+    @State private var previewSnapshotCache = SweepMapPreviewSnapshotCache()
 
     private var node: SweepNode { isPreview ? root : model.currentNode ?? root }
     private var isWide: Bool { width >= 720 }
     private var mapHeight: CGFloat { isWide ? 400 : 300 }
     private var listWidth: CGFloat { min(340, max(300, width * 0.34)) }
+    private var showsContents: Bool {
+        isPreview || (!model.isExpandingDirectory && model.expansionError == nil)
+    }
+    private var snapshotSource: SweepMapSnapshot.Source {
+        isPreview ? .preview(previewGeneration ?? 0) : .result(model.resultTreeRevision)
+    }
+    private var snapshotKey: SweepMapSnapshot.Key? {
+        guard mapSize.width > 0, mapSize.height > 0 else { return nil }
+        let path = isPreview ? [] : model.path
+        return SweepMapSnapshot.Key(
+            rootID: root.id, levelID: node.id, path: path.map(\.id),
+            size: mapSize, source: snapshotSource)
+    }
+    private var preparedSnapshot: SweepMapSnapshot? {
+        guard let snapshotKey else { return nil }
+        if isPreview {
+            return previewSnapshotCache.snapshot(for: snapshotKey) {
+                SweepMapSnapshot.make(
+                    root: root, level: node, size: snapshotKey.size, source: snapshotKey.source)
+            }
+        }
+        guard let mapSnapshot, mapSnapshot.key == snapshotKey else { return nil }
+        return mapSnapshot
+    }
 
     var body: some View {
         let level = node
-        let layout = SweepMapCompaction.layout(for: level, in: mapSize)
-        let hues = SweepMapPalette.hueIndices(
-            for: level.children, startingAt: SweepMapPalette.offset(root: root, path: model.path))
+        let snapshot = preparedSnapshot
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             if !isPreview {
-                SweepBreadcrumbs(root: root, mapSize: mapSize, model: model, pointer: $pointer)
+                SweepBreadcrumbs(root: root, model: model, pointer: $pointer)
             }
-            SweepLevelSummary(level: level, showsKeyboardHelp: isWide, isPreview: isPreview)
+            SweepLevelSummary(
+                level: level, showsKeyboardHelp: isWide, isPreview: isPreview, showsItems: showsContents)
+            if !showsContents {
+                expansionStatus
+            }
 
             if isWide {
                 HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
-                    map
-                    SweepLevelList(
-                        level: level, layout: layout, model: model, hues: hues,
-                        pointer: $pointer, revealRestRequest: revealRestRequest, isCompact: true)
-                        .frame(width: listWidth, height: mapHeight)
+                    map(snapshot: snapshot)
+                    if showsContents {
+                        list(level: level, snapshot: snapshot, isCompact: true)
+                            .frame(width: listWidth, height: mapHeight)
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                    map
-                    SweepLevelList(
-                        level: level, layout: layout, model: model, hues: hues,
-                        pointer: $pointer, revealRestRequest: revealRestRequest, isCompact: false)
+                    map(snapshot: snapshot)
+                    if showsContents { list(level: level, snapshot: snapshot, isCompact: false) }
                 }
             }
-            SweepCategoryLegend(level: level)
+            if showsContents { SweepCategoryLegend(level: level) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -222,28 +264,119 @@ private struct SweepSpaceExplorer: View {
                     .onChange(of: geometry.size.width) { width = $0 }
             }
         }
+        .task(id: snapshotKey) {
+            guard !isPreview, showsContents, let key = snapshotKey else { return }
+            let root = self.root
+            let level = self.node
+            let path = isPreview ? [] : model.path
+            let worker = Task<SweepMapSnapshot?, Never>.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return nil }
+                let value = SweepMapSnapshot.make(
+                    root: root, level: level, size: key.size, path: path, source: key.source)
+                return Task.isCancelled ? nil : value
+            }
+            let value = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, value?.key == key else { return }
+            mapSnapshot = value
+        }
     }
 
-    private var map: some View {
-        SweepTreemapView(root: root, model: model, pointer: $pointer) {
-            revealRestRequest += 1
+    @ViewBuilder
+    private func list(level: SweepNode, snapshot: SweepMapSnapshot?, isCompact: Bool) -> some View {
+        if let snapshot {
+            SweepLevelList(
+                level: level, layout: snapshot.levelLayout, model: model, hues: snapshot.hues,
+                pointer: $pointer, revealRestRequest: revealRestRequest, isCompact: isCompact,
+                isPreview: isPreview)
+        } else {
+            SweepMapLayoutPlaceholder()
+                .frame(height: isCompact ? mapHeight : 36)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: mapHeight)
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { mapSize = geometry.size }
-                    .onChange(of: geometry.size) { mapSize = $0 }
+    }
+
+    @ViewBuilder
+    private var expansionStatus: some View {
+        if model.isExpandingDirectory {
+            HStack(spacing: DesignTokens.Spacing.x2) {
+                BusyIndicator(label: String(localized: "正在展开文件夹"))
+                Text(String(localized: "正在展开 \(node.displayName)…"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Spacer(minLength: DesignTokens.Spacing.x2)
+                Button(String(localized: "取消展开")) {
+                    model.cancelDirectoryExpansion()
+                }
+                .buttonStyle(QuietButtonStyle())
+                .controlSize(.small)
+            }
+        } else if let error = model.expansionError {
+            HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    Text(String(localized: "无法展开此文件夹"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Text(error)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: DesignTokens.Spacing.x2)
+                Button(String(localized: "重试展开")) {
+                    _ = model.retryDirectoryExpansion(using: service)
+                }
+                .buttonStyle(QuietButtonStyle())
+                .controlSize(.small)
             }
         }
     }
+
+    private func map(snapshot: SweepMapSnapshot?) -> some View {
+        SweepTreemapView(
+            root: root, model: model, pointer: $pointer,
+            onRevealRest: { revealRestRequest += 1 },
+            snapshot: snapshot, isPreview: isPreview, usesDeferredSnapshot: true)
+            .frame(maxWidth: .infinity)
+            // Keep the map responder in place so Escape and the keyboard pointer survive
+            // directory expansion, without drawing a second (misleading) loading state.
+            .frame(height: showsContents ? mapHeight : 1)
+            .opacity(showsContents ? 1 : 0)
+            .accessibilityHidden(!showsContents)
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { mapSize = geometry.size }
+                        .onChange(of: geometry.size) { mapSize = $0 }
+                }
+            }
+    }
 }
+
+private struct SweepMapLayoutPlaceholder: View {
+    var body: some View {
+        Text(String(localized: "正在准备空间分布…"))
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                DesignTokens.Colors.hoverFill,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 
 private struct SweepLevelSummary: View {
     let level: SweepNode
     let showsKeyboardHelp: Bool
     var isPreview = false
+    var showsItems = true
 
     var body: some View {
         let size = SweepFormat.size(level.usage, isComplete: level.isComplete)
@@ -275,19 +408,24 @@ private struct SweepLevelSummary: View {
                 .monospacedDigit()
                 .fixedSize()
                 .accessibilityLabel(size.accessibilityText)
-            Text("·").accessibilityHidden(true)
-            Text(String(localized: "\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
-                .monospacedDigit()
-                .fixedSize()
+            if showsItems {
+                Text("·").accessibilityHidden(true)
+                Text(String(localized: "\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
+                    .monospacedDigit()
+                    .fixedSize()
+            }
         }
     }
+    @ViewBuilder
     private var help: some View {
-        Text(isPreview
-            ? String(localized: "悬停或用方向键查看各项大小")
-            : showsKeyboardHelp
-            ? String(localized: "点按文件夹进入 · 点按圆标加入清理 · 方向键移动 · ↩ 进入 · 空格 选择 · esc 返回")
-            : String(localized: "点按文件夹进入 · 点按圆标加入清理"))
-            .fixedSize(horizontal: false, vertical: true)
+        if showsItems {
+            Text(isPreview
+                ? String(localized: "悬停或用方向键查看各项大小")
+                : showsKeyboardHelp
+                ? String(localized: "点按文件夹进入 · 点按圆标加入清理 · 方向键移动 · ↩ 进入 · 空格 选择 · esc 返回")
+                : String(localized: "点按文件夹进入 · 点按圆标加入清理"))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

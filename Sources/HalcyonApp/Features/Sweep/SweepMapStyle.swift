@@ -179,7 +179,7 @@ enum SweepTileGeometry {
     }
 }
 
-struct SweepMapTile: Identifiable {
+struct SweepMapTile: Identifiable, Equatable, Sendable {
     let node: SweepNode
     let rect: CGRect
     var id: SweepNode.ID { node.id }

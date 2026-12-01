@@ -13,6 +13,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var scanEvents: [SweepScanEvent] = []
     var holdsScanOpen = false
     var scanFailure: Error?
+    var expand: (@Sendable (UUID, SweepNode) async throws -> SweepScanResult)?
     var clearScanIndexFailure: Error?
     var cleanOutcomes: ((URL) -> SweepItemOutcome)?
     var finderOnlyRestore: ((URL) -> Bool)?
@@ -21,6 +22,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     private var _prepareCalls: [Set<URL>] = []
     private var _cleanCalls: [(SweepSelection, SweepCleanupMethod)] = []
     private var _undoCalls: [SweepUndoReceipt] = []
+    private var _expandCalls: [(UUID, SweepNode)] = []
     private var _clearScanIndexCalls = 0
     private var _continuations: [AsyncThrowingStream<SweepScanEvent, Error>.Continuation] = []
     private var trashRecords: [UUID: [URL]] = [:]
@@ -28,6 +30,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var prepareCalls: [Set<URL>] { lock.withLock { _prepareCalls } }
     var cleanCalls: [(SweepSelection, SweepCleanupMethod)] { lock.withLock { _cleanCalls } }
     var undoCalls: [SweepUndoReceipt] { lock.withLock { _undoCalls } }
+    var expandCalls: [(UUID, SweepNode)] { lock.withLock { _expandCalls } }
     var clearScanIndexCalls: Int { lock.withLock { _clearScanIndexCalls } }
 
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
@@ -48,6 +51,14 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             return _continuations
         }
         continuations.forEach { $0.finish() }
+    }
+    func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult {
+        let operation = lock.withLock { () -> (@Sendable (UUID, SweepNode) async throws -> SweepScanResult)? in
+            _expandCalls.append((scanID, node))
+            return expand
+        }
+        guard let operation else { throw CocoaError(.featureUnsupported) }
+        return try await operation(scanID, node)
     }
 
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
