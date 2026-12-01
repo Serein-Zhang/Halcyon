@@ -122,7 +122,7 @@ struct HelpShortcut: Identifiable, Sendable {
     let group: Group
     let title: String
     let combinations: [[String]]
-    /// A page shortcut answers only while that page's module is on.
+    /// A shortcut tied to a module is available only while that module is on.
     var page: SidebarPage? = nil
     /// A global shortcut has no fixed keys; the page shows what the user recorded for it.
     var hotkey: HotkeyAction? = nil
@@ -466,6 +466,15 @@ struct HelpContent: Sendable {
                     String(localized: "按屏覆盖原静态壁纸，不移动文件、不更改访达或偏好；不支持动态或视频壁纸。遮罩仅改变视觉，并非隐私保护，鼠标可穿透并操作桌面。"),
                 ]),
             HelpQuestion(
+                id: "everyday-quick-access", topic: .everyday,
+                question: String(localized: "如何从菜单栏或概览管理日常工具？"),
+                answer: [
+                    String(localized: "菜单栏面板可直接开始或停止保持唤醒。工具生效时，面板会显示当前工具；限时工具还会显示剩余时间。点「停止」可结束当前显示的工具。"),
+                    String(localized: "有工具生效时，概览页会显示提示卡片；可从卡片停止当前工具，或打开日常工具页。"),
+                    String(localized: "在「快捷指令」App 中可使用「开始保持唤醒」「停止保持唤醒」和「获取保持唤醒状态」。"),
+                    String(localized: "在「设置」中关闭日常工具模块前，清晏会先尝试恢复所有生效中的工具；确认恢复后才会关闭模块。"),
+                ]),
+            HelpQuestion(
                 id: "everyday-permissions", topic: .everyday,
                 question: String(localized: "日常工具哪些操作需要系统权限？"),
                 answer: [
@@ -584,8 +593,8 @@ struct HelpContent: Sendable {
         ]
         shortcuts += HotkeyAction.allCases.map {
             HelpShortcut(
-                id: "global-\($0.rawValue)", group: .global, title: $0.title, combinations: [],
-                hotkey: $0)
+            id: "global-\($0.rawValue)", group: .global, title: $0.title, combinations: [],
+            page: $0 == .toggleKeepAwake ? .dailyTools : nil, hotkey: $0)
         }
         return shortcuts
     }
