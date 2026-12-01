@@ -5,7 +5,7 @@ package enum SweepScope: Equatable, Sendable {
     case folder(URL)
 }
 
-package struct SweepUsage: Equatable, Sendable {
+package struct SweepUsage: Equatable, Sendable, Codable {
     package var allocated: Int64
     package var logical: Int64
 
@@ -24,15 +24,19 @@ package struct SweepUsage: Equatable, Sendable {
     }
 }
 
-package enum SweepCategory: String, CaseIterable, Sendable {
+package enum SweepCategory: String, CaseIterable, Sendable, Codable {
     case cache, log, application, applicationData, developerArtifact, download, largeFile, other
 }
 
-package enum SweepSafety: Sendable {
+package enum SweepSafety: Sendable, Codable {
     case safe, resetsApplicationState, protectedReadOnly
 }
 
-package struct SweepOwner: Equatable, Sendable {
+package enum SweepProtectionReason: String, Sendable, Codable {
+    case runningApplication
+}
+
+package struct SweepOwner: Equatable, Sendable, Codable {
     package let identifier: String
     package let name: String
     package let applicationURL: URL?
@@ -44,13 +48,13 @@ package struct SweepOwner: Equatable, Sendable {
     }
 }
 
-package struct SweepNode: Identifiable, Equatable, Sendable {
-    package enum ID: Hashable, Sendable {
+package struct SweepNode: Identifiable, Equatable, Sendable, Codable {
+    package enum ID: Hashable, Sendable, Codable {
         case item(URL)
         case aggregate(parent: URL)
     }
 
-    package enum Kind: Sendable {
+    package enum Kind: Sendable, Codable {
         case folder, file, symbolicLink, package, aggregate, unavailable
     }
 
@@ -65,6 +69,9 @@ package struct SweepNode: Identifiable, Equatable, Sendable {
     package let owner: SweepOwner?
     package let category: SweepCategory
     package let safety: SweepSafety
+    /// A selectable item with this flag can only be moved to the system Trash.
+    package let isTrashOnly: Bool
+    package let protectionReason: SweepProtectionReason?
 
     package var url: URL? {
         if case .item(let url) = id { return url }
@@ -76,7 +83,8 @@ package struct SweepNode: Identifiable, Equatable, Sendable {
     package init(
         id: ID, name: String, kind: Kind = .file, usage: SweepUsage?, isComplete: Bool = true,
         itemCount: Int = 1, children: [SweepNode] = [], owner: SweepOwner? = nil,
-        category: SweepCategory = .other, safety: SweepSafety = .protectedReadOnly
+        category: SweepCategory = .other, safety: SweepSafety = .protectedReadOnly,
+        isTrashOnly: Bool = false, protectionReason: SweepProtectionReason? = nil
     ) {
         self.id = id
         self.name = name
@@ -88,16 +96,26 @@ package struct SweepNode: Identifiable, Equatable, Sendable {
         self.owner = owner
         self.category = category
         self.safety = safety
+        self.isTrashOnly = isTrashOnly
+        self.protectionReason = protectionReason
     }
 }
 
 package struct SweepScanProgress: Equatable, Sendable {
     package let usage: SweepUsage
     package let items: Int
+    /// Presentation only. Neither a provisional tree nor one restored from disk grants selection.
+    package let partialRoot: SweepNode?
+    package let cachedAt: Date?
+    package let currentPath: String?
 
-    package init(usage: SweepUsage, items: Int) {
+    package init(usage: SweepUsage, items: Int, partialRoot: SweepNode? = nil,
+                 cachedAt: Date? = nil, currentPath: String? = nil) {
         self.usage = usage
         self.items = items
+        self.partialRoot = partialRoot
+        self.cachedAt = cachedAt
+        self.currentPath = currentPath
     }
 }
 

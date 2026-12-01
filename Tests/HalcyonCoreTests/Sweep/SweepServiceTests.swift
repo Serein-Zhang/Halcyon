@@ -60,6 +60,28 @@ import Testing
     #expect(failure == .selectionTooLarge)
 }
 
+@Test func sweepMixedSelectionNeverIssuesDirectConfirmationForTrashOnlyData() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let service = LiveSweepService(scan: { scope, progress in
+        let inventory = try SweepScanner(runningBundlePaths: []).scan(scope, progress: progress)
+        var candidates = inventory.candidates
+        let path = fixture.scope.appendingPathComponent("b.txt")
+        candidates[path]?.isTrashOnly = true
+        return SweepInventory(root: inventory.root, coverage: inventory.coverage, candidates: candidates)
+    }, actions: fakeSweepActions(), now: { .now })
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [
+        fixture.scope.appendingPathComponent("a.txt"), fixture.scope.appendingPathComponent("b.txt"),
+    ])
+    await #expect(throws: SweepFailure.protectedLocation) { try await service.prepareDirectDeletion(selection) }
+    #expect(throws: SweepFailure.protectedLocation) {
+        try service.clean(selection, using: .direct(SweepConfirmation(id: UUID())))
+    }
+    let result = try await service.clean(selection, using: .trash).result()
+    #expect(result.items.map(\.outcome) == [.trashed, .trashed])
+}
+
 @Test func newerSweepScanKeepsItsInventoryWhenAnOlderWorkerFinishesLate() async throws {
     let olderFixture = try makeSweepFixture()
     let newerFixture = try makeSweepFixture()

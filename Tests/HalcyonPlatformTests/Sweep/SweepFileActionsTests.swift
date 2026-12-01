@@ -213,6 +213,39 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(FileManager.default.fileExists(atPath: bundle.path))
     }
 
+    @Test(arguments: [true, false])
+    func refusesNewlyRunningNestedBundleAtTheFirstUnlink(exclusive: Bool) throws {
+        let fixture = try SweepFixture()
+        let root = try fixture.directory("payload")
+        let app = try fixture.directory("payload/Editor.app")
+        let body = app.appendingPathComponent("contents")
+        try fixture.file(body)
+        let candidate = try fixture.candidate(at: root)
+        let started = TriggeredCancellation()
+        let actions = SweepFileActions(runningBundlePaths: [], supportsTrash: { _ in true },
+            trashItem: { _ in throw SweepFailure.trashUnavailable }, exclusiveRenameOverride: exclusive,
+            refreshApplications: { _ in SweepRunningApplications(paths: started.triggered ? [app.path] : []) })
+        let failure = capturedFailure {
+            _ = try actions.deleteImmediately(candidate, checkCancellation: {}, beforeRemoval: { started.trigger() })
+        }
+        #expect(failure == .protectedLocation)
+        #expect(try String(contentsOf: body, encoding: .utf8) == "fixture")
+    }
+
+    @Test func refusesTrashWhenAContainedBundleStartedSinceScanning() throws {
+        let fixture = try SweepFixture()
+        let root = try fixture.directory("payload")
+        let app = try fixture.directory("payload/Editor.app")
+        let candidate = try fixture.candidate(at: root)
+        let calls = TrashCallCounter()
+        let actions = SweepFileActions(runningBundlePaths: [], supportsTrash: { _ in true },
+            trashItem: { _ in calls.increment(); throw SweepFailure.trashUnavailable },
+            refreshApplications: { _ in SweepRunningApplications(paths: [app.path]) })
+        #expect(capturedFailure { _ = try actions.trash(candidate, checkCancellation: {}) } == .protectedLocation)
+        #expect(calls.calls == 0)
+        #expect(FileManager.default.fileExists(atPath: app.path))
+    }
+
     @Test func deletesCurrentDescendantsOfVerifiedRootWithoutTouchingSavedCopy() throws {
         let fixture = try SweepFixture()
         let folder = try fixture.directory("payload")
@@ -380,6 +413,18 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(calls.calls == 0)
         #expect(try String(contentsOf: file, encoding: .utf8) == "unscanned")
         #expect(try String(contentsOf: original, encoding: .utf8) == "scanned")
+    }
+
+    @Test func wrongTrashIdentityDoesNotIssueAnUndoRecordOrReportSuccess() throws {
+        let fixture = try SweepFixture()
+        let file = fixture.root.appendingPathComponent("original")
+        let wrong = fixture.root.appendingPathComponent("different-object")
+        try fixture.file(file)
+        try fixture.file(wrong)
+        let candidate = try fixture.candidate(at: file)
+        let actions = SweepFileActions(runningBundlePaths: [], supportsTrash: { _ in true }, trashItem: { _ in wrong })
+        #expect(capturedFailure { _ = try actions.trash(candidate, checkCancellation: {}) } == .recoveryRequired(location: wrong))
+        #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func trashAndUndoNonemptyFolderWithoutLosingTheRecordOnLateCancellation() throws {

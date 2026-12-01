@@ -5,20 +5,27 @@ import SQLite3
 
 /// Absolute paths in results are physical, so aliases (including /var) cannot bypass policy.
 package struct SweepScanner: Sendable {
-    let running: Set<SweepFileKey>
+    let applications: SweepRunningApplications
+    private let indexStore: SweepScanIndexStore?
+    private let pendingApplicationPaths: [String]?
 
-    package init(runningBundlePaths: [String]) {
-        var keys: Set<SweepFileKey> = []
-        for path in runningBundlePaths {
-            var info = stat()
-            if stat(path, &info) == 0 { keys.insert(SweepIdentity(info).key) }
-        }
-        running = keys
+    package init(runningBundlePaths: [String], indexStore: SweepScanIndexStore? = nil) {
+        self.init(applications: SweepRunningApplications(paths: runningBundlePaths), indexStore: indexStore)
+    }
+
+    init(applications: SweepRunningApplications, indexStore: SweepScanIndexStore? = nil, pendingApplicationPaths: [String]? = nil) {
+        self.applications = applications
+        self.indexStore = indexStore
+        self.pendingApplicationPaths = pendingApplicationPaths
     }
 
     package static func live() async -> Self {
+        await live(indexStore: .live)
+    }
+
+    static func live(indexStore: SweepScanIndexStore?) async -> Self {
         let paths = await SweepApplications.runningBundlePaths()
-        return Self(runningBundlePaths: paths)
+        return Self(applications: SweepRunningApplications(paths: []), indexStore: indexStore, pendingApplicationPaths: paths)
     }
 
     package func scan(
@@ -55,17 +62,33 @@ package struct SweepScanner: Sendable {
         guard fstatfs(fd, &volume) == 0 else { throw sweepErrno(errno) }
         let rootName = URL(fileURLWithPath: path, isDirectory: true).lastPathComponent
         let rootIsPackage = SweepClassification.isPackage(rootName)
+        let session = indexStore?.begin(path: path, root: identity, fd: fd)
+        if let snapshot = session?.preview {
+            progress(SweepScanProgress(usage: .zero, items: 0, partialRoot: snapshot.root,
+                                       cachedAt: snapshot.date, currentPath: path))
+        }
+        // A previous preview should reach the UI before potentially slow signing/owner lookups.
+        let ready: SweepScanner
+        if let pendingApplicationPaths {
+            let policy = SweepPathPolicy.evaluate(path: path, isDirectory: true, running: applications)
+            let owners = policy.inspectChildren || policy.listsOwners || policy.trashOnly
+            let snapshot = try SweepRunningApplications(paths: pendingApplicationPaths, includeDataOwners: owners,
+                                                        checkCancellation: { try Task.checkCancellation() })
+            ready = SweepScanner(applications: snapshot)
+        } else { ready = self }
+        try Task.checkCancellation()
         let walker = SweepWalker(
-            scanner: self, device: identity.device, accountSizes: true, progress: progress,
+            scanner: ready, device: identity.device, accountSizes: true, progress: progress, index: session,
             readOnly: ancestorRestricted || volume.f_flags & UInt32(MNT_RDONLY) != 0
                 || Self.insidePackage(path) || rootIsPackage)
         let entry = try walker.directory(
             fd, identity: identity, path: path, depth: 0, visible: true,
             name: rootName, ancestorRestricted: ancestorRestricted)
         try Task.checkCancellation()
-        walker.publish(force: true)
         var index: [URL: SweepCandidate] = [:]
-        let root = entry.makeNode(path: path, isScopeRoot: true, index: &index)
+        let root = try entry.makeNode(path: path, isScopeRoot: true, index: &index, checking: { try Task.checkCancellation() })
+        try Task.checkCancellation()
+        session?.finish(root: root)
         try Task.checkCancellation()
         return SweepInventory(root: root, coverage: walker.coverage, candidates: index)
     }
@@ -110,7 +133,8 @@ package struct SweepScanner: Sendable {
                 id: node.id, name: node.name, kind: node.kind, usage: node.usage,
                 isComplete: node.isComplete, itemCount: node.itemCount,
                 children: children ?? node.children, owner: owner,
-                category: node.category, safety: node.safety), true)
+                category: node.category, safety: node.safety, isTrashOnly: node.isTrashOnly,
+                protectionReason: node.protectionReason), true)
         }
 
         let (root, _) = replacingOwners(inventory.root)
@@ -152,6 +176,7 @@ package struct SweepCandidate: Sendable {
     package let usage: SweepUsage
     let identity: SweepIdentity
     let digest: SHA256Digest?
+    package var isTrashOnly = false
 }
 
 struct SweepFileKey: Hashable, Sendable {
@@ -250,17 +275,19 @@ func sweepErrno(_ code: Int32) -> SweepFailure {
     code == EACCES || code == EPERM ? .permissionDenied : .fileSystem(code: code)
 }
 
-/// A readdir/fstatat walk uses an independent stream descriptor per active level, never
-/// materializes a whole directory, and keeps only the largest immediate entries at visible levels.
+/// Descriptor-relative walk: no symlink traversal, cross-volume descent or trusted cleanup
+/// credentials from disk. Only visible nodes and the currently open directory stack are retained.
 final class SweepWalker {
     static let maxDepth = 96
     static let visibleDepth = 3
     static let childrenLimit = 20
 
     let scanner: SweepScanner
+    private var packageTypes: [String: Bool] = [:]
     let device: Int64
     let readOnly: Bool
     let manifest: SweepManifest?
+    private let index: SweepIndexSession?
     private let links: SweepHardLinks?
     private let progress: ((SweepScanProgress) -> Void)?
     private let checkCancellation: @Sendable () throws -> Void
@@ -275,12 +302,13 @@ final class SweepWalker {
     init(
         scanner: SweepScanner, device: Int64, accountSizes: Bool = false,
         manifest: SweepManifest? = nil, progress: ((SweepScanProgress) -> Void)? = nil,
-        readOnly: Bool = false,
+        index: SweepIndexSession? = nil, readOnly: Bool = false,
         checkCancellation: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() }
     ) {
         self.scanner = scanner
         self.device = device
         self.manifest = manifest
+        self.index = index
         self.progress = progress
         self.readOnly = readOnly
         self.checkCancellation = checkCancellation
@@ -292,16 +320,32 @@ final class SweepWalker {
                           skippedMounts: skippedMounts, unreadableExamples: examples)
     }
 
-    func publish(force: Bool = false) {
-        guard let progress, force || items & 127 == 0 && ContinuousClock.now >= publishAfter else { return }
-        publishAfter = ContinuousClock.now + .milliseconds(100)
-        progress(SweepScanProgress(usage: usage, items: items))
+    private func publish(_ frames: [Frame]) {
+        guard let progress, items & 127 == 0, ContinuousClock.now >= publishAfter, let root = frames.first else { return }
+        publishAfter = .now + .milliseconds(120)
+        let rootURL = URL(fileURLWithPath: root.path, isDirectory: true)
+        // Provisional rows are deliberately shallow and have no cleanup authority. Include
+        // the active branch, so one very large first directory does not leave the page empty.
+        var rows = root.entry.children.prefix(Self.childrenLimit).map { entry in
+            SweepNode(id: .item(rootURL.appendingPathComponent(entry.name)), name: entry.name,
+                      kind: entry.kind, usage: entry.usage, isComplete: entry.complete, itemCount: entry.items)
+        }
+        if frames.count > 1 {
+            let active = frames[1]
+            let base = root.entry.usage ?? .zero
+            let measured = SweepUsage(allocated: usage.allocated - base.allocated, logical: usage.logical - base.logical)
+            rows.append(SweepNode(id: .item(URL(fileURLWithPath: active.path, isDirectory: true)),
+                                  name: active.name, kind: active.entry.kind, usage: measured,
+                                  isComplete: false, itemCount: max(0, items - root.entry.items)))
+        }
+        let partial = SweepNode(id: .item(rootURL), name: root.name, kind: root.entry.kind,
+                                usage: usage, isComplete: false, itemCount: items, children: rows)
+        progress(SweepScanProgress(usage: usage, items: items, partialRoot: partial, currentPath: frames.last?.path))
     }
 
     private func count(_ size: SweepUsage) {
         if items < .max { items += 1 }
         usage.add(size)
-        publish()
     }
 
     private func record(_ error: SweepFailure, path: @autoclosure () -> String) {
@@ -321,36 +365,40 @@ final class SweepWalker {
         let visible: Bool
         let name: String
         let ancestorRestricted: Bool
+        let policy: SweepPathPolicy
     }
 
     private struct Frame {
         let fd: Int32
-        let ownsFD: Bool
-        let directory: UnsafeMutablePointer<DIR>
+        let directory: SweepDirectoryListing
+        let metadataWindow: SweepMetadataWindow?
         let identity: SweepIdentity
         let path: String
         let depth: Int
         let name: String
         let ancestorRestricted: Bool
         let showChildren: Bool
+        let policy: SweepPathPolicy
         var entry: Entry
         var hash = SHA256()
         var pendingVisibility: Bool?
 
         init(
-            fd: Int32, ownsFD: Bool, directory: UnsafeMutablePointer<DIR>, identity: SweepIdentity,
+            fd: Int32, directory: SweepDirectoryListing, identity: SweepIdentity,
             path: String, depth: Int, visible: Bool, name: String,
-            ancestorRestricted: Bool, entry: Entry
+            ancestorRestricted: Bool, policy: SweepPathPolicy, entry: Entry, prefetch: Bool
         ) {
             self.fd = fd
-            self.ownsFD = ownsFD
             self.directory = directory
+            metadataWindow = prefetch ? SweepMetadataWindow(directory: directory, fd: fd) : nil
             self.identity = identity
             self.path = path
             self.depth = depth
             self.name = name
             self.ancestorRestricted = ancestorRestricted
-            showChildren = visible && entry.kind == .folder && depth < SweepWalker.visibleDepth
+            self.policy = policy
+            showChildren = visible && entry.kind == .folder
+                && (depth < SweepWalker.visibleDepth || policy.listsOwners || policy.inspectChildren)
             self.entry = entry
         }
     }
@@ -375,19 +423,18 @@ final class SweepWalker {
         frames.reserveCapacity(Self.maxDepth + 1)
         switch try startFrame(
             fd: fd, ownsFD: false, identity: identity, path: path, depth: depth,
-            visible: visible, name: name, ancestorRestricted: ancestorRestricted)
+            visible: visible, name: name, ancestorRestricted: ancestorRestricted,
+            policy: SweepPathPolicy.evaluate(path: path, isDirectory: true, running: scanner.applications))
         {
         case .completed(let entry):
             return entry
         case .active(let frame):
             frames.append(frame)
         }
-        defer {
-            for frame in frames.reversed() { closeFrame(frame) }
-        }
 
         while !frames.isEmpty {
             try checkCancellation()
+            publish(frames)
             let index = frames.count - 1
             switch try nextStep(&frames[index]) {
             case .keepGoing:
@@ -398,7 +445,7 @@ final class SweepWalker {
                 switch try startFrame(
                     fd: request.fd, ownsFD: true, identity: request.identity, path: request.path,
                     depth: request.depth, visible: request.visible, name: request.name,
-                    ancestorRestricted: request.ancestorRestricted)
+                    ancestorRestricted: request.ancestorRestricted, policy: request.policy)
                 {
                 case .active(let childFrame):
                     frames[index].pendingVisibility = request.visible
@@ -410,7 +457,6 @@ final class SweepWalker {
             case .end:
                 try finish(&frames[index])
                 let completed = frames.removeLast()
-                closeFrame(completed)
                 guard !frames.isEmpty else { return completed.entry }
                 let parentIndex = frames.count - 1
                 guard let visible = frames[parentIndex].pendingVisibility else {
@@ -426,150 +472,163 @@ final class SweepWalker {
 
     private func startFrame(
         fd: Int32, ownsFD: Bool, identity: SweepIdentity, path: String, depth: Int,
-        visible: Bool, name: String, ancestorRestricted: Bool
+        visible: Bool, name: String, ancestorRestricted: Bool, policy: SweepPathPolicy
     ) throws -> FrameStart {
-        var stream: UnsafeMutablePointer<DIR>?
         var transferred = false
         defer {
-            if let stream { closedir(stream) }
             if ownsFD && !transferred { _ = close(fd) }
         }
         try checkCancellation()
-        let kind: SweepNode.Kind = SweepClassification.isPackage(name) ? .package : .folder
+        let kind: SweepNode.Kind = visible && isPackage(name) ? .package : .folder
+        let activeBundle = scanner.applications.bundleKeys.contains(identity.key)
         var entry = Entry(
             name: name, kind: kind, identity: identity, usage: identity.usage,
-            protected: readOnly || ancestorRestricted || identity.isRestricted
-                || scanner.running.contains(identity.key)
-                || SweepClassification.protectedPath(SweepClassification.components(path)))
+            protected: readOnly || ancestorRestricted || identity.isRestricted || activeBundle || policy.blocked,
+            reason: activeBundle ? .runningApplication : policy.reason, trashOnly: policy.trashOnly,
+            listsOwners: policy.listsOwners && visible)
         count(identity.usage)
         guard depth < Self.maxDepth else {
             record(.fileSystem(code: ELOOP), path: path)
             entry.complete = false
             return .completed(entry)
         }
-        let listing = openat(fd, ".", sweepDirectoryFlags)
-        guard listing >= 0 else {
-            record(sweepErrno(errno), path: path)
-            entry.complete = false
-            return .completed(entry)
-        }
-        guard let directory = fdopendir(listing) else {
-            let error = sweepErrno(errno)
-            _ = close(listing)
+        let directory: SweepDirectoryListing
+        do { directory = try SweepDirectoryListing(fd: fd, identity: identity, index: index, takeOwnership: ownsFD) }
+        catch let error as SweepFailure {
             record(error, path: path)
             entry.complete = false
             return .completed(entry)
         }
-        stream = directory
+        transferred = true
         try manifest?.write(.enter, name: name, identity: identity)
         let frame = Frame(
-            fd: fd, ownsFD: ownsFD, directory: directory, identity: identity,
+            fd: fd, directory: directory, identity: identity,
             path: path, depth: depth, visible: visible, name: name,
-            ancestorRestricted: ancestorRestricted, entry: entry)
-        stream = nil
-        transferred = true
+            ancestorRestricted: ancestorRestricted || identity.protectsDescendants || activeBundle,
+            policy: policy, entry: entry, prefetch: index?.cachesListings == true && identity.links >= 34)
         return .active(frame)
     }
 
+    private func isPackage(_ name: String) -> Bool {
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
+        let ext = name[name.index(after: dot)...].lowercased()
+        if let cached = packageTypes[ext] { return cached }
+        let result = SweepClassification.isPackage(name)
+        if packageTypes.count < 512 { packageTypes[ext] = result }
+        return result
+    }
+
     private func nextStep(_ frame: inout Frame) throws -> Step {
-        try checkCancellation()
-        errno = 0
-        guard let raw = readdir(frame.directory) else {
-            if errno != 0 {
-                record(sweepErrno(errno), path: frame.path)
-                frame.entry.complete = false
+        let listing = frame.directory
+        let result: Result<Step, Error>?
+        do {
+            if let window = frame.metadataWindow {
+                result = try window.next { filename, length, metadata in
+                    Result { try step(filename, length: length, metadata: metadata, frame: &frame) }
+                }
+            } else {
+                result = try listing.next { filename, length in
+                    Result { try step(filename, length: length, metadata: nil, frame: &frame) }
+                }
+            }
+        } catch let error as SweepFailure {
+            record(error, path: frame.path)
+            frame.entry.complete = false
+            if error == .fileSystem(code: EILSEQ) {
+                count(.zero)
+                frame.entry.addItems(1)
+                return .keepGoing
             }
             return .end
         }
-        return try withUnsafePointer(to: &raw.pointee.d_name) { tuple in
-            try tuple.withMemoryRebound(to: CChar.self, capacity: Int(raw.pointee.d_namlen) + 1) { filename in
-                if filename[0] == 46 && (filename[1] == 0 || filename[1] == 46 && filename[2] == 0) {
-                    return .keepGoing
-                }
-                guard let childName = String(validatingCString: filename) else {
-                    record(.fileSystem(code: EILSEQ), path: frame.path)
-                    count(.zero)
-                    frame.entry.addItems(1)
-                    frame.entry.complete = false
-                    return .keepGoing
-                }
-                let childPath = frame.path == "/" ? "/" + childName : frame.path + "/" + childName
-                let child: Entry
-                let info: SweepIdentity
-                do { info = try SweepIdentity.read(frame.fd, filename) }
-                catch let error as SweepFailure {
-                    record(error, path: childPath)
-                    count(.zero)
-                    child = Entry(
-                        name: childName, kind: .unavailable, identity: nil, usage: nil,
-                        complete: false, protected: true)
-                    return .child(child, visible: frame.showChildren)
-                }
-                if info.device != device {
-                    if skippedMounts < .max { skippedMounts += 1 }
-                    count(.zero)
-                    child = Entry(
-                        name: childName, kind: .unavailable, identity: nil, usage: nil,
-                        complete: false, protected: true)
-                    return .child(child, visible: frame.showChildren)
-                }
-                if info.isDirectory {
-                    let childFD = openat(frame.fd, filename, sweepDirectoryFlags)
-                    if childFD < 0 {
-                        record(sweepErrno(errno), path: childPath)
-                        count(info.usage)
-                        child = Entry(
-                            name: childName, kind: .folder, identity: info, usage: info.usage,
-                            complete: false, protected: true)
-                        appendEntryToHash(
-                            &frame, filename: filename, encodedLength: raw.pointee.d_namlen,
-                            byteCount: Int(raw.pointee.d_namlen), identity: info)
-                        return .child(child, visible: frame.showChildren)
-                    }
-                    let opened: SweepIdentity
-                    do { opened = try SweepIdentity.read(childFD) }
-                    catch {
-                        _ = close(childFD)
-                        throw error
-                    }
-                    if info != opened {
-                        _ = close(childFD)
-                        record(.changedSinceScan, path: childPath)
-                        count(.zero)
-                        child = Entry(
-                            name: childName, kind: .unavailable, identity: nil, usage: nil,
-                            complete: false, protected: true)
-                        appendEntryToHash(
-                            &frame, filename: filename, encodedLength: raw.pointee.d_namlen,
-                            byteCount: Int(raw.pointee.d_namlen), identity: info)
-                        return .child(child, visible: frame.showChildren)
-                    }
-                    appendEntryToHash(
-                        &frame, filename: filename, encodedLength: raw.pointee.d_namlen,
-                        byteCount: Int(raw.pointee.d_namlen), identity: info)
-                    return .descend(DirectoryRequest(
-                        fd: childFD, identity: opened, path: childPath, depth: frame.depth + 1,
-                        visible: frame.showChildren, name: childName,
-                        ancestorRestricted: frame.ancestorRestricted || frame.identity.protectsDescendants))
-                }
+        return try result?.get() ?? .end
+    }
 
-                var duplicate = false
-                if info.links > 1, let links { duplicate = !(try links.insert(info.inode)) }
-                let size = duplicate ? .zero : info.usage
-                count(size)
+    private func step(_ filename: UnsafePointer<CChar>, length: UInt16,
+                      metadata: SweepMetadataWindow.Metadata?, frame: inout Frame) throws -> Step {
+        // Both readdir and the in-process index provide validated, nul-terminated UTF-8.
+        let childName = String(cString: filename)
+        var childPath: String { frame.path == "/" ? "/" + childName : frame.path + "/" + childName }
+        let child: Entry
+        let info: SweepIdentity
+        do {
+            switch metadata {
+            case .available(let identity): info = identity
+            case .unavailable(let failure): throw failure
+            case nil: info = try SweepIdentity.read(frame.fd, filename)
+            }
+        } catch let error as SweepFailure {
+            record(error, path: childPath)
+            count(.zero)
+            child = Entry(
+                name: childName, kind: .unavailable, identity: nil, usage: nil,
+                complete: false, protected: true)
+            return .child(child, visible: frame.showChildren)
+        }
+        if info.device != device {
+            if skippedMounts < .max { skippedMounts += 1 }
+            count(.zero)
+            child = Entry(
+                name: childName, kind: .unavailable, identity: nil, usage: nil,
+                complete: false, protected: true)
+            return .child(child, visible: frame.showChildren)
+        }
+        if info.isDirectory {
+            let childFD = openat(frame.fd, filename, sweepDirectoryFlags)
+            if childFD < 0 {
+                record(sweepErrno(errno), path: childPath)
+                count(info.usage)
                 child = Entry(
-                    name: childName, kind: info.isLink ? .symbolicLink : .file,
-                    identity: info, usage: size,
-                    protected: readOnly || frame.ancestorRestricted || info.isRestricted
-                        || SweepClassification.isProtectedName(childName)
-                        || SweepClassification.protectedPath(SweepClassification.components(childPath)))
-                try manifest?.write(.file, name: childName, identity: info)
+                    name: childName, kind: .folder, identity: info, usage: info.usage,
+                    complete: false, protected: true)
                 appendEntryToHash(
-                    &frame, filename: filename, encodedLength: raw.pointee.d_namlen,
-                    byteCount: Int(raw.pointee.d_namlen), identity: info)
+                    &frame, filename: filename, encodedLength: length,
+                    byteCount: Int(length), identity: info)
                 return .child(child, visible: frame.showChildren)
             }
+            let opened: SweepIdentity
+            do { opened = try SweepIdentity.read(childFD) }
+            catch {
+                _ = close(childFD)
+                throw error
+            }
+            if info != opened {
+                _ = close(childFD)
+                record(.changedSinceScan, path: childPath)
+                count(.zero)
+                child = Entry(
+                    name: childName, kind: .unavailable, identity: nil, usage: nil,
+                    complete: false, protected: true)
+                appendEntryToHash(
+                    &frame, filename: filename, encodedLength: length,
+                    byteCount: Int(length), identity: info)
+                return .child(child, visible: frame.showChildren)
+            }
+            appendEntryToHash(
+                &frame, filename: filename, encodedLength: length,
+                byteCount: Int(length), identity: info)
+            return .descend(DirectoryRequest(
+                fd: childFD, identity: opened, path: childPath, depth: frame.depth + 1,
+                visible: frame.showChildren, name: childName,
+                ancestorRestricted: frame.ancestorRestricted,
+                policy: frame.policy.child(childName, parent: frame.path, isDirectory: true, running: scanner.applications)))
         }
+
+        var duplicate = false
+        if info.links > 1, let links { duplicate = !(try links.insert(info.inode)) }
+        let size = duplicate ? .zero : info.usage
+        count(size)
+        let policy = frame.policy.child(childName, parent: frame.path, isDirectory: false, running: scanner.applications)
+        child = Entry(
+            name: childName, kind: info.isLink ? .symbolicLink : .file,
+            identity: info, usage: size,
+            protected: readOnly || frame.ancestorRestricted || info.isRestricted || policy.blocked,
+            reason: policy.reason, trashOnly: policy.trashOnly)
+        try manifest?.write(.file, name: childName, identity: info)
+        appendEntryToHash(
+            &frame, filename: filename, encodedLength: length,
+            byteCount: Int(length), identity: info)
+        return .child(child, visible: frame.showChildren)
     }
 
     private func appendEntryToHash<Length>(
@@ -590,15 +649,14 @@ final class SweepWalker {
         if try SweepIdentity.read(frame.fd) != frame.identity {
             record(.changedSinceScan, path: frame.path)
             frame.entry.complete = false
+        } else {
+            frame.directory.recordCompletedListing()
         }
         try manifest?.write(.leave, name: frame.name, identity: frame.identity)
+        if frame.entry.listsOwners { frame.entry.children.sort(by: Entry.larger) }
         frame.entry.digest = frame.hash.finalize()
     }
 
-    private func closeFrame(_ frame: Frame) {
-        _ = closedir(frame.directory)
-        if frame.ownsFD { _ = close(frame.fd) }
-    }
 }
 
 struct Entry {
@@ -608,6 +666,9 @@ struct Entry {
     var usage: SweepUsage?
     var complete = true
     var protected = false
+    var reason: SweepProtectionReason?
+    var trashOnly = false
+    var listsOwners = false
     var items = 1
     var digest: SHA256Digest?
     var children: [Entry] = []
@@ -625,8 +686,14 @@ struct Entry {
         if let size = child.usage { usage?.add(size) }
         complete = complete && child.complete
         protected = protected || child.protected
+        reason = reason ?? child.reason
+        trashOnly = trashOnly || child.trashOnly
         addItems(child.items)
         guard visible else { return }
+        if listsOwners {
+            children.append(child)
+            return
+        }
         if children.count == SweepWalker.childrenLimit, let last = children.last {
             if Self.larger(child, last) {
                 aggregate(children.removeLast())
@@ -655,23 +722,27 @@ struct Entry {
         }
     }
 
-    private static func larger(_ left: Self, _ right: Self) -> Bool {
+    static func larger(_ left: Self, _ right: Self) -> Bool {
         let lhs = left.usage?.allocated ?? -1
         let rhs = right.usage?.allocated ?? -1
         return lhs == rhs ? left.name < right.name : lhs > rhs
     }
 
     func makeNode(path: String, isScopeRoot: Bool = false, index: inout [URL: SweepCandidate]) -> SweepNode {
+        makeNode(path: path, isScopeRoot: isScopeRoot, index: &index, checking: {})
+    }
+
+    func makeNode(path: String, isScopeRoot: Bool = false, index: inout [URL: SweepCandidate],
+                  checking: () throws -> Void) rethrows -> SweepNode {
+        try checking()
         let url = URL(fileURLWithPath: path, isDirectory: kind == .folder || kind == .package)
         let classification = SweepClassification.classify(path: path, kind: kind, usage: usage ?? .zero)
         let blocked = protected || !complete || isScopeRoot
-            || SweepClassification.protectedPath(SweepClassification.components(path))
-            || SweepScanner.insidePackage(path)
         if !blocked, let identity, let usage {
-            index[url] = SweepCandidate(url: url, usage: usage, identity: identity, digest: digest)
+            index[url] = SweepCandidate(url: url, usage: usage, identity: identity, digest: digest, isTrashOnly: trashOnly)
         }
-        var nodes = children.map { child in
-            child.makeNode(path: path == "/" ? "/" + child.name : path + "/" + child.name, index: &index)
+        var nodes = try children.map { child in
+            try child.makeNode(path: path == "/" ? "/" + child.name : path + "/" + child.name, index: &index, checking: checking)
         }
         if otherItems > 0 {
             nodes.append(SweepNode(id: .aggregate(parent: url), name: "", kind: .aggregate,
@@ -680,7 +751,8 @@ struct Entry {
         return SweepNode(id: .item(url), name: isScopeRoot ? (url.lastPathComponent.isEmpty ? path : url.lastPathComponent) : name,
                          kind: kind, usage: usage, isComplete: complete, itemCount: items,
                          children: nodes, owner: classification.owner, category: classification.category,
-                         safety: blocked ? .protectedReadOnly : classification.safety)
+                         safety: blocked ? .protectedReadOnly : classification.safety,
+                         isTrashOnly: trashOnly, protectionReason: reason)
     }
 }
 
