@@ -79,7 +79,7 @@ swift run LicenseTool verify --public-key "$(cat "$DIR/license-signing.pub")" <�
 - 正式版和测试版使用同一个长期有效的 HTTPS 索引。正式版只接收默认频道（无 `sparkle:channel`）；测试版接收默认频道和 `beta`，因此可以升级到构建号更高的正式版。仅测试条目由 `generate_appcast --channel beta` 标记。GitHub 的 `releases/latest` 并不指向预发布，私有 Release 也不是匿名更新源。
 - Sparkle 不发送可选的系统概况（机型、CPU、内存等）。更新请求仍会向相应主机及其 CDN 暴露 IP 地址和 User-Agent（如应用及版本信息）；手动检查和启用自动检查是不同的用户选择。
 - Sparkle EdDSA 私钥沿用折扇时期的密钥，由 `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account fanfold` 管理；`HALCYON_SPARKLE_ACCOUNT` 默认 `fanfold`。私钥保存在维护者 Mac 登录钥匙串（service `https://sparkle-project.org`，account `fanfold`），公钥内嵌于 `Resources/App/Info.plist` 的 `SUPublicEDKey`。备份可用 `generate_keys --account fanfold -x <文件>` 导出，并在另一台 Mac 用 `-f <文件>` 导入；备份与私钥同等保密，离线保管。丢失私钥后，已安装版本无法验证新更新。
-- **旧版迁移：** `beta0.3`（`0.3.0`，build `2`）内置的是旧地址，不能通过返回 404 的源收到新源配置。维护者须通过可信分发渠道引导用户**一次性手动安装**已签名、公证且配置了新源的构建；接续构建的 App 和小组件均为 `0.3.0`，build `3`。安装后，新源才可接续后续更新。
+- **旧版迁移：** `beta0.3`（`0.3.0`，build `2`）内置的是旧地址，不能通过返回 404 的源收到新源配置。`beta0.3-build3` 是通过 GitHub 手动分发的测试版，不配置自动更新。启用新源后，旧客户端也需通过可信渠道手动安装一次带新源的签名、公证构建；为该构建分配更高的构建号。
 
 ## 直接分发（Developer ID、公证、Sparkle）
 
@@ -107,9 +107,15 @@ swift run LicenseTool verify --public-key "$(cat "$DIR/license-signing.pub")" <�
    脚本检查发布前置条件，包括 Developer ID、公证凭据和 Sparkle 私钥对应的公钥（须与 `SUPublicEDKey` 一致）。更新 ZIP 来自已签名、公证并 staple 的 App；`generate_appcast` 把 ZIP 的 EdDSA 签名写入索引的 `sparkle:edSignature`。保留匹配的 dSYM 供符号化崩溃报告，不上传。
 3. 发布须单独授权。先上传新 ZIP，验证能从索引中的 URL 下载，再部署保留其他频道条目的新索引。只在下列放行项通过后宣布可用。
 
+### 手动分发的测试版
+
+- 没有可匿名访问的可信更新源时，不要填占位地址。清除 `HALCYON_UPDATE_*` 构建变量，以 `HALCYON_ARCHS="arm64 x86_64"` 和 `HALCYON_SIGN_IDENTITY` 指定的 Developer ID 执行 `sh Scripts/build/build-app.sh release`。
+- 公证 App 的 ZIP 并给 `.app` 装订票据，再用 `sh Scripts/release/build-dmg.sh <Halcyon.app> <输出.dmg> <卷名>` 组装只读安装映像。DMG 单独用同一 Developer ID 签名、公证、装订并经 Gatekeeper 验证；`sh Scripts/release/dmg-check.sh <输出.dmg>` 核对映像内容和 Finder 布局元数据。实机打开时确认背景、两个图标和拖放指引完整可见。
+- 将通过检查的 DMG 和 SHA-256 校验文件附到独立 GitHub 预发布。先推送指向发行源码的新标签，再使用 `gh release create --verify-tag --prerelease --latest=false`；不上传 dSYM、公证用 ZIP 或 appcast。
+
 ### 自动更新放行项
 
-- **渠道与版本：** 核对成品配置与目标渠道一致。隔离验证 stable 客户端可从较低构建号升级到正式更新，在索引只有 beta 条目时不提示更新；beta 客户端可升级到同渠道的更高构建号。无源构建的更新入口不可用，也不发更新请求。
+- **渠道与版本：** 核对成品配置与目标渠道一致。隔离验证 stable 客户端可从较低构建号升级到正式更新，在索引只有 beta 条目时不提示更新；beta 客户端可升级到同渠道的更高构建号。无源构建不启动 Sparkle、不发更新请求，用户可从更新设置手动打开 GitHub 发布页。
 - **制品与签名：** 有效 ZIP 必须能以目标客户端内嵌公钥通过校验；公钥缺失或无效不得启用更新。签名缺失、签名错误（含使用错误密钥）或 ZIP 内容被改动时必须拒绝安装。Developer ID 签名、公证和 staple 另行验证，不能替代 EdDSA。
 - **匿名可达：** 部署后从无登录、无令牌的环境 GET 共享索引及其引用的更新 ZIP，确认重定向全程为 HTTPS，得到实际 XML 和与签名匹配的 ZIP，而非登录页或 404。仅本地验证通过不代表已部署。
 - **偏好与隐私：** 验证已有自动检查偏好在升级后保留、关闭后不再定时检查、手动检查不改变自动检查偏好，不强制启用自动下载或退出应用。请求不携带系统概况。
