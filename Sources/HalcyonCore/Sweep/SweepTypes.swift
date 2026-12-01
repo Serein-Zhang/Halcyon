@@ -7,6 +7,7 @@ package typealias SweepUsage = HalcyonPlatform.SweepUsage
 package typealias SweepOwner = HalcyonPlatform.SweepOwner
 package typealias SweepCategory = HalcyonPlatform.SweepCategory
 package typealias SweepSafety = HalcyonPlatform.SweepSafety
+package typealias SweepProtectionReason = HalcyonPlatform.SweepProtectionReason
 package typealias SweepScanProgress = HalcyonPlatform.SweepScanProgress
 package typealias SweepScanCoverage = HalcyonPlatform.SweepScanCoverage
 package typealias SweepFailure = HalcyonPlatform.SweepFailure

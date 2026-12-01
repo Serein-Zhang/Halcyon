@@ -4,11 +4,18 @@ import HalcyonPlatform
 
 package protocol SweepService: AnyObject, Sendable {
     var availability: ModuleBackendAvailability { get }
+    var supportsScanIndex: Bool { get }
+    func clearScanIndex() async throws
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error>
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection
     func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch
     func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch
+}
+
+extension SweepService {
+    package var supportsScanIndex: Bool { false }
+    package func clearScanIndex() async throws { throw CocoaError(.featureUnsupported) }
 }
 
 package struct SweepBatch: Sendable {
@@ -132,8 +139,15 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     private static let maximumUndoReceipts = 8
 
     package var availability: ModuleBackendAvailability { .ready }
+    package var supportsScanIndex: Bool { indexStore != nil }
+
+    package func clearScanIndex() async throws {
+        guard let indexStore else { throw CocoaError(.featureUnsupported) }
+        try indexStore.clear()
+    }
 
     private let state = SweepLockedState()
+    private let indexStore: SweepScanIndexStore?
     private let scanOperation: SweepScanOperation
     private let actions: SweepActionOperations
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -145,17 +159,18 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
                 return try await scanner.scanResolvingOwners(scope, progress: progress)
             },
             actions: .live,
-            now: { ContinuousClock().now })
+            now: { ContinuousClock().now }, indexStore: .live)
     }
 
     init(
         scan: @escaping SweepScanOperation,
         actions: SweepActionOperations,
-        now: @escaping @Sendable () -> ContinuousClock.Instant
+        now: @escaping @Sendable () -> ContinuousClock.Instant, indexStore: SweepScanIndexStore? = nil
     ) {
         scanOperation = scan
         self.actions = actions
         self.now = now
+        self.indexStore = indexStore
     }
 
     deinit {
@@ -234,6 +249,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         let currentTime = now()
         return try state.withLock { current in
             let candidates = try Self.validatedCandidates(scanID: selection.scanID, paths: selection.paths, state: current)
+            guard !candidates.contains(where: \.isTrashOnly) else { throw SweepFailure.protectedLocation }
             let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
             guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
             let id = UUID()
@@ -258,6 +274,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             case .trash:
                 break
             case .direct(let confirmation):
+                guard !candidates.contains(where: \.isTrashOnly) else { throw SweepFailure.protectedLocation }
                 guard let saved = current.confirmation,
                       saved.id == confirmation.id,
                       Self.currentTimeIsValid(saved, now: now()),
