@@ -11,11 +11,15 @@ private final class ChartWindowVisibilityObservation: @unchecked Sendable {
 
 @MainActor
 final class ChartPlaybackView: NSView {
+    typealias CurveReshape = (index: Int, curve: MonotoneHermite)
+
     final class Trace {
         let root = CALayer()
-        let history = Band()
-        let settling = Band()
-        let reveal = Band()
+        let gradient = CAGradientLayer()
+        let mask = CAShapeLayer()
+        let history = CAShapeLayer()
+        let settling = CAShapeLayer()
+        let reveal = CAShapeLayer()
         let endpoint = CALayer()
         let halo = CAShapeLayer()
         let dot = CAShapeLayer()
@@ -23,28 +27,20 @@ final class ChartPlaybackView: NSView {
         var input: [ChartPlaybackSample] = []
 
         init() {
-            for band in [history, settling, reveal] { root.addSublayer(band.root) }
-            endpoint.addSublayer(halo)
-            endpoint.addSublayer(dot)
-            halo.path = CGPath(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10), transform: nil)
-            dot.path = CGPath(ellipseIn: CGRect(x: -2, y: -2, width: 4, height: 4), transform: nil)
-        }
-    }
-
-    final class Band {
-        let root = CALayer()
-        let stroke = CAShapeLayer()
-        let gradient = CAGradientLayer()
-        let mask = CAShapeLayer()
-        init() {
-            stroke.fillColor = nil
-            stroke.lineCap = .round
-            stroke.lineJoin = .round
             gradient.startPoint = CGPoint(x: 0.5, y: 0)
             gradient.endPoint = CGPoint(x: 0.5, y: 1)
             gradient.mask = mask
             root.addSublayer(gradient)
-            root.addSublayer(stroke)
+            for stroke in [history, settling, reveal] {
+                stroke.fillColor = nil
+                stroke.lineCap = .round
+                stroke.lineJoin = .round
+                root.addSublayer(stroke)
+            }
+            endpoint.addSublayer(halo)
+            endpoint.addSublayer(dot)
+            halo.path = CGPath(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10), transform: nil)
+            dot.path = CGPath(ellipseIn: CGRect(x: -2, y: -2, width: 4, height: 4), transform: nil)
         }
     }
 

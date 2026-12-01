@@ -1,59 +1,85 @@
+import HalcyonUI
 import SwiftUI
 
-/// The breakpoint includes the shell's 220-point sidebar and 48-point page inset.
+/// Key readouts in as few rows as the width allows, spread as evenly as possible: up to five
+/// across when wide, three when narrow, and never so many that a tile's title or reading would
+/// not fit (long English titles fold sooner). A shorter last row shares the full width, so no
+/// row ends in an empty slot. The 712-point breakpoint is a 980-point window minus the
+/// 220-point sidebar and the 48-point page inset.
 struct OverviewReadoutGrid: Layout {
-    private let spacing: CGFloat = 16
+    private let spacing = DesignTokens.Spacing.cardGap
 
-    private func columnCount(for count: Int, width: CGFloat) -> Int {
-        guard count > 0 else { return 1 }
-        switch count {
-        case 1...3: return count
-        case 4: return width >= 712 ? 4 : 2
-        default: return width >= 712 ? 5 : 3
-        }
+    /// The narrowest width any tile can take, measured once per subview update rather than in
+    /// every sizing pass.
+    struct Cache {
+        var minimumItemWidth: CGFloat
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(minimumItemWidth: Self.minimumWidth(subviews))
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.minimumItemWidth = Self.minimumWidth(subviews)
+    }
+
+    /// Items per row, top to bottom. `minimumItemWidth` is the narrowest width any item can
+    /// take without clipping.
+    static func rows(count: Int, width: CGFloat, minimumItemWidth: CGFloat = 0) -> [Int] {
+        guard count > 0 else { return [] }
+        let spacing = DesignTokens.Spacing.cardGap
+        let fitting = Int((width + spacing) / (max(minimumItemWidth, 1) + spacing))
+        let maximumColumns = max(1, min(width >= 712 ? 5 : 3, fitting))
+        let rowCount = (count + maximumColumns - 1) / maximumColumns
+        let columns = (count + rowCount - 1) / rowCount
+        return stride(from: 0, to: count, by: columns).map { min(columns, count - $0) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let width = max(proposal.width ?? 900, 0)
-        let columns = columnCount(for: subviews.count, width: width)
-        let cellWidth = max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        var totalHeight: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        for (index, view) in subviews.enumerated() {
-            rowHeight = max(
-                rowHeight, view.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height
-            )
-            if index % columns == columns - 1 || index == subviews.count - 1 {
-                if totalHeight > 0 { totalHeight += spacing }
-                totalHeight += rowHeight
-                rowHeight = 0
-            }
+        var height: CGFloat = 0
+        var start = 0
+        for (row, count) in Self.rows(
+            count: subviews.count, width: width, minimumItemWidth: cache.minimumItemWidth
+        ).enumerated() {
+            if row > 0 { height += spacing }
+            height += rowHeight(subviews[start..<start + count], width: cellWidth(width, count))
+            start += count
         }
-        return CGSize(width: width, height: totalHeight)
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache
     ) {
-        let columns = columnCount(for: subviews.count, width: bounds.width)
-        let width = max(0, (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         var y = bounds.minY
-        for rowStart in stride(from: 0, to: subviews.count, by: columns) {
-            let rowEnd = min(rowStart + columns, subviews.count)
-            var height: CGFloat = 0
-            for index in rowStart..<rowEnd {
-                height = max(
-                    height,
-                    subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-                )
-            }
-            for index in rowStart..<rowEnd {
-                subviews[index].place(
-                    at: CGPoint(
-                        x: bounds.minX + CGFloat(index - rowStart) * (width + spacing), y: y),
+        var start = 0
+        for count in Self.rows(
+            count: subviews.count, width: bounds.width, minimumItemWidth: cache.minimumItemWidth
+        ) {
+            let width = cellWidth(bounds.width, count)
+            let row = subviews[start..<start + count]
+            let height = rowHeight(row, width: width)
+            for (column, subview) in row.enumerated() {
+                subview.place(
+                    at: CGPoint(x: bounds.minX + CGFloat(column) * (width + spacing), y: y),
                     anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
             }
             y += height + spacing
+            start += count
         }
+    }
+
+    /// A zero-width proposal returns what cannot shrink: fixed titles, readings and padding.
+    private static func minimumWidth(_ subviews: Subviews) -> CGFloat {
+        subviews.map { $0.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width }.max() ?? 0
+    }
+
+    private func cellWidth(_ width: CGFloat, _ count: Int) -> CGFloat {
+        max(0, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+    }
+
+    private func rowHeight(_ row: Subviews.SubSequence, width: CGFloat) -> CGFloat {
+        row.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
     }
 }

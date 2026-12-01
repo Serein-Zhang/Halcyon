@@ -139,6 +139,7 @@ struct QuietButtonAppearance<Label: View>: View {
                 }
             }
             .contentShape(shape)
+            .contentShape(.focusEffect, shape)
             .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.4)
             .padding(.horizontal, -Self.horizontalBleed)
@@ -198,8 +199,9 @@ struct SoftButtonAppearance<Label: View>: View {
                 }
             }
             .contentShape(shape)
+            .contentShape(.focusEffect, shape)
             .scaleEffect(state.scale(pressed: 0.985))
-            .opacity(state.isEnabled ? 1 : 0.45)
+            .opacity(state.isEnabled ? 1 : 0.4)
     }
 
 }
@@ -245,6 +247,7 @@ struct PrimaryButtonAppearance<Label: View>: View {
                 }
             }
             .contentShape(shape)
+            .contentShape(.focusEffect, shape)
             .scaleEffect(state.scale(pressed: 0.985))
             .opacity(state.isEnabled ? 1 : 0.4)
     }
@@ -295,10 +298,10 @@ struct RowButtonAppearance<Label: View>: View {
     var highlightInsets = EdgeInsets()
 
     var body: some View {
-        label
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+        return label
             .foregroundStyle(tint)
             .background {
-                let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                 ZStack {
                     shape.fill(DesignTokens.Colors.hoverFill)
                         .opacity(state.hovered && !state.pressed ? 1 : 0)
@@ -308,8 +311,9 @@ struct RowButtonAppearance<Label: View>: View {
                         .padding(highlightInsets)
                 }
             }
+            .contentShape(.focusEffect, shape)
             .scaleEffect(state.scale(pressed: 0.985))
-            .opacity(state.isEnabled ? 1 : 0.5)
+            .opacity(state.isEnabled ? 1 : 0.4)
     }
 }
 

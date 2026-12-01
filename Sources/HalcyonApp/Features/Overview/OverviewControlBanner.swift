@@ -5,24 +5,19 @@ import SwiftUI
 private struct ControlStatusTone {
     let symbol: String
     let color: Color
-    let emphasized: Bool
 
     init(_ status: ControlStatus) {
         switch status {
         case .automatic:
-            (symbol, color, emphasized) = ("fanblades", DesignTokens.Colors.textSecondary, false)
+            (symbol, color) = ("fanblades", DesignTokens.Colors.textSecondary)
         case .applying, .controlling:
-            (symbol, color, emphasized) = ("fanblades.fill", DesignTokens.Colors.accent, true)
+            (symbol, color) = ("fanblades.fill", DesignTokens.Colors.accent)
         case .fallback:
-            (symbol, color, emphasized) = (
-                "arrow.uturn.backward", DesignTokens.Colors.statusAttention, true
-            )
+            (symbol, color) = ("arrow.uturn.backward", DesignTokens.Colors.statusAttention)
         case .failed:
-            (symbol, color, emphasized) = (
-                "exclamationmark.triangle.fill", DesignTokens.Colors.statusCritical, true
-            )
+            (symbol, color) = ("exclamationmark.triangle.fill", DesignTokens.Colors.statusCritical)
         case .unavailable:
-            (symbol, color, emphasized) = ("slash.circle", DesignTokens.Colors.textTertiary, false)
+            (symbol, color) = ("slash.circle", DesignTokens.Colors.textTertiary)
         }
     }
 }
@@ -35,15 +30,13 @@ struct ControlBanner: View {
         let status = state.status
         let tone = ControlStatusTone(status)
         DesignCard {
-            HStack(spacing: 12) {
-                if case .applying = status {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: tone.symbol)
-                        .foregroundStyle(tone.color)
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: DesignTokens.Spacing.x3) {
+                // No native spinner (DESIGN §5): while applying, the title already says so.
+                Image(systemName: tone.symbol)
+                    .foregroundStyle(tone.color)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                     Text(status.title(presets: draft.presets, curves: state.curves))
                         .font(DesignTokens.TypeSize.cardTitleFont)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -52,7 +45,7 @@ struct ControlBanner: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 12)
+                Spacer(minLength: DesignTokens.Spacing.x3)
                 if status.isHalcyonControlling {
                     Button(String(localized: "切回自动")) {
                         Task { await state.select(.automatic, presets: draft.presets) }

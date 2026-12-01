@@ -72,7 +72,8 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
                         isFocused: focused, isSelected: selected,
                         selectionFollowsFocus: selectionFollowsFocus) ? 1 : 0)
             }
-            .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control))
+            .contentShape(shape)
+            .contentShape(.focusEffect, shape)
             .onHover { hovering = $0 }
             .scaleEffect(state.scale(pressed: 0.985))
             .opacity(isEnabled ? 1 : 0.4)

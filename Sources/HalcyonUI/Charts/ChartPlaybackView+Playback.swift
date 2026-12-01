@@ -63,28 +63,29 @@ extension ChartPlaybackView {
             }
             let changed = trace.input != line.samples
             if changed { trace.geometry.update(line.samples); trace.input = line.samples }
-            let segments = trace.geometry.segments
-            let history = Array(segments.dropLast(2))
-            let settling = segments.count >= 2 ? [segments[segments.count - 2]] : []
-            let reveal = segments.last.map { [$0] } ?? []
-            setBand(trace.history, segments: history, color: line.color, dashed: line.dashed,
-                    morphFrom: animate && axisChanged ? drawnRange : nil)
-            setBand(trace.settling, segments: settling, color: line.color, dashed: line.dashed,
-                    morphFrom: animate && axisChanged ? drawnRange : nil)
-            setBand(trace.reveal, segments: reveal, color: line.color, dashed: line.dashed,
-                    morphFrom: animate && axisChanged ? drawnRange : nil)
-            if animate, changed, let reshaped = trace.geometry.reshaped, !settling.isEmpty,
-               !axisChanged, !plan.reanchors {
-                let before = [ChartPlaybackSegment(segment: settling[0].segment, curve: reshaped.before)]
-                morphBand(trace.settling, from: before, to: settling, duration: 0.35)
+            let segments = trace.geometry.segments[...]
+            let history = segments.dropLast(2)
+            let settling = segments.suffix(2).dropLast()
+            let reveal = segments.suffix(1)
+            let oldRange = animate && axisChanged ? drawnRange : nil
+            let reshaping: CurveReshape?
+            if animate, changed, let reshaped = trace.geometry.reshaped, let index = settling.indices.first,
+               settling[index].curve == reshaped.after, !axisChanged, !plan.reanchors {
+                reshaping = (index, reshaped.before)
+            } else {
+                reshaping = nil
             }
+            setFill(trace, segments: segments, morphFrom: oldRange, reshaping: reshaping)
+            setBand(trace.history, segments: history, dashed: line.dashed, morphFrom: oldRange)
+            setBand(trace.settling, segments: settling, dashed: line.dashed,
+                    morphFrom: oldRange, reshaping: reshaping)
+            setBand(trace.reveal, segments: reveal, dashed: line.dashed, morphFrom: oldRange)
             if inserted && animate {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.2
                 trace.root.add(fade, forKey: "seriesFade")
             }
-            setEndpoint(trace, plan: plan, animate: animate, now: now,
-                        axisRange: animate && axisChanged ? drawnRange : nil)
+            setEndpoint(trace, plan: plan, animate: animate, now: now, axisRange: oldRange)
         }
         updatePalette()
         func transformAtWall(_ wall: Double) -> CATransform3D {
@@ -169,7 +170,8 @@ extension ChartPlaybackView {
                        y: 6 + (range.upperBound - value) / ySpan * (bounds.height - 12))
     }
 
-    func path(_ segments: [ChartPlaybackSegment], area: Bool, in axis: ClosedRange<Double>? = nil) -> CGPath {
+    func path(_ segments: ArraySlice<ChartPlaybackSegment>, area: Bool, in axis: ClosedRange<Double>? = nil,
+              reshaping: CurveReshape? = nil) -> CGPath {
         let path = CGMutablePath()
         var previous: ChartPlaybackSegment?
         var areaStart: CGPoint?
@@ -181,7 +183,9 @@ extension ChartPlaybackView {
                 path.closeSubpath()
             }
         }
-        for segment in segments {
+        for index in segments.indices {
+            var segment = segments[index]
+            if let reshaping, index == reshaping.index { segment.curve = reshaping.curve }
             let curve = segment.curve
             let start = point(time: curve.start, value: curve.y0, in: axis)
             let end = point(time: curve.end, value: curve.y1, in: axis)

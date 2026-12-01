@@ -80,13 +80,15 @@ struct OverviewMetricTiles: View {
             let page = Self.destinationPage(for: kind)
             return model.isVisible(page) ? { model.selection = page } : nil
         }()
+        // Every trend uses the same stable range as its full chart: percentages are fixed
+        // 0–100, other units keep a minimum span, so a few noisy samples never fill the height.
         switch kind {
         case .cpu:
             KeyReadoutTile(
                 title: "CPU", value: cpu.map { DisplayFormat.percentValue($0) },
                 numericValue: cpu.map { $0 * 100 }, unit: "%",
                 points: cpuPoints, domain: domain, tint: DesignTokens.Colors.cpu,
-                action: openPage)
+                scale: .percentage, action: openPage)
                 .accessibilityHint(String(localized: "打开「性能」"))
         case .memory:
             KeyReadoutTile(
@@ -94,7 +96,7 @@ struct OverviewMetricTiles: View {
                 value: memory.map { DisplayFormat.percentValue($0) },
                 numericValue: memory.map { $0 * 100 }, unit: "%",
                 points: memoryPoints, domain: domain, tint: DesignTokens.Colors.memory,
-                action: openPage)
+                scale: .percentage, action: openPage)
                 .accessibilityHint(String(localized: "打开「性能」"))
         case .peakTemperature:
             KeyReadoutTile(
@@ -102,14 +104,15 @@ struct OverviewMetricTiles: View {
                 value: peak.celsius.map { DisplayFormat.temperatureValue($0, unit: unit) },
                 numericValue: peak.celsius.map(unit.value(fromCelsius:)),
                 unit: unit.symbol, points: peak.points, domain: domain, tint: peakColor,
-                readoutColor: peakColor, subtitle: peak.source, action: openPage)
+                readoutColor: peakColor, subtitle: peak.source,
+                scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10), action: openPage)
                 .accessibilityHint(String(localized: "打开「散热」"))
         case .fanRPM:
             KeyReadoutTile(
                 title: String(localized: "风扇实际转速"),
                 value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm, unit: "RPM",
                 points: fanPoints, domain: domain, tint: DesignTokens.Colors.fan1,
-                action: openPage)
+                scale: .automatic(minimumSpan: 400, floor: 0), action: openPage)
                 .help(fanCaption(snapshot))
                 .accessibilityHint(String(localized: "打开「折扇」"))
         case .batteryOrPower:

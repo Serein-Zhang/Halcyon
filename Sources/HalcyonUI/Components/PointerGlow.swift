@@ -36,6 +36,7 @@ struct PointerGlow: View {
                 x: center.x / max(geometry.size.width, 1),
                 y: center.y / max(geometry.size.height, 1))
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let showsGlow = isHovering && isEnabled
             ZStack {
                 RadialGradient(
                     colors: [tint.opacity(PointerGlowGeometry.opacity(
@@ -55,8 +56,11 @@ struct PointerGlow: View {
             }
             .clipShape(shape)
             .animation(nil, value: center)
-            .opacity(isHovering && isEnabled ? 1 : 0)
-            .animation(.easeOut(duration: 0.18), value: isHovering && isEnabled)
+            .opacity(showsGlow ? 1 : 0)
+            .animation(
+                DesignTokens.Motion.animation(
+                    for: showsGlow ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+                value: showsGlow)
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
                 case .active(let location):

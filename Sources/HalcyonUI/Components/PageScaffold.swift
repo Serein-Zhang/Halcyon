@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Consistent page title, explanatory line, trailing actions and a centered 1120-point content
+/// Consistent page title, explanatory line, trailing actions and a centered content
 /// column. It deliberately does not own scrolling so pages can choose their own scroll behavior.
 package struct PageScaffold<Actions: View, Content: View>: View {
     let title: String
@@ -36,7 +36,7 @@ package struct PageScaffold<Actions: View, Content: View>: View {
             }
             content
         }
-        .frame(maxWidth: 1120, alignment: .leading)
+        .frame(maxWidth: DesignTokens.Layout.pageMaxWidth, alignment: .leading)
         .padding(DesignTokens.Spacing.pagePadding)
         .frame(maxWidth: .infinity, alignment: .center)
     }

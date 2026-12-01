@@ -2,6 +2,12 @@ import SwiftUI
 
 /// Text-valued readout to accommodate units chosen by each page; nil means unknown and suppresses
 /// both a numeric zero fallback and its unit.
+///
+/// Digits change in place, like an instrument, even inside an animated parent such as the
+/// gauge's arc spring. Any animated text change (a per-glyph numeric transition or the default
+/// cross-fade) re-rasterizes the drawing layer on the main thread for every frame it runs;
+/// offscreen that cost about 20–25 ms of every 30 ms while the overview's readouts settled,
+/// which alone breaks the window's CPU budget. `numericValue` stays part of the interface.
 package struct DesignReadout: View {
     let label: String?
     let value: String?
@@ -9,8 +15,6 @@ package struct DesignReadout: View {
     let unit: String?
     let size: CGFloat
     let color: Color
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(
         label: String? = nil, value: String?, numericValue: Double? = nil,
@@ -33,7 +37,7 @@ package struct DesignReadout: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
-                readingText
+                Text(verbatim: value ?? String(localized: "—"))
                     .font(.system(size: size, weight: .semibold))
                     .monospacedDigit()
                     .tracking(size >= 40 ? -0.5 : 0)
@@ -48,24 +52,10 @@ package struct DesignReadout: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            // Strips inherited animations from the digits and the unit; colour flips are instant.
+            .transaction { $0.animation = nil }
         }
-        .animation(
-            reduceMotion
-                ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false),
-            value: numericValue
-        )
         .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private var readingText: some View {
-        let displayed = value ?? String(localized: "—")
-        if #available(macOS 14.0, *), let numericValue, !reduceMotion {
-            Text(verbatim: displayed)
-                .contentTransition(.numericText(value: numericValue))
-        } else {
-            Text(verbatim: displayed)
-        }
     }
 }
 

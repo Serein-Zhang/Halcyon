@@ -24,14 +24,11 @@ struct OverviewSummaryCards: View {
                 symbol: "square.grid.2x2", title: String(localized: "没有开启的模块"),
                 detail: String(localized: "可在「设置 › 模块」中开启。"))
         } else if !summaries.isEmpty {
-            let columns =
-                summaries.count == 1
-                ? [GridItem(.flexible(), spacing: 16, alignment: .topLeading)]
-                : [
-                    GridItem(.flexible(), spacing: 16, alignment: .topLeading),
-                    GridItem(.flexible(), spacing: 16, alignment: .topLeading),
-                ]
-            LazyVGrid(columns: columns, spacing: 16) {
+            let column = GridItem(.flexible(), spacing: DesignTokens.Spacing.cardGap, alignment: .topLeading)
+            LazyVGrid(
+                columns: summaries.count == 1 ? [column] : [column, column],
+                spacing: DesignTokens.Spacing.cardGap
+            ) {
                 ForEach(summaries) { summary in
                     summaryCard(summary)
                         .frame(maxHeight: .infinity, alignment: .top)
@@ -57,51 +54,52 @@ struct OverviewSummaryCards: View {
             }
         case .performance:
             OverviewModuleCard(page: .performance) {
-                VStack(alignment: .leading, spacing: 10) {
-                    SummaryMetricRow(label: "CPU", value: cpuCaption(snapshot))
-                    SummaryMetricRow(
-                        label: String(localized: "内存"), value: memorySummary(snapshot))
-                    SummaryMetricRow(
-                        label: "GPU",
+                SummaryReadings(readings: [
+                    SummaryReading(id: "cpu", label: "CPU", value: cpuCaption(snapshot)),
+                    SummaryReading(
+                        id: "memory", label: String(localized: "内存"),
+                        value: memorySummary(snapshot)),
+                    SummaryReading(
+                        id: "gpu", label: "GPU",
                         value: snapshot?.system?.gpuUsagePercent.flatMap {
                             $0.isFinite && (0...100).contains($0)
                                 ? "\(DisplayFormat.number($0, fractionDigits: 0))%" : nil
-                        } ?? DisplayFormat.unavailable)
-                }
+                        } ?? DisplayFormat.unavailable),
+                ])
             }
         case .fanControl:
-            OverviewModuleCard(page: .fanControl) {
-                VStack(alignment: .leading, spacing: 10) {
-                    SummaryMetricRow(
-                        label: String(localized: "当前模式"),
-                        value: state.status.title(presets: draft.presets, curves: state.curves))
-                    let fans = snapshot?.fanList.sorted { $0.id < $1.id } ?? []
-                    if fans.isEmpty {
-                        SummaryMetricRow(
-                            label: String(localized: "风扇状态"), value: fanCaption(snapshot))
-                    } else {
-                        ForEach(fans.prefix(2)) { fan in
-                            SummaryMetricRow(
-                                label: String(localized: "风扇 \(fan.id + 1)"),
-                                value: DisplayFormat.rpm(fan.rpm))
-                        }
-                    }
+            let fans = snapshot?.fanList.sorted { $0.id < $1.id } ?? []
+            let mode = SummaryReading(
+                id: "mode", label: String(localized: "当前模式"),
+                value: state.status.title(presets: draft.presets, curves: state.curves))
+            let fanReadings =
+                fans.isEmpty
+                ? [
+                    SummaryReading(
+                        id: "fans", label: String(localized: "风扇状态"), value: fanCaption(snapshot))
+                ]
+                : fans.prefix(2).map { fan in
+                    SummaryReading(
+                        id: "fan\(fan.id)", label: String(localized: "风扇 \(fan.id + 1)"),
+                        value: DisplayFormat.rpm(fan.rpm))
                 }
+            OverviewModuleCard(page: .fanControl) {
+                SummaryReadings(readings: [mode] + fanReadings)
             }
             .help(String(localized: "主数字为转速最高的风扇的实际转速。"))
         case .batteryPower:
             OverviewModuleCard(page: .batteryPower) {
-                VStack(alignment: .leading, spacing: 10) {
-                    SummaryMetricRow(
-                        label: String(localized: "整机功耗"),
-                        value: DisplayFormat.watts(snapshot?.power.systemWatts))
-                    SummaryMetricRow(
-                        label: String(localized: "适配器输入"),
-                        value: DisplayFormat.watts(snapshot?.power.adapterInputWatts))
-                    SummaryMetricRow(
-                        label: String(localized: "电池"),
-                        value: batterySummary(snapshot?.power.battery))
-                }
+                SummaryReadings(readings: [
+                    SummaryReading(
+                        id: "system", label: String(localized: "整机功耗"),
+                        value: DisplayFormat.watts(snapshot?.power.systemWatts)),
+                    SummaryReading(
+                        id: "adapter", label: String(localized: "适配器输入"),
+                        value: DisplayFormat.watts(snapshot?.power.adapterInputWatts)),
+                    SummaryReading(
+                        id: "battery", label: String(localized: "电池"),
+                        value: batterySummary(snapshot?.power.battery)),
+                ])
             }
         }
     }
@@ -125,9 +123,7 @@ struct OverviewSummaryCards: View {
     private func cpuCaption(_ snapshot: HardwareSnapshot?) -> String {
         let cores = snapshot?.system?.cpuCoreUsage?.count ?? 0
         guard let usage = snapshot?.cpuUsage, usage.isFinite, (0...1).contains(usage), cores > 0
-        else {
-            return String(localized: "整机 CPU 占用")
-        }
+        else { return DisplayFormat.unavailable }
         return String(
             localized:
                 "约等于 \(DisplayFormat.number(usage * Double(cores), fractionDigits: 1)) 个核心满载 · 共 \(cores) 核"
@@ -160,8 +156,9 @@ private struct OverviewModuleCard<Content: View>: View {
         DesignCard(action: { model.selection = page }) {
             CardHeaderRow(heading, symbol: page.symbol) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(DesignTokens.TypeSize.disclosureFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .accessibilityHidden(true)
             }
         } content: {
             content
@@ -169,29 +166,6 @@ private struct OverviewModuleCard<Content: View>: View {
         }
         .accessibilityLabel(heading)
         .accessibilityHint(String(localized: "打开「\(page.title)」"))
-    }
-}
-
-private struct SummaryMetricRow: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Text(verbatim: value)
-                .monospacedDigit()
-                .foregroundStyle(
-                    value == DisplayFormat.unavailable
-                        ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary
-                )
-                .lineLimit(1)
-        }
-        .font(DesignTokens.TypeSize.bodyFont)
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -2,6 +2,11 @@ import HalcyonCore
 import SwiftUI
 
 /// Absolute-temperature arc. Unknown readings leave the track empty and show an em dash.
+///
+/// The arc moves to each sample without a spring. Readings arrive every few seconds and move
+/// the arc by a few degrees; a SwiftUI spring re-rasterized the surrounding drawing layer on the
+/// main thread for every frame of its second-long settle (measured offscreen: ~19 ms of every
+/// 30 ms on the overview). A Core Animation `strokeEnd` arc could bring motion back for free.
 package struct TemperatureGauge: View {
     let celsius: Double?
     let range: ClosedRange<Double>
@@ -10,8 +15,6 @@ package struct TemperatureGauge: View {
     let fractionDigits: Int
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.surfaceIsActive) private var surfaceIsActive
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(
         celsius: Double?, range: ClosedRange<Double> = TemperatureRamp.gaugeRange,
@@ -65,11 +68,6 @@ package struct TemperatureGauge: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
         .aspectRatio(1, contentMode: .fit)
-        .animation(
-            surfaceIsActive && !reduceMotion
-                ? DesignTokens.Motion.animation(for: .emphasized, reduceMotion: false) : nil,
-            value: value
-        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "温度"))
     }
