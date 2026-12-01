@@ -166,7 +166,9 @@ compile() {
         return
     fi
     if [ "$command" = parallel-compile ]; then
-        xcrun --no-cache swiftc -O -whole-module-optimization \
+        set --
+        if [ "${SWEEP_BENCH_SYSCALL_DIAGNOSTICS:-0}" = 1 ]; then set -- -DSWEEP_BENCH_SYSCALL_DIAGNOSTICS; fi
+        xcrun --no-cache swiftc -O -whole-module-optimization "$@" \
             -module-cache-path "$WORK/module-cache" \
             "$SCRIPT_DIR/sweep-parallel-prototype.swift" -o "$BINARY"
         return

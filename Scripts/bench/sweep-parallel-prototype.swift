@@ -14,6 +14,226 @@ private let linksBit = attrgroup_t(ATTR_FILE_LINKCOUNT)
 private let sizes = attrgroup_t(ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH)
 private let namespaceFlags = UInt32(SF_FIRMLINK) | UInt32(SF_SYNTHETIC)
 private let unsafeFlags = UInt32(UF_COMPRESSED | UF_DATAVAULT) | namespaceFlags
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+private enum SyscallKind {
+    case openat
+    case getattrlistbulk
+    case fgetattrlist
+    case fstat
+    case fstatfs
+    case fstatat
+    case close
+}
+
+private struct SyscallCount {
+    var calls = 0
+    var nanoseconds: UInt64 = 0
+
+    mutating func record(_ elapsed: UInt64) {
+        calls += 1
+        nanoseconds &+= elapsed
+    }
+}
+
+private struct DirectorySyscallDiagnostics {
+    var directories = 0
+    var bulkCalls = 0
+    var bulkNonempty = 0
+    var bulkEOF = 0
+    var bulkFailures = 0
+    var openFailures = 0
+
+    mutating func add(_ other: Self) {
+        directories += 1
+        bulkCalls += other.bulkCalls
+        bulkNonempty += other.bulkNonempty
+        bulkEOF += other.bulkEOF
+        bulkFailures += other.bulkFailures
+        openFailures += other.openFailures
+    }
+}
+
+private struct SyscallDiagnostics {
+    var openat = SyscallCount()
+    var getattrlistbulk = SyscallCount()
+    var fgetattrlist = SyscallCount()
+    var fstat = SyscallCount()
+    var fstatfs = SyscallCount()
+    var fstatat = SyscallCount()
+    var close = SyscallCount()
+    var directories = DirectorySyscallDiagnostics()
+
+    mutating func record(_ kind: SyscallKind, elapsed: UInt64) {
+        switch kind {
+        case .openat: openat.record(elapsed)
+        case .getattrlistbulk: getattrlistbulk.record(elapsed)
+        case .fgetattrlist: fgetattrlist.record(elapsed)
+        case .fstat: fstat.record(elapsed)
+        case .fstatfs: fstatfs.record(elapsed)
+        case .fstatat: fstatat.record(elapsed)
+        case .close: close.record(elapsed)
+        }
+    }
+}
+
+private let syscallDiagnosticsKey: pthread_key_t = {
+    var key = pthread_key_t()
+    precondition(pthread_key_create(&key, nil) == 0)
+    return key
+}()
+
+private func recordSyscall(_ kind: SyscallKind, started: UInt64, finished: UInt64) {
+    guard let raw = pthread_getspecific(syscallDiagnosticsKey) else { return }
+    raw.assumingMemoryBound(to: SyscallDiagnostics.self).pointee.record(kind, elapsed: finished &- started)
+}
+
+private func recordDirectory(_ directory: DirectorySyscallDiagnostics) {
+    guard let raw = pthread_getspecific(syscallDiagnosticsKey) else { return }
+    raw.assumingMemoryBound(to: SyscallDiagnostics.self).pointee.directories.add(directory)
+}
+
+private func withThreadDiagnostics<T>(_ diagnostics: inout SyscallDiagnostics, _ body: () -> T) -> T {
+    withUnsafeMutablePointer(to: &diagnostics) { pointer in
+        let previous = pthread_getspecific(syscallDiagnosticsKey)
+        precondition(pthread_setspecific(syscallDiagnosticsKey, UnsafeMutableRawPointer(pointer)) == 0)
+        defer { _ = pthread_setspecific(syscallDiagnosticsKey, previous) }
+        return body()
+    }
+}
+
+@inline(__always)
+private func measuredOpenat(_ directory: Int32, _ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = openat(directory, path, flags)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.openat, started: started, finished: finished)
+    errno = savedErrno
+    return result
+}
+
+@inline(__always)
+private func measuredGetattrlistbulk(_ fd: Int32, _ request: inout attrlist, _ buffer: UnsafeMutableRawPointer,
+                                     _ size: Int, _ options: UInt64,
+                                     directory: inout DirectorySyscallDiagnostics) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = getattrlistbulk(fd, &request, buffer, size, options)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.getattrlistbulk, started: started, finished: finished)
+    errno = savedErrno
+    directory.bulkCalls += 1
+    if result > 0 {
+        directory.bulkNonempty += 1
+    } else if result == 0 {
+        directory.bulkEOF += 1
+    } else {
+        directory.bulkFailures += 1
+    }
+    return result
+}
+
+@inline(__always)
+private func measuredFgetattrlist(_ fd: Int32, _ request: inout attrlist, _ buffer: UnsafeMutableRawPointer,
+                                 _ size: Int, _ options: UInt32) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = fgetattrlist(fd, &request, buffer, size, options)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.fgetattrlist, started: started, finished: finished)
+    errno = savedErrno
+    return result
+}
+
+@inline(__always)
+private func measuredFstat(_ fd: Int32, _ info: inout stat) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = fstat(fd, &info)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.fstat, started: started, finished: finished)
+    errno = savedErrno
+    return result
+}
+
+@inline(__always)
+private func measuredFstatfs(_ fd: Int32, _ info: inout statfs) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = fstatfs(fd, &info)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.fstatfs, started: started, finished: finished)
+    errno = savedErrno
+    return result
+}
+
+@inline(__always)
+private func measuredFstatat(_ fd: Int32, _ path: UnsafePointer<CChar>, _ info: inout stat,
+                             _ options: Int32) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = fstatat(fd, path, &info, options)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.fstatat, started: started, finished: finished)
+    errno = savedErrno
+    return result
+}
+
+@inline(__always)
+private func measuredClose(_ fd: Int32) -> Int32 {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let result = close(fd)
+    let savedErrno = errno
+    let finished = DispatchTime.now().uptimeNanoseconds
+    recordSyscall(.close, started: started, finished: finished)
+    errno = savedErrno
+    return result
+}
+
+private struct ThreadSyscallRecord {
+    let name: String
+    let diagnostics: SyscallDiagnostics
+}
+
+private final class SyscallDiagnosticsReport: @unchecked Sendable {
+    static let shared = SyscallDiagnosticsReport()
+    private let lock = NSLock()
+    private var records: [ThreadSyscallRecord] = []
+
+    func append(_ name: String, _ diagnostics: SyscallDiagnostics) {
+        lock.lock()
+        records.append(ThreadSyscallRecord(name: name, diagnostics: diagnostics))
+        lock.unlock()
+    }
+
+    func printReport() {
+        lock.lock()
+        let snapshot = records
+        lock.unlock()
+        print("SYSCALL_DIAGNOSTICS timing=DispatchTime-per-call note=\"per-thread cumulative syscall time; worker intervals overlap and are not wall-clock time\"")
+        for record in snapshot.sorted(by: { $0.name < $1.name }) {
+            let values: [(String, SyscallCount)] = [
+                ("openat", record.diagnostics.openat),
+                ("getattrlistbulk", record.diagnostics.getattrlistbulk),
+                ("fgetattrlist", record.diagnostics.fgetattrlist),
+                ("fstat", record.diagnostics.fstat),
+                ("fstatfs", record.diagnostics.fstatfs),
+                ("fstatat", record.diagnostics.fstatat),
+                ("close", record.diagnostics.close)
+            ]
+            let fields = values.map {
+                "\($0.0)_calls=\($0.1.calls) \($0.0)_seconds=\(String(format: "%.6f", Double($0.1.nanoseconds) / 1_000_000_000))"
+            }.joined(separator: " ")
+            print("SYSCALL_THREAD name=\(record.name.debugDescription) \(fields)")
+            let dirs = record.diagnostics.directories
+            print("SYSCALL_DIRS thread=\(record.name.debugDescription) directories=\(dirs.directories)"
+                + " getattrlistbulk_calls=\(dirs.bulkCalls) nonempty=\(dirs.bulkNonempty)"
+                + " eof=\(dirs.bulkEOF) failures=\(dirs.bulkFailures) open_failures=\(dirs.openFailures)")
+        }
+    }
+}
+#endif
+
 
 private struct Sum {
     var items = 0
@@ -155,7 +375,13 @@ private struct Row {
 private final class Descriptor: Sendable {
     let fd: Int32
     init(_ fd: Int32) { self.fd = fd }
-    deinit { _ = close(fd) }
+    deinit {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        _ = measuredClose(fd)
+#else
+        _ = close(fd)
+#endif
+    }
 }
 
 private struct Job: Sendable {
@@ -266,7 +492,11 @@ private struct Volume: Sendable {
     init?(_ fd: Int32, forceStat: Bool) {
         var mount = statfs()
         var info = stat()
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        guard measuredFstat(fd, &info) == 0, measuredFstatfs(fd, &mount) == 0 else { return nil }
+#else
         guard fstat(fd, &info) == 0, fstatfs(fd, &mount) == 0 else { return nil }
+#endif
         device = info.st_dev
         fsid = mount.f_fsid.val
         let apfs = withUnsafeBytes(of: &mount.f_fstypename) { $0.starts(with: [97, 112, 102, 115, 0]) }
@@ -289,7 +519,11 @@ private struct DirectoryAttributes {
         request.dirattr = directory
         var storage = SIMD8<UInt64>()
         let status = withUnsafeMutableBytes(of: &storage) { bytes in
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+            measuredFgetattrlist(fd, &request, bytes.baseAddress!, bytes.count, UInt32(FSOPT_RETURN_REALDEV))
+#else
             fgetattrlist(fd, &request, bytes.baseAddress!, bytes.count, UInt32(FSOPT_RETURN_REALDEV))
+#endif
         }
         guard status == 0 else { return nil }
         let observed = withUnsafeBytes(of: &storage) { bytes -> Self? in
@@ -315,13 +549,30 @@ private func scan(_ job: Job, volume: Volume, scheduler: Scheduler, buffer: Unsa
                   lane: inout Lane, local: inout [Job]) {
     var sum = Sum(items: 1, directories: 1)
     defer { lane.totals[job.top, default: .init()].add(sum) }
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+    var directoryDiagnostics = DirectorySyscallDiagnostics()
+    defer { recordDirectory(directoryDiagnostics) }
+#endif
     let fd = job.name.withUnsafeBufferPointer { name in
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        measuredOpenat(job.parent?.fd ?? AT_FDCWD, name.baseAddress!, directoryFlags)
+#else
         openat(job.parent?.fd ?? AT_FDCWD, name.baseAddress!, directoryFlags)
+#endif
     }
     var info = stat()
     if fd < 0 {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        directoryDiagnostics.openFailures += 1
+#endif
         sum.directoryError(errno)
-        if let parent = job.parent, job.name.withUnsafeBufferPointer({ fstatat(parent.fd, $0.baseAddress!, &info, AT_SYMLINK_NOFOLLOW) }) == 0,
+        if let parent = job.parent, job.name.withUnsafeBufferPointer({
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+            measuredFstatat(parent.fd, $0.baseAddress!, &info, AT_SYMLINK_NOFOLLOW)
+#else
+            fstatat(parent.fd, $0.baseAddress!, &info, AT_SYMLINK_NOFOLLOW)
+#endif
+        }) == 0,
            info.st_dev == volume.device, info.st_mode & S_IFMT == S_IFDIR, job.inode == 0 || job.inode == info.st_ino {
             sum.allocated = max(0, info.st_blocks) * 512
         }
@@ -339,7 +590,12 @@ private func scan(_ job: Job, volume: Volume, scheduler: Scheduler, buffer: Unsa
             // Zero directory allocation is common. Nonzero and exceptional rows
             // take BSD stat so the summary counts total rather than data blocks.
         } else {
-            guard fstat(fd, &info) == 0 else {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+            let statResult = measuredFstat(fd, &info)
+#else
+            let statResult = fstat(fd, &info)
+#endif
+            guard statResult == 0 else {
                 sum.directoryError(errno)
                 return
             }
@@ -351,7 +607,12 @@ private func scan(_ job: Job, volume: Volume, scheduler: Scheduler, buffer: Unsa
         }
     } else {
         var actual = statfs()
-        guard fstat(fd, &info) == 0, fstatfs(fd, &actual) == 0 else {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        let validDirectory = measuredFstat(fd, &info) == 0 && measuredFstatfs(fd, &actual) == 0
+#else
+        let validDirectory = fstat(fd, &info) == 0 && fstatfs(fd, &actual) == 0
+#endif
+        guard validDirectory else {
             sum.directoryError(errno)
             return
         }
@@ -372,7 +633,12 @@ private func scan(_ job: Job, volume: Volume, scheduler: Scheduler, buffer: Unsa
     let options = UInt64(FSOPT_NOFOLLOW | (volume.packed ? FSOPT_PACK_INVAL_ATTRS : 0))
     var children: [Job] = []
     repeat {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        let count = measuredGetattrlistbulk(fd, &request, buffer, bufferSize, options,
+                                            directory: &directoryDiagnostics)
+#else
         let count = getattrlistbulk(fd, &request, buffer, bufferSize, options)
+#endif
         if count < 0 {
             let code = errno
             if code == EINTR { continue }
@@ -425,7 +691,12 @@ private func accumulate(_ row: Row, directory: Descriptor, top: Int, component: 
     }
     sum.statFallbacks = 1
     var info = stat()
-    guard fstatat(directory.fd, row.name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+    let statResult = measuredFstatat(directory.fd, row.name, &info, AT_SYMLINK_NOFOLLOW)
+#else
+    let statResult = fstatat(directory.fd, row.name, &info, AT_SYMLINK_NOFOLLOW)
+#endif
+    guard statResult == 0 else {
         sum.items = 1
         sum.otherEntries = 1
         return nil
@@ -445,28 +716,62 @@ private func accumulate(_ row: Row, directory: Descriptor, top: Int, component: 
 }
 
 private func run(_ roots: [String], workers: Int) -> Sum {
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+    var diagnostics = SyscallDiagnostics()
+    let result = withThreadDiagnostics(&diagnostics) {
+        runBody(roots, workers: workers)
+    }
+    SyscallDiagnosticsReport.shared.append("main", diagnostics)
+    return result
+#else
+    return runBody(roots, workers: workers)
+#endif
+}
+
+private func runBody(_ roots: [String], workers: Int) -> Sum {
     let volumes = roots.map { root in
         let fd = open(root, directoryFlags)
         if fd < 0 { fail("open root errno=\(errno)") }
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        defer { _ = measuredClose(fd) }
+#else
         defer { _ = close(fd) }
+#endif
         guard let volume = Volume(fd, forceStat: getenv("SWEEP_BENCH_STAT") != nil) else {
             fail("identify root errno=\(errno)")
         }
         return volume
     }
     let scheduler = Scheduler(roots: roots, workers: workers)
-    for _ in 0..<workers {
+    for workerIndex in 0..<workers {
+#if !SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+        _ = workerIndex
+#endif
         let thread = Thread {
             let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
             _ = buffer.bindMemory(to: CChar.self, capacity: bufferSize)
             var lane = Lane()
             var local: [Job] = []
             var worked = false
-            while let job = local.popLast() ?? scheduler.next(afterWorking: worked) {
-                worked = true
-                scan(job, volume: volumes[job.component], scheduler: scheduler, buffer: buffer, lane: &lane, local: &local)
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+            var diagnostics = SyscallDiagnostics()
+            withThreadDiagnostics(&diagnostics) {
+                while let job = local.popLast() ?? scheduler.next(afterWorking: worked) {
+                    worked = true
+                    scan(job, volume: volumes[job.component], scheduler: scheduler,
+                         buffer: buffer, lane: &lane, local: &local)
+                }
             }
             buffer.deallocate()
+            SyscallDiagnosticsReport.shared.append("worker-\(workerIndex)", diagnostics)
+#else
+            while let job = local.popLast() ?? scheduler.next(afterWorking: worked) {
+                worked = true
+                scan(job, volume: volumes[job.component], scheduler: scheduler,
+                     buffer: buffer, lane: &lane, local: &local)
+            }
+            buffer.deallocate()
+#endif
             scheduler.finish(lane)
         }
         thread.qualityOfService = .userInitiated
@@ -498,6 +803,9 @@ print("workers=\(workers) buffer_bytes=\(bufferSize) packed=\(getenv("SWEEP_BENC
 let roots = Array(args.dropFirst(2))
 guard roots.allSatisfy({ $0.hasPrefix("/") }) else { fail("root must be absolute") }
 private let combined = run(roots, workers: workers)
+#if SWEEP_BENCH_SYSCALL_DIAGNOSTICS
+SyscallDiagnosticsReport.shared.printReport()
+#endif
 var usage = rusage()
 _ = getrusage(RUSAGE_SELF, &usage)
 let seconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9

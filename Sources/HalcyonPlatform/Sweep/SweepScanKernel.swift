@@ -444,7 +444,8 @@ struct SweepScanKernel: Sendable {
     }
 
     func walk(name: String, ancestorRestricted: Bool, checking: () throws -> Void,
-              report: ((SweepPreviewSnapshot) -> Void)? = nil, index: SweepIndexSession? = nil) throws -> Result {
+              report: ((SweepPreviewSnapshot) -> Void)? = nil, index: SweepIndexSession? = nil,
+              timing: ((String) -> Void)? = nil) throws -> Result {
         let policy = SweepPathPolicy.evaluate(path: rootPath, isDirectory: true, running: applications)
         let root = Outline(parent: nil, name: name, path: rootPath,
                            kind: SweepClassification.isPackage(name) ? .package : .folder, policy: policy,
@@ -498,6 +499,7 @@ struct SweepScanKernel: Sendable {
             }
         }
         let lanes = try scheduler.result(checking: checking, report: progressConsumer)
-        return try reduce(consume lanes, root: root, index: index, checking: checking)
+        timing?("kernel_traversal")
+        return try reduce(consume lanes, root: root, index: index, timing: timing, checking: checking)
     }
 }

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import os
 @testable import HalcyonPlatform
 
 @Suite struct SweepDataPolicyTests {
@@ -36,6 +37,35 @@ import Testing
                                              isDirectory: true, running: unknown)
         #expect(group.blocked && group.blocksDescendants)
         #expect(group.reason == nil)
+    }
+
+    @Test func parallelSigningSnapshotPreservesProtectionFromEveryBatch() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sweep-signing-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var paths: [String] = []
+        for index in 0..<12 {
+            let url = root.appendingPathComponent("Vendor\(index).app")
+            try Data().write(to: url)
+            paths.append(url.path)
+        }
+        let missing = root.appendingPathComponent("DefinitelyMissing.app").path
+        let snapshot = try SweepRunningApplications.signingSnapshot(
+            paths: paths + paths + [missing], cancelled: OSAllocatedUnfairLock(initialState: false))
+        for (index, path) in paths.enumerated() {
+            var info = stat()
+            try #require(stat(path, &info) == 0)
+            let identity = SweepIdentity(info)
+            #expect(snapshot.nonDirectoryBundleKeys.contains(identity.key))
+            #expect(snapshot.protectsTree(at: path, identity: identity))
+            let policy = SweepPathPolicy.evaluate(path: "\(home)/Application Support/Vendor\(index)",
+                                                 isDirectory: true, running: snapshot)
+            #expect(policy.blocked && policy.reason == .runningApplication)
+        }
+        let group = SweepPathPolicy.evaluate(path: "\(home)/Group Containers/TEAM.example.shared",
+                                             isDirectory: true, running: snapshot)
+        #expect(group.blocked && group.reason == nil)
     }
 
     @Test(arguments: ["/System/Library/Caches/Test", "/Library/Application Support/Test", "/Users/Alice/Library/Keychains/db",

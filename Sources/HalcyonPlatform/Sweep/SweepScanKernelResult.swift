@@ -16,7 +16,8 @@ extension SweepScanKernel {
         let proof: SweepReuseProof?
     }
 
-    func reduce(_ measured: consuming [Lane], root: Outline, index: SweepIndexSession?, checking: () throws -> Void) throws -> Result {
+    func reduce(_ measured: consuming [Lane], root: Outline, index: SweepIndexSession?,
+                timing: ((String) -> Void)?, checking: () throws -> Void) throws -> Result {
         var lanes = measured
         var buckets: [Outline: Summary] = [:]
         var identities: [Outline: SweepIdentity] = [:]
@@ -56,6 +57,7 @@ extension SweepScanKernel {
             abandoned += lane.abandonedDirectories
             coverage.examples.append(contentsOf: lane.examples.prefix(64 - coverage.examples.count))
         }
+        timing?("kernel_merge_lanes")
         guard enqueued == processed + abandoned,
               abandoned <= coverage.denied + coverage.unreadable + coverage.mounts else {
             throw SweepFailure.fileSystem(code: EIO)
@@ -71,6 +73,7 @@ extension SweepScanKernel {
             }
         }
         links.removeAll(keepingCapacity: false)
+        timing?("kernel_apply_links")
 
         // Only hashed candidate subtrees and the directory index retain post-order data.
         // Workers never wait for child summaries; this pass does not touch the filesystem.
@@ -126,6 +129,7 @@ extension SweepScanKernel {
             }
             traces[depth].removeAll(keepingCapacity: false)
         }
+        timing?("kernel_credentials")
 
         var grouped: [Outline: [Outline]] = [:]
         for node in buckets.keys {
@@ -180,7 +184,9 @@ extension SweepScanKernel {
             if entry.complete, !entry.protected, entry.digest != nil { entry.digestVersion = .directoryV1 }
             return entry
         }
-        return Result(root: try materialize(root), coverage: SweepScanCoverage(
+        let result = try materialize(root)
+        timing?("kernel_materialize")
+        return Result(root: result, coverage: SweepScanCoverage(
             permissionDenied: coverage.denied, otherUnreadable: coverage.unreadable,
             skippedMounts: coverage.mounts, unreadableExamples: coverage.examples))
     }

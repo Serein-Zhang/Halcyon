@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 import SQLite3
 
 package struct SweepScanTiming: Sendable {
@@ -68,6 +69,7 @@ package struct SweepScanner: Sendable {
     private func scan(
         _ scope: SweepScope, allowingReuse: Bool, target: SweepDirectoryTarget? = nil,
         publisher: SweepPreviewPublisher? = nil, deferIndexWrite: Bool = false,
+        cancellation: OSAllocatedUnfairLock<Bool>? = nil,
         progress: @escaping (SweepScanProgress) -> Void
     ) throws -> SweepInventory {
         try Task.checkCancellation()
@@ -128,8 +130,12 @@ package struct SweepScanner: Sendable {
         if let pendingApplicationPaths {
             let policy = SweepPathPolicy.evaluate(path: path, isDirectory: true, running: applications)
             let owners = policy.inspectChildren || policy.listsOwners || policy.trashOnly
-            let snapshot = try SweepRunningApplications(paths: pendingApplicationPaths, includeDataOwners: owners,
-                                                        checkCancellation: { try Task.checkCancellation() })
+            let snapshot = if owners, let cancellation {
+                try SweepRunningApplications.signingSnapshot(paths: pendingApplicationPaths, cancelled: cancellation)
+            } else {
+                try SweepRunningApplications(paths: pendingApplicationPaths, includeDataOwners: owners,
+                                             checkCancellation: { try Task.checkCancellation() })
+            }
             ready = SweepScanner(applications: snapshot)
         } else { ready = self }
         try Task.checkCancellation()
@@ -145,11 +151,12 @@ package struct SweepScanner: Sendable {
                 || Self.insidePackage(path) || rootIsPackage,
             indexReader: session?.reader, collectShards: session?.cachesSubtrees == true,
             digestRoot: target != nil, directoryOpened: directoryOpened, hardLinkLimit: hardLinkLimit)
+        var kernelStart = timings == nil ? nil : DispatchTime.now().uptimeNanoseconds
         let walked = try kernel.walk(name: rootName, ancestorRestricted: ancestorRestricted,
                                      checking: { try Task.checkCancellation() }, report: { snapshot in
             if let publisher { publisher.offer(snapshot) }
             else { progress(snapshot.event()) }
-        }, index: session)
+        }, index: session, timing: timings == nil ? nil : { mark($0, &kernelStart) })
         let entry = walked.root
         try Task.checkCancellation()
         mark("walk", &stageStart)
@@ -195,8 +202,13 @@ package struct SweepScanner: Sendable {
         try Task.checkCancellation()
         let publisher = SweepPreviewPublisher(deliver: progress)
         defer { publisher.stop() }
-        let inventory = try scan(scope, allowingReuse: true, publisher: publisher,
-                                 deferIndexWrite: deferIndexWrite, progress: progress)
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let inventory = try await withTaskCancellationHandler {
+            try scan(scope, allowingReuse: true, publisher: publisher, deferIndexWrite: deferIndexWrite,
+                     cancellation: cancelled, progress: progress)
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
         publisher.stop()
         var start = timings.map { _ in DispatchTime.now().uptimeNanoseconds }
         let result = try await resolvingOwners(inventory)
