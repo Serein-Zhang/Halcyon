@@ -127,14 +127,12 @@ DSYMS="$ROOT/.build/Halcyon.dSYMs"
     || fail "the Halcyon dSYM does not match the app"
 ditto -c -k --keepParent "$DSYMS" "$OUT/Halcyon-$VERSION-dSYMs.zip"
 
-mkdir "$WORK/dmg"
-ditto "$APP" "$WORK/dmg/Halcyon.app"
-ln -s /Applications "$WORK/dmg/Applications"
 DMG="$OUT/Halcyon-$VERSION.dmg"
-hdiutil create -volname "Halcyon $VERSION" -srcfolder "$WORK/dmg" -fs HFS+ -format UDZO "$DMG"
+sh "$SCRIPT_DIR/build-dmg.sh" "$APP" "$DMG" "Halcyon $VERSION"
 /usr/bin/codesign --sign "$IDENTITY" --timestamp "$DMG"
 notarize "$DMG"
 xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 
 # Seed only from the operator-supplied trusted local copy. The generator updates that feed and keeps
@@ -161,7 +159,10 @@ printf '\nRelease %s (build %s, channel %s) is ready in %s\n' "$VERSION" "$BUILD
 printf 'Persistent feed index: %s\n' "$FEED_URL"
 printf 'Update archive prefix: %s\n' "$DOWNLOAD_PREFIX"
 if [ "$CHANNEL" = beta ]; then
-    printf 'Publish the beta ZIP at the configured download prefix and the updated appcast at the persistent feed URL; no formal/latest release command is emitted.\n'
+    printf 'After pushing an unused tag for this build, attach the signed DMG to a GitHub prerelease:\n'
+    printf '  gh release create %s --verify-tag --repo %s --prerelease --latest=false "%s"\n' \
+        "$TAG-beta.$BUILD" "$REPOSITORY" "$DMG"
+    printf 'For automatic beta updates, publish the ZIP at the configured download prefix and the appcast at the persistent feed URL.\n'
 else
     printf 'Publish it using the existing formal GitHub release flow:\n'
     printf '  gh release create %s --repo %s --title "清晏 · Halcyon %s" \\\n' "$TAG" "$REPOSITORY" "$VERSION"

@@ -101,7 +101,7 @@ struct HelpView: View {
             }
             HairlineDivider().padding(.leading, FAQLayout.textInset)
             DisclosureGroup {
-                Text("监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。清晏通过 Sparkle 检查更新。")
+                Text("监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。")
                     .faqAnswer()
             } label: {
                 question("风扇控制如何收费？", index: "06")

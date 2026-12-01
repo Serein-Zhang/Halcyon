@@ -142,6 +142,12 @@ struct UISnapshotRenderer {
                 }
                 draft.curveDraft = nil
             }
+            if requested("manual-updates") {
+                try render(
+                    hosted(UpdateSection().padding(24).background(DesignTokens.Colors.canvas)),
+                    size: NSSize(width: 520, height: 180), appearance: appearance,
+                    to: directory.appendingPathComponent("manual-updates-\(name).png"))
+            }
             if requested("panel") {
                 try render(
                     hosted(MenuBarPanel()), size: nil, appearance: appearance,

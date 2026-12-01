@@ -460,7 +460,7 @@
 "登录时启动" = "Open at Login";
 "登录时自动打开清晏" = "Open Halcyon at Login";
 "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。" = "Monitoring is free. Your 14-day trial starts when you first use fan control. Licenses are verified offline on this Mac.";
-"监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。清晏通过 Sparkle 检查更新。" = "Monitoring is free. A 14-day trial starts when fan control is first used; Halcyon Pro is required afterward. Halcyon checks for updates through Sparkle.";
+"监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。" = "Monitoring is free. A 14-day trial starts when fan control is first used; Halcyon Pro is required afterward.";
 "监测永久免费。首次使用风扇控制时开始 14 天试用，试用结束后需要清晏 Pro 许可证。" = "Monitoring is free forever. A 14-day trial begins when you first use fan control; a Halcyon Pro license is required after the trial.";
 "磁盘" = "Disk";
 "磁盘读写历史" = "Disk activity history";
@@ -1163,7 +1163,9 @@
 /* 拂尘访达恢复 */
 "可在访达废纸篓中恢复" = "Can be restored from Finder Trash";
 "其中 %@ 项只能在访达废纸篓中恢复" = "Only %@ item(s) can be restored from Finder Trash";
-"此构建未配置有效的 HTTPS 更新源；Sparkle 不会启动，自动与手动检查均不可用。" = "This build has no valid HTTPS update feed configured. Sparkle will not start, and automatic and manual checks are unavailable.";
+"此构建不自动检查更新。你可以在 GitHub 发布页下载新版。" = "This build does not check for updates automatically. Download newer versions from GitHub Releases.";
+"手动更新" = "Manual updates";
+"打开 GitHub 发布页" = "Open GitHub Releases";
 "稳定版通道；只检查默认 Sparkle 更新频道。" = "Stable channel; checks the default Sparkle channel only.";
 "Beta 通道；同时检查默认与 Beta 更新频道。" = "Beta channel; checks both the default and beta Sparkle channels.";
 "自动下载仅在开启后进行；安装时机遵循 Sparkle 策略，不会为更新强制退出清晏。" = "Automatic downloads happen only when enabled. Sparkle manages installation timing and will not force Halcyon to quit for an update.";
