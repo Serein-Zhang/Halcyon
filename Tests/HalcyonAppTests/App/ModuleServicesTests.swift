@@ -20,8 +20,8 @@ struct ModuleServicesTests {
         }
     }
 
-    @Test
-    func unavailableToolsReportEveryToolToEachSubscriberAndRejectBothCommands() async {
+    @Test @MainActor
+    func unavailableToolsReportEveryToolToEachSubscriberAndRejectAllCommands() async {
         let service = UnavailableDailyToolsService()
         #expect(service.availability == .unavailable(reason: String(localized: "后端尚未接入")))
         for _ in 0..<2 {
@@ -35,15 +35,16 @@ struct ModuleServicesTests {
             }
             #expect(snapshots == 1)
         }
-        for tool in DailyTool.allCases {
-            do {
-                try await service.activate(tool, until: nil)
-                Issue.record("Unavailable tool activated")
-            } catch { #expect(error as? ModuleServiceError == .unavailable) }
-            do {
-                try await service.deactivate(tool)
-                Issue.record("Unavailable tool deactivated")
-            } catch { #expect(error as? ModuleServiceError == .unavailable) }
+        for effect: DailyToolEffect in [.keepAwake(.system), .hideDesktopIcons, .cleanKeyboard] {
+            await #expect(throws: ModuleServiceError.unavailable) {
+                try await service.activate(effect, until: nil)
+            }
+            await #expect(throws: ModuleServiceError.unavailable) {
+                try await service.deactivate(effect.tool)
+            }
+        }
+        for action in DailyToolAction.allCases {
+            await #expect(throws: ModuleServiceError.unavailable) { try await service.perform(action) }
         }
     }
 
@@ -194,21 +195,23 @@ struct ModuleServicesTests {
         await activation.value
         #expect(model.states[.keepAwake] == .inactive)
         #expect(model.pendingTools.isEmpty)
-        #expect(await service.requests == [.activate(.keepAwake, deadline)])
+        #expect(await service.requests == [.activate(.keepAwake(.system), deadline)])
         let failingService = ScriptedDailyToolsService(snapshots: [], failure: .denied)
+        let recoverableState = DailyToolState.failed("Readback refused", canRestore: true)
+        let recoveryModel = DailyToolsViewModel(states: [.keepAwake: recoverableState])
         let deactivation = try #require(
-            model.change(.keepAwake, active: false, until: nil, service: failingService))
+            recoveryModel.change(.keepAwake, active: false, until: nil, service: failingService))
         await deactivation.value
-        #expect(model.errors[.keepAwake] == FixtureFailure.denied.localizedDescription)
-        #expect(model.states[.keepAwake] == .inactive)
+        #expect(recoveryModel.errors[.keepAwake] == FixtureFailure.denied.localizedDescription)
+        #expect(recoveryModel.states[.keepAwake] == recoverableState)
     }
 
     @Test @MainActor
-    func toolSnapshotsIncludeActualExpiryAndFailureAndDetectDisconnection() async {
+    func toolSnapshotsIncludeActualExpiryAndFailureAndDetectDisconnection() async throws {
         let expiry = Date(timeIntervalSince1970: 1_800_000_000)
         let snapshot: [DailyTool: DailyToolState] = [
-            .keepAwake: .active(until: expiry), .hideDesktopIcons: .inactive,
-            .showHiddenFiles: .failed("Readback refused"),
+            .keepAwake: .active(effect: .keepAwake(.display), until: expiry),
+            .hideDesktopIcons: .inactive, .cleanKeyboard: .failed("Readback refused"),
         ]
         let model = DailyToolsViewModel()
         await model.observe(ScriptedDailyToolsService(snapshots: [snapshot]))
@@ -218,6 +221,10 @@ struct ModuleServicesTests {
             model.change(
                 .hideDesktopIcons, active: true, until: nil,
                 service: ScriptedDailyToolsService(snapshots: [])) == nil)
+        let recovery = ScriptedDailyToolsService(snapshots: [])
+        let request = try #require(model.change(.keepAwake, active: false, until: nil, service: recovery))
+        await request.value
+        #expect(await recovery.requests == [.deactivate(.keepAwake)])
     }
 
     @Test @MainActor
@@ -429,7 +436,7 @@ private func sweepFixtureResult(
 
 private actor ScriptedDailyToolsService: DailyToolsService {
     enum Request: Equatable {
-        case activate(DailyTool, Date?)
+        case activate(DailyToolEffect, Date?)
         case deactivate(DailyTool)
     }
     nonisolated let availability: ModuleBackendAvailability = .ready
@@ -458,14 +465,27 @@ private actor ScriptedDailyToolsService: DailyToolsService {
         }
     }
 
-    func activate(_ tool: DailyTool, until: Date?) async throws {
-        requests.append(.activate(tool, until))
+    func activate(_ effect: DailyToolEffect, until: Date?) async throws {
+        requests.append(.activate(effect, until))
         if let failure { throw failure }
     }
 
     func deactivate(_ tool: DailyTool) async throws {
         requests.append(.deactivate(tool))
         if let failure { throw failure }
+    }
+
+    nonisolated var actionProgress: DailyToolActionProgress { DailyToolActionProgress() }
+
+    nonisolated func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability {
+        action == .lockScreen
+            ? .unavailable(reason: String(localized: "锁定屏幕需要辅助功能权限。"), permission: .accessibility)
+            : .ready
+    }
+
+    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+        if let failure { throw failure }
+        return .completed
     }
 }
 
@@ -481,7 +501,7 @@ private actor SuspendedDailyToolsService: DailyToolsService {
         AsyncStream { $0.finish() }
     }
 
-    func activate(_ tool: DailyTool, until: Date?) async throws {
+    func activate(_ effect: DailyToolEffect, until: Date?) async throws {
         await withCheckedContinuation { continuation in
             command = continuation
             startedContinuation.yield(())
@@ -491,6 +511,16 @@ private actor SuspendedDailyToolsService: DailyToolsService {
 
     func deactivate(_ tool: DailyTool) async throws { throw FixtureFailure.denied }
 
+    nonisolated var actionProgress: DailyToolActionProgress { DailyToolActionProgress() }
+
+    nonisolated func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability {
+        .unavailable(reason: FixtureFailure.denied.localizedDescription)
+    }
+
+    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+        throw FixtureFailure.denied
+    }
+
     func releaseCommand() {
         command?.resume()
         command = nil
@@ -499,15 +529,17 @@ private actor SuspendedDailyToolsService: DailyToolsService {
 
 /// Test-only, deterministic ready backends for offscreen screenshots. No real file or setting IO.
 enum ModuleSnapshotFixtures {
-    static let expiry = Date(timeIntervalSince1970: 1_800_003_600)
+    static let toolNow = Date(timeIntervalSince1970: 1_800_000_000)
+    static let expiry = toolNow.addingTimeInterval(3_600)
     static let result = sweepFixtureResult(
         coverage: SweepScanCoverage(
             permissionDenied: 1, otherUnreadable: 1, skippedMounts: 1,
             unreadableExamples: [URL(fileURLWithPath: "/Snapshot Volume/Private")]))
     static let toolStates: [DailyTool: DailyToolState] = [
-        .keepAwake: .active(until: expiry),
+        .keepAwake: .active(effect: .keepAwake(.display), until: expiry),
         .hideDesktopIcons: .inactive,
-        .showHiddenFiles: .failed("Backend could not confirm the setting."),
+        .cleanKeyboard: .unavailable(
+            reason: String(localized: "键盘清洁需要输入监控权限。"), permission: .inputMonitoring),
     ]
     static let sweepService: any SweepService = ScriptedSweepService(events: [
         .progress(SweepScanProgress(

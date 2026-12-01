@@ -279,6 +279,7 @@ files += sorted((root / 'Sources/HalcyonWidget').rglob('*.swift'))
 files += [root / 'Sources/HalcyonPlatform' / directory / name for directory, name in (
     ('Helper', 'FanHelperClient.swift'), ('SMC', 'HardwareMonitor.swift'),
     ('Helper', 'HelperInstallation.swift'), ('Sensors', 'TemperatureSensorCatalog.swift'))]
+files += sorted((root / 'Sources/HalcyonPlatform/DailyTools').glob('*.swift'))
 for file in files:
     try:
         source = file.read_text(encoding='utf-8')
