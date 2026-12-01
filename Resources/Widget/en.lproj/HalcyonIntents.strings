@@ -2,13 +2,13 @@
 "系统自动" = "System Auto";
 "均衡" = "Balanced";
 "强劲" = "Strong";
-"全速" = "Full speed";
-"按名称选择预设" = "Preset by name";
-"按名称选择曲线" = "Curve by name";
+"全速" = "Full Speed";
+"按名称选择预设" = "Preset by Name";
+"按名称选择曲线" = "Curve by Name";
 "设置风扇模式" = "Set Fan Mode";
 "切换到自动、均衡、强劲、全速或按名称选择预设或曲线。" = "Switch to System Auto, Balanced, Strong, Full Speed, or a preset or curve by name.";
 "模式" = "Mode";
-"预设或曲线名称" = "Preset or curve name";
+"预设或曲线名称" = "Preset or Curve Name";
 "仅在按名称选择预设或曲线时填写。" = "Required only for a preset or curve selected by name.";
 "设置风扇模式为 ${mode}" = "Set fan mode to ${mode}";
 "获取芯片温度" = "Get Chip Temperature";

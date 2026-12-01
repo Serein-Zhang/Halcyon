@@ -94,8 +94,10 @@ private func makeState(
     controlAllowed: @escaping @MainActor () -> String? = { nil }
 ) -> PanelState {
     let state = PanelState(
-        client: client, installer: installer, defaults: defaults, now: now, controlAllowed: controlAllowed)
-    state.snapshot = HardwareSnapshot(model: model, pressure: .nominal, temperature: nil, fans: inventory)
+        client: client, installer: installer, defaults: defaults, now: now,
+        controlAllowed: controlAllowed)
+    state.snapshot = HardwareSnapshot(
+        model: model, pressure: .nominal, temperature: nil, fans: inventory)
     return state
 }
 
@@ -362,7 +364,8 @@ func fanlessMacsAndUnreachableHelpersSendNothing() async throws {
     let (defaults, suite) = try scratchDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
     let client = FakeHelperClient()
-    let state = makeState(client, FakeInstaller(.installed), defaults, model: "Mac17,3", inventory: .fanless)
+    let state = makeState(
+        client, FakeInstaller(.installed), defaults, model: "Mac17,3", inventory: .fanless)
     let support = FanController.controlSupport(
         model: "Mac17,3", fanCount: 0, isAppleSilicon: FanController.isNativeAppleSilicon)
     guard case .unsupported(let reason) = support else {
@@ -396,13 +399,16 @@ func betaMacsAreControlledAndSupportFollowsTheSampledFans() async throws {
     #expect(state.controlSupport == .verified)
 
     let three = (0..<3).map { FanReading(id: $0, rpm: 3800, minimumRPM: 2317, maximumRPM: 7826) }
-    state.snapshot = HardwareSnapshot(model: "Mac15,9", pressure: .nominal, temperature: nil, fans: .available(three))
+    state.snapshot = HardwareSnapshot(
+        model: "Mac15,9", pressure: .nominal, temperature: nil, fans: .available(three))
     #expect(state.controlSupport == .beta)
     // A sample without a fan inventory keeps the last answer.
-    state.snapshot = HardwareSnapshot(model: "Mac15,9", pressure: .nominal, temperature: nil, fans: .unavailable)
+    state.snapshot = HardwareSnapshot(
+        model: "Mac15,9", pressure: .nominal, temperature: nil, fans: .unavailable)
     #expect(state.controlSupport == .beta)
 
-    state.snapshot = HardwareSnapshot(model: "Mac15,9", pressure: .nominal, temperature: nil, fans: .available(three))
+    state.snapshot = HardwareSnapshot(
+        model: "Mac15,9", pressure: .nominal, temperature: nil, fans: .available(three))
     await state.checkHelper()
     await state.select(.boost(.full), presets: [])
     let targets = [0: 7800, 1: 7800, 2: 7800]
@@ -424,7 +430,8 @@ func aRefusedLicenseSendsNothingButStillHandsTheFansBack() async throws {
     let trialEnded = "试用已结束，风扇控制需要清晏 Pro。"
     let gate = ControlGate()
     let client = FakeHelperClient()
-    let state = makeState(client, FakeInstaller(.installed), defaults, controlAllowed: { gate.refusal })
+    let state = makeState(
+        client, FakeInstaller(.installed), defaults, controlAllowed: { gate.refusal })
     await state.checkHelper()
     await state.select(.boost(.full), presets: [])
 
@@ -443,7 +450,8 @@ func aRefusedLicenseSendsNothingButStillHandsTheFansBack() async throws {
     #expect(state.mode == .automatic)
 
     // Without the helper, a refused mode does not ask to install it either.
-    let fresh = makeState(client, FakeInstaller(.notInstalled), defaults, controlAllowed: { gate.refusal })
+    let fresh = makeState(
+        client, FakeInstaller(.notInstalled), defaults, controlAllowed: { gate.refusal })
     await fresh.checkHelper()
     await fresh.select(.boost(.full), presets: [])
     #expect(fresh.installRequest == nil)
@@ -532,33 +540,73 @@ func helperStatesMapToControlStatus() {
     let project = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    let english = try #require(Bundle(url: project.appendingPathComponent("Resources/App/Localization/en.lproj")))
+    let english = try #require(
+        Bundle(url: project.appendingPathComponent("Resources/App/Localization/en.lproj")))
     let cases: [(String, String)] = [
         ("风扇控制不可用。", "Fan control is unavailable."),
         ("没有指定要控制的风扇。", "No fans were specified for control."),
-        ("风扇索引 -1 无效，此 Mac 报告了 1 台风扇。", "Fan index -1 is invalid. This Mac reports a fan count of 1."),
-        ("风扇 1 读不到模式键（F0md／F0Md），无法控制。", "Fan 1 can’t be controlled because its mode key (F0md／F0Md) can’t be read."),
-        ("风扇 1 的目标 2000 RPM 不在 2317–7826 RPM 范围内。", "Fan 1 target 2000 RPM is outside the supported 2317–7826 RPM range."),
-        ("系统热压力偏高（严重），现在只能设定接近最高的转速。", "Thermal Pressure is elevated (Serious). Only speeds near the maximum can be set right now."),
-        ("风扇 1 的模式为未知值（F0md=2），未覆盖该模式。", "Fan 1 has an unknown mode (F0md=2); it was not overridden."),
+        (
+            "风扇索引 -1 无效，此 Mac 报告了 1 台风扇。",
+            "Fan index -1 is invalid. This Mac reports a fan count of 1."
+        ),
+        (
+            "风扇 1 读不到模式键（F0md／F0Md），无法控制。",
+            "Fan 1 can’t be controlled because its mode key (F0md／F0Md) can’t be read."
+        ),
+        (
+            "风扇 1 的目标 2000 RPM 不在 2317–7826 RPM 范围内。",
+            "Fan 1 target 2000 RPM is outside the supported 2317–7826 RPM range."
+        ),
+        (
+            "系统热压力偏高（严重），现在只能设定接近最高的转速。",
+            "Thermal pressure is elevated (Serious). Only speeds near the maximum can be set right now."
+        ),
+        (
+            "风扇 1 的模式为未知值（F0md=2），未覆盖该模式。",
+            "Fan 1 has an unknown mode (F0md=2); it was not overridden."
+        ),
         ("风扇 1 未能交回系统自动", "Fan 1 couldn’t be returned to System Auto"),
         ("风扇 1 未能进入手动模式", "Fan 1 couldn’t enter manual mode"),
-        ("系统热压力升高（严重），已交回系统自动", "Thermal Pressure rose (Serious). Fans have returned to System Auto"),
-        ("芯片温度持续达到 95 °C，已交回系统自动", "The chip remained at or above 95 °C. Fans have returned to System Auto"),
-        ("未能重新设定风扇转速（无法写入 F0Tg：vendor detail），已交回系统自动", "Fan speeds couldn’t be reapplied (Can’t write F0Tg: vendor detail). Fans have returned to System Auto"),
-        ("风扇 1 未能在 20 秒内达到 5000 RPM（实测 3000）", "Fan 1 didn’t reach its target within 20 s (target: 5000 RPM, actual: 3000 RPM)"),
+        (
+            "系统热压力升高（严重），已交回系统自动",
+            "Thermal pressure rose (Serious). Fans have returned to System Auto"
+        ),
+        (
+            "芯片温度持续达到 95 °C，已交回系统自动",
+            "The chip remained at or above 95 °C. Fans have returned to System Auto"
+        ),
+        (
+            "未能重新设定风扇转速（无法写入 F0Tg：vendor detail），已交回系统自动",
+            "Fan speeds couldn’t be reapplied (Can’t write F0Tg: vendor detail). Fans have returned to System Auto"
+        ),
+        (
+            "风扇 1 未能在 20 秒内达到 5000 RPM（实测 3000）",
+            "Fan 1 didn’t reach its target within 20 s (target: 5000 RPM, actual: 3000 RPM)"
+        ),
         ("风扇 1 转速异常（实测 400 RPM）", "Fan 1 speed is abnormal (actual: 400 RPM)"),
         ("风扇 1 仍为手动模式（F0md=1）", "Fan 1 is still in manual mode (F0md=1)"),
         ("风扇 1 没有可信的硬件转速范围（F0Mn/F0Mx）。", "Fan 1 has no reliable hardware speed range (F0Mn/F0Mx)."),
         ("风扇 1 未处于预期的自动模式（F0md=1）。", "Fan 1 is not in the expected automatic mode (F0md=1)."),
         ("风扇 1 未处于预期的手动模式（F0md=0）。", "Fan 1 is not in the expected manual mode (F0md=0)."),
         ("F0Ac 未返回可信的转速读数。", "F0Ac did not return a reliable fan speed reading."),
-        ("F0md 的类型、长度或属性不符合已知控制协议。", "F0md has a type, length, or attributes inconsistent with the known control protocol."),
+        (
+            "F0md 的类型、长度或属性不符合已知控制协议。",
+            "F0md has a type, length, or attributes inconsistent with the known control protocol."
+        ),
         ("无法读取 F0md：vendor detail", "Can’t read F0md: vendor detail"),
         ("无法写入 F0md：vendor detail", "Can’t write F0md: vendor detail"),
-        ("此 Mac 报告了 5 台风扇，超出已知的机型，暂不支持风扇控制。", "This Mac reports 5 fans, more than the known supported models. Fan control is unavailable."),
-        ("唤醒后未能恢复：无法读取 F0md：vendor detail", "Couldn’t restore control after waking: Can’t read F0md: vendor detail"),
-        ("未能确认风扇已交回系统自动控制：风扇 1 仍为手动模式（F0md=1）；vendor detail", "Couldn’t confirm that the fans returned to System Auto: Fan 1 is still in manual mode (F0md=1); vendor detail"),
+        (
+            "此 Mac 报告了 5 台风扇，超出已知的机型，暂不支持风扇控制。",
+            "This Mac reports 5 fans, more than the known supported models. Fan control is unavailable."
+        ),
+        (
+            "唤醒后未能恢复：无法读取 F0md：vendor detail",
+            "Couldn’t restore control after waking: Can’t read F0md: vendor detail"
+        ),
+        (
+            "未能确认风扇已交回系统自动控制：风扇 1 仍为手动模式（F0md=1）；vendor detail",
+            "Couldn’t confirm that the fans returned to System Auto: Fan 1 is still in manual mode (F0md=1); vendor detail"
+        ),
         ("未识别的原始错误", "未识别的原始错误"),
     ]
     for (wire, expected) in cases {
