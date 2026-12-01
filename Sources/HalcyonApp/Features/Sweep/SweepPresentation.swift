@@ -28,12 +28,17 @@ enum SweepFormat {
     }
     static func size(_ usage: SweepUsage?, isComplete: Bool) -> SweepSizeLabel {
         guard let usage else {
-            return SweepSizeLabel(text: "—", accessibilityText: String(localized: "未知大小"), isUnknown: true, isLowerBound: false)
+            return SweepSizeLabel(
+                text: "—", accessibilityText: String(localized: "未知大小"), isUnknown: true,
+                isLowerBound: false)
         }
         let value = bytes(usage.allocated)
         return isComplete
-            ? SweepSizeLabel(text: value, accessibilityText: value, isUnknown: false, isLowerBound: false)
-            : SweepSizeLabel(text: "≥ \(value)", accessibilityText: String(localized: "至少 \(value)"), isUnknown: false, isLowerBound: true)
+            ? SweepSizeLabel(
+                text: value, accessibilityText: value, isUnknown: false, isLowerBound: false)
+            : SweepSizeLabel(
+                text: "≥ \(value)", accessibilityText: String(localized: "至少 \(value)"),
+                isUnknown: false, isLowerBound: true)
     }
     /// Share of a whole, with one decimal under 10 % so small items do not all read as 0 %.
     static func share(_ value: Int64?, of total: Int64?) -> String? {
@@ -53,7 +58,8 @@ enum SweepFormat {
     static func pluralLocale(
         for bundle: Bundle = .main, formattingLocale: Locale = .current
     ) -> Locale {
-        let localization = bundle.bundleURL.pathExtension == "lproj"
+        let localization =
+            bundle.bundleURL.pathExtension == "lproj"
             ? bundle.bundleURL.deletingPathExtension().lastPathComponent
             : bundle.preferredLocalizations.first ?? formattingLocale.identifier
         let language = Locale.Language.Components(identifier: localization)
@@ -131,7 +137,9 @@ extension SweepSafety {
 extension SweepNode {
     var displayName: String {
         if case .aggregate = id {
-            return itemCount == 0 ? String(localized: "其余项目") : String(localized: "其余 \(itemCount) 项", locale: SweepFormat.pluralLocale())
+            return itemCount == 0
+                ? String(localized: "其余项目")
+                : String(localized: "其余 \(itemCount) 项", locale: SweepFormat.pluralLocale())
         }
         return name.isEmpty ? String(localized: "未命名项目") : name
     }
@@ -145,7 +153,9 @@ extension SweepNode {
         case .unavailable: "questionmark.folder"
         }
     }
-    var isDrillable: Bool { url != nil && !children.isEmpty && kind == .folder }
+    /// A folder whose rows were not materialised by the scan still holds items (its count covers
+    /// itself and every descendant), so it opens too: the view model expands it on demand.
+    var isDrillable: Bool { url != nil && kind == .folder && (!children.isEmpty || itemCount > 1) }
     /// Folder names read best from the start; file and bundle names keep their extension.
     var nameTruncation: Text.TruncationMode {
         switch kind {
@@ -174,8 +184,9 @@ struct SweepSafetyStyle {
 
 extension SweepScanCoverage {
     var summary: String {
-        String(localized:
-            "权限拒绝 \(permissionDenied) 处 · 其他不可读 \(otherUnreadable) 处 · 跳过挂载点 \(skippedMounts) 处",
+        String(
+            localized:
+                "权限拒绝 \(permissionDenied) 处 · 其他不可读 \(otherUnreadable) 处 · 跳过挂载点 \(skippedMounts) 处",
             locale: SweepFormat.pluralLocale())
     }
 }
