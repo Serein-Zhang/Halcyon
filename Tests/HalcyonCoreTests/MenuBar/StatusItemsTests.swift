@@ -9,16 +9,16 @@ private let statusLocale = Locale(identifier: "en_US")
 private func statusSnapshot(
     temperature: Double? = 62, fans: FanReadings = .fanless,
     sensors: [TemperatureSensor] = [], power: PowerReadings = PowerReadings(),
-    cpu: Double? = nil, system: SystemMetrics? = nil
+    cpu: Double? = nil, system: SystemMetrics? = nil, model: String = "Mac"
 ) -> HardwareSnapshot {
     HardwareSnapshot(
-        model: "Mac", pressure: .nominal,
+        model: model, pressure: .nominal,
         temperature: temperature.map { TemperatureReading(label: "primary", celsius: $0) },
         fans: fans, sensors: sensors, power: power, cpuUsage: cpu, system: system)
 }
 
-private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
-    FanReading(id: id, rpm: rpm, minimumRPM: nil, maximumRPM: nil)
+private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> FanReading {
+    FanReading(id: id, rpm: rpm, minimumRPM: nil, maximumRPM: maximum)
 }
 
 @Test func statusItemsMigrateEveryLegacyDisplayAndPreserveTheSensorID() throws {
@@ -193,4 +193,84 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
         statusSnapshot(), configuration: .init(items: [.init(kind: .temperature)], layout: .twoLines),
         unit: .celsius, locale: statusLocale)
     #expect(single.lines.count == 1 && single.text == "62°C")
+}
+
+@Test func statusItemSamplesFollowTemperatureUnitsAndRegionalFormattingWithoutChangingReadings() {
+    let configuration = StatusItemsConfiguration(items: [.init(kind: .temperature), .init(kind: .cpu)])
+    let snapshot = statusSnapshot(temperature: -12.4, cpu: 0.09)
+    for locale in [statusLocale, Locale(identifier: "zh_Hans_CN")] {
+        let result = StatusItemsText.make(snapshot, configuration: configuration, unit: .celsius, locale: locale)
+        let parts = result.lines[0]
+        #expect(parts.map(\.label) == ["", "CPU "])
+        #expect(parts.map(\.reading) == ["-12°C", "9%"])
+        #expect(parts.map(\.reservation) == [.sample("125.0°C"), .sample("100%")])
+    }
+
+    let french = Locale(identifier: "fr_FR")
+    let fahrenheit = StatusItemsText.make(snapshot, configuration: configuration, unit: .fahrenheit, locale: french)
+    #expect(fahrenheit.lines[0][0].reading == "10°F")
+    #expect(fahrenheit.lines[0][0].reservation == .sample("257,0°F"))
+    var unitless = configuration
+    unitless.showUnits = false
+    let hidden = StatusItemsText.make(snapshot, configuration: unitless, unit: .fahrenheit, locale: french)
+    #expect(hidden.lines[0].map(\.reservation) == [.sample("257,0"), .sample("100")])
+    #expect(hidden.lines[0].map(\.value) == ["10", "CPU 9"])
+    #expect(hidden.accessibilityText == fahrenheit.accessibilityText)
+    let unknownC = StatusItemsText.make(nil, configuration: configuration, unit: .celsius, locale: french)
+    let unknownF = StatusItemsText.make(nil, configuration: configuration, unit: .fahrenheit, locale: french)
+    #expect(unknownC.text == unknownF.text && unknownC != unknownF)
+}
+
+@Test func statusItemsReserveTheSelectedAndFastestFanRatedRangesAcrossPartialSamples() {
+    let configuration = StatusItemsConfiguration(items: [.init(kind: .fan, fanID: 0), .init(kind: .fastestFan)])
+    let initial = StatusItemsText.make(nil, configuration: configuration, unit: .celsius, locale: statusLocale)
+    #expect(initial.lines[0].map(\.reservation) == [.sample("20,000 RPM"), .sample("20,000 RPM")])
+    let rated = StatusItemsText.make(
+        statusSnapshot(fans: .available([statusFan(3, 1200, maximum: 12_500), statusFan(0, 3000, maximum: 8200)])),
+        configuration: configuration, unit: .celsius, locale: statusLocale, previous: initial)
+    #expect(rated.lines[0].map(\.label) == ["F1 ", ""])
+    #expect(rated.lines[0].map(\.reading) == ["3,000 RPM", "3,000 RPM"])
+    #expect(rated.lines[0].map(\.reservation) == [.sample("8,200 RPM"), .sample("12,500 RPM")])
+
+    let partial = StatusItemsText.make(
+        statusSnapshot(fans: .available([statusFan(0, nil), statusFan(3, 2000)])),
+        configuration: configuration, unit: .celsius, locale: statusLocale, previous: rated)
+    #expect(partial.lines[0].map(\.reading) == ["—", "—"])
+    #expect(partial.lines[0].map(\.reservation) == rated.lines[0].map(\.reservation))
+
+    let changed = StatusItemsText.make(
+        statusSnapshot(fans: .available([statusFan(0, 3000, maximum: 9999.8), statusFan(3, 1200)])),
+        configuration: configuration, unit: .celsius, locale: statusLocale, previous: partial)
+    #expect(changed.text == rated.text && changed != rated)
+    #expect(changed.lines[0].map(\.reservation) == [.sample("10,000 RPM"), .sample("12,500 RPM")])
+
+    var retargeted = configuration
+    retargeted.items[0].fanID = 2
+    retargeted.showUnits = false
+    let french = Locale(identifier: "fr_FR")
+    let missing = StatusItemsText.make(
+        nil, configuration: retargeted, unit: .celsius, locale: french, previous: rated)
+    #expect(missing.lines[0].map(\.reservation) == [
+        .sample(DisplayFormat.rpm(20_000, locale: french)), .sample(DisplayFormat.rpm(12_500, locale: french)),
+    ])
+    let differentMac = StatusItemsText.make(
+        statusSnapshot(fans: .notSampled, model: "Different Mac"),
+        configuration: configuration, unit: .celsius, locale: statusLocale, previous: changed)
+    #expect(differentMac == initial)
+}
+
+@Test func statusItemsKeepLocalizedFanlessSampleWhileReadingsAreUnavailable() {
+    let configuration = StatusItemsConfiguration(items: [.init(kind: .fastestFan)])
+    for language in [Locale(identifier: "en"), Locale(identifier: "zh-Hans")] {
+        let fanless = StatusItemsText.make(
+            statusSnapshot(), configuration: configuration, unit: .celsius, locale: statusLocale, language: language)
+        let expected = String(localized: LocalizedStringResource("无风扇", locale: language))
+        #expect(fanless.text == expected)
+        #expect(fanless.lines[0][0].reservation == .sample(expected))
+        let missing = StatusItemsText.make(
+            nil, configuration: configuration, unit: .celsius, locale: statusLocale,
+            language: language, previous: fanless)
+        #expect(missing.text == "—")
+        #expect(missing.lines[0][0].reservation == .sample(expected))
+    }
 }

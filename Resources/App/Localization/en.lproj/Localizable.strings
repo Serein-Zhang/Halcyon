@@ -1583,3 +1583,9 @@
 "有工具生效时，概览页会显示提示卡片；可从卡片停止当前工具，或打开日常工具页。" = "When a tool is active, Overview shows a notice card. Use it to stop the current tool or open the Everyday Tools page.";
 "在「快捷指令」App 中可使用「开始保持唤醒」「停止保持唤醒」和「获取保持唤醒状态」。" = "The Shortcuts app provides “Start Keep Awake,” “Stop Keep Awake,” and “Get Keep Awake Status.”";
 "在「设置」中关闭日常工具模块前，清晏会先尝试恢复所有生效中的工具；确认恢复后才会关闭模块。" = "Before you turn off the Everyday Tools module in Settings, Halcyon tries to restore all active tools and turns off the module only after restoration is confirmed.";
+/* 状态词与采样开销 */
+"风扇控制失败：%@" = "Fan control failed: %@";
+"风扇已交回系统自动控制：%@" = "The fans returned to System Auto: %@";
+"暂无法判断：系统热压力未知，主温度暂不可用。" = "Status uncertain: thermal pressure and primary temperature are unavailable.";
+"暂无法判断：系统热压力未知。" = "Status uncertain: thermal pressure is unknown.";
+"暂无法判断：主温度暂不可用。" = "Status uncertain: the primary temperature is unavailable.";

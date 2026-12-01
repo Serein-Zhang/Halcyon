@@ -99,8 +99,16 @@ package final class PanelState: ObservableObject {
     static let curveSensorLostMessage = String(localized: "曲线使用的传感器读不到，已交回系统自动。")
     private static let recheckInterval: TimeInterval = 10
 
-    @Published package var snapshot: HardwareSnapshot? {
-        didSet { updateControlSupport() }
+    package let snapshotUpdates = SampledValue<HardwareSnapshot?>(nil)
+    package var snapshot: HardwareSnapshot? {
+        get { snapshotUpdates.value }
+        set {
+            guard newValue != nil || snapshot != nil else { return }
+            // Keep old EnvironmentObject readers working on systems without Observation tracking.
+            if #unavailable(macOS 14) { objectWillChange.send() }
+            snapshotUpdates.modify { $0 = newValue }
+            updateControlSupport()
+        }
     }
     /// From the newest sample that established the fan inventory. Until one has, Apple silicon
     /// counts as beta; an Intel build never controls fans.

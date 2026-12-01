@@ -19,8 +19,8 @@ private func statusSnapshot(
         fans: fans, sensors: sensors, power: power, cpuUsage: cpu, system: system)
 }
 
-private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
-    FanReading(id: id, rpm: rpm, minimumRPM: nil, maximumRPM: nil)
+private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> FanReading {
+    FanReading(id: id, rpm: rpm, minimumRPM: nil, maximumRPM: maximum)
 }
 
 @Test @MainActor func statusItemsRendererBuildsTemplateImagesForBothLayouts() {
@@ -33,8 +33,8 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
         configuration: .init(items: [.init(kind: .temperature), .init(kind: .fastestFan)], layout: .twoLines, showIcons: true),
         unit: .celsius, locale: statusLocale)
     let brand = NSImage(size: NSSize(width: 22, height: 14))
-    let singleImage = StatusItemsRenderer.image(single, brandImage: brand, widths: StatusItemsWidthMemory())
-    let doubleImage = StatusItemsRenderer.image(double, brandImage: brand, widths: StatusItemsWidthMemory())
+    let singleImage = StatusItemsRenderer.image(single, brandImage: brand)
+    let doubleImage = StatusItemsRenderer.image(double, brandImage: brand)
     #expect(singleImage.isTemplate && doubleImage.isTemplate)
     #expect(singleImage.size.width > doubleImage.size.width)
     #expect(doubleImage.size.width > brand.size.width)
@@ -42,36 +42,34 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
 }
 
 @Test @MainActor func statusItemsRendererUsesMeasuredMediumDigitsAndOpticalSpacing() {
-    let presentation = StatusItemsPresentation(
-        lines: [[
-            .init(symbol: "thermometer.medium", value: "98°C", accessibilityValue: "Temperature 98°C"),
-            .init(symbol: "fan", value: "6,400 RPM", accessibilityValue: "Fan 6,400 RPM"),
-        ]], showIcons: false)
+    let presentation = StatusItemsText.make(
+        statusSnapshot(temperature: 98.4, fans: .available([statusFan(0, 6400, maximum: 6400)])),
+        configuration: .init(items: [.init(kind: .temperature), .init(kind: .fastestFan)]),
+        unit: .celsius, locale: statusLocale)
     let attributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
     ]
-    let textWidth = presentation.lines[0].reduce(CGFloat.zero) {
-        $0 + NSAttributedString(string: $1.value, attributes: attributes).size().width
+    let textWidth = ["125.0°C", "6,400 RPM"].reduce(CGFloat.zero) {
+        $0 + NSAttributedString(string: $1, attributes: attributes).size().width
     }
-    let plain = StatusItemsRenderer.image(presentation, widths: StatusItemsWidthMemory())
+    let plain = StatusItemsRenderer.image(presentation)
     #expect(plain.size.width == ceil(textWidth + 10))
     #expect(plain.size.height == 22)
 
     let withIcons = StatusItemsRenderer.image(
-        StatusItemsPresentation(lines: presentation.lines, showIcons: true), widths: StatusItemsWidthMemory())
+        StatusItemsPresentation(lines: presentation.lines, showIcons: true))
     #expect(withIcons.size.width == ceil(textWidth + 10 + 2 * (11 + 3)))
 
     let brand = NSImage(size: NSSize(width: 22, height: 14))
-    let withBrand = StatusItemsRenderer.image(
-        presentation, brandImage: brand, widths: StatusItemsWidthMemory())
+    let withBrand = StatusItemsRenderer.image(presentation, brandImage: brand)
     #expect(withBrand.size.width == plain.size.width + 22 + 6)
-    #expect(presentation.accessibilityText == "Temperature 98°C, Fan 6,400 RPM")
+    #expect(presentation.text == "98°C  6,400 RPM")
 }
 
 @Test @MainActor func statusItemsRendererKeepsIconOnlyAndUnavailableReadingsLegible() {
     let brand = NSImage(size: NSSize(width: 22, height: 14))
     let iconOnly = StatusItemsRenderer.image(
-        StatusItemsPresentation(lines: [], showIcons: false), brandImage: brand, widths: StatusItemsWidthMemory())
+        StatusItemsPresentation(lines: [], showIcons: false), brandImage: brand)
     #expect(iconOnly.size == NSSize(width: 22, height: 22))
     #expect(iconOnly.isTemplate)
 
@@ -81,75 +79,86 @@ private func statusFan(_ id: Int, _ rpm: Double?) -> FanReading {
             items: [.init(kind: .temperature), .init(kind: .fastestFan)],
             layout: .twoLines, showIcons: true),
         unit: .celsius, locale: statusLocale)
-    let image = StatusItemsRenderer.image(unavailable, widths: StatusItemsWidthMemory())
+    let image = StatusItemsRenderer.image(unavailable)
     #expect(image.size.width > 8 + 3)
     #expect(image.size.height >= 22 && image.size.height <= 26)
     #expect(unavailable.text == "—\n—")
 }
 
-@MainActor
-private func statusImageWidth(
-    _ lines: [[String]], widths: StatusItemsWidthMemory, symbol: String = "cpu"
-) -> CGFloat {
-    let presentation = StatusItemsPresentation(lines: lines.map { line in
-        line.map { .init(symbol: symbol, value: $0, accessibilityValue: $0) }
-    }, showIcons: false)
-    return StatusItemsRenderer.image(presentation, widths: widths).size.width
-}
+@Test @MainActor func statusItemsWidthIsStableAcrossMissingAndNormalReadingsInBothLayouts() {
+    for layout in StatusItemsConfiguration.Layout.allCases {
+        var configuration = StatusItemsConfiguration(
+            items: [.init(kind: .temperature), .init(kind: .fan), .init(kind: .cpu)], layout: layout)
+        let initial = StatusItemsText.make(nil, configuration: configuration, unit: .celsius, locale: statusLocale)
+        let rated = StatusItemsText.make(
+            statusSnapshot(temperature: -20, fans: .available([statusFan(0, 0, maximum: 9200)]), cpu: 0.09),
+            configuration: configuration, unit: .celsius, locale: statusLocale, previous: initial)
+        let higher = StatusItemsText.make(
+            statusSnapshot(temperature: 124.9, fans: .available([statusFan(0, 9199)]), cpu: 1),
+            configuration: configuration, unit: .celsius, locale: statusLocale, previous: rated)
+        let missing = StatusItemsText.make(
+            nil, configuration: configuration, unit: .celsius, locale: statusLocale, previous: higher)
 
-@Test @MainActor func statusItemsWidthDoesNotShrinkWhenDigitsFallBack() {
-    let widths = StatusItemsWidthMemory()
-    let oneDigit = statusImageWidth([["CPU 9%"]], widths: widths)
-    let twoDigits = statusImageWidth([["CPU 10%"]], widths: widths)
-    let threeDigits = statusImageWidth([["CPU 100%"]], widths: widths)
-    #expect(oneDigit < twoDigits && twoDigits < threeDigits)
-    #expect(statusImageWidth([["CPU 9%"]], widths: widths) == threeDigits)
-}
+        #expect(missing.text == initial.text && missing != initial)
+        #expect(rated.lines[0][0].reading == "-20°C")
+        #expect(higher.text.contains("CPU 100%"))
+        let width = StatusItemsRenderer.image(rated).size.width
+        #expect(width < StatusItemsRenderer.image(initial).size.width)
+        #expect(StatusItemsRenderer.image(higher).size.width == width)
+        #expect(StatusItemsRenderer.image(missing).size.width == width)
 
-@Test @MainActor func statusItemsWidthKeepsUnitlessAndUnavailableReadingsSeparate() {
-    let widths = StatusItemsWidthMemory()
-    let widest = statusImageWidth([["CPU 100%"]], widths: widths)
-    let unitless = statusImageWidth([["CPU 9"]], widths: widths)
-    #expect(unitless < widest)
-    #expect(unitless == statusImageWidth([["CPU 9"]], widths: StatusItemsWidthMemory()))
-    let unavailable = statusImageWidth([["CPU —"]], widths: widths)
-    #expect(unavailable < widest)
-    #expect(unavailable == statusImageWidth([["CPU —"]], widths: StatusItemsWidthMemory()))
-    #expect(statusImageWidth([["CPU 9%"]], widths: widths) == widest)
-}
-
-@Test @MainActor func statusItemsWidthSharesNetworkUnitsAndNumberSeparators() {
-    let widths = StatusItemsWidthMemory()
-    let widest = statusImageWidth([["↓1\u{202F}000,0 MB/s"]], widths: widths, symbol: "arrow.down")
-    for rate in ["↓1\u{00A0}B/s", "↓1.2 KB/s", "↓1.2 GB/s", "↓1.2 TB/s"] {
-        #expect(statusImageWidth([[rate]], widths: widths, symbol: "arrow.down") == widest)
+        configuration.showUnits = false
+        let unitless = StatusItemsText.make(
+            nil, configuration: configuration, unit: .celsius, locale: statusLocale, previous: missing)
+        #expect(unitless.text == missing.text && unitless != missing)
+        #expect(StatusItemsRenderer.image(unitless).size.width < width)
     }
 }
 
-@Test @MainActor func statusItemsWidthReservesEachSlotInBothLinesIndependently() {
-    let widths = StatusItemsWidthMemory()
-    let symbol = "fanblades"
-    let short = "F1 0 RPM"
-    let long = "F1 1,995 RPM"
-    let initial = statusImageWidth([[long, short], [short, short]], widths: widths, symbol: symbol)
-    // A long value in the other row and column must not be added to the first row's reserve.
-    let otherRow = statusImageWidth([[short, short], [short, long]], widths: widths, symbol: symbol)
-    #expect(otherRow == initial)
-    #expect(statusImageWidth([[short, short], [short, short]], widths: widths, symbol: symbol) == initial)
-    let wider = statusImageWidth([[short, short], [long, short]], widths: widths, symbol: symbol)
-    #expect(wider > initial)
-    #expect(statusImageWidth([[short, short], [short, short]], widths: widths, symbol: symbol) == wider)
+@Test @MainActor func statusItemsWidthDisplaysFanOverflowInFullThenReturnsToRatedWidth() {
+    let configuration = StatusItemsConfiguration(items: [.init(kind: .fan)])
+    func presentation(_ rpm: Double, maximum: Double? = nil, previous: StatusItemsPresentation? = nil)
+        -> StatusItemsPresentation
+    {
+        StatusItemsText.make(
+            statusSnapshot(fans: .available([statusFan(0, rpm, maximum: maximum)])),
+            configuration: configuration, unit: .celsius, locale: statusLocale, previous: previous)
+    }
+    let initial = presentation(0.5, maximum: 9500)
+    let overflow = presentation(1_234_567, previous: initial)
+    let restored = presentation(8300, previous: overflow)
+    #expect(initial.text == "F1 <1 RPM")
+    #expect(overflow.text == "F1 1,234,567 RPM")
+    #expect(restored.text == "F1 8,300 RPM")
+    let width = StatusItemsRenderer.image(initial).size.width
+    let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
+    let fullWidth = ["F1 ", "1,234,567 RPM"].reduce(CGFloat.zero) {
+        $0 + NSAttributedString(string: $1, attributes: attributes).size().width
+    }
+    let overflowWidth = StatusItemsRenderer.image(overflow).size.width
+    #expect(overflowWidth > width && overflowWidth == ceil(fullWidth))
+    #expect(StatusItemsRenderer.image(restored).size.width == width)
 }
 
-@Test @MainActor func statusItemsKeepLabelsBesideIconsAndReserveOnlyTheReading() {
-    let cases: [(value: String, label: String, reading: String)] = [
-        ("CPU 9%", "CPU ", "9%"), ("MEM 56%", "MEM ", "56%"), ("F1 1,995 RPM", "F1 ", "1,995 RPM"),
-        ("↓2.4 MB/s", "↓", "2.4 MB/s"), ("↑—", "↑", "—"), ("61°C", "", "61°C"),
-        ("CPU —", "CPU ", "—"), ("—", "", "—"), ("1,995", "", "1,995"), ("无风扇", "", "无风扇"),
-    ]
-    for (value, label, reading) in cases {
-        let split = StatusItemsRenderer.split(value)
-        #expect(split.label == label && split.reading == reading, "\(value)")
+@Test @MainActor func statusItemsNetworkWidthCoversAllUnitsAndBothRoundingBoundaries() {
+    for locale in [statusLocale, Locale(identifier: "fr_FR")] {
+        for showUnits in [true, false] {
+            let configuration = StatusItemsConfiguration(items: [.init(kind: .networkDownload)], showUnits: showUnits)
+            let initial = StatusItemsText.make(nil, configuration: configuration, unit: .celsius, locale: locale)
+            let width = StatusItemsRenderer.image(initial).size.width
+            #expect(initial.text == "↓—")
+            for rate in [0.0, 999.7, 1_000, 9_999, 10_000, 999_999, 1e6, 1e9, 1e12, 1e15] {
+                var system = SystemMetrics()
+                system.networkDownloadBytesPerSecond = rate
+                let measured = StatusItemsText.make(
+                    statusSnapshot(system: system), configuration: configuration, unit: .celsius, locale: locale)
+                #expect(StatusItemsRenderer.image(measured).size.width == width, "rate \(rate), locale \(locale)")
+                if locale == statusLocale && showUnits {
+                    if rate == 999.7 { #expect(measured.text == "↓1,000 B/s") }
+                    if rate == 9_999 { #expect(measured.text == "↓10.0 KB/s") }
+                }
+            }
+        }
     }
 }
 
