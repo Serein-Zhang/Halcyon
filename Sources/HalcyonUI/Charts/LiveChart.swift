@@ -77,7 +77,11 @@ package struct LiveChart: View {
             interval: readingInterval, fitsDataSpan: fitsDataSpan)
         let key = ChartSnapshotKey(input: input, colorScheme: colorScheme, themeID: halcyonTheme.id)
         let displayed = snapshotCache.value(for: key, active: surfaceIsActive) { previous in
-            makeSnapshot(previous: previous?.scale == scale ? previous?.axis : nil)
+            let previousAxis = previous.flatMap { snapshot in
+                snapshot.scale == scale && snapshot.lines.contains(where: { !$0.points.isEmpty })
+                    ? snapshot.axis : nil
+            }
+            return makeSnapshot(previous: previousAxis)
         }
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             header(displayed)
