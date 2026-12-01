@@ -176,7 +176,7 @@ private struct HelpStatusWordsCard: View {
             .padding(.vertical, DesignTokens.Spacing.x1)
         } footer: {
             HelpFootnote(
-                String(localized: "同时出现多个信号时，以最严重的一项为准。从「风起」回落后，会先显示「微澜」确认稳定 1 分钟，再回到「清晏」。"))
+                String(localized: "同时有多个信号时，以最严重的一项为准。「风起」后，须等异常信号全部消退并稳定 1 分钟才会回到「清晏」；确认期间显示「微澜」。"))
         }
     }
 

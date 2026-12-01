@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 
 @testable import HalcyonApp
@@ -24,6 +25,19 @@ struct HelpContentTests {
         #expect(results.questions.contains { $0.id == "sweep-restore" })
         #expect(results.modules.contains { $0.page == .sweep })
         #expect(!results.questions.contains { $0.id == "fans-pricing" })
+    }
+
+    @Test(arguments: [
+        ("exFAT", "sweep-restore"),
+        ("应用数据", "sweep-app-data"),
+        ("输入监控", "everyday-permissions"),
+        ("仅系统", "everyday-awake-desktop"),
+        ("已使用的交换", "readings-memory"),
+        ("容量保持率", "readings-battery-health"),
+    ])
+    func searchFindsAnswersByTheirRealTerms(query: String, questionID: String) {
+        let results = HelpResults(content, query: query, enabledModules: allModules)
+        #expect(results.questions.contains { $0.id == questionID })
     }
 
     @Test func multipleTermsMustMatchTheSameItem() {
@@ -56,6 +70,31 @@ struct HelpContentTests {
         #expect(disabledShortcutIDs.contains("page-overview"))
         #expect(disabledShortcutIDs.contains("page-help"))
         #expect(disabledShortcutIDs.contains("page-settings"))
+    }
+
+    @Test @MainActor func appShortcutsMatchTheMenus() {
+        let target = NSObject()
+        let menu = MainMenu(application: NSApplication.shared, commandTarget: target, updateItem: NSMenuItem())
+        let model = AppModel(settings: AppSettings())
+        model.applyModules(allModules)
+        menu.updateVisiblePages(using: model)
+
+        let menuKeys = menu.main.items.compactMap(\.submenu).flatMap(\.items).compactMap { item -> String? in
+            guard !item.keyEquivalent.isEmpty else { return nil }
+            let modifiers: [(NSEvent.ModifierFlags, String)] = [
+                (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
+            ]
+            return modifiers.compactMap { flag, symbol in
+                item.keyEquivalentModifierMask.contains(flag) ? symbol : nil
+            }.joined() + item.keyEquivalent.uppercased()
+        }
+        let helpKeys = content.shortcuts.filter {
+            switch $0.group {
+            case .pages, .window, .editing: true
+            case .menuBarItems, .global: false
+            }
+        }.flatMap(\.combinations).map { $0.joined() }
+        #expect(helpKeys.sorted() == menuKeys.sorted())
     }
 
     @Test func diskQueryShowsWarningsInStatusOrder() {

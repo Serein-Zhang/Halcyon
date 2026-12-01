@@ -94,12 +94,13 @@ struct HelpQuestion: Identifiable, Sendable {
 /// records it in Settings.
 struct HelpShortcut: Identifiable, Sendable {
     enum Group: CaseIterable, Sendable {
-        case pages, window, menuBarItems, global
+        case pages, window, editing, menuBarItems, global
 
         var title: String {
             switch self {
             case .pages: String(localized: "页面")
             case .window: String(localized: "窗口与外观")
+            case .editing: String(localized: "编辑")
             case .menuBarItems: String(localized: "菜单栏项目")
             case .global: String(localized: "全局快捷键")
             }
@@ -108,9 +109,11 @@ struct HelpShortcut: Identifiable, Sendable {
         var note: String? {
             switch self {
             case .pages: String(localized: "关闭的模块没有对应的页面快捷键。")
-            case .window: nil
-            case .menuBarItems: String(localized: "在「设置 › 菜单栏」中选中一个项目后使用。")
-            case .global: String(localized: "默认全部关闭。在「设置 › 快捷键」中录制后，在任何应用中都能使用。")
+            case .window, .editing: nil
+            case .menuBarItems:
+                String(localized: "在「设置 › 菜单栏 › 菜单栏项目」列表中使用。")
+            case .global:
+                String(localized: "默认全部关闭。在「设置 › 快捷键 › 全局快捷键」中录制；注册成功后可在其他应用中使用，无需辅助功能权限。折扇关闭时，风扇快捷键不生效。")
             }
         }
     }
@@ -196,6 +199,7 @@ enum HelpKeys {
             case "⇧": "Shift"
             case "↑": String(localized: "上箭头")
             case "↓": String(localized: "下箭头")
+            case "⌫": String(localized: "删除键")
             case ",": String(localized: "逗号")
             case "?": String(localized: "问号")
             default: key
@@ -302,9 +306,9 @@ struct HelpContent: Sendable {
                 level: .attention, title: String(localized: "微澜"),
                 summary: String(localized: "有信号值得留意"),
                 signals: [
-                    String(localized: "系统热压力有所上升"),
-                    String(localized: "内存压力偏高"),
-                    String(localized: "磁盘剩余空间低于 15%"),
+                    String(localized: "系统热压力为轻度"),
+                    String(localized: "内存压力为警告"),
+                    String(localized: "磁盘剩余空间为 5% 至不足 15%"),
                     String(localized: "处理器占用持续高于 30% 达 5 分钟"),
                     String(localized: "温度持续高于 80 °C 达 1 分钟"),
                 ]),
@@ -312,8 +316,8 @@ struct HelpContent: Sendable {
                 level: .elevated, title: String(localized: "风起"),
                 summary: String(localized: "需要尽快处理"),
                 signals: [
-                    String(localized: "系统热压力较高或危急"),
-                    String(localized: "内存压力处于高位"),
+                    String(localized: "系统热压力为严重或危急"),
+                    String(localized: "内存压力为严重"),
                     String(localized: "磁盘剩余空间低于 5%"),
                     String(localized: "温度持续达到 95 °C 达 5 秒"),
                 ]),
@@ -325,7 +329,7 @@ struct HelpContent: Sendable {
         [
             HelpReading(
                 id: "temperature", symbol: "thermometer.medium", title: String(localized: "温度"),
-                detail: String(localized: "传感器报告的读数。Apple 芯片以芯片 die 传感器为主温度，Intel 机型使用 TC0P；散热页列出所有可读的传感器。")),
+                detail: String(localized: "原生 Apple 芯片构建使用最高的有效 PMU tdie 读数，不是 CPU 核心温度；Intel 构建使用 TC0P（CPU 邻近温度）。")),
             HelpReading(
                 id: "pressure", symbol: "gauge.with.dots.needle.33percent",
                 title: String(localized: "系统热压力"),
@@ -347,22 +351,22 @@ struct HelpContent: Sendable {
                 summary: String(localized: "状态词与原因、主温度、关键读数和近 1 分钟的走势。点「自定义」选择要显示的读数和摘要，并调整顺序。")),
             HelpModuleGuide(
                 page: .performance,
-                summary: String(localized: "整机 CPU 占用（0–100%，并换算成约等于几个核心满载）、逐核占用与平均负载，以及内存、GPU、磁盘读写和网络速率的历史。")),
+                summary: String(localized: "查看 CPU 整体占用（0–100%）、逐逻辑核心占用与平均负载，以及内存压力、GPU、磁盘读写和网络速率。")),
             HelpModuleGuide(
                 page: .sensors,
-                summary: String(localized: "所有可读的温度传感器，按芯片、固态硬盘、电池等分组。可以搜索、收藏、加入菜单栏、为单个传感器设温度提醒，并导出 CSV。")),
+                summary: String(localized: "温度传感器按芯片、固态硬盘、电池等分组，SMC 原始键另列。可搜索、收藏、加入菜单栏，在传感器详情里设置独立提醒，并导出 CSV。")),
             HelpModuleGuide(
                 page: .batteryPower,
-                summary: String(localized: "电量、充电状态与剩余时间，电池健康（最大容量、循环次数、温度），以及整机功耗、适配器输入和电池功率；电池功率为负表示正在放电。")),
+                summary: String(localized: "查看电量、充电状态、剩余时间与电池健康（容量保持率、循环次数和温度），以及整机功耗、适配器输入和电池功率。电池功率为负表示正在放电。")),
             HelpModuleGuide(
                 page: .fanControl,
-                summary: String(localized: "在支持的 Mac 上切换风扇模式：系统自动、均衡、强劲、全速、预设、自定义转速和温度曲线；自动规则可按电源、CPU 或温度自动切换。")),
+                summary: String(localized: "在「风扇模式」卡查看后台助手状态，切换系统自动、均衡、强劲、全速或自定义转速。折扇也支持预设、温度曲线和自动规则。")),
             HelpModuleGuide(
                 page: .sweep,
-                summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看。选中的项目默认移入废纸篓，可以从废纸篓恢复。")),
+                summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看，也可按应用或类别浏览。选中的项目默认移入废纸篓。")),
             HelpModuleGuide(
                 page: .dailyTools,
-                summary: String(localized: "保持唤醒、临时隐藏桌面图标，以及让显示器睡眠、锁定屏幕、启动屏幕保护程序、推出全部外置磁盘等一次性操作。")),
+                summary: String(localized: "保持唤醒、临时隐藏桌面图标、键盘清洁；也可让显示器睡眠、锁定屏幕、启动屏幕保护程序，或逐盘尝试推出外置物理磁盘。")),
         ]
     }
 
@@ -380,6 +384,19 @@ struct HelpContent: Sendable {
                     String(localized: "常见原因：刚启动，首次采样还没完成；这台 Mac 没有对应的硬件，例如没有电池，或部分机型读不到 GPU 占用；传感器暂时不可读。"),
                 ]),
             HelpQuestion(
+                id: "readings-memory", topic: .readings,
+                question: String(localized: "性能页的内存读数是怎么分的？"),
+                answer: [
+                    String(localized: "已用内存包括 App 内存、联动和被压缩内存；已缓存文件可回收，不计入已用。"),
+                    String(localized: "「已使用的交换」显示已用的交换空间。macOS 会按需扩展交换文件，因此这里不显示交换空间总量。"),
+                ]),
+            HelpQuestion(
+                id: "readings-battery-health", topic: .readings,
+                question: String(localized: "容量保持率和系统设置的「最大容量」一样吗？"),
+                answer: [
+                    String(localized: "容量保持率 = 满充容量 ÷ 设计容量（取自 AppleSmartBattery 的 AppleRawMaxCapacity 与 DesignCapacity），可能与系统设置里的「最大容量」不同。"),
+                ]),
+            HelpQuestion(
                 id: "fans-helper", topic: .fans,
                 question: String(localized: "为什么要安装后台助手，并输入一次管理员密码？"),
                 answer: [
@@ -389,7 +406,7 @@ struct HelpContent: Sendable {
                 id: "fans-helper-manage", topic: .fans,
                 question: String(localized: "如何更新、重新安装或卸载后台助手？"),
                 answer: [
-                    String(localized: "首次切换到非自动模式时会提示安装。之后在「设置 › 折扇 › 后台助手」中操作：清晏更新后显示「更新…」，助手无法连接时可以「重新安装…」，也可以「卸载…」。"),
+                    String(localized: "首次请求非自动模式时，若尚未安装助手，会提示安装。「折扇 › 风扇模式」卡显示助手状态；到「设置 › 折扇 › 后台助手」管理。助手显示「需要更新」时点「更新…」；助手没有响应时，先到「系统设置 › 通用 › 登录项」确认允许了清晏的后台项目，或点「重新安装…」。"),
                     String(localized: "卸载前会先把风扇交回系统自动，并再次请求管理员授权；之后切换到非自动模式需要重新安装。"),
                 ]),
             HelpQuestion(
@@ -398,7 +415,7 @@ struct HelpContent: Sendable {
                 answer: [
                     String(localized: "退出清晏、与清晏的连接中断或 Mac 睡眠时，后台助手会把风扇交回系统自动；唤醒后若原连接仍在，会尝试恢复。"),
                     String(localized: "助手每秒检查一次。系统热压力为严重、危急或未知，或芯片温度连续 5 次达到 95 °C 时会交回；当所有目标都达到各自最高转速的 95% 以上时，这两项保护不会降低转速。"),
-                    String(localized: "连续 3 次读不到风扇状态、20 秒内未达到允许的目标误差、稳定后实际转速连续 5 次低于最低转速的 50%，或一分钟内再次被其他软件改动时，也会交回。曲线使用的传感器连续 10 秒不可读时同样会交回。"),
+                    String(localized: "连续 3 次读不到风扇状态、20 秒内未达到允许的目标误差，或稳定后实际转速连续 5 次低于最低转速的 50% 时，也会交回。风扇模式被系统或其他软件改动后会重设一次，若一分钟内再被改动则交回。曲线使用的传感器连续 10 秒不可读时同样会交回。"),
                     String(localized: "芯片温度不可读时无法进行温度保护，助手仍会检查系统热压力和风扇状态。若无法确认已经交回，请重启 Mac。"),
                 ]),
             HelpQuestion(
@@ -406,7 +423,7 @@ struct HelpContent: Sendable {
                 question: String(localized: "各个风扇模式有什么区别？"),
                 answer: [
                     String(localized: "系统自动由 macOS 调节。均衡、强劲和全速分别按每台风扇可用转速范围的 50%、75% 和 100% 计算固定目标；预设和自定义使用你指定的转速。"),
-                    String(localized: "曲线依据所选温度传感器计算目标，并对变化做平滑和限速。自动规则在接通电源或使用电池、CPU 占用或温度持续达到设定值时切换模式，条件结束后恢复原来的模式；手动切换会暂停正在生效的规则，直到它的条件结束。"),
+                    String(localized: "曲线依据所选温度传感器计算目标，并对变化做平滑和限速。电源规则随电源变化立即切换；CPU 和温度规则需达到设定阈值和时长。条件结束后恢复你选择的模式；手动切换会暂停当前满足的规则，直到条件结束。"),
                 ]),
             HelpQuestion(
                 id: "fans-support", topic: .fans,
@@ -418,22 +435,43 @@ struct HelpContent: Sendable {
                 id: "fans-pricing", topic: .fans,
                 question: String(localized: "风扇控制如何收费？"),
                 answer: [
-                    String(localized: "监测免费。首次使用风扇控制时开始 14 天试用；试用结束后，非自动模式、预设、曲线和自动规则需要清晏 Pro 许可证。"),
+                    String(localized: "监测免费。首次请求非自动风扇模式时开始 14 天试用；试用结束后，非自动模式、预设、曲线和自动规则需要清晏 Pro 许可证。"),
                     String(localized: "许可证在「设置 › 折扇 › 清晏 Pro」中输入，在本机离线验证。"),
                 ]),
             HelpQuestion(
                 id: "sweep-restore", topic: .sweep,
                 question: String(localized: "拂尘清理的文件去哪了？还能恢复吗？"),
                 answer: [
-                    String(localized: "默认移入废纸篓，清空废纸篓之前都可以恢复。"),
-                    String(localized: "「直接删除（不可撤销）」每次都要单独确认，确认界面写明数量与总大小，1 分钟内有效；系统保护位置和没有扫描过的路径不能直接删除。所在卷没有废纸篓时只会报告失败，不会自动改为直接删除。"),
+                    String(localized: "默认移入废纸篓。结果里有「撤销」时，可在拂尘中恢复支持撤销的项目。外置 exFAT 磁盘上移入废纸篓的项目只能在访达废纸篓中恢复，恢复时请保持磁盘连接。"),
+                    String(localized: "「直接删除（不可撤销）」不会经过废纸篓，每次都须单独确认。确认界面显示扫描时的项目数量与分配大小，1 分钟内有效。没有扫描过的路径不能直接删除；所在卷没有废纸篓时只报告失败，不会自动改为直接删除。"),
+                ]),
+            HelpQuestion(
+                id: "sweep-app-data", topic: .sweep,
+                question: String(localized: "为什么有些应用数据不能清理？"),
+                answer: [
+                    String(localized: "应用数据目录本身不可选；目录下未受保护的各应用文件夹可逐项选中，但只能移入废纸篓。正在运行的应用及其数据受保护；移除应用数据还可能重置该应用的状态。"),
                 ]),
             HelpQuestion(
                 id: "sweep-coverage", topic: .sweep,
                 question: String(localized: "为什么拂尘的统计和「关于本机」不一样，或者有文件夹读不到？"),
                 answer: [
                     String(localized: "拂尘只统计你选择的范围，而且只在同一卷内统计；显示的是分配大小，不等于 APFS 去重后的实际占用。"),
-                    String(localized: "没有读取权限的位置会如实记为未读，而不是当成空的；在系统设置中给清晏「完全磁盘访问」可以扩大可读范围。系统保护目录只读展示。"),
+                    String(localized: "没有读取权限的位置会如实记为未读，而不是当成空的。在「系统设置 › 隐私与安全性 › 完全磁盘访问」中允许清晏可扩大可读范围，但系统保护目录仍只读。"),
+                ]),
+            HelpQuestion(
+                id: "everyday-awake-desktop", topic: .everyday,
+                question: String(localized: "保持唤醒和隐藏桌面图标会改变系统设置吗？"),
+                answer: [
+                    String(localized: "保持唤醒可选「仅系统」或「系统与显示器」，只防止闲置睡眠，不阻止合盖或手动睡眠，也不会点亮已熄灭的显示器。"),
+                    String(localized: "按屏覆盖原静态壁纸，不移动文件、不更改访达或偏好；不支持动态或视频壁纸。遮罩仅改变视觉，并非隐私保护，鼠标可穿透并操作桌面。"),
+                ]),
+            HelpQuestion(
+                id: "everyday-permissions", topic: .everyday,
+                question: String(localized: "日常工具哪些操作需要系统权限？"),
+                answer: [
+                    String(localized: "键盘清洁固定 30 秒，只屏蔽键盘，仍可用鼠标停止。它需要「辅助功能」和「输入监控」权限；「锁定屏幕」只需要「辅助功能」权限。"),
+                    String(localized: "可从日常工具页的权限提示打开相应系统设置。其余工具不需要辅助功能或输入监控权限；所有日常工具都不使用风扇后台助手。"),
+                    String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
                 ]),
             HelpQuestion(
                 id: "everyday-close", topic: .everyday,
@@ -445,20 +483,20 @@ struct HelpContent: Sendable {
                 id: "everyday-menu-bar", topic: .everyday,
                 question: String(localized: "如何调整菜单栏里显示的读数？"),
                 answer: [
-                    String(localized: "在「设置 › 菜单栏」中添加或移除菜单栏项目；选中一个项目后按 ⌥↑ 或 ⌥↓ 调整顺序。"),
+                    String(localized: "在「设置 › 菜单栏 › 菜单栏项目」中添加或移除读数。选中一个项目后，按 ⌥↑ 或 ⌥↓ 移动，按 ⌫ 移除。"),
                 ]),
             HelpQuestion(
                 id: "everyday-login", topic: .everyday,
                 question: String(localized: "如何让清晏在登录时自动打开？"),
                 answer: [
-                    String(localized: "在「设置 › 通用」中打开「登录时启动」。如果 macOS 要求批准，按提示在系统设置的「登录项」中允许清晏。"),
+                    String(localized: "在「设置 › 通用 › 启动」中打开「登录时启动」。如果 macOS 要求批准，按提示到「系统设置 › 通用 › 登录项」中允许清晏。"),
                 ]),
             HelpQuestion(
                 id: "privacy-network", topic: .privacy,
                 question: String(localized: "清晏会把我的数据发出本机吗？"),
                 answer: [
                     String(localized: "不会。清晏不收集或上传硬件读数、许可证或个人资料，也没有分析或广告跟踪；监测和许可证验证都在本机完成。"),
-                    String(localized: "联网只用于检查更新（可在「设置 › 关于」中关闭自动检查），以及打开你主动点击的网页链接。"),
+                    String(localized: "清晏只在配置了更新源时检查或下载更新。可在「设置 › 关于 › 更新」中关闭「自动检查更新」；你主动打开的网页链接由浏览器访问。"),
                 ],
                 action: .privacy),
             HelpQuestion(
@@ -471,8 +509,7 @@ struct HelpContent: Sendable {
         ]
     }
 
-    /// The main menu (`AppDelegate+Windows`), the menu-bar item list in Settings and the
-    /// global shortcuts (`HotkeyAction`).
+    /// `MainMenu`, the menu-bar item list in Settings and global shortcuts (`HotkeyAction`).
     private static func makeShortcuts() -> [HelpShortcut] {
         let pages: [(SidebarPage, String)] = [
             (.overview, "1"), (.performance, "2"), (.sensors, "3"), (.batteryPower, "4"),
@@ -509,14 +546,41 @@ struct HelpContent: Sendable {
                 id: "window-hide", group: .window, title: String(localized: "隐藏清晏"),
                 combinations: [["⌘", "H"]]),
             HelpShortcut(
+                id: "window-hide-others", group: .window, title: String(localized: "隐藏其他"),
+                combinations: [["⌥", "⌘", "H"]]),
+            HelpShortcut(
                 id: "window-quit", group: .window, title: String(localized: "退出清晏"),
                 combinations: [["⌘", "Q"]]),
+            HelpShortcut(
+                id: "edit-undo", group: .editing, title: String(localized: "撤销"),
+                combinations: [["⌘", "Z"]]),
+            HelpShortcut(
+                id: "edit-redo", group: .editing, title: String(localized: "重做"),
+                combinations: [["⇧", "⌘", "Z"]]),
+            HelpShortcut(
+                id: "edit-cut", group: .editing, title: String(localized: "剪切"),
+                combinations: [["⌘", "X"]]),
+            HelpShortcut(
+                id: "edit-copy", group: .editing, title: String(localized: "复制"),
+                combinations: [["⌘", "C"]]),
+            HelpShortcut(
+                id: "edit-paste", group: .editing, title: String(localized: "粘贴"),
+                combinations: [["⌘", "V"]]),
+            HelpShortcut(
+                id: "edit-select-all", group: .editing, title: String(localized: "全选"),
+                combinations: [["⌘", "A"]]),
+            HelpShortcut(
+                id: "menu-bar-select", group: .menuBarItems, title: String(localized: "选择相邻项目"),
+                combinations: [["↑"], ["↓"]]),
             HelpShortcut(
                 id: "menu-bar-up", group: .menuBarItems, title: String(localized: "上移选中的项目"),
                 combinations: [["⌥", "↑"]]),
             HelpShortcut(
                 id: "menu-bar-down", group: .menuBarItems, title: String(localized: "下移选中的项目"),
                 combinations: [["⌥", "↓"]]),
+            HelpShortcut(
+                id: "menu-bar-remove", group: .menuBarItems, title: String(localized: "移除选中的项目"),
+                combinations: [["⌫"]]),
         ]
         shortcuts += HotkeyAction.allCases.map {
             HelpShortcut(

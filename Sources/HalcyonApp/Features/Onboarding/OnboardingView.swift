@@ -96,7 +96,7 @@ struct OnboardingView: View {
             switch step {
             case 0:
                 heading(title(of: 0), symbol: "waveform.path")
-                Text("在一个地方查看温度、风扇、功耗与系统状态。无法读取的数据会显示为「—」，不会假装是零。")
+                Text("在概览查看「清晏」「微澜」「风起」与原因，再打开对应模块查看详情。读不到的数据用「—」表示，不会当作 0。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 Text("应用内历史曲线保存在本机内存中；退出后清除。配置小组件共享容器时会保留少量最近读数。")
                     .font(DesignTokens.TypeSize.bodyFont)
@@ -122,24 +122,26 @@ struct OnboardingView: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
+                Text("拂尘用方格图查看磁盘占用；日常工具可保持唤醒、临时隐藏桌面图标和清洁键盘。可在「设置 › 模块」中开关各模块。")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             case 1:
                 heading(title(of: 1), symbol: "fan")
-                Text("清晏可在支持的 Apple 芯片 Mac 上切换风扇模式；首次安装后台助手时需要管理员授权。")
+                Text("在「折扇 › 风扇模式」卡可查看助手状态。支持的 Apple 芯片 Mac 首次安装后台助手时需要管理员授权；监测不需要助手。")
                     .font(DesignTokens.TypeSize.bodyFont)
-                Text("监测永久免费。首次使用风扇控制时开始 14 天试用，试用结束后需要清晏 Pro 许可证。")
+                Text("监测免费。首次请求非自动风扇模式时开始 14 天试用，试用结束后可在「设置 › 折扇 › 清晏 Pro」输入许可证，以继续使用风扇控制。")
                     .font(DesignTokens.TypeSize.bodyFont)
-                note("除 Mac17,9 外的机型为测试版；后台助手会在异常情况下尝试交回系统自动控制。", symbol: "info.circle")
+                note("符合控制条件的机型中，仅 Mac17,9 经实机验证，其余为测试版。后台助手会在异常情况下尝试交回系统自动控制。", symbol: "info.circle")
             case 2:
                 heading(title(of: 2), symbol: "menubar.rectangle")
-                Text("清晏可在菜单栏显示读数；显示项目和快捷键可在设置中调整。")
+                Text("到「设置 › 菜单栏 › 菜单栏项目」选择要显示的读数，到「设置 › 快捷键 › 全局快捷键」录制快捷键。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 launchAtLoginCard
             default:
                 heading(title(of: 3), symbol: "hand.raised")
                 Text("清晏不收集或上传你的硬件读数、许可证或个人数据。")
                     .font(DesignTokens.TypeSize.bodyFont)
-                note("若当前应用包配置了有效 HTTPS 更新源，清晏会通过 Sparkle 检查更新；未配置时不会启动更新器或发出更新请求。启用自动下载后会下载更新安装包。网络服务可看到请求所需的连接信息；自动检查可在设置中关闭。", symbol: "network")
-                note("完整的本地存储与联网说明在「帮助」和「设置 › 关于」中都能找到。", symbol: "doc.text")
+                note("清晏只在配置了更新源时使用 Sparkle 检查更新，启用自动下载才会自动下载更新包。可在「设置 › 关于 › 更新」中关闭自动检查。", symbol: "network")
+                note("在「帮助」的「反馈与关于」或「设置 › 关于 › 清晏 · Halcyon」中查看隐私说明。", symbol: "doc.text")
             }
         }
         .lineSpacing(4)
@@ -216,7 +218,7 @@ struct OnboardingView: View {
     private func title(of step: Int) -> String {
         switch step {
         case 0: String(localized: "欢迎使用清晏")
-        case 1: String(localized: "风扇控制")
+        case 1: SidebarPage.fanControl.title
         case 2: String(localized: "菜单栏与登录启动")
         default: String(localized: "隐私")
         }
