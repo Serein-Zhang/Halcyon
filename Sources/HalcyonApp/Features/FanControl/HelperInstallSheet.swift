@@ -73,7 +73,7 @@ struct HelperInstallSheet: View {
             HairlineDivider()
             HStack(spacing: 10) {
                 if installing {
-                    ProgressView().controlSize(.small)
+                    BusyIndicator(size: 14).accessibilityHidden(true)
                     Text("正在安装…")
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)

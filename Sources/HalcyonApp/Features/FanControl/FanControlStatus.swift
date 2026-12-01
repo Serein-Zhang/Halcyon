@@ -9,10 +9,10 @@ struct HelperStatusIndicator: View {
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.x1) {
             if state.helper == .installing {
-                ProgressView().controlSize(.mini)
+                BusyIndicator().accessibilityHidden(true)
                 Text("正在安装后台助手…")
             } else if state.isBusy || isApplying {
-                ProgressView().controlSize(.mini)
+                BusyIndicator().accessibilityHidden(true)
                 Text("正在切换…")
             } else if case .unsupported = state.controlSupport {
                 Image(systemName: "lock.fill")
@@ -20,7 +20,7 @@ struct HelperStatusIndicator: View {
             } else {
                 switch state.helper {
                 case .checking:
-                    ProgressView().controlSize(.mini)
+                    BusyIndicator().accessibilityHidden(true)
                     Text("正在检查后台助手…")
                 case .notInstalled:
                     dot(DesignTokens.Colors.textTertiary)
