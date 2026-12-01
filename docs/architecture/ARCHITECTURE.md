@@ -1,6 +1,6 @@
 # 架构与运行时
 
-清晏是 Swift Package 构建的原生 macOS 应用，提供主窗口与菜单栏面板。GUI 入口位于 `Sources/HalcyonApp/App/HalcyonEntry.swift`；`Resources/App/Info.plist` 声明菜单栏应用属性，GUI 启动时显示主窗口和 Dock 图标，关闭主窗口不会退出监测。
+清晏是 Swift Package 构建的原生 macOS 应用，提供主窗口与菜单栏面板。GUI 入口位于 `Sources/HalcyonApp/App/HalcyonEntry.swift`；`Resources/App/Info.plist` 声明菜单栏应用属性，GUI 启动时显示主窗口和 Dock 图标。隐藏、关闭或最小化主窗口不会结束菜单栏监测，Dock 图标或菜单栏面板可重新打开窗口。
 
 ## Target 职责与依赖
 

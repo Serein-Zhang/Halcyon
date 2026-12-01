@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-清晏 · Halcyon is a native macOS menu-bar toolbox (bundle `com.serein.halcyon`), migrated from SereinFan / 折扇 · Fanfold with full git history. Today it ships the Fanfold feature set: telemetry (temperature, fan RPM, thermal pressure, power, battery, CPU/GPU/memory/disk/network), fan control through a root helper, widget, Shortcuts, hotkeys, offline Pro license + 14-day trial, Sparkle updates, zh-Hans/en. The main sidebar is 概览/性能/散热/电源/折扇, with 设置/帮助 fixed at the bottom; unimplemented modules stay hidden. Status words are implemented; the process list, Space Lens and Daily Tools remain unfinished roadmap items (`docs/product/PRODUCT.md` §八, M0–M3). Plans are not evidence; behavior is defined by source, tests and recorded hardware verification. Project rules: `.omp/AGENTS.md`, `.omp/RULES.md`.
+清晏 · Halcyon is a native macOS menu-bar toolbox (bundle `com.serein.halcyon`), migrated from SereinFan / 折扇 · Fanfold with full git history. Current capabilities and roadmap are described in `docs/product/PRODUCT.md`; plans are not evidence. Behavior is defined by source, tests and recorded hardware verification. Project rules: `.omp/AGENTS.md`, `.omp/RULES.md`.
 Repository structure, target responsibilities, naming, and branch conventions are defined by [docs/architecture/REPOSITORY.md](docs/architecture/REPOSITORY.md).
 
 ## Architecture & Data Flow
@@ -45,7 +45,7 @@ swift build                                  # equivalent to make build
 swift test                                   # equivalent to make test
 swift test --filter HalcyonCoreTests         # one target / suite / test name
 sh Scripts/check/check-localization.sh       # localization check
-sh Scripts/dev/render-ui-snapshots.sh [dir]  # offscreen page/button gallery
+sh Scripts/dev/render-ui-snapshots.sh [dir]  # offscreen UI snapshot gallery
 sh Scripts/build/build-app.sh [debug|release]
 HALCYON_SIGN_IDENTITY=- sh Scripts/build/build-app.sh debug
 swift run Halcyon --diagnostics              # read-only, non-GUI hardware report
@@ -66,7 +66,7 @@ for s in Scripts/*/*.sh; do sh -n "$s"; done
 - Localization: zh-Hans is the source language. Write `String(localized: "中文")` / `Text("中文")`; add the English entry at the end of `Resources/App/Localization/en.lproj/Localizable.strings`. Bare Chinese literals outside localized APIs fail `check-localization.sh` unless marked `// localization-ignore:`.
 - UI: follow `docs/product/DESIGN.md` (静奢精密仪表, semantic color roles, button hierarchy, interaction states). Use `HalcyonUI` design tokens and reusable components; do not add ad-hoc styling, module-specific color customization, or temperature-style preferences. Respect `Motion` presets and `accessibilityReduceMotion`. Page structure and colors follow the current `SidebarPage` and design-system semantics.
 - Product deletions go through `FileManager.trashItem`. The only exception is Sweep (拂尘) "Delete Immediately": irreversible, confirmed separately every time (count and total size shown, no "don't ask again"), never offered for system-protected folders, running app bundles or paths Sweep has not scanned, and never an automatic fallback when a volume has no Trash. System-protected folders are read-only.
-- Current SwiftPM targets are `HalcyonApp`, `HalcyonPlatform`, and `HalcyonHelper`; the widget executable is `HalcyonWidget`, and the app executable is `Halcyon`. Only explicitly historical references use the legacy names.
+- Current SwiftPM targets include `HalcyonApp`, `HalcyonPlatform`, `HalcyonCore`, `HalcyonUI`, `HalcyonHelper`, `Brand`, `LicenseCore`, `IconRenderer`, and `LicenseTool`; the widget executable is `HalcyonWidget`, and the app executable is `Halcyon`. Only explicitly historical references use legacy names.
 - Commits use Conventional Commits with a Chinese summary (e.g. `fix: 保留不可用传感器读数`). Branches: `main` is the only trunk; `ui/library` is the long-lived design-system branch, regularly synchronized with `main`; other work uses short-lived `<type>/<module>-<topic>` branches and merges by PR, then deletes the branch. There are no long-lived `module/*` branches; one writer per shared file.
 
 ## Important Files

@@ -2,150 +2,39 @@ import AppKit
 import HalcyonCore
 import HalcyonUI
 
-extension AppDelegate {
+extension AppDelegate: NSMenuItemValidation {
     // MARK: Windows
 
     func installMainMenu() {
-        let mainMenu = NSMenu()
-        let appItem = NSMenuItem()
-        mainMenu.addItem(appItem)
-        let appMenu = NSMenu(title: String(localized: "清晏"))
-        appItem.submenu = appMenu
-        let settingsItem = appMenu.addItem(
-            withTitle: String(localized: "设置…"), action: #selector(showPageFromMenu(_:)),
-            keyEquivalent: ",")
-        settingsItem.target = self
-        appMenu.addItem(updater.makeMenuItem())
-        settingsItem.tag = SidebarPage.allCases.firstIndex(of: .settings) ?? 0
-        appMenu.addItem(.separator())
-        let quitItem = appMenu.addItem(
-            withTitle: String(localized: "退出清晏"), action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        quitItem.target = NSApp
-
-        let fileItem = mainMenu.addItem(
-            withTitle: String(localized: "文件"), action: nil, keyEquivalent: "")
-        let fileMenu = NSMenu(title: String(localized: "文件"))
-        fileItem.submenu = fileMenu
-        let showItem = fileMenu.addItem(
-            withTitle: String(localized: "显示主窗口"), action: #selector(showMainWindowFromMenu(_:)),
-            keyEquivalent: ""
-        )
-        showItem.target = self
-        fileMenu.addItem(
-            withTitle: String(localized: "关闭窗口"), action: #selector(NSWindow.performClose(_:)),
-            keyEquivalent: "w"
-        )
-
-        let editItem = mainMenu.addItem(
-            withTitle: String(localized: "编辑"), action: nil, keyEquivalent: "")
-        let editMenu = NSMenu(title: String(localized: "编辑"))
-        editItem.submenu = editMenu
-        editMenu.addItem(
-            withTitle: String(localized: "撤销"), action: Selector(("undo:")), keyEquivalent: "z")
-        let redoItem = editMenu.addItem(
-            withTitle: String(localized: "重做"), action: Selector(("redo:")), keyEquivalent: "z")
-        redoItem.keyEquivalentModifierMask = [.command, .shift]
-        editMenu.addItem(.separator())
-        editMenu.addItem(
-            withTitle: String(localized: "剪切"), action: #selector(NSText.cut(_:)),
-            keyEquivalent: "x")
-        editMenu.addItem(
-            withTitle: String(localized: "复制"), action: #selector(NSText.copy(_:)),
-            keyEquivalent: "c")
-        editMenu.addItem(
-            withTitle: String(localized: "粘贴"), action: #selector(NSText.paste(_:)),
-            keyEquivalent: "v")
-        editMenu.addItem(
-            withTitle: String(localized: "全选"), action: #selector(NSText.selectAll(_:)),
-            keyEquivalent: "a")
-
-        let viewItem = mainMenu.addItem(
-            withTitle: String(localized: "视图"), action: nil, keyEquivalent: "")
-        let viewMenu = NSMenu(title: String(localized: "视图"))
-        viewItem.submenu = viewMenu
-        // Explicit numbering remains stable when a module is hidden.
-        let shortcuts: [SidebarPage: String] = [
-            .overview: "1", .performance: "2", .sensors: "3",
-            .batteryPower: "4", .fanControl: "5", .sweep: "6", .dailyTools: "7", .help: "8",
-        ]
-        for (index, page) in SidebarPage.allCases.enumerated() {
-            guard let shortcut = shortcuts[page] else { continue }
-            let pageItem = viewMenu.addItem(
-                withTitle: page.title, action: #selector(showPageFromMenu(_:)),
-                keyEquivalent: shortcut)
-            pageItem.target = self
-            pageItem.tag = index
-            viewMenuItems[page] = pageItem
-        }
-        viewMenu.addItem(.separator())
-        let toggleThemeItem = viewMenu.addItem(
-            withTitle: String(localized: "切换日间 / 夜间主题"),
-            action: #selector(toggleDayNightThemeFromMenu(_:)),
-            keyEquivalent: "d")
-        toggleThemeItem.keyEquivalentModifierMask = [.command, .shift]
-        toggleThemeItem.target = self
-
-        let themeSubmenuItem = viewMenu.addItem(
-            withTitle: String(localized: "主题外观"), action: nil, keyEquivalent: "")
-        let themeMenu = NSMenu(title: String(localized: "主题外观"))
-        themeSubmenuItem.submenu = themeMenu
-        for (index, mode) in AppAppearanceMode.allCases.enumerated() {
-            let item = themeMenu.addItem(
-                withTitle: mode.title, action: #selector(selectThemeModeFromMenu(_:)),
-                keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            themeModeMenuItems[mode] = item
-        }
-
-        let windowItem = mainMenu.addItem(
-            withTitle: String(localized: "窗口"), action: nil, keyEquivalent: "")
-        let windowMenu = NSMenu(title: String(localized: "窗口"))
-        windowItem.submenu = windowMenu
-        windowMenu.addItem(
-            withTitle: String(localized: "最小化"), action: #selector(NSWindow.performMiniaturize(_:)),
-            keyEquivalent: "m")
-        windowMenu.addItem(
-            withTitle: String(localized: "缩放"), action: #selector(NSWindow.performZoom(_:)),
-            keyEquivalent: "")
-        NSApp.windowsMenu = windowMenu
-        let helpItem = mainMenu.addItem(
-            withTitle: String(localized: "帮助"), action: nil, keyEquivalent: "")
-        let helpMenu = NSMenu(title: String(localized: "帮助"))
-        helpItem.submenu = helpMenu
-        let showHelp = helpMenu.addItem(
-            withTitle: String(localized: "清晏帮助"), action: #selector(showHelpFromMenu(_:)),
-            keyEquivalent: "")
-        showHelp.target = self
-        NSApp.helpMenu = helpMenu
-        NSApp.mainMenu = mainMenu
+        let menu = MainMenu(application: NSApp, commandTarget: self, updateItem: updater.makeMenuItem())
+        applicationMenu = menu
         updateViewMenu()
+        NSApp.mainMenu = menu.main
+        NSApp.servicesMenu = menu.services
+        NSApp.windowsMenu = menu.windows
+        NSApp.helpMenu = menu.help
     }
 
     /// Hidden items neither show nor answer their shortcut.
     func updateViewMenu() {
-        for (page, item) in viewMenuItems { item.isHidden = !model.isVisible(page) }
+        applicationMenu?.updateVisiblePages(using: model)
     }
 
     func syncThemeSurfaces() {
         let appearance = themeManager.mode.nsAppearance
         popover.appearance = appearance
         mainWindow?.backgroundColor = DesignTokens.Colors.canvasNSColor
-        for (mode, item) in themeModeMenuItems {
-            item.state = mode == themeManager.mode ? .on : .off
-        }
+        applicationMenu?.updateThemeMode(themeManager.mode)
     }
 
-    @objc private func toggleDayNightThemeFromMenu(_ sender: Any?) {
+    @objc func toggleDayNightThemeFromMenu(_ sender: Any?) {
         let effectiveAppearance =
             mainWindow?.effectiveAppearance ?? NSApp.effectiveAppearance
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         themeManager.toggleDayNight(currentIsDark: isDark)
     }
 
-    @objc private func selectThemeModeFromMenu(_ sender: NSMenuItem) {
+    @objc func selectThemeModeFromMenu(_ sender: NSMenuItem) {
         guard AppAppearanceMode.allCases.indices.contains(sender.tag) else { return }
         themeManager.setMode(AppAppearanceMode.allCases[sender.tag])
     }
@@ -155,7 +44,8 @@ extension AppDelegate {
         if popover.isShown { popover.performClose(nil) }
         guard let mainWindow else { return }
         // 与置前放在同一轮运行循环里，窗口的第一帧就带上详情页内容。
-        model.mainWindowIsOpen = true
+        if !model.mainWindowIsOpen { model.mainWindowIsOpen = true }
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
         if #available(macOS 14.0, *) {
             NSApp.activate()
@@ -166,16 +56,54 @@ extension AppDelegate {
         updateMainWindowVisibility()
     }
 
-    @objc private func showMainWindowFromMenu(_ sender: Any?) {
+    @objc func showMainWindowFromMenu(_ sender: Any?) {
+        guard navigableMainWindow != nil else { return }
         showMainWindow(nil)
     }
-    @objc private func showHelpFromMenu(_ sender: Any?) {
+    @objc func showHelpFromMenu(_ sender: Any?) {
+        guard navigableMainWindow != nil else { return }
         showMainWindow(.help)
     }
 
-    @objc private func showPageFromMenu(_ sender: NSMenuItem) {
-        guard SidebarPage.allCases.indices.contains(sender.tag) else { return }
-        showMainWindow(SidebarPage.allCases[sender.tag])
+    @objc func showPageFromMenu(_ sender: NSMenuItem) {
+        guard navigableMainWindow != nil, let page = sender.representedObject as? SidebarPage,
+            model.isVisible(page)
+        else { return }
+        showMainWindow(page)
+    }
+
+    @objc func toggleFullScreenFromMenu(_ sender: Any?) {
+        fullScreenMenuWindow?.toggleFullScreen(sender)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(showMainWindowFromMenu(_:)), #selector(showHelpFromMenu(_:)):
+            return navigableMainWindow != nil
+        case #selector(showPageFromMenu(_:)):
+            guard let page = menuItem.representedObject as? SidebarPage else { return false }
+            return navigableMainWindow != nil && model.isVisible(page)
+        case #selector(toggleFullScreenFromMenu(_:)):
+            menuItem.title = mainWindow?.styleMask.contains(.fullScreen) == true
+                ? String(localized: "退出全屏") : String(localized: "进入全屏")
+            return fullScreenMenuWindow != nil
+        default:
+            return true
+        }
+    }
+
+    private var navigableMainWindow: NSWindow? {
+        guard let mainWindow, NSApp.modalWindow == nil, mainWindow.attachedSheet == nil else {
+            return nil
+        }
+        return mainWindow
+    }
+
+    private var fullScreenMenuWindow: NSWindow? {
+        guard let window = navigableMainWindow, NSApp.keyWindow === window, !window.isMiniaturized else {
+            return nil
+        }
+        return window
     }
 
     @objc func togglePanel() {

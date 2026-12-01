@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 FIXTURES="$SCRIPT_DIR/fixtures"
-SPARKLE_ROOT="$ROOT/.build/artifacts/Sparkle/Sparkle"
+SPARKLE_ROOT="$ROOT/.build/artifacts/sparkle/Sparkle"
 FRAMEWORK="$SPARKLE_ROOT/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 SIGN_UPDATE="$SPARKLE_ROOT/bin/sign_update"
 GENERATE_APPCAST="$SPARKLE_ROOT/bin/generate_appcast"
@@ -19,6 +19,7 @@ fail() {
     exit 1
 }
 
+# shellcheck disable=SC2329 # The EXIT trap invokes this function.
 cleanup() {
     set +e
     if [ -n "$ACTIVE_APP_PID" ] && kill -0 "$ACTIVE_APP_PID" 2>/dev/null; then

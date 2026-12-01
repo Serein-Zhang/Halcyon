@@ -33,7 +33,7 @@ CI 运行 Swift 测试、release 打包、plist 和签名校验，不启动 GUI�
 | 传感器 | `Sources/HalcyonApp/Features/Sensors/` | `Sources/HalcyonCore/Sensors/` | `Sources/HalcyonPlatform/Sensors/` |
 | 风扇控制 | `Sources/HalcyonApp/Features/FanControl/` | `Sources/HalcyonCore/FanControl/` | `Sources/HalcyonPlatform/FanControl/`、`Sources/HalcyonPlatform/Helper/`、`Sources/HalcyonHelper/` |
 | 菜单栏、设置与引导 | `Sources/HalcyonApp/Features/{MenuBar,Settings,Onboarding}/` | `Sources/HalcyonCore/MenuBar/` | — |
-| 空间透镜与日常工具 | `Sources/HalcyonApp/Features/{SpaceLens,DailyTools}/` | — | — |
+| 拂尘与日常工具 | `Sources/HalcyonApp/Features/{Sweep,DailyTools}/` | `Sources/HalcyonCore/Sweep/` | `Sources/HalcyonPlatform/Sweep/` |
 
 共享设计系统归 `Sources/HalcyonUI/`，应用集成归 `Sources/HalcyonApp/Integrations/`；测试放在对应的 `Tests/<Target>Tests/` 并镜像源码功能域。跨域共享文件、`Package.swift`、资源和脚本由相关改动共同评审，不以历史模块分支划定所有权。
 

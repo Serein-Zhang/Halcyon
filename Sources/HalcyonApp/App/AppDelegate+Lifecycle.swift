@@ -2,6 +2,11 @@ import AppKit
 import HalcyonCore
 
 extension AppDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // AppKit otherwise adds its own full-screen command after launch. The Window menu owns it.
+        UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
+    }
+
     func popoverDidShow(_ notification: Notification) {
         model.popoverVisible = true
     }
@@ -23,21 +28,29 @@ extension AppDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        model.mainWindowVisible = false
+        // AppKit 在实际 order-out 之前送出通知；之后的可见性回调不能重新挂载详情页。
         model.mainWindowIsOpen = false
+    }
+
+    func applicationDidHide(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        updateMainWindowVisibility()
     }
 
     func updateMainWindowVisibility() {
         guard let mainWindow else { return }
-        let visible =
-            mainWindow.isVisible && !mainWindow.isMiniaturized
-            && mainWindow.occlusionState.contains(.visible)
-        // 兜底：窗口若绕过 showMainWindow 出现，也要恢复详情页。
-        if mainWindow.isVisible, !model.mainWindowIsOpen { model.mainWindowIsOpen = true }
-        if model.mainWindowVisible != visible { model.mainWindowVisible = visible }
+        model.updateMainWindowActivity(
+            appHidden: NSApp.isHidden,
+            orderedIn: mainWindow.isVisible,
+            miniaturized: mainWindow.isMiniaturized,
+            occluded: !mainWindow.isOnActiveSpace || !mainWindow.occlusionState.contains(.visible))
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard mainWindow != nil else { return true }
         showMainWindow(nil)
         return false
     }
