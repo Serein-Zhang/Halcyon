@@ -11,7 +11,9 @@ struct SweepReuseProof: Sendable {
     func validate(path: String) throws { try check(path) }
 }
 
-struct SweepIndexHit {
+struct SweepIndexHit: Sendable {
+    let path: String
+    let checked: [String]
     let usage: SweepUsage
     let items: Int
     let proof: SweepReuseProof
@@ -20,7 +22,7 @@ struct SweepIndexHit {
 /// Both directions matter: an edit below a cached directory and a rename of an
 /// ancestor invalidate it. Byte paths from the walk remain distinct. Only event
 /// comparisons fold spelling (extra invalidations on a case-sensitive FS are safe).
-private struct SweepDirtyPaths {
+private struct SweepDirtyPaths: Sendable {
     private var changed = Set<String>()
     private var parents = Set<String>()
     private static let globalFailure = UInt32(kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped
@@ -94,14 +96,23 @@ final class SweepIndexSession {
     private var collision = false
     private(set) var reusedSubtrees = 0
     private(set) var reusedItems = 0
-    var mayRestoreSubtrees: Bool { dirty != nil }
-    private var save: ((SweepNode, Shards, SweepJournalCursor?) -> Void)?
+    typealias Reader = @Sendable (String, Int32, SweepIdentity, SweepRunningApplications,
+                                  () throws -> Void, SweepPrefetch?) throws -> SweepIndexHit?
+    var reader: Reader? {
+        guard let dirty, let proof else { return nil }
+        return { [root, old, device, fsid] path, fd, identity, running, checking, descriptorPool in
+            try Self.prepare(path: path, fd: fd, identity: identity, running: running, checking: checking,
+                             descriptorPool: descriptorPool, root: root, old: old, device: device, fsid: fsid,
+                             dirty: dirty, proof: proof)
+        }
+    }
+    private var save: (@Sendable (SweepNode, Shards, SweepJournalCursor?) -> Void)?
 
     init(root: String = "", device: Int32 = 0, fsid: (Int32, Int32) = (0, 0),
          journal: (any SweepEventJournal)? = nil, baseline: SweepJournalCursor? = nil,
          previous: SweepJournalCursor? = nil, shards: Shards = [:],
          checkScope: @escaping @Sendable () -> Bool = { false },
-         save: ((SweepNode, Shards, SweepJournalCursor?) -> Void)? = nil) {
+         save: (@Sendable (SweepNode, Shards, SweepJournalCursor?) -> Void)? = nil) {
         self.root = root
         self.device = device
         self.fsid = fsid
@@ -149,7 +160,8 @@ final class SweepIndexSession {
 
     /// ATTR_CMN_USERACCESS includes ACLs for the effective user. Ask for the real
     /// volume ID: st_dev can be identical on the sealed System volume and Data.
-    private func readableDirectory(_ fd: Int32, running: SweepRunningApplications) -> Bool {
+    private static func readableDirectory(_ fd: Int32, running: SweepRunningApplications,
+                                          device: Int32, fsid: (Int32, Int32)) -> Bool {
         var attrs = attrlist()
         attrs.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
         attrs.commonattr = ATTR_CMN_RETURNED_ATTRS | UInt32(ATTR_CMN_FSID | ATTR_CMN_FLAGS | ATTR_CMN_USERACCESS | ATTR_CMN_FILEID)
@@ -173,22 +185,29 @@ final class SweepIndexSession {
     /// FSEvents filters paths the caller cannot currently reach. Re-open every
     /// directory in the recorded structure and check actual list/search access.
     /// No file contents or regular-file metadata are read on this path.
-    func restore(path: String, fd: Int32, identity: SweepIdentity, running: SweepRunningApplications) throws -> SweepIndexHit? {
-        guard let dirty, let proof, let relative = Self.relative(path, to: root), let shard = Self.exact(relative, in: old),
+    private static func prepare(
+        path: String, fd: Int32, identity: SweepIdentity, running: SweepRunningApplications,
+        checking: () throws -> Void, descriptorPool: SweepPrefetch?, root: String, old: Shards,
+        device: Int32, fsid: (Int32, Int32),
+        dirty: SweepDirtyPaths, proof: SweepReuseProof
+    ) throws -> SweepIndexHit? {
+        guard let relative = Self.relative(path, to: root), let shard = Self.exact(relative, in: old),
               dirty.permits(path), !running.protectsTree(at: path, identity: identity),
               !identity.isRestricted, identity.device == Int64(device) else { return nil }
         var checked: [String] = []
         func visit(_ descriptor: Int32, key: String, record: SweepIndexShard, depth: Int) throws -> Bool {
-            try Task.checkCancellation()
-            guard depth < SweepWalker.maxDepth, readableDirectory(descriptor, running: running) else { return false }
+            try checking()
+            guard depth < SweepWalker.maxDepth,
+                  readableDirectory(descriptor, running: running, device: device, fsid: fsid) else { return false }
             for name in record.directories {
                 let next = key.isEmpty ? name : key + "/" + name
                 guard let child = Self.exact(next, in: old) else { return false }
+                let permit = try descriptorPool?.reserveDescriptor()
                 let childFD = openat(descriptor, name, sweepDirectoryFlags)
                 guard childFD >= 0 else { return false }
                 let verified: Bool
                 do {
-                    defer { close(childFD) }
+                    defer { _ = close(childFD); withExtendedLifetime(permit) {} }
                     verified = try visit(childFD, key: next, record: child, depth: depth + 1)
                 }
                 if !verified { return false }
@@ -198,13 +217,18 @@ final class SweepIndexSession {
         }
         guard try visit(fd, key: relative, record: shard, depth: 0),
               try SweepIdentity.read(fd) == identity else { return nil }
-        for key in checked {
+        return SweepIndexHit(path: path, checked: checked, usage: shard.usage, items: shard.items, proof: proof)
+    }
+
+    /// Only the ordered reducer can commit a live read's result, and only after
+    /// matching the completed root to the current name in its parent directory.
+    func accept(_ hit: SweepIndexHit) {
+        for key in hit.checked {
             if let value = old[key] { _ = insert(value, at: key) }
         }
         reusedSubtrees += 1
-        reusedItems += min(Int.max - reusedItems, shard.items)
-        restored.append(path)
-        return SweepIndexHit(usage: shard.usage, items: shard.items, proof: proof)
+        reusedItems += min(Int.max - reusedItems, hit.items)
+        restored.append(hit.path)
     }
 
     private func insert(_ shard: SweepIndexShard, at key: String) -> Bool {
@@ -236,9 +260,9 @@ final class SweepIndexSession {
         return restored.allSatisfy(changes.permits)
     }
 
-    func finish(root: SweepNode) {
-        guard let save else { return }
+    func deferredWrite(root: SweepNode) -> (@Sendable () -> Void)? {
+        guard let save else { return nil }
         self.save = nil
-        save(root, collision ? [:] : collected, baseline)
+        return { [shards = collision ? [:] : collected, baseline] in save(root, shards, baseline) }
     }
 }

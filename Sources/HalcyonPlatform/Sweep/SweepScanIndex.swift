@@ -26,6 +26,10 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         self.init(directory: directory, journal: SweepSystemJournal(indexDirectory: directory))
     }
 
+    package static func benchmark(directory: URL, writer: DispatchQueue) -> SweepScanIndexStore {
+        SweepScanIndexStore(directory: directory, journal: SweepSystemJournal(indexDirectory: directory), writer: writer)
+    }
+
     init(directory: URL, journal: any SweepEventJournal,
          volumeToken: @escaping @Sendable (UUID) -> UUID = { $0 },
          writer: DispatchQueue = DispatchQueue(label: "com.serein.halcyon.sweep-index", qos: .utility)) {
@@ -36,7 +40,7 @@ package final class SweepScanIndexStore: @unchecked Sendable {
     }
 
     /// For a benchmark or a caller deliberately closing the process; never on the UI result path.
-    func waitForPendingWrites() { writer.sync {} }
+    package func waitForPendingWrites() { writer.sync {} }
 
     func begin(path: String, root: SweepIdentity, fd: Int32, allowingReuse: Bool,
                preview: (SweepNode, Date) -> Void) -> SweepIndexSession {

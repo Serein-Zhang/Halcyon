@@ -38,12 +38,15 @@ package struct SweepSelection: Sendable {
     package let usage: SweepUsage
     /// Number of selected roots, for selection and batch progress.
     package let count: Int
+    /// Refreshing a branch must not retarget a selection to a replacement object.
+    let registryRevision: UInt64
 
-    init(scanID: UUID, paths: Set<URL>, usage: SweepUsage) {
+    init(scanID: UUID, paths: Set<URL>, usage: SweepUsage, registryRevision: UInt64 = 0) {
         self.scanID = scanID
         self.paths = paths
         self.usage = usage
         count = paths.count
+        self.registryRevision = registryRevision
     }
 }
 

@@ -1,12 +1,14 @@
 import Foundation
 import Darwin
 import HalcyonPlatform
+import os
 
 package protocol SweepService: AnyObject, Sendable {
     var availability: ModuleBackendAvailability { get }
     var supportsScanIndex: Bool { get }
     func clearScanIndex() async throws
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error>
+    func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection
     func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch
@@ -16,6 +18,9 @@ package protocol SweepService: AnyObject, Sendable {
 extension SweepService {
     package var supportsScanIndex: Bool { false }
     package func clearScanIndex() async throws { throw CocoaError(.featureUnsupported) }
+    package func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult {
+        throw CocoaError(.featureUnsupported)
+    }
 }
 
 package struct SweepBatch: Sendable {
@@ -53,6 +58,7 @@ typealias SweepCancellationCheck = @Sendable () throws -> Void
 typealias SweepScanOperation = @Sendable (
     SweepScope, @escaping @Sendable (SweepScanProgress) -> Void
 ) async throws -> SweepInventory
+typealias SweepExpansionOperation = @Sendable (SweepScope, SweepDirectoryTarget) async throws -> SweepInventory
 
 struct SweepActionOperations: Sendable {
     let trash: @Sendable (SweepCandidate, SweepCancellationCheck) async throws -> SweepTrashRecord
@@ -100,11 +106,47 @@ private struct SweepUndoRecordSet: Sendable {
     var records: [URL: SweepTrashRecord]
 }
 
+/// A renderer callback may already be in flight when scanning returns. Shut
+/// this gate before yielding the terminal event so progress cannot replace it.
+private final class SweepScanEvents: Sendable {
+    typealias Continuation = AsyncThrowingStream<SweepScanEvent, Error>.Continuation
+    private let continuation: Continuation
+    private let open = OSAllocatedUnfairLock(initialState: true)
+
+    init(_ continuation: Continuation) { self.continuation = continuation }
+
+    func report(_ progress: SweepScanProgress) -> Continuation.YieldResult? {
+        open.withLock { $0 ? continuation.yield(.progress(progress)) : nil }
+    }
+
+    func stopProgress() { open.withLock { $0 = false } }
+}
+
+private struct SweepScanRegistry {
+    var candidates: [URL: SweepCandidate]
+    var directoryTargets: [URL: SweepDirectoryTarget]
+    var revision: UInt64 = 0
+
+    mutating func replaceBranch(_ root: URL, with inventory: SweepInventory) {
+        let path = Array(root.path.utf8)
+        let prefix = root.path == "/" ? path : path + [47]
+        func outside(_ url: URL) -> Bool {
+            let bytes = url.path.utf8
+            return !bytes.elementsEqual(path) && !bytes.starts(with: prefix)
+        }
+        candidates = candidates.filter { outside($0.key) }
+        directoryTargets = directoryTargets.filter { outside($0.key) }
+        candidates.merge(inventory.candidates) { _, fresh in fresh }
+        directoryTargets.merge(inventory.directoryTargets) { _, fresh in fresh }
+        revision &+= 1
+    }
+}
+
 private struct SweepServiceState {
     var scanID: UUID?
     var isScanning = false
     var scanHandle: SweepScanHandle?
-    var inventory: SweepInventory?
+    var registry: SweepScanRegistry?
     var scope: SweepScope?
     var operationID: UUID?
     var confirmation: SweepConfirmationState?
@@ -162,25 +204,35 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     private let state = SweepLockedState()
     private let indexStore: SweepScanIndexStore?
     private let scanOperation: SweepScanOperation
+    private let expandOperation: SweepExpansionOperation?
     private let actions: SweepActionOperations
     private let now: @Sendable () -> ContinuousClock.Instant
 
-    package convenience init() {
+    package convenience init() { self.init(indexStore: .live) }
+
+    package convenience init(indexStore: SweepScanIndexStore?,
+                             timings: (@Sendable (SweepScanTiming) -> Void)? = nil) {
         self.init(
             scan: { scope, progress in
-                let scanner = await SweepScanner.live()
-                return try await scanner.scanResolvingOwners(scope, progress: progress)
+                let scanner = await SweepScanner.live(indexStore: indexStore, timings: timings)
+                return try await scanner.scanResolvingOwners(scope, deferIndexWrite: true, progress: progress)
             },
             actions: .live,
-            now: { ContinuousClock().now }, indexStore: .live)
+            now: { ContinuousClock().now }, indexStore: indexStore,
+            expand: { scope, target in
+                let scanner = await SweepScanner.live(indexStore: nil)
+                return try await scanner.expand(target, in: scope)
+            })
     }
 
     init(
         scan: @escaping SweepScanOperation,
         actions: SweepActionOperations,
-        now: @escaping @Sendable () -> ContinuousClock.Instant, indexStore: SweepScanIndexStore? = nil
+        now: @escaping @Sendable () -> ContinuousClock.Instant, indexStore: SweepScanIndexStore? = nil,
+        expand: SweepExpansionOperation? = nil
     ) {
         scanOperation = scan
+        expandOperation = expand
         self.actions = actions
         self.now = now
         self.indexStore = indexStore
@@ -195,13 +247,14 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let id = UUID()
             let handle = SweepScanHandle()
+            let events = SweepScanEvents(continuation)
             let reservation = state.withLock { current -> (accepted: Bool, previous: SweepScanHandle?) in
                 guard current.operationID == nil else { return (false, nil) }
                 let previous = current.scanHandle
                 current.scanID = id
                 current.isScanning = true
                 current.scanHandle = handle
-                current.inventory = nil
+                current.registry = nil
                 current.scope = scope
                 current.confirmation = nil
                 return (true, previous)
@@ -221,19 +274,22 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             let worker = Task.detached(priority: .userInitiated) { [weak self] in
                 do {
                     try Task<Never, Never>.checkCancellation()
-                    let inventory = try await scan(scope) { progress in
+                    var inventory = try await scan(scope) { progress in
                         guard !Task<Never, Never>.isCancelled, isCurrent() else { return }
-                        if case .terminated = continuation.yield(.progress(progress)) {
+                        if case .terminated? = events.report(progress) {
                             cancel()
                         }
                     }
+                    events.stopProgress()
                     try Task<Never, Never>.checkCancellation()
+                    let writeIndex = inventory.takeIndexWrite()
                     guard let self, let result = self.install(inventory, id: id) else {
                         throw CancellationError()
                     }
                     switch continuation.yield(.finished(result)) {
                     case .enqueued, .dropped:
                         self.finishScan(id: id)
+                        writeIndex?()
                         continuation.finish()
                     case .terminated:
                         self.failScan(id: id)
@@ -243,6 +299,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
                         continuation.finish(throwing: CancellationError())
                     }
                 } catch {
+                    events.stopProgress()
                     self?.failScan(id: id)
                     continuation.finish(throwing: error)
                 }
@@ -251,10 +308,45 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         }
     }
 
+    /// Refreshes the named subtree without replacing the scan ID or other
+    /// branches. The supplied node is a lookup, not filesystem authority.
+    package func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult {
+        guard let expandOperation else { throw CocoaError(.featureUnsupported) }
+        try Task.checkCancellation()
+        let expansionID = UUID()
+        let path = node.url
+        let (scope, target) = try state.withLock { current -> (SweepScope, SweepDirectoryTarget) in
+            guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
+            guard current.scanID == scanID, let scope = current.scope,
+                  node.kind == .folder, let path, path.isFileURL,
+                  let target = current.registry?.directoryTargets[path],
+                  target.url.absoluteString == path.absoluteString else { throw SweepFailure.notScanned }
+            current.operationID = expansionID
+            current.confirmation = nil
+            return (scope, target)
+        }
+        defer { endOperation(expansionID) }
+        let worker = Task.detached(priority: .userInitiated) { try await expandOperation(scope, target) }
+        let subtree = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
+        return try state.withLock { current in
+            guard current.scanID == scanID, current.operationID == expansionID,
+                  subtree.root.url?.absoluteString == target.url.absoluteString else {
+                throw SweepFailure.changedSinceScan
+            }
+            current.registry?.replaceBranch(target.url, with: subtree)
+            return SweepScanResult(id: scanID, root: subtree.root, coverage: subtree.coverage)
+        }
+    }
+
     package func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
         try state.withLock { current in
             let candidates = try Self.validatedCandidates(scanID: scanID, paths: paths, state: current)
-            return try Self.makeSelection(scanID: scanID, candidates: candidates)
+            return try Self.makeSelection(scanID: scanID, candidates: candidates, revision: current.registry?.revision ?? 0)
         }
     }
 
@@ -264,7 +356,8 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         let (candidates, scopedFolder) = try state.withLock { current -> ([SweepCandidate], URL?) in
             let candidates = try Self.validatedCandidates(scanID: selection.scanID, paths: selection.paths, state: current)
             guard !candidates.contains(where: \.isTrashOnly) else { throw SweepFailure.protectedLocation }
-            let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
+            let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates,
+                                                  revision: current.registry?.revision ?? 0)
             guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
             current.confirmation = .preparing(id)
             return (candidates, Self.folderURL(in: current.scope))
@@ -310,7 +403,8 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
             let candidates = try Self.validatedCandidates(
                 scanID: selection.scanID, paths: selection.paths, state: current)
-            let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates)
+            let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates,
+                                                  revision: current.registry?.revision ?? 0)
             guard Self.matches(selection, verified) else { throw SweepFailure.notScanned }
 
             let plan: SweepDirectDeletionPlan?
@@ -521,7 +615,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     private func install(_ inventory: SweepInventory, id: UUID) -> SweepScanResult? {
         state.withLock { current in
             guard current.scanID == id, current.isScanning, current.operationID == nil else { return nil }
-            current.inventory = inventory
+            current.registry = SweepScanRegistry(candidates: inventory.candidates, directoryTargets: inventory.directoryTargets)
             current.isScanning = false
             return SweepScanResult(id: id, root: inventory.root, coverage: inventory.coverage)
         }
@@ -541,7 +635,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             current.scanID = nil
             current.isScanning = false
             current.scanHandle = nil
-            current.inventory = nil
+            current.registry = nil
             current.scope = nil
             current.confirmation = nil
         }
@@ -554,7 +648,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             current.scanID = nil
             current.isScanning = false
             current.scanHandle = nil
-            current.inventory = nil
+            current.registry = nil
             current.scope = nil
             current.confirmation = nil
             return handle
@@ -566,14 +660,14 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         scanID: UUID, paths: Set<URL>, state current: SweepServiceState
     ) throws -> [SweepCandidate] {
         guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
-        guard current.scanID == scanID, let inventory = current.inventory else { throw SweepFailure.notScanned }
+        guard current.scanID == scanID, let registry = current.registry else { throw SweepFailure.notScanned }
         guard !paths.isEmpty else { throw SweepFailure.emptySelection }
         guard paths.count <= maximumSelectionCount else { throw SweepFailure.selectionTooLarge }
 
         var candidates: [SweepCandidate] = []
         candidates.reserveCapacity(paths.count)
         for path in paths {
-            guard path.isFileURL, let candidate = inventory.candidates[path],
+            guard path.isFileURL, let candidate = registry.candidates[path],
                   path.absoluteString == candidate.url.absoluteString
             else { throw SweepFailure.notScanned }
             candidates.append(candidate)
@@ -583,7 +677,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         return candidates
     }
 
-    private static func makeSelection(scanID: UUID, candidates: [SweepCandidate]) throws -> SweepSelection {
+    private static func makeSelection(scanID: UUID, candidates: [SweepCandidate], revision: UInt64) throws -> SweepSelection {
         var allocated: Int64 = 0
         var logical: Int64 = 0
         for candidate in candidates {
@@ -596,12 +690,12 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             logical = nextLogical.partialValue
         }
         let usage = SweepUsage(allocated: allocated, logical: logical)
-        return SweepSelection(scanID: scanID, paths: Set(candidates.map(\.url)), usage: usage)
+        return SweepSelection(scanID: scanID, paths: Set(candidates.map(\.url)), usage: usage, registryRevision: revision)
     }
 
     private static func matches(_ left: SweepSelection, _ right: SweepSelection) -> Bool {
         left.scanID == right.scanID && left.paths == right.paths && left.usage == right.usage
-            && left.count == right.count
+            && left.count == right.count && left.registryRevision == right.registryRevision
     }
 
     private static func rejectOverlaps(_ urls: [URL]) throws {

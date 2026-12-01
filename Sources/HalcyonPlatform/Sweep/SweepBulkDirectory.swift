@@ -1,6 +1,22 @@
 import Darwin
 import Darwin.sys.vnode
 
+struct SweepDirectoryHint {
+    let inode: Int64
+    let mode: Int64
+    let flags: Int64
+    let birth: timespec
+    let modification: timespec
+    let change: timespec
+
+    func matches(_ identity: SweepIdentity) -> Bool {
+        identity.isDirectory && identity.inode == inode && identity.mode == mode && identity.flags == flags
+            && identity.birthSeconds == Int64(birth.tv_sec) && identity.birthNanos == Int64(birth.tv_nsec)
+            && identity.modificationSeconds == Int64(modification.tv_sec) && identity.modificationNanos == Int64(modification.tv_nsec)
+            && identity.changeSeconds == Int64(change.tv_sec) && identity.changeNanos == Int64(change.tv_nsec)
+    }
+}
+
 /// A synchronous, bounded stream in the order Darwin returns the entries.
 final class SweepBulkDirectory {
     private static let initialCapacity = 2 * 1024
@@ -17,6 +33,7 @@ final class SweepBulkDirectory {
     private static let fileLinkCount = attrgroup_t(ATTR_FILE_LINKCOUNT)
     private static let fileSizes = attrgroup_t(ATTR_FILE_ALLOCSIZE | ATTR_FILE_DATALENGTH)
     private static let exactFile = fileLinkCount | fileSizes
+    private static let directoryCount = attrgroup_t(ATTR_DIR_ENTRYCOUNT)
     private static let extendedFlags = attrgroup_t(ATTR_CMNEXT_EXT_FLAGS)
     private static let ordinaryFlags = UInt64(EF_NO_XATTRS | EF_MAY_SHARE_BLOCKS | EF_SHARES_ALL_BLOCKS)
     private static let liveStatFlags = UInt32(UF_COMPRESSED | UF_DATAVAULT | SF_FIRMLINK) | UInt32(SF_SYNTHETIC)
@@ -43,6 +60,7 @@ final class SweepBulkDirectory {
     private let streamFD: Int32
     private let ownsStreamFD: Bool
     private let exactDevice: Int32?
+    private let nativeSizes: Bool
     private var buffer: UnsafeMutableRawPointer
     private var capacity = SweepBulkDirectory.initialCapacity
     private var offset = 0
@@ -56,7 +74,7 @@ final class SweepBulkDirectory {
     /// case even a failed probe requires reopening `.` before trying readdir.
     /// Supply `verifiedAPFSDevice` only after fstatfs confirms local APFS and fstat
     /// returns that st_dev on this same open directory. An index cannot supply it.
-    init?(fd: Int32, isolated: Bool = false, verifiedAPFSDevice: Int64? = nil) {
+    init?(fd: Int32, isolated: Bool = false, verifiedAPFSDevice: Int64? = nil, nativeSizes: Bool = false) {
         if verifiedAPFSDevice == nil {
             var volume = statfs()
             guard fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0,
@@ -69,13 +87,15 @@ final class SweepBulkDirectory {
         let streamFD = isolated ? fd : openat(fd, ".", sweepDirectoryFlags)
         guard streamFD >= 0 else { return nil }
         let initialBuffer = Self.allocate(Self.initialCapacity)
-        guard let first = try? Self.readBatch(fd: streamFD, into: initialBuffer, capacity: Self.initialCapacity) else {
+        guard let first = try? Self.readBatch(fd: streamFD, into: initialBuffer, capacity: Self.initialCapacity,
+                                              nativeSizes: nativeSizes) else {
             initialBuffer.deallocate()
             if !isolated { _ = close(streamFD) }
             return nil
         }
         self.streamFD = streamFD
         ownsStreamFD = !isolated
+        self.nativeSizes = nativeSizes
         // stat(2) withholds st_gen from unprivileged users; XNU writes zero in
         // that case. ATTR_CMN_GEN_COUNT reports va_write_gencount, not va_gen.
         if geteuid() == 0 {
@@ -99,6 +119,8 @@ final class SweepBulkDirectory {
     /// A scheduling hint only, valid inside `next`'s callback. It does not identify
     /// the object reached by lookup, including a mount point or firmlink.
     var currentRowIsDirectory: Bool { exposedDirectory == true }
+    private(set) var currentDirectoryEntries: UInt32?
+    private(set) var currentDirectoryHint: SweepDirectoryHint?
 
     /// The name (with its trailing NUL) is valid only during `body`. The outer
     /// nil is EOF; a nil identity requires real fstatat. Stream failures are terminal.
@@ -118,7 +140,9 @@ final class SweepBulkDirectory {
                 .assumingMemoryBound(to: CChar.self)
             if name[0] == 46, row.nameLength == 1 || (row.nameLength == 2 && name[1] == 46) { continue }
             exposedDirectory = row.isDirectory
-            defer { exposedDirectory = nil }
+            currentDirectoryEntries = row.directoryEntries
+            currentDirectoryHint = row.directoryHint
+            defer { exposedDirectory = nil; currentDirectoryEntries = nil; currentDirectoryHint = nil }
             return .some(try body(name, row.nameLength, row.identity))
         }
     }
@@ -133,7 +157,7 @@ final class SweepBulkDirectory {
                 capacity = capacity == Self.initialCapacity ? Self.mediumCapacity : Self.largeCapacity
                 buffer = Self.allocate(capacity)
             }
-            remaining = try Self.readBatch(fd: streamFD, into: buffer, capacity: capacity)
+            remaining = try Self.readBatch(fd: streamFD, into: buffer, capacity: capacity, nativeSizes: nativeSizes)
             offset = 0
             if remaining == 0 {
                 reachedEnd = true
@@ -141,7 +165,8 @@ final class SweepBulkDirectory {
             }
         }
         let bytes = UnsafeRawBufferPointer(start: buffer.advanced(by: offset), count: capacity - offset)
-        let row = try Self.decodeRow(bytes, hasFollowingRow: remaining > 1, exactDevice: exactDevice)
+        let row = try Self.decodeRow(bytes, hasFollowingRow: remaining > 1, exactDevice: exactDevice,
+                                     nativeSizes: nativeSizes)
         remaining -= 1
         offset += row.byteCount
         return row
@@ -153,9 +178,15 @@ final class SweepBulkDirectory {
         return buffer
     }
 
-    private static func readBatch(fd: Int32, into buffer: UnsafeMutableRawPointer, capacity: Int) throws(SweepFailure) -> Int {
+    private static func readBatch(fd: Int32, into buffer: UnsafeMutableRawPointer, capacity: Int,
+                                  nativeSizes: Bool) throws(SweepFailure) -> Int {
         var request = attributes
-        let count = getattrlistbulk(fd, &request, buffer, capacity, UInt64(FSOPT_ATTR_CMN_EXTENDED))
+        if nativeSizes {
+            request.forkattr = 0
+            request.dirattr = directoryCount
+        }
+        let count = getattrlistbulk(fd, &request, buffer, capacity,
+                                    UInt64(nativeSizes ? FSOPT_NOFOLLOW : FSOPT_ATTR_CMN_EXTENDED))
         guard count >= 0 else { throw sweepErrno(errno) }
         guard Int(count) <= capacity / minimumRecordSize else { throw .fileSystem(code: EILSEQ) }
         return Int(count)
@@ -166,11 +197,14 @@ final class SweepBulkDirectory {
         let nameOffset: Int
         let nameLength: UInt16
         let isDirectory: Bool
+        let directoryEntries: UInt32?
+        let directoryHint: SweepDirectoryHint?
         let identity: SweepIdentity?
     }
 
     /// Bounds each 4-byte-packed field and the relative name reference to this row.
-    static func decodeRow(_ bytes: UnsafeRawBufferPointer, hasFollowingRow: Bool, exactDevice: Int32?) throws(SweepFailure) -> Row {
+    static func decodeRow(_ bytes: UnsafeRawBufferPointer, hasFollowingRow: Bool, exactDevice: Int32?,
+                          nativeSizes: Bool = false) throws(SweepFailure) -> Row {
         guard bytes.count >= minimumRecordSize else { throw .fileSystem(code: EILSEQ) }
         let byteCount = Int(bytes.loadUnaligned(as: UInt32.self))
         // Darwin may omit 8-byte padding on the final record when it would not fit.
@@ -180,7 +214,7 @@ final class SweepBulkDirectory {
         let returned = bytes.loadUnaligned(fromByteOffset: MemoryLayout<UInt32>.size, as: attribute_set_t.self)
         let common = returned.commonattr
         guard common & requiredCommon == requiredCommon, common & ~(exactCommon | errorAttr) == 0,
-              returned.volattr == 0, returned.dirattr == 0,
+              returned.volattr == 0, returned.dirattr & ~(nativeSizes ? directoryCount : 0) == 0,
               returned.fileattr & ~exactFile == 0, returned.forkattr & ~extendedFlags == 0 else {
             throw .fileSystem(code: EILSEQ)
         }
@@ -201,7 +235,8 @@ final class SweepBulkDirectory {
         let fileSize = fullFile ? fileFieldsSize :
             (returned.fileattr & fileLinkCount).nonzeroBitCount * MemoryLayout<UInt32>.size
             + (returned.fileattr & fileSizes).nonzeroBitCount * MemoryLayout<Int64>.size
-        let fixedEnd = fieldsStart + commonSize + fileSize + (returned.forkattr == 0 ? 0 : extendedFieldSize)
+        let directorySize = returned.dirattr == 0 ? 0 : MemoryLayout<UInt32>.size
+        let fixedEnd = fieldsStart + commonSize + directorySize + fileSize + (returned.forkattr == 0 ? 0 : extendedFieldSize)
         guard fixedEnd <= byteCount else { throw .fileSystem(code: EILSEQ) }
         let reference = bytes.loadUnaligned(fromByteOffset: nameReference, as: attrreference_t.self)
         let nameOffset = nameReference + Int(reference.attr_dataoffset)
@@ -220,15 +255,42 @@ final class SweepBulkDirectory {
             objectType = bytes.loadUnaligned(fromByteOffset: typeOffset, as: fsobj_type_t.self)
         }
         var identity: SweepIdentity?
-        if let exactDevice, objectType == fsobj_type_t(VREG.rawValue),
-           fullCommon, fullFile, returned.forkattr == extendedFlags {
-            identity = exactIdentity(bytes, fieldsStart: fieldsStart, device: exactDevice)
+        if let exactDevice, objectType == fsobj_type_t(VREG.rawValue), returned.dirattr == 0,
+           fullCommon, fullFile, returned.forkattr == (nativeSizes ? 0 : extendedFlags) {
+            identity = exactIdentity(bytes, fieldsStart: fieldsStart, device: exactDevice, nativeSizes: nativeSizes)
         }
+        let isDirectory = objectType == fsobj_type_t(VDIR.rawValue)
+        let directoryHint = nativeSizes && isDirectory && fullCommon
+            ? exactDevice.flatMap { Self.directoryHint(bytes, fieldsStart: fieldsStart, device: $0) } : nil
         return Row(byteCount: byteCount, nameOffset: nameOffset, nameLength: UInt16(nameSize - 1),
-                   isDirectory: objectType == fsobj_type_t(VDIR.rawValue), identity: identity)
+                   isDirectory: isDirectory,
+                   directoryEntries: directorySize == 0 ? nil : bytes.loadUnaligned(fromByteOffset: fieldsStart + commonSize, as: UInt32.self),
+                   directoryHint: directoryHint,
+                   identity: identity)
     }
 
-    private static func exactIdentity(_ bytes: UnsafeRawBufferPointer, fieldsStart: Int, device: Int32) -> SweepIdentity? {
+    /// A bulk directory row can describe the mount point rather than the
+    /// opened object. Use it only to reject stale names; the opened fd must
+    /// still match the real mount and provide the full BSD stat identity.
+    private static func directoryHint(_ bytes: UnsafeRawBufferPointer, fieldsStart: Int,
+                                      device: Int32) -> SweepDirectoryHint? {
+        var fields = Fields(bytes: bytes, offset: fieldsStart)
+        guard fields.take(dev_t.self) == device else { return nil }
+        _ = fields.take(fsobj_type_t.self)
+        let birth = fields.take(timespec.self)
+        let modification = fields.take(timespec.self)
+        let change = fields.take(timespec.self)
+        let mode = fields.take(UInt32.self)
+        let flags = fields.take(UInt32.self)
+        let inode = fields.take(UInt64.self)
+        guard inode != 0, flags & liveStatFlags == 0, mode <= UInt32(UInt16.max),
+              mode & UInt32(S_IFMT) == 0 || mode & UInt32(S_IFMT) == UInt32(S_IFDIR) else { return nil }
+        return SweepDirectoryHint(inode: Int64(bitPattern: inode), mode: Int64(mode | UInt32(S_IFDIR)),
+                                  flags: Int64(flags), birth: birth, modification: modification, change: change)
+    }
+
+    private static func exactIdentity(_ bytes: UnsafeRawBufferPointer, fieldsStart: Int, device: Int32,
+                                      nativeSizes: Bool) -> SweepIdentity? {
         var fields = Fields(bytes: bytes, offset: fieldsStart)
         let reportedDevice = fields.take(dev_t.self)
         guard reportedDevice != 0, reportedDevice == device else { return nil }
@@ -240,12 +302,14 @@ final class SweepBulkDirectory {
         let links = fields.take(UInt32.self)
         let allocated = fields.take(Int64.self)
         let size = fields.take(Int64.self)
-        let extended = fields.take(UInt64.self)
 
         let type = access & UInt32(S_IFMT)
         guard access <= UInt32(UInt16.max), type == 0 || type == UInt32(S_IFREG),
-              flags & liveStatFlags == 0, inode != 0, links == 1, size >= 0, allocated >= size,
-              extended & UInt64(EF_NO_XATTRS) != 0, extended & ~ordinaryFlags == 0 else { return nil }
+              flags & liveStatFlags == 0, inode != 0, links == 1, size >= 0, allocated >= size else { return nil }
+        if !nativeSizes {
+            let extended = fields.take(UInt64.self)
+            guard extended & UInt64(EF_NO_XATTRS) != 0, extended & ~ordinaryFlags == 0 else { return nil }
+        }
 
         fields.offset = timesStart
         let birth = fields.take(timespec.self)
@@ -254,11 +318,10 @@ final class SweepBulkDirectory {
         guard (0..<1_000_000_000).contains(birth.tv_nsec), (0..<1_000_000_000).contains(modification.tv_nsec),
               (0..<1_000_000_000).contains(change.tv_nsec) else { return nil }
 
-        // For an ordinary file without a resource fork, DATALENGTH and ALLOCSIZE
-        // match the logical data size and total allocation vn_stat uses. A clone
-        // can share blocks, but st_blocks reports allocation, not exclusive usage.
-        // Resource forks, compression and other special layouts need live stat
-        // rather than relying on bulk's alternate-fork/size reporting.
+        // Native APFS bulk reports total allocation, while DATALENGTH is only
+        // the data fork. These are the two quantities used by BSD stat.
+        // The native path still sends compression, sparse or incomplete rows
+        // through live stat, as well as every non-regular object and hard link.
         let blocks = allocated / 512 + (allocated % 512 == 0 ? 0 : 1)
         return SweepIdentity(
             device: Int64(reportedDevice), inode: Int64(bitPattern: inode), generation: 0,

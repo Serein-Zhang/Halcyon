@@ -338,6 +338,10 @@ struct SweepScanBenchmark {
                     + "scan_and_owner_resolution_ms=\(milliseconds(elapsed.wall - snapshotWall))")
             }
         }
+        var resources = rusage()
+        if getrusage(RUSAGE_SELF, &resources) == 0 {
+            print("scan_resources round=\(round) rss_peak_bytes=\(resources.ru_maxrss)")
+        }
     }
 
     private struct ScanTotals {
