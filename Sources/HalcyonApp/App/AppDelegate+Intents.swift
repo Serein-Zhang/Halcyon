@@ -20,6 +20,7 @@ private enum IntentSelectionFailure: LocalizedError {
 
 extension AppDelegate: IntentBridge {
     var snapshot: HardwareSnapshot? { state.snapshot }
+    var dailyTools: DailyToolsCommands { dailyToolsCommands }
 
     func selectMode(_ selection: IntentFanMode, named name: String?) async throws {
         guard model.isEnabled(.fanControl) else { throw IntentSelectionFailure.fanControlDisabled }

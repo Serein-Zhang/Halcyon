@@ -124,6 +124,8 @@ extension AppDelegate: NSMenuItemValidation {
         switch action {
         case .togglePanel:
             togglePanel()
+        case .toggleKeepAwake:
+            Task { await HotkeysRuntime.shared.toggleKeepAwake(using: dailyToolsCommands) }
         case .automatic, .fullSpeed, .toggleLastMode:
             guard model.isEnabled(.fanControl) else { return }
             let requested: FanMode
@@ -149,7 +151,7 @@ extension AppDelegate: NSMenuItemValidation {
                     }
                     requested = previous
                 }
-            case .togglePanel:
+            case .togglePanel, .toggleKeepAwake:
                 return
             }
             Task {

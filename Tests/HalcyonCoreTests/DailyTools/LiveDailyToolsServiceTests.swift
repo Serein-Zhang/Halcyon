@@ -116,6 +116,28 @@ struct LiveDailyToolsServiceTests {
     }
 
     @Test
+    func anUnobservedOwnedEffectStillOffersRestorationAndReportsARefusal() async throws {
+        let fixture = DailyToolsFixture()
+        try await fixture.service.activate(.hideDesktopIcons, until: nil)
+        fixture.desktop.isObservable = false
+
+        let readback = await fixture.state(of: .hideDesktopIcons)
+        guard case .failed(_, canRestore: true) = readback else {
+            Issue.record("The partially visible cover must remain restorable: \(readback)")
+            return
+        }
+
+        let refusal = DailyToolsPlatformError.operationFailed("Restore refused")
+        fixture.desktop.restoreError = refusal
+        await #expect(throws: refusal) { try await fixture.service.deactivate(.hideDesktopIcons) }
+        #expect(await fixture.state(of: .hideDesktopIcons) == .failed("Restore refused", canRestore: true))
+
+        fixture.desktop.restoreError = nil
+        try await fixture.service.deactivate(.hideDesktopIcons)
+        #expect(await fixture.state(of: .hideDesktopIcons) == .inactive)
+    }
+
+    @Test
     func wallpaperBecomingUnsupportedReleasesTheCoverWithoutChangingPower() async throws {
         let fixture = DailyToolsFixture()
         try await fixture.service.activate(.hideDesktopIcons, until: nil)

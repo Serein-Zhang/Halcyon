@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     let state: PanelState
     let model: AppModel
     private let sweepService: any SweepService
-    private let dailyToolsService: any DailyToolsService
+    let dailyToolsCommands: DailyToolsCommands
     let draft = FanControlDraft()
     private let launchAtLogin = LaunchAtLoginController()
     let alerts = TemperatureAlertController()
@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     let widgetBridge = WidgetBridge()
     let updater = Updater()
     let themeManager = ThemeManager()
-    private lazy var hotkeys = HotkeysManager { [weak self] action in
+    private lazy var hotkeys = HotkeysManager(model: model) { [weak self] action in
         self?.performHotkey(action)
     }
     let sampler = Sampler()
@@ -68,13 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     ) {
         self.activateOnLaunch = activateOnLaunch
         self.sweepService = sweepService
-        self.dailyToolsService = dailyToolsService
         state = PanelState(
             client: FanHelperClient(), installer: LiveHelperInstaller(),
             controlAllowed: { ProAccess.shared.fanControlRefusal() })
         let settings = AppSettings(defaults: .standard)
         self.settings = settings
-        model = AppModel(settings: settings)
+        let model = AppModel(settings: settings)
+        self.model = model
+        dailyToolsCommands = DailyToolsCommands(service: dailyToolsService, model: model)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -196,7 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environment(\.halcyonTheme, themeManager.descriptor)
             .environment(\.appActions, actions)
             .environment(\.sweepService, sweepService)
-            .environment(\.dailyToolsService, dailyToolsService)
+            .environment(\.dailyToolsService, dailyToolsCommands)
+            .environment(\.turnOffDailyTools, dailyToolsCommands.turnOffModule)
         return base.environmentObject(updater)
     }
 }

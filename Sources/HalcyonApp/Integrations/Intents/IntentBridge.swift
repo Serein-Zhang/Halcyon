@@ -1,11 +1,11 @@
 import Foundation
 import HalcyonPlatform
 
-/// Registered by the running app. Implementations must use PanelState's normal control path,
-/// including helper availability, machine support and Pro-access checks.
+/// Registered by the running app. Changes go through the app's normal command paths.
 @MainActor
 protocol IntentBridge: AnyObject {
     var snapshot: HardwareSnapshot? { get }
+    var dailyTools: DailyToolsCommands { get }
     /// Resolve a preset/curve name without ambiguity, then await the actual selection. Throw if the
     /// request is refused, needs installation or is otherwise not confirmed by PanelState.
     func selectMode(_ mode: IntentFanMode, named: String?) async throws
