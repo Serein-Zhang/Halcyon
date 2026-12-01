@@ -13,6 +13,7 @@ struct SweepLevelList: View {
     @Binding var pointer: SweepMapPointer?
     let revealRestRequest: Int
     let isCompact: Bool
+    var isPreview = false
     @State private var expandedRestLevel: SweepNode.ID?
     @Namespace private var listViewport
     @State private var contentFrame = CGRect.zero
@@ -162,7 +163,8 @@ struct SweepLevelList: View {
                 } else if pointer?.source == .list, pointer?.node == target.node, pointer?.child == target.child {
                     pointer = nil
                 }
-            })
+            },
+            isPreview: isPreview)
     }
 
     private func toggleRest() {

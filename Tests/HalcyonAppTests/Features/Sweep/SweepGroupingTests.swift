@@ -30,4 +30,23 @@ import Testing
         #expect(breakdown.first?.allocated == 31_900_000_000)
         #expect(!breakdown.contains { $0.category == .other })
     }
+
+    @Test @MainActor func fastReturnToOwnerDoesNotPublishCancelledCategory() async throws {
+        let result = SweepFixtures.result()
+        let cache = SweepGroupingCache()
+        let first = cache.request(root: result.root, scanID: result.id, revision: 1, mode: .owner)
+        let middle = cache.request(root: result.root, scanID: result.id, revision: 1, mode: .category)
+        let last = cache.request(root: result.root, scanID: result.id, revision: 1, mode: .owner)
+        await first?.value
+        await middle?.value
+        await last?.value
+
+        let key = SweepGroupingCache.Key(scanID: result.id, revision: 1, mode: .owner)
+        let owners = try #require(cache.result(for: key))
+        #expect(owners.groups.contains { $0.owner?.identifier == "com.apple.dt.Xcode" })
+        #expect(cache.result(for: .init(scanID: result.id, revision: 1, mode: .category)) == nil)
+
+        cache.invalidate()
+        #expect(cache.result(for: key) == nil)
+    }
 }

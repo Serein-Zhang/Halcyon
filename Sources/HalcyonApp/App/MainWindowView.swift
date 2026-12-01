@@ -101,7 +101,7 @@ struct MainWindowView: View {
             Group {
                 // 关闭的窗口不保留详情页：页面会订阅每次采样，图表与读数仍会重算和布局。
                 if model.mainWindowIsOpen {
-                    PageHost(selection: model.selection)
+                    PageHost(selection: model.selection, sweepModel: model.sweepModel)
                 } else {
                     Color.clear
                 }
@@ -137,6 +137,7 @@ struct MainWindowView: View {
 /// switch animates inside the split view: the new page rises in as the old one fades out.
 private struct PageHost: View {
     let selection: SidebarPage
+    let sweepModel: SweepViewModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -160,7 +161,7 @@ private struct PageHost: View {
         case .sensors: SensorsView()
         case .batteryPower: BatteryPowerView()
         case .fanControl: FanControlView()
-        case .sweep: SweepView()
+        case .sweep: SweepView(model: sweepModel)
         case .dailyTools: DailyToolsView()
         case .settings: SettingsView()
         case .help: HelpView()

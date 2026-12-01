@@ -16,6 +16,16 @@ import Testing
         SweepScanProgress(usage: SweepUsage(allocated: 1, logical: 1), items: 1,
                           partialRoot: root, cachedAt: cachedAt)
     }
+    private func expectShallowPreview(_ previewRoot: SweepNode?, matches source: SweepNode) throws {
+        let root = try #require(previewRoot)
+        #expect(root.id == source.id)
+        #expect(root.usage == source.usage)
+        #expect(root.children.map(\.id) == source.children.map(\.id))
+        #expect(root.children.map(\.usage) == source.children.map(\.usage))
+        #expect(root.children.map { $0.children.map(\.id) } == source.children.map { $0.children.map(\.id) })
+        #expect(root.children.map { $0.children.map(\.usage) } == source.children.map { $0.children.map(\.usage) })
+        #expect(root.children.allSatisfy { $0.children.allSatisfy { $0.children.isEmpty } })
+    }
 
     @Test func explorerDrillBackAndBreadcrumbDepth() async throws {
         let model = SweepViewModel()
@@ -240,7 +250,8 @@ import Testing
 
         service.send(.progress(progress(root: result.root)))
         _ = await clockCalls.next()
-        #expect(model.scanPreview?.root == result.root)
+        try expectShallowPreview(model.scanPreview?.root, matches: result.root)
+        #expect(model.scanProgress?.partialRoot == nil)
         #expect(model.selectionState(for: node) == .unavailable(.preview))
         model.setSelected(true, node: node)
         #expect(model.selectedPaths.isEmpty)
@@ -254,36 +265,73 @@ import Testing
         #expect(model.selectedPaths == [try #require(node.url)])
     }
 
-    @Test func cachedScanPreviewSurvivesRealtimeProgress() async throws {
-        let result = SweepFixtures.result()
-        let cachedRoot = result.root
+    @Test func cachedScanPreviewIsReplacedByLiveTreeAndLatestResult() async throws {
+        let cachedResult = SweepFixtures.result()
+        let cachedRoot = cachedResult.root
         let liveRoot = SweepNode(
             id: .item(URL(fileURLWithPath: "/preview/live", isDirectory: true)),
             name: "Live", kind: .folder, usage: SweepUsage(allocated: 2, logical: 2), safety: .safe)
+        let latestResult = SweepFixtures.result()
         let cachedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let service = ControlledSweepService()
+        let model = SweepViewModel()
+        let scan = model.start(.startupVolume, service: service)
         let (progressEvents, progressSignal) = AsyncStream<Void>.makeStream()
         var progressCalls = progressEvents.makeAsyncIterator()
-        let model = SweepViewModel()
         let progressObservation = model.$scanProgress.sink { progress in
             if progress != nil { _ = progressSignal.yield(()) }
         }
         defer { progressObservation.cancel() }
-        let scan = model.start(.startupVolume, service: service)
+        let (previewEvents, previewSignal) = AsyncStream<(SweepNode.ID?, Date?, Int?)>.makeStream()
+        var previewCalls = previewEvents.makeAsyncIterator()
+        let previewObservation = model.$scanPreview.sink { preview in
+            _ = previewSignal.yield((preview?.root.id, preview?.cachedAt, preview?.generation))
+        }
+        defer { previewObservation.cancel() }
+        let initialPreview = await previewCalls.next()
+        #expect(initialPreview?.0 == nil)
 
         service.send(.progress(progress(root: cachedRoot, cachedAt: cachedAt)))
         _ = await progressCalls.next()
-        #expect(model.scanPreview?.root == cachedRoot)
-        service.send(.progress(progress(root: liveRoot)))
-        _ = await progressCalls.next()
-        #expect(model.scanPreview?.root == cachedRoot)
-        #expect(model.scanPreview?.cachedAt == cachedAt)
-        #expect(model.scanPreview?.generation == 1)
+        let cachedSnapshot = await previewCalls.next()
+        let cachedGeneration = try #require(model.scanPreview?.generation)
+        try expectShallowPreview(model.scanPreview?.root, matches: cachedRoot)
+        #expect(model.scanProgress?.partialRoot == nil)
+        #expect(cachedSnapshot?.0 == cachedRoot.id)
+        #expect(cachedSnapshot?.1 == cachedAt)
+        #expect(cachedSnapshot?.2 == cachedGeneration)
         #expect(model.isShowingCachedPreview)
 
-        service.send(.finished(result))
+        service.send(.progress(SweepScanProgress(
+            usage: SweepUsage(allocated: 3, logical: 4), items: 2, partialRoot: nil,
+            currentPath: "/preview/live")))
+        _ = await progressCalls.next()
+        #expect(model.scanProgress?.items == 2)
+        #expect(model.scanProgress?.partialRoot == nil)
+        try expectShallowPreview(model.scanPreview?.root, matches: cachedRoot)
+        #expect(model.scanPreview?.generation == cachedGeneration)
+        #expect(model.scanPreview?.cachedAt == cachedAt)
+
+        service.send(.progress(SweepScanProgress(
+            usage: SweepUsage(allocated: 5, logical: 6), items: 3, partialRoot: liveRoot,
+            currentPath: "/preview/live")))
+        _ = await progressCalls.next()
+        let liveSnapshot = await previewCalls.next()
+        #expect(model.scanProgress?.partialRoot == nil)
+        #expect(model.scanPreview?.root == liveRoot)
+        #expect(liveSnapshot?.0 == liveRoot.id)
+        #expect(liveSnapshot?.1 == nil)
+        #expect(liveSnapshot?.2 == cachedGeneration + 1)
+        #expect(!model.isShowingCachedPreview)
+
+        service.send(.finished(latestResult))
         service.finish()
         await scan.value
+        let clearedSnapshot = await previewCalls.next()
+        #expect(clearedSnapshot?.0 == nil)
+        #expect(model.scanPreview == nil)
+        #expect(model.scanResult == latestResult)
+        #expect(model.scanProgress?.partialRoot == nil)
     }
 
     @Test func liveScanPreviewIsThrottledByInjectedClock() async throws {

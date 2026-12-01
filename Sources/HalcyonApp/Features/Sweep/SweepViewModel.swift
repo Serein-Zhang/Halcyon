@@ -67,9 +67,15 @@ final class SweepViewModel: ObservableObject {
         /// Selected items that may only be moved to the Trash.
         let trashOnlyCount: Int
     }
+
+    private struct Basket {
+        var paths: Set<URL> = []
+        var items: [SelectedItem] = []
+        var keys: Set<String> = []
+    }
     /// What the page shows while a scan runs. It never grants selection: only a finished scan
     /// has cleanable candidates.
-    struct ScanPreview {
+    struct ScanPreview: Sendable {
         let root: SweepNode
         /// When an earlier scan measured these sizes; nil while they come from the scan in progress.
         let cachedAt: Date?
@@ -87,6 +93,8 @@ final class SweepViewModel: ObservableObject {
     /// A live preview is redrawn at most this often; the counters above it update with every event.
     static let livePreviewInterval = Duration.seconds(1)
 
+    let groupingCache = SweepGroupingCache()
+
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var scanProgress: SweepScanProgress?
     @Published private(set) var scanPreview: ScanPreview?
@@ -95,9 +103,13 @@ final class SweepViewModel: ObservableObject {
     @Published private(set) var scanStartedAt: Date?
     /// When the shown result was produced.
     @Published private(set) var resultDate: Date?
-    @Published private(set) var selectedPaths: Set<URL> = []
-    @Published private(set) var selectedItems: [SelectedItem] = []
+    @Published private(set) var resultTreeRevision = 0
+    @Published private var basket = Basket()
+    var selectedPaths: Set<URL> { basket.paths }
+    var selectedItems: [SelectedItem] { basket.items }
     @Published private(set) var path: [SweepNode] = []
+    @Published private(set) var expansionError: String?
+    @Published private var expansionTarget: SweepNode.ID?
     @Published private(set) var removedPaths: Set<URL> = []
     @Published private(set) var lastBatchKind: BatchKind?
     @Published private(set) var lastBatchItems: [URL: SelectedItem] = [:]
@@ -110,8 +122,11 @@ final class SweepViewModel: ObservableObject {
     @Published private(set) var isOperating = false
 
     private var scanTask: Task<Void, Never>?
+    private var expansionTask: Task<Void, Never>?
+    private var expandedDirectories: Set<SweepNode.ID> = []
     private var requestID: UUID?
     private var activeBatch: SweepBatch?
+    private var removedPathKeys: Set<String> = []
     private var lastLivePreviewAt: ContinuousClock.Instant?
     private let now: () -> ContinuousClock.Instant
 
@@ -130,6 +145,8 @@ final class SweepViewModel: ObservableObject {
         return result
     }
     var currentNode: SweepNode? { path.last ?? scanResult?.root }
+    var isExpandingDirectory: Bool { expansionTarget != nil && currentNode?.id == expansionTarget }
+    var canNavigate: Bool { !isScanning && !isOperating && pendingDirectDeletion == nil }
     /// Whether the scan preview shows sizes restored from an earlier scan.
     var isShowingCachedPreview: Bool { scanPreview?.cachedAt != nil }
     var selectionSummary: SelectionSummary {
@@ -150,8 +167,8 @@ final class SweepViewModel: ObservableObject {
             trashedItemCount: trashedItems.count,
             finderOnlyRestoreCount: trashedItems.filter(\.canRestoreInFinderOnly).count)
     }
-    var isBusy: Bool { isScanning || isOperating || pendingDirectDeletion != nil }
-    var canStartScan: Bool { !isOperating && pendingDirectDeletion == nil }
+    var isBusy: Bool { !canNavigate || expansionTarget != nil }
+    var canStartScan: Bool { !isOperating && pendingDirectDeletion == nil && expansionTarget == nil }
     var canCleanSelection: Bool { !isBusy && scanResult != nil && !selectedPaths.isEmpty }
     /// Direct deletion is never offered for a selection that holds Trash-only app data.
     var canDeleteDirectly: Bool {
@@ -161,8 +178,9 @@ final class SweepViewModel: ObservableObject {
 
     @discardableResult
     func start(_ scope: SweepScope, service: any SweepService) -> Task<Void, Never> {
-        guard !isOperating, pendingDirectDeletion == nil else { return Task {} }
+        guard canStartScan else { return Task {} }
         cancelScan()
+        groupingCache.invalidate()
         let id = UUID()
         requestID = id
         scanProgress = nil
@@ -171,10 +189,12 @@ final class SweepViewModel: ObservableObject {
         scanScope = scope
         scanStartedAt = Date()
         resultDate = nil
-        selectedPaths = []
-        selectedItems = []
+        basket = Basket()
         path = []
+        expandedDirectories.removeAll()
+        expansionError = nil
         removedPaths = []
+        removedPathKeys.removeAll()
         lastBatchKind = nil
         lastBatchItems = [:]
         actionError = nil
@@ -201,11 +221,13 @@ final class SweepViewModel: ObservableObject {
                     guard requestID == id else { return }
                     switch event {
                     case .progress(let progress):
-                        scanProgress = progress
+                        scanProgress = SweepScanProgress(
+                            usage: progress.usage, items: progress.items, currentPath: progress.currentPath)
                         updatePreview(with: progress)
                     case .finished(let result):
                         scanPreview = nil
                         resultDate = Date()
+                        resultTreeRevision += 1
                         phase = .finished(result)
                         return
                     }
@@ -236,46 +258,164 @@ final class SweepViewModel: ObservableObject {
         if wasScanning { phase = .cancelled }
     }
 
-    /// A preview restored from an earlier scan stays until this scan finishes: it already shows the
-    /// whole tree, which the scan in progress only reaches at its end. Live previews are throttled.
+    /// The main window owns the session; its page may come and go independently.
+    func discardSession() {
+        cancelScan()
+        expansionTask?.cancel()
+        groupingCache.invalidate()
+        phase = .idle
+        scanProgress = nil
+        scanScope = nil
+        scanStartedAt = nil
+        resultDate = nil
+        basket = Basket()
+        path = []
+        expandedDirectories.removeAll()
+        expansionError = nil
+        removedPaths = []
+        removedPathKeys.removeAll()
+        pendingDirectDeletion = nil
+        lastBatchItems = [:]
+        batchResult = nil
+        undoReceipt = nil
+    }
+
+    /// The first live tree atomically replaces the cached tree. Further live trees are throttled.
     private func updatePreview(with progress: SweepScanProgress) {
         guard let root = progress.partialRoot else { return }
         let generation = (scanPreview?.generation ?? 0) + 1
         if let cachedAt = progress.cachedAt {
-            scanPreview = ScanPreview(root: root, cachedAt: cachedAt, generation: generation)
+            guard scanPreview == nil else { return }
+            scanPreview = ScanPreview(root: root.previewTree(depth: 2), cachedAt: cachedAt, generation: generation)
             return
         }
-        guard scanPreview?.cachedAt == nil else { return }
         let instant = now()
         if let last = lastLivePreviewAt, last.duration(to: instant) < Self.livePreviewInterval {
             return
         }
         lastLivePreviewAt = instant
-        scanPreview = ScanPreview(root: root, cachedAt: nil, generation: generation)
+        scanPreview = ScanPreview(root: root.previewTree(depth: 2), cachedAt: nil, generation: generation)
     }
 
-    func drill(into node: SweepNode) {
-        guard !isBusy, node.isDrillable, currentNode?.children.contains(node) == true else {
-            return
+    @discardableResult
+    func drill(into node: SweepNode, using service: (any SweepService)? = nil) -> Task<Void, Never>? {
+        guard !isBusy, let parent = currentNode,
+              let child = parent.children.first(where: { $0.id == node.id }),
+              child.kind == .folder, let url = child.url, !isRemoved(url) else { return nil }
+        path.append(child)
+        expansionError = nil
+        guard child.children.isEmpty, !expandedDirectories.contains(child.id) else { return nil }
+        return expand(child, using: service)
+    }
+
+    @discardableResult
+    func retryDirectoryExpansion(using service: any SweepService) -> Task<Void, Never>? {
+        guard !isBusy, expansionError != nil, let node = path.last else { return nil }
+        return expand(node, using: service)
+    }
+
+    private func expand(_ node: SweepNode, using service: (any SweepService)?) -> Task<Void, Never>? {
+        guard let resultID = scanResult?.id else { return nil }
+        guard let service else {
+            expansionError = String(localized: "当前扫描服务不支持展开此文件夹。")
+            return nil
         }
-        path.append(node)
+        expansionError = nil
+        expansionTarget = node.id
+        let trail = path.map(\.id)
+        let work = Task { [weak self] in
+            defer {
+                self?.expansionTask = nil
+                self?.expansionTarget = nil
+            }
+            do {
+                try Task.checkCancellation()
+                let branch = try await service.expandDirectory(scanID: resultID, node: node)
+                // A successful service call already refreshed the registry. Keep the same
+                // branch in the UI even if the user went back before this continuation resumed.
+                guard let self, let result = scanResult, result.id == resultID else { return }
+                guard branch.id == resultID, branch.root.id == node.id, branch.root.kind == .folder else {
+                    throw SweepFailure.changedSinceScan
+                }
+                installExpansion(branch.root, in: result, along: trail)
+            } catch {
+                guard let self, path.last?.id == node.id else { return }
+                if Task.isCancelled || error is CancellationError {
+                    path.removeLast()
+                } else if (error as? CocoaError)?.code == .featureUnsupported {
+                    expansionError = String(localized: "当前扫描服务不支持展开此文件夹。")
+                } else {
+                    expansionError = userMessage(for: error)
+                }
+            }
+        }
+        expansionTask = work
+        return work
+    }
+
+    private func installExpansion(_ branch: SweepNode, in result: SweepScanResult, along trail: [SweepNode.ID]) {
+        // Rebuild only arrays on the breadcrumb spine. Unrelated branches keep their storage.
+        var ancestors: [(node: SweepNode, index: Int)] = []
+        var parent = result.root
+        for id in trail {
+            guard let index = parent.children.firstIndex(where: { $0.id == id }) else { return }
+            ancestors.append((parent, index))
+            parent = parent.children[index]
+        }
+        var replacement = branch
+        var reversedPath = [branch]
+        for (node, index) in ancestors.reversed() {
+            var children = node.children
+            children[index] = replacement
+            replacement = node.replacingChildren(with: children)
+            reversedPath.append(replacement)
+        }
+        expandedDirectories.insert(branch.id)
+        groupingCache.invalidate()
+        if let url = branch.url, let index = basket.items.firstIndex(where: { $0.id == url }) {
+            var updated = basket
+            if branch.canClean {
+                updated.items[index] = Self.selectedItem(branch, url: url)
+            } else {
+                updated.paths.remove(url)
+                updated.keys.remove(Self.pathKey(url))
+                updated.items.remove(at: index)
+                actionError = SweepFailure.changedSinceScan.userMessage
+            }
+            basket = updated
+        }
+        path = Array(reversedPath.dropLast().reversed().prefix(path.count))
+        resultTreeRevision += 1
+        phase = .finished(SweepScanResult(id: result.id, root: replacement, coverage: result.coverage))
+    }
+
+    func cancelDirectoryExpansion() {
+        guard isExpandingDirectory else { return }
+        goBack()
     }
     /// Returns the folder that was left, so the map can point back at it.
     @discardableResult
     func goBack() -> SweepNode.ID? {
-        guard !isBusy, let left = path.popLast() else { return nil }
-        return left.id
+        guard canNavigate, !path.isEmpty else { return nil }
+        cancelExpansionForNavigation()
+        return path.removeLast().id
     }
     /// Jumps to a breadcrumb (-1 is the scan root) and returns the item on that level which leads
     /// to where the user was, so the map can point back at it.
     @discardableResult
     func go(toDepth depth: Int) -> SweepNode.ID? {
-        guard !isBusy else { return nil }
+        guard canNavigate else { return nil }
         let target = max(-1, depth)
         guard target + 1 < path.count else { return nil }
         let left = path[target + 1].id
+        cancelExpansionForNavigation()
         path = Array(path.prefix(target + 1))
         return left
+    }
+
+    private func cancelExpansionForNavigation() {
+        expansionTask?.cancel()
+        expansionError = nil
     }
 
     func selectionState(for node: SweepNode) -> NodeSelectionState {
@@ -286,7 +426,7 @@ final class SweepViewModel: ObservableObject {
         if !node.isComplete { return .unavailable(.incomplete) }
         if !node.canClean { return .unavailable(.protected) }
         if selectedPaths.contains(url) { return .selected }
-        if selectedPaths.contains(where: { Self.isAncestor($0, of: url) }) {
+        if Self.hasAncestor(in: basket.keys, of: url) {
             return .coveredByAncestor
         }
         if selectedPaths.count >= Self.selectionLimit { return .limitReached }
@@ -295,38 +435,59 @@ final class SweepViewModel: ObservableObject {
 
     /// A trashed or deleted folder takes everything shown under it with it.
     func isRemoved(_ url: URL) -> Bool {
-        removedPaths.contains(url) || removedPaths.contains { Self.isAncestor($0, of: url) }
+        removedPaths.contains(url) || Self.hasAncestor(in: removedPathKeys, of: url)
     }
 
     func setSelected(_ selected: Bool, node: SweepNode) {
-        guard !isBusy, let url = node.url, node.canClean, !isRemoved(url) else { return }
-        if selected {
-            guard selectedPaths.count < Self.selectionLimit,
-                !selectedPaths.contains(where: { Self.isAncestor($0, of: url) })
-            else { return }
-            let descendants = selectedPaths.filter { Self.isAncestor(url, of: $0) }
-            selectedPaths.subtract(descendants)
-            selectedItems.removeAll { descendants.contains($0.id) }
-            if !selectedPaths.contains(url) {
-                selectedPaths.insert(url)
-                selectedItems.append(Self.selectedItem(node, url: url))
-            }
-        } else {
-            deselect(url)
-        }
+        setSelected(selected, nodes: CollectionOfOne(node))
     }
-    func setSelected(_ selected: Bool, nodes: [SweepNode]) {
-        for node in nodes { setSelected(selected, node: node) }
+
+    func setSelected(_ selected: Bool, nodes: some Sequence<SweepNode>) {
+        guard !isBusy, scanResult != nil else { return }
+        var updated = basket
+        var changed = false
+        for node in nodes {
+            guard let url = node.url, node.canClean, !isRemoved(url) else { continue }
+            if selected {
+                guard updated.paths.count < Self.selectionLimit, !updated.paths.contains(url),
+                      !Self.hasAncestor(in: updated.keys, of: url) else { continue }
+                let key = Self.pathKey(url)
+                if node.kind == .folder {
+                    let prefix = key.hasSuffix("/") ? key : key + "/"
+                    let keys = updated.keys.filter { $0.hasPrefix(prefix) }
+                    if !keys.isEmpty {
+                        updated.items.removeAll { item in
+                            guard keys.contains(Self.pathKey(item.id)) else { return false }
+                            updated.paths.remove(item.id)
+                            return true
+                        }
+                        updated.keys.subtract(keys)
+                    }
+                }
+                updated.paths.insert(url)
+                updated.keys.insert(key)
+                updated.items.append(Self.selectedItem(node, url: url))
+            } else {
+                guard updated.paths.remove(url) != nil else { continue }
+                updated.keys.remove(Self.pathKey(url))
+                updated.items.removeAll { $0.id == url }
+            }
+            changed = true
+        }
+        guard changed else { return }
+        basket = updated
     }
     func deselect(_ url: URL) {
-        guard !isBusy else { return }
-        selectedPaths.remove(url)
-        selectedItems.removeAll { $0.id == url }
+        guard !isBusy, basket.paths.contains(url) else { return }
+        var updated = basket
+        updated.keys.remove(Self.pathKey(url))
+        updated.paths.remove(url)
+        updated.items.removeAll { $0.id == url }
+        basket = updated
     }
     func clearSelection() {
         guard !isBusy else { return }
-        selectedPaths = []
-        selectedItems = []
+        basket = Basket()
     }
     func dismissBatchResult() {
         batchResult = nil
@@ -433,14 +594,15 @@ final class SweepViewModel: ObservableObject {
                 switch item.outcome {
                 case .trashed, .deleted:
                     removedPaths.insert(item.url)
+                    removedPathKeys.insert(Self.pathKey(item.url))
                 case .restored:
                     removedPaths.remove(item.url)
+                    removedPathKeys.remove(Self.pathKey(item.url))
                 case .failed, .notStarted:
                     break
                 }
             }
-            selectedPaths = []
-            selectedItems = []
+            basket = Basket()
         } catch {
             actionError = userMessage(for: error)
         }
@@ -448,10 +610,16 @@ final class SweepViewModel: ObservableObject {
     private func userMessage(for error: Error) -> String {
         (error as? SweepFailure)?.userMessage ?? error.localizedDescription
     }
-    private static func isAncestor(_ ancestor: URL, of descendant: URL) -> Bool {
-        let a = ancestor.standardizedFileURL.path
-        let d = descendant.standardizedFileURL.path
-        return d.hasPrefix(a.hasSuffix("/") ? a : a + "/")
+    private static func pathKey(_ url: URL) -> String { url.standardizedFileURL.path }
+
+    private static func hasAncestor(in paths: Set<String>, of url: URL) -> Bool {
+        guard !paths.isEmpty else { return false }
+        let path = pathKey(url)
+        if path != "/", paths.contains("/") { return true }
+        for boundary in path.indices.dropFirst() where path[boundary] == "/" {
+            if paths.contains(String(path[..<boundary])) { return true }
+        }
+        return false
     }
     private static func selectedItem(_ node: SweepNode, url: URL) -> SelectedItem {
         SelectedItem(
@@ -459,5 +627,22 @@ final class SweepViewModel: ObservableObject {
             safety: node.safety, category: node.category, owner: node.owner,
             isTrashOnly: node.isTrashOnly)
     }
-    deinit { scanTask?.cancel() }
+    deinit {
+        scanTask?.cancel()
+        expansionTask?.cancel()
+    }
+}
+
+private extension SweepNode {
+    func replacingChildren(with children: [Self]) -> Self {
+        Self(id: id, name: name, kind: kind, usage: usage, isComplete: isComplete, itemCount: itemCount,
+             children: children, owner: owner, category: category, safety: safety,
+             isTrashOnly: isTrashOnly, protectionReason: protectionReason)
+    }
+
+    // Previewing a level needs only its rows and the next level shown inside folder tiles.
+    func previewTree(depth: Int) -> Self {
+        guard !children.isEmpty else { return self }
+        return replacingChildren(with: depth == 0 ? [] : children.map { $0.previewTree(depth: depth - 1) })
+    }
 }

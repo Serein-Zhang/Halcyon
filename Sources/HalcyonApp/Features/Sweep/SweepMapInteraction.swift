@@ -166,20 +166,37 @@ enum SweepMapNavigation {
 }
 
 enum SweepMapHitTest {
-    /// What sits under a point in the map's coordinate space: a tile, and the preview item under it
-    /// when that tile draws its contents. The 2 pt gaps belong to the tile they surround.
+    /// Uses the same prepared preview geometry as the renderer, so pointer movement does no layout work.
+    static func pointer(at location: CGPoint, in snapshot: SweepMapSnapshot) -> SweepMapPointer? {
+        guard let tile = snapshot.tiles.first(where: { $0.rect.contains(location) }) else { return nil }
+        var child: SweepNode.ID?
+        let frame = SweepTileGeometry.visualFrame(of: tile.rect)
+        if let preview = snapshot.preview(for: tile.id) {
+            let local = CGPoint(
+                x: location.x - frame.minX - preview.rect.minX,
+                y: location.y - frame.minY - preview.rect.minY)
+            child = preview.tiles.first { $0.rect.contains(local) }?.id
+        }
+        return SweepMapPointer(node: tile.id, child: child, source: .pointer)
+    }
+
+    /// Compatibility path for standalone callers without a prepared snapshot.
     static func pointer(at location: CGPoint, in tiles: [SweepMapTile]) -> SweepMapPointer? {
         guard let tile = tiles.first(where: { $0.rect.contains(location) }) else { return nil }
         var child: SweepNode.ID?
         let frame = SweepTileGeometry.visualFrame(of: tile.rect)
         if tile.node.isDrillable, let preview = SweepTileGeometry.previewRect(in: frame.size) {
-            let local = CGPoint(x: location.x - frame.minX - preview.minX, y: location.y - frame.minY - preview.minY)
+            let local = CGPoint(
+                x: location.x - frame.minX - preview.minX,
+                y: location.y - frame.minY - preview.minY)
             child = SweepTileGeometry.previewTiles(for: tile.node, in: preview.size)
                 .first { $0.rect.contains(local) }?.id
         }
         return SweepMapPointer(node: tile.id, child: child, source: .pointer)
     }
 }
+
+
 
 extension SweepTileGeometry {
     /// Where a tile is drawn inside its layout cell: inset by half the gap on every side.
@@ -202,7 +219,7 @@ extension SweepTileGeometry {
 }
 
 /// A level as the map draws it and the list shows it.
-struct SweepLevelLayout: Equatable {
+struct SweepLevelLayout: Equatable, Sendable {
     /// Drawn on the map, largest first: real items and at most one 「其余」 node.
     let mapItems: [SweepNode]
     /// Real items folded into the 「其余」 node, largest first.

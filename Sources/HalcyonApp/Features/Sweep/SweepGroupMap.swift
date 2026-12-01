@@ -12,49 +12,70 @@ struct SweepGroupPointer: Equatable {
     let target: SweepGroupTarget
     let source: SweepMapPointer.Source
 }
-struct SweepGroupPresentation {
-    let group: SweepGroup
-    let isProtectedReadOnly: Bool
-}
 
 
 /// Group tiles and rows share a pointer; a single native responder provides keyboard access on 13+.
 struct SweepGroupMap: View {
-    let groups: [SweepGroupPresentation]
+    let result: SweepGroupingResult
+    let cacheKey: SweepGroupingCache.Key
     @ObservedObject var model: SweepViewModel
+    @ObservedObject private var groupingCache: SweepGroupingCache
     @Binding var expanded: Set<SweepGroup.Key>
     @Binding var pointer: SweepGroupPointer?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let tileLimit = 12
+    init(
+        result: SweepGroupingResult, cacheKey: SweepGroupingCache.Key, model: SweepViewModel,
+        expanded: Binding<Set<SweepGroup.Key>>, pointer: Binding<SweepGroupPointer?>
+    ) {
+        self.result = result
+        self.cacheKey = cacheKey
+        self.model = model
+        _groupingCache = ObservedObject(wrappedValue: model.groupingCache)
+        _expanded = expanded
+        _pointer = pointer
+    }
+
+    static let tileLimit = SweepGrouping.tileLimit
 
     private var entries: [Entry] {
-        let measured = groups.enumerated().filter { $0.element.group.allocated > 0 }
-        guard measured.count > Self.tileLimit else { return measured.map { .group($0.element, rank: $0.offset) } }
-        let shown = measured.prefix(Self.tileLimit - 1)
-        let rest = measured.dropFirst(Self.tileLimit - 1).map(\.element)
-        let total = rest.reduce(Int64(0)) { sum, group in
-            let (next, overflow) = sum.addingReportingOverflow(group.group.allocated)
-            return overflow ? .max : next
+        result.map.items.compactMap { item -> Entry? in
+            switch item {
+            case .group(let index):
+                return .group(index: index, group: result.groups[index], rank: index)
+            case .rest:
+                guard let range = result.map.foldedRange else { return nil }
+                return .rest(
+                    range: range, allocated: result.map.restAllocated,
+                    isLowerBound: result.map.restIsLowerBound, foldedIDs: result.map.foldedIDs)
+            }
         }
-        let tiles = shown.map { Entry.group($0.element, rank: $0.offset) } + [.rest(groups: rest, allocated: total)]
-        return tiles.sorted { $0.allocated > $1.allocated }
+    }
+
+    private func requestLayout(size: CGSize) {
+        groupingCache.requestMapLayout(weights: result.map.layoutWeights, for: cacheKey, size: size)
     }
 
     var body: some View {
         GeometryReader { geometry in
             let items = entries
-            let rectangles = SweepTreemapLayout.squarify(
-                items.map { Double($0.allocated) }, in: CGRect(origin: .zero, size: geometry.size))
-            let frames = zip(items, rectangles).map { (id: $0.id, rect: $1) }
+            let rectangles = groupingCache.mapLayout(for: cacheKey, size: geometry.size)
+            let frames = rectangles.map { rects in
+                zip(items, rects).map { (id: $0.id, rect: $1) }
+            } ?? []
             ZStack(alignment: .topLeading) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { entry in
-                    let rect = rectangles[entry.offset]
-                    tile(entry.element)
-                        .frame(
-                            width: max(0.5, rect.width - SweepTileGeometry.gap),
-                            height: max(0.5, rect.height - SweepTileGeometry.gap))
-                        .position(x: rect.midX, y: rect.midY)
+                if let rectangles {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { entry in
+                        let rect = rectangles[entry.offset]
+                        tile(entry.element)
+                            .frame(
+                                width: max(0.5, rect.width - SweepTileGeometry.gap),
+                                height: max(0.5, rect.height - SweepTileGeometry.gap))
+                            .position(x: rect.midX, y: rect.midY)
+                    }
+                } else {
+                    BusyIndicator(size: 14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
@@ -65,6 +86,8 @@ struct SweepGroupMap: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(String(localized: "分组空间分布图"))
+            .onAppear { requestLayout(size: geometry.size) }
+            .onChange(of: geometry.size) { _ in requestLayout(size: geometry.size) }
         }
     }
 
@@ -73,12 +96,11 @@ struct SweepGroupMap: View {
         let highlighted = pointer.map { entry.contains($0.target) } ?? false
         let keyboardFocused = pointer?.source == .keyboard && pointer?.target == entry.id
         switch entry {
-        case .group(let presentation, let rank):
-            let group = presentation.group
+        case .group(_, let group, let rank):
             SweepGroupTile(
                 group: group, tint: Self.tint(for: group, rank: rank),
-                isProtectedReadOnly: presentation.isProtectedReadOnly,
-                isExpanded: expanded.contains(group.id), isHighlighted: highlighted,
+                isProtectedReadOnly: group.isProtectedReadOnly,
+                isExpanded: entry.isExpanded(in: expanded), isHighlighted: highlighted,
                 isKeyboardFocused: keyboardFocused
             ) {
                 pointer = SweepGroupPointer(target: entry.id, source: .pointer)
@@ -86,11 +108,11 @@ struct SweepGroupMap: View {
             } onHover: { hovering in
                 updatePointer(entry.id, hovering: hovering)
             }
-        case .rest(let members, let allocated):
+        case .rest(let range, let allocated, let isLowerBound, _):
             SweepGroupRestTile(
-                count: members.count, allocated: allocated, isLowerBound: members.contains { $0.group.isLowerBound },
-                byOwner: groups.first?.group.owner != nil,
-                isExpanded: members.allSatisfy { expanded.contains($0.group.id) },
+                count: range.count, allocated: allocated, isLowerBound: isLowerBound,
+                byOwner: result.groups.first?.owner != nil,
+                isExpanded: entry.isExpanded(in: expanded),
                 isHighlighted: highlighted, isKeyboardFocused: keyboardFocused
             ) {
                 pointer = SweepGroupPointer(target: entry.id, source: .pointer)
@@ -156,7 +178,7 @@ struct SweepGroupMap: View {
     }
 
     private func toggleExpanded(_ entry: Entry) {
-        let ids = entry.members.map(\.group.id)
+        let ids = entry.groupIDs
         withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
             if ids.allSatisfy({ expanded.contains($0) }) {
                 expanded.subtract(ids)
@@ -168,14 +190,22 @@ struct SweepGroupMap: View {
 
     private func toggleSelection(_ entry: Entry) {
         guard !model.isBusy else { return }
-        let nodes = entry.members.flatMap(\.group.nodes).filter {
-            switch model.selectionState(for: $0) {
-            case .selectable, .selected: true
-            default: false
+        var nodes: [SweepNode] = []
+        var allSelected = true
+        for index in entry.groupIndices {
+            for node in result.groups[index].nodes {
+                switch model.selectionState(for: node) {
+                case .selectable:
+                    nodes.append(node)
+                    allSelected = false
+                case .selected:
+                    nodes.append(node)
+                case .coveredByAncestor, .removed, .limitReached, .unavailable:
+                    break
+                }
             }
         }
         guard !nodes.isEmpty else { return }
-        let allSelected = nodes.allSatisfy { model.selectionState(for: $0) == .selected }
         model.setSelected(!allSelected, nodes: nodes)
     }
 
@@ -184,49 +214,59 @@ struct SweepGroupMap: View {
         return SweepMapPalette.hue(rank)
     }
 
-    static func rowTint(in groups: [SweepGroup], at rank: Int) -> Color {
-        let group = groups[rank]
-        let measured = groups.lazy.filter { $0.allocated > 0 }.count
-        guard group.allocated > 0, measured <= tileLimit || rank < tileLimit - 1 else {
-            return DesignTokens.Colors.textTertiary
-        }
+    static func rowTint(in result: SweepGroupingResult, at rank: Int) -> Color {
+        let group = result.groups[rank]
+        guard group.allocated > 0,
+              result.map.measuredCount <= tileLimit || rank < tileLimit - 1
+        else { return DesignTokens.Colors.textTertiary }
         return tint(for: group, rank: rank)
     }
 
-    static func foldedIDs(in groups: [SweepGroup]) -> Set<SweepGroup.Key> {
-        let measured = groups.filter { $0.allocated > 0 }
-        guard measured.count > tileLimit else { return [] }
-        return Set(measured.dropFirst(tileLimit - 1).map(\.id))
-    }
-
     private enum Entry: Identifiable {
-        case group(SweepGroupPresentation, rank: Int)
-        case rest(groups: [SweepGroupPresentation], allocated: Int64)
+        case group(index: Int, group: SweepGroup, rank: Int)
+        case rest(range: Range<Int>, allocated: Int64, isLowerBound: Bool, foldedIDs: Set<SweepGroup.Key>)
 
         var id: SweepGroupTarget {
             switch self {
-            case .group(let presentation, _): .group(presentation.group.id)
+            case .group(_, let group, _): .group(group.id)
             case .rest: .rest
             }
         }
-        var members: [SweepGroupPresentation] {
+
+        var groupIndices: Range<Int> {
             switch self {
-            case .group(let presentation, _): [presentation]
-            case .rest(let groups, _): groups
+            case .group(let index, _, _): index..<(index + 1)
+            case .rest(let range, _, _, _): range
             }
         }
         var allocated: Int64 {
             switch self {
-            case .group(let presentation, _): presentation.group.allocated
-            case .rest(_, let allocated): allocated
+            case .group(_, let group, _): group.allocated
+            case .rest(_, let allocated, _, _): allocated
             }
         }
+
+        var groupIDs: Set<SweepGroup.Key> {
+            switch self {
+            case .group(_, let group, _): [group.id]
+            case .rest(_, _, _, let foldedIDs): foldedIDs
+            }
+        }
+
+        func isExpanded(in expanded: Set<SweepGroup.Key>) -> Bool {
+            switch self {
+            case .group(_, let group, _): expanded.contains(group.id)
+            case .rest(_, _, _, let foldedIDs):
+                foldedIDs.count <= expanded.count && foldedIDs.isSubset(of: expanded)
+            }
+        }
+
         func contains(_ target: SweepGroupTarget) -> Bool {
             switch (self, target) {
-            case (.group(let presentation, _), .group(let id)): return presentation.group.id == id
-            case (.rest(let groups, _), .group(let id)): return groups.contains { $0.group.id == id }
-            case (.rest, .rest): return true
-            default: return false
+            case (.group(_, let group, _), .group(let id)): group.id == id
+            case (.rest(_, _, _, let foldedIDs), .group(let id)): foldedIDs.contains(id)
+            case (.rest, .rest): true
+            default: false
             }
         }
     }
@@ -487,7 +527,7 @@ private struct SweepGroupRestTile: View {
 
 /// The fixed line under the group map, naming the tile under the pointer.
 struct SweepGroupReadout: View {
-    let groups: [SweepGroup]
+    let result: SweepGroupingResult
     let pointer: SweepGroupPointer?
     let total: Int64?
     let byOwner: Bool
@@ -499,10 +539,10 @@ struct SweepGroupReadout: View {
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.x2) {
-            if let pointedGroup, let rank = groups.firstIndex(where: { $0.id == pointedGroup }) {
-                let group = groups[rank]
+            if let pointedGroup, let rank = result.map.groupIndexByID[pointedGroup] {
+                let group = result.groups[rank]
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(SweepGroupMap.rowTint(in: groups, at: rank))
+                    .fill(SweepGroupMap.rowTint(in: result, at: rank))
                     .frame(width: 8, height: 8)
                 Text(group.title)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -523,23 +563,18 @@ struct SweepGroupReadout: View {
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .fixedSize()
                 }
-            } else if pointer?.target == .rest {
-                let rest = groups.filter { $0.allocated > 0 }.dropFirst(SweepGroupMap.tileLimit - 1)
-                let amount = rest.reduce(Int64(0)) { total, group in
-                    let (sum, overflow) = total.addingReportingOverflow(group.allocated)
-                    return overflow ? .max : sum
-                }
-                let size = SweepFormat.bytes(amount)
+            } else if pointer?.target == .rest, let range = result.map.foldedRange {
+                let size = SweepFormat.bytes(result.map.restAllocated)
                 ViewThatFits(in: .horizontal) {
                     Text(byOwner
-                        ? String(localized: "其余 \(rest.count) 个应用", locale: SweepFormat.pluralLocale())
-                        : String(localized: "其余 \(rest.count) 类", locale: SweepFormat.pluralLocale()))
+                        ? String(localized: "其余 \(range.count) 个应用", locale: SweepFormat.pluralLocale())
+                        : String(localized: "其余 \(range.count) 类", locale: SweepFormat.pluralLocale()))
                         .fixedSize()
                     Text(String(localized: "其余")).fixedSize()
                 }
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer(minLength: DesignTokens.Spacing.x2)
-                Text(rest.contains(where: \.isLowerBound) ? "≥ \(size)" : size)
+                Text(result.map.restIsLowerBound ? "≥ \(size)" : size)
                     .monospacedDigit()
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize()

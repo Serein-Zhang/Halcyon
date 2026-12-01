@@ -136,6 +136,7 @@ final class AppModel: ObservableObject {
     let historyUpdates: SampledValue<TelemetryHistory>
     let statusAssessmentUpdates = SampledValue<StatusWordAssessment?>(nil)
     let rawSMCReadUpdates = SampledValue<RawSMCReadState>(.notRequested)
+    private(set) var sweepModel = SweepViewModel()
 
     var history: TelemetryHistory { _read { yield historyUpdates.value } }
     var statusAssessment: StatusWordAssessment? { statusAssessmentUpdates.value }
@@ -147,6 +148,7 @@ final class AppModel: ObservableObject {
     /// 最后停留的页面；遮挡与最小化不卸载，以免回到窗口时先看到空白页。
     @Published var mainWindowIsOpen = false {
         didSet {
+            if oldValue && !mainWindowIsOpen { discardSweepSession() }
             if !mainWindowIsOpen, mainWindowVisible { mainWindowVisible = false }
         }
     }
@@ -194,8 +196,14 @@ final class AppModel: ObservableObject {
     /// Adopts the saved module set; a page whose module was turned off gives way to the overview.
     func applyModules(_ modules: Set<AppModule>) {
         guard modules != enabledModules else { return }
+        if enabledModules.contains(.sweep), !modules.contains(.sweep) { discardSweepSession() }
         enabledModules = modules
         if !isVisible(selection) { selection = .overview }
+    }
+
+    private func discardSweepSession() {
+        sweepModel.discardSession()
+        sweepModel = SweepViewModel()
     }
 
     /// Saves one module's switch and applies it at once. Turning Fan Control off must first go

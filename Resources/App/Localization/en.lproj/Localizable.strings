@@ -1777,3 +1777,16 @@
 "关闭保持唤醒" = "Stop Keeping Awake";
 "显示桌面图标" = "Show Desktop Icons";
 "压力 · %@" = "Pressure · %@";
+
+/* 拂尘界面性能与下钻 */
+"正在展开文件夹" = "Opening folder";
+"正在展开 %@…" = "Opening %@…";
+"取消展开" = "Cancel Opening";
+"无法展开此文件夹" = "Couldn’t open this folder";
+"重试展开" = "Try Again";
+"正在准备空间分布…" = "Preparing space map…";
+"当前扫描服务不支持展开此文件夹。" = "This scan service doesn’t support opening the folder.";
+"扫描器汇总 · 不可选" = "Scan summary · Not selectable";
+"地图聚合 · 不可选" = "Map group · Not selectable";
+"扫描器为限制结果树大小，把尚未展开的项目折叠为汇总项；它没有可供逐项选择的路径。" = "To keep the results compact, the scanner combines items that aren’t listed individually. This summary has no individual paths to select.";
+"为保持地图易读，当前层的较小项目被临时合并为纯展示项；可在列表展开后逐项选择。" = "Smaller items at this level share one tile to keep the map readable. Expand it in the list to select items individually.";

@@ -159,6 +159,71 @@ struct SweepSnapshotTests {
         }
     }
 
+    /// The expansion and map-only aggregate states can be rendered without the full snapshot batch.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderSpecialSweepStates() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let directory = URL(
+            fileURLWithPath: try #require(environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_DIR"]),
+            isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+
+        let availableStates = [
+            "directory-expanding", "directory-expansion-failed", "other-aggregate-explanation",
+        ]
+        let requestedStates = environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_STATES"].map {
+            Set($0.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) })
+        } ?? Set(availableStates)
+        let unknownStates = requestedStates.subtracting(availableStates)
+        #expect(unknownStates.isEmpty, "未知快照状态：\(unknownStates.sorted())")
+        let stateNames = availableStates.filter(requestedStates.contains)
+        #expect(!stateNames.isEmpty, "至少选择一个快照状态")
+
+        let appearances: [(name: String, appearance: NSAppearance.Name)] = [
+            ("light", .aqua), ("dark", .darkAqua),
+        ]
+        for appearance in appearances {
+            for stateName in stateNames {
+                if stateName == "other-aggregate-explanation" {
+                    let level = SweepFixtures.clutteredDownloadsResult().root
+                    let layout = SweepMapCompaction.layout(for: level, in: CGSize(width: 280, height: 200))
+                    let rest = try #require(layout.rest)
+                    let selectionState: SweepViewModel.NodeSelectionState = .unavailable(.aggregate)
+                    let scannerSummary = try #require(level.children.first { $0.kind == .aggregate })
+                    let aggregates = [scannerSummary, rest]
+                    let tooltip = VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                        ForEach(aggregates.indices, id: \.self) { index in
+                            let node = aggregates[index]
+                            SweepMapTooltip(
+                                node: node, color: DesignTokens.Colors.textTertiary,
+                                referenceAllocated: level.allocated, selectionState: selectionState,
+                                explanation: SweepSelectionExplanation.reason(for: node, state: selectionState))
+                        }
+                    }
+                    .frame(width: 300)
+                    .padding(DesignTokens.Spacing.x3)
+                    try Self.render(
+                        tooltip, width: 340, height: 280, appearance: appearance.appearance,
+                        service: FakeSweepService(),
+                        to: directory.appendingPathComponent(
+                            "sweep-\(stateName)-\(appearance.name).png"))
+                    continue
+                }
+
+                let fixture = try await Self.makeState(named: stateName)
+                try Self.render(
+                    Self.snapshotView(named: stateName, model: fixture.model),
+                    width: 900, height: 1500, appearance: appearance.appearance,
+                    service: fixture.service,
+                    to: directory.appendingPathComponent("sweep-\(stateName)-\(appearance.name).png"))
+                await Self.finishIfNeeded(fixture)
+            }
+        }
+    }
+
+
     /// The wide explorer's map and list with a pointer held fixed, laid out as the page lays them.
     @MainActor
     private static func pointedExplorer(
@@ -367,6 +432,11 @@ struct SweepSnapshotTests {
             default:
                 break
             }
+            if name == "results-owner" || name == "results-category" {
+                let mode: SweepGroupingMode = name == "results-owner" ? .owner : .category
+                try await model.groupingCache.prewarm(
+                    root: result.root, scanID: result.id, revision: model.resultTreeRevision, mode: mode)
+            }
             return RenderFixture(model: model, service: service)
         case "results-permission":
             let result = SweepFixtures.permissionLimitedResult()
@@ -390,10 +460,78 @@ struct SweepSnapshotTests {
             service.scanEvents = [.finished(result)]
             await model.start(.folder(result.root.url ?? SweepFixtures.clutteredDownloadsFolder), service: service).value
             return RenderFixture(model: model, service: service)
+        case "directory-expanding", "directory-expansion-failed":
+            return try await Self.makeDirectoryExpansionState(named: name)
         default:
             Issue.record("未知快照状态：\(name)")
             return RenderFixture(model: model, service: service)
         }
+    }
+
+    @MainActor
+    private static func makeDirectoryExpansionState(named name: String) async throws -> RenderFixture {
+        let targetPath = "Users/serein/Library/Developer"
+        let targetURL = SweepFixtures.url(targetPath)
+        let model = SweepViewModel()
+        let service = FakeSweepService()
+        let fullResult = SweepFixtures.realisticResult()
+        let initialResult = SweepScanResult(
+            id: fullResult.id,
+            root: Self.replacingChildren(in: fullResult.root, at: targetURL),
+            coverage: fullResult.coverage)
+        service.root = initialResult.root
+        service.scanEvents = [.finished(initialResult)]
+        await model.start(.startupVolume, service: service).value
+
+        Self.drillToLibrary(model, root: initialResult.root)
+        let directory = try #require(SweepFixtures.node(targetPath, in: initialResult.root))
+        #expect(directory.children.isEmpty, "展开夹具的目标目录应尚未加载")
+        let expandedBranch = try #require(SweepFixtures.node(targetPath, in: fullResult.root))
+        let branchResult = SweepScanResult(
+            id: fullResult.id, root: expandedBranch, coverage: fullResult.coverage)
+
+        switch name {
+        case "directory-expanding":
+            let (started, startedContinuation) = AsyncStream<Void>.makeStream()
+            let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+            service.expand = { _, _ in
+                startedContinuation.yield(())
+                for await _ in gate { break }
+                return branchResult
+            }
+            let task = try #require(model.drill(into: directory, using: service))
+            var iterator = started.makeAsyncIterator()
+            #expect(await iterator.next() != nil, "展开服务应进入关闭的 gate")
+            startedContinuation.finish()
+            #expect(model.isExpandingDirectory)
+            #expect(model.currentNode?.id == directory.id)
+            return RenderFixture(
+                model: model, service: service, expansionTask: task, expansionGate: gateContinuation)
+
+        case "directory-expansion-failed":
+            service.expand = { _, _ in throw SweepFailure.invalidScope }
+            let task = try #require(model.drill(into: directory, using: service))
+            await task.value
+            #expect(model.currentNode?.id == directory.id, "展开失败后应留在已进入目录")
+            #expect(model.expansionError != nil)
+            #expect(!model.isExpandingDirectory)
+            return RenderFixture(model: model, service: service, expansionTask: task)
+
+        default:
+            Issue.record("未知目录展开快照状态：\(name)")
+            return RenderFixture(model: model, service: service)
+        }
+    }
+
+    private static func replacingChildren(in node: SweepNode, at targetURL: URL) -> SweepNode {
+        let children = node.url == targetURL
+            ? []
+            : node.children.map { replacingChildren(in: $0, at: targetURL) }
+        return SweepNode(
+            id: node.id, name: node.name, kind: node.kind, usage: node.usage,
+            isComplete: node.isComplete, itemCount: node.itemCount, children: children,
+            owner: node.owner, category: node.category, safety: node.safety,
+            isTrashOnly: node.isTrashOnly, protectionReason: node.protectionReason)
     }
 
     @MainActor
@@ -446,10 +584,14 @@ struct SweepSnapshotTests {
 
     @MainActor
     private static func finishIfNeeded(_ fixture: RenderFixture) async {
-        guard let task = fixture.scanTask else { return }
-        fixture.model.cancelScan()
-        fixture.fakeService?.finishScan()
-        await task.value
+        if let task = fixture.scanTask {
+            fixture.model.cancelScan()
+            fixture.fakeService?.finishScan()
+            await task.value
+        }
+        fixture.expansionGate?.yield(())
+        fixture.expansionGate?.finish()
+        if let task = fixture.expansionTask { await task.value }
     }
 
     @MainActor
@@ -509,14 +651,20 @@ private struct RenderFixture {
     let service: any SweepService
     let scanTask: Task<Void, Never>?
     let fakeService: FakeSweepService?
+    let expansionTask: Task<Void, Never>?
+    let expansionGate: AsyncStream<Void>.Continuation?
 
     init(
         model: SweepViewModel, service: any SweepService,
-        scanTask: Task<Void, Never>? = nil, fakeService: FakeSweepService? = nil
+        scanTask: Task<Void, Never>? = nil, fakeService: FakeSweepService? = nil,
+        expansionTask: Task<Void, Never>? = nil,
+        expansionGate: AsyncStream<Void>.Continuation? = nil
     ) {
         self.model = model
         self.service = service
         self.scanTask = scanTask
         self.fakeService = fakeService
+        self.expansionTask = expansionTask
+        self.expansionGate = expansionGate
     }
 }

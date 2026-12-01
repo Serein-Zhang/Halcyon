@@ -8,82 +8,98 @@ struct SweepGroupingExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
     let byOwner: Bool
+    @ObservedObject private var groupingCache: SweepGroupingCache
     @State private var expanded: Set<SweepGroup.Key> = []
     @State private var pointer: SweepGroupPointer?
     @State private var width: CGFloat = 0
-    @State private var groupCache: GroupCache?
 
-    private struct GroupCacheKey: Equatable {
-        let rootID: SweepNode.ID
-        let resultID: UUID?
-        let removedPaths: Set<URL>
-        let byOwner: Bool
+    init(root: SweepNode, model: SweepViewModel, byOwner: Bool) {
+        self.root = root
+        self.model = model
+        self.byOwner = byOwner
+        _groupingCache = ObservedObject(wrappedValue: model.groupingCache)
     }
 
-    private struct GroupCache {
-        let key: GroupCacheKey
-        let groups: [SweepGroupPresentation]
+    private var groupingMode: SweepGroupingMode { byOwner ? .owner : .category }
+
+    private var groupCacheKey: SweepGroupingCache.Key? {
+        guard let result = model.scanResult else { return nil }
+        return SweepGroupingCache.Key(
+            scanID: result.id, revision: model.resultTreeRevision, mode: groupingMode)
     }
 
-    private var groupCacheKey: GroupCacheKey {
-        GroupCacheKey(
-            rootID: root.id, resultID: model.scanResult?.id, removedPaths: model.removedPaths, byOwner: byOwner)
-    }
-
-    private var groups: [SweepGroupPresentation] {
-        if let groupCache, groupCache.key == groupCacheKey { return groupCache.groups }
-        let source = byOwner ? SweepGrouping.byOwner(root) : SweepGrouping.byCategory(root)
-        return source.map { group in
-            SweepGroupPresentation(
-                group: group,
-                isProtectedReadOnly: group.nodes.allSatisfy {
-                    model.selectionState(for: $0) == .unavailable(.protected)
-                })
-        }
+    private func requestGrouping() {
+        guard let result = model.scanResult else { return }
+        model.groupingCache.request(
+            root: root, scanID: result.id, revision: model.resultTreeRevision, mode: groupingMode)
     }
 
 
     var body: some View {
-        let groups = groups
-        let cacheKey = groupCacheKey
-        let plainGroups = groups.map(\.group)
-        let folded = SweepGroupMap.foldedIDs(in: plainGroups)
+        let key = groupCacheKey
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            if let key, groupingCache.currentKey == key, let result = groupingCache.currentResult {
+                groupedContent(result, key: key)
+            } else if key != nil {
+                BusyIndicator(size: 14)
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear(perform: requestGrouping)
+        .onChange(of: groupCacheKey) { _ in requestGrouping() }
+        .onChange(of: byOwner) { _ in pointer = nil }
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { width = geometry.size.width }
+                    .onChange(of: geometry.size.width) { width = $0 }
+            }
+        }
+    }
+
+    private func groupedContent(_ result: SweepGroupingResult, key: SweepGroupingCache.Key) -> some View {
+        let groups = result.groups
+        let folded = result.map.foldedIDs
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             if groups.isEmpty {
-                Text((byOwner ? String(localized: "没有可归属的应用项目。") : String(localized: "没有可归类的项目。")))
+                Text(byOwner ? String(localized: "没有可归属的应用项目。") : String(localized: "没有可归类的项目。"))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                if groups.contains(where: { $0.group.allocated > 0 }) {
-                    SweepGroupMap(groups: groups, model: model, expanded: $expanded, pointer: $pointer)
+                if result.map.measuredCount > 0 {
+                    SweepGroupMap(
+                        result: result, cacheKey: key, model: model, expanded: $expanded, pointer: $pointer)
                         .frame(height: width >= 760 ? 240 : 200)
-                    SweepGroupReadout(groups: plainGroups, pointer: pointer, total: root.allocated, byOwner: byOwner)
+                    SweepGroupReadout(result: result, pointer: pointer, total: root.allocated, byOwner: byOwner)
                         .padding(.bottom, DesignTokens.Spacing.x2)
                 }
-                ForEach(Array(groups.enumerated()), id: \.element.group.id) { entry in
-                    let presentation = entry.element
-                    let group = presentation.group
-                    SweepGroupRow(
-                        group: group, model: model, referenceAllocated: root.allocated,
-                        isExpanded: Binding(
-                            get: { expanded.contains(group.id) },
-                            set: { isExpanded in
-                                if isExpanded {
-                                    expanded.insert(group.id)
-                                } else {
-                                    expanded.remove(group.id)
-                                }
-                            }),
-                        tint: group.allocated > 0 && !folded.contains(group.id)
-                            ? SweepGroupMap.tint(for: group, rank: entry.offset) : DesignTokens.Colors.textTertiary,
-                        isHighlighted: pointer?.target == .group(group.id)
-                            || (pointer?.target == .rest && folded.contains(group.id))
-                    ) { hovering in
-                        if hovering {
-                            pointer = SweepGroupPointer(target: .group(group.id), source: .list)
-                        } else if pointer?.source == .list && pointer?.target == .group(group.id) {
-                            pointer = nil
+                LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    ForEach(result.groups) { group in
+                        let rank = result.map.groupIndexByID[group.id] ?? 0
+                        SweepGroupRow(
+                            group: group, model: model, referenceAllocated: root.allocated,
+                            isExpanded: Binding(
+                                get: { expanded.contains(group.id) },
+                                set: { isExpanded in
+                                    if isExpanded {
+                                        expanded.insert(group.id)
+                                    } else {
+                                        expanded.remove(group.id)
+                                    }
+                                }),
+                            tint: group.allocated > 0 && !folded.contains(group.id)
+                                ? SweepGroupMap.tint(for: group, rank: rank)
+                                : DesignTokens.Colors.textTertiary,
+                            isHighlighted: pointer?.target == .group(group.id)
+                                || (pointer?.target == .rest && folded.contains(group.id))
+                        ) { hovering in
+                            if hovering {
+                                pointer = SweepGroupPointer(target: .group(group.id), source: .list)
+                            } else if pointer?.source == .list && pointer?.target == .group(group.id) {
+                                pointer = nil
+                            }
                         }
                     }
                 }
@@ -94,29 +110,9 @@ struct SweepGroupingExplorer: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, DesignTokens.Spacing.x2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            if groupCache?.key != cacheKey {
-                groupCache = GroupCache(key: cacheKey, groups: groups)
-            }
-        }
-        .onChange(of: cacheKey) { key in
-            groupCache = GroupCache(key: key, groups: groups)
-        }
-        .onChange(of: byOwner) { _ in
-            expanded.removeAll()
-            pointer = nil
-        }
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { width = geometry.size.width }
-                    .onChange(of: geometry.size.width) { width = $0 }
-            }
-        }
     }
-}
 
+}
 struct SweepGroupRow: View {
     let group: SweepGroup
     @ObservedObject var model: SweepViewModel
@@ -235,7 +231,7 @@ struct SweepGroupRow: View {
                 in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
 
             if isExpanded {
-                VStack(spacing: DesignTokens.Spacing.x1) {
+                LazyVStack(spacing: DesignTokens.Spacing.x1) {
                     ForEach(group.nodes) { node in
                         SweepNodeRow(
                             node: node, model: model, referenceAllocated: referenceAllocated,
@@ -268,16 +264,16 @@ struct SweepGroupRow: View {
 
     /// The group row shows its riskiest member, so a reset or read-only location is visible collapsed.
     private var groupSafety: SweepSafetyStyle? {
-        let nodes = group.nodes.filter { $0.url != nil }
-        if let risky = nodes.first(where: { $0.safety == .resetsApplicationState }) {
-            return risky.safetyStyle
+        if group.hasResetApplicationState {
+            let safety = SweepSafety.resetsApplicationState
+            return SweepSafetyStyle(title: safety.title, symbol: safety.symbol, tint: safety.tint)
         }
-        if nodes.contains(where: { !$0.isComplete }) {
+        if group.hasIncompleteNodes {
             return SweepSafetyStyle(
                 title: String(localized: "内容不完整"), symbol: "circle.dashed",
                 tint: DesignTokens.Colors.textTertiary)
         }
-        if let first = nodes.first, nodes.allSatisfy({ $0.safety == .protectedReadOnly }) {
+        if group.isProtectedReadOnly, let first = group.nodes.first {
             return first.safetyStyle
         }
         return nil

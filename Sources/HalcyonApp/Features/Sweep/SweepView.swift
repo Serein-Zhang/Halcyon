@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct SweepView: View {
     @Environment(\.sweepService) private var service
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var model: SweepViewModel
+    @ObservedObject private var model: SweepViewModel
     @State private var availability: ModuleBackendAvailability?
     @State private var target: SweepScanTarget = .startupVolume
     @State private var folder: URL?
@@ -23,7 +23,7 @@ struct SweepView: View {
     }
 
     init(model: SweepViewModel = SweepViewModel()) {
-        _model = StateObject(wrappedValue: model)
+        _model = ObservedObject(wrappedValue: model)
     }
 
     private var capability: ModuleBackendAvailability { availability ?? service.availability }
@@ -78,7 +78,6 @@ struct SweepView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active { availability = service.availability }
         }
-        .onDisappear { model.cancelScan() }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url):
@@ -213,7 +212,8 @@ struct SweepView: View {
                 startedAt: model.scanStartedAt,
                 currentPath: model.scanProgress?.currentPath)
             if let preview = model.scanPreview {
-                SweepScanPreviewCard(preview: preview, model: model)
+                SweepScanPreviewCard(preview: preview)
+                    .equatable()
             }
         case .cancelled:
             SweepCancelledCard(canRetry: canBeginScan, onRetry: startScan)
