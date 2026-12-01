@@ -462,6 +462,88 @@ func inFlightSweepConfirmationCannotSupersedeANewerRequest(replaceScan: Bool) as
     #expect(SweepFailure.partialRemoval(recoveryLocation: recovery).userMessage.contains(recovery.path))
 }
 
+@Test func discardedSweepScanInvalidatesItsAccessOnly() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let nested = fixture.scope.appendingPathComponent("nested", isDirectory: true)
+    let scanBarrier = SweepTestBarrier()
+    let expansionBarrier = SweepTestBarrier()
+    let scanner = SweepScanner(runningBundlePaths: [])
+    let baseActions = fakeSweepActions()
+    let actions = SweepActionOperations(
+        trash: baseActions.trash,
+        prepareDirectDeletion: baseActions.prepareDirectDeletion,
+        deleteImmediately: { plan, checkCancellation, report in
+            try checkCancellation()
+            report(plan.itemCount)
+            return Array(repeating: .deleted, count: plan.itemCount)
+        },
+        undo: baseActions.undo)
+    let service = LiveSweepService(
+        scan: { scope, progress in
+            if scope == .folder(nested) { await scanBarrier.pause() }
+            return try scanner.scan(scope, progress: progress)
+        },
+        actions: actions,
+        now: { ContinuousClock().now },
+        expand: { scope, target in
+            await expansionBarrier.pause()
+            return try await scanner.expand(target, in: scope)
+        })
+    let firstScan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let firstFile = try #require(findSweepNode(named: "a.txt", in: firstScan.root)?.url)
+    let firstDirectory = try #require(findSweepNode(named: "nested", in: firstScan.root))
+    let selection = try await service.prepareSelection(scanID: firstScan.id, paths: [firstFile])
+    let confirmation = try await service.prepareDirectDeletion(selection)
+    let serviceAPI: any SweepService = service
+
+    serviceAPI.discardScan(UUID())
+    let unchanged = try await service.prepareSelection(scanID: firstScan.id, paths: [firstFile])
+    #expect(unchanged.scanID == selection.scanID)
+    #expect(unchanged.paths == selection.paths)
+    #expect(unchanged.usage == selection.usage)
+    serviceAPI.discardScan(firstScan.id)
+
+    let scanningTask = Task {
+        try await finishedScan(service, scope: .folder(nested))
+    }
+    await scanBarrier.waitUntilEntered()
+    await #expect(throws: SweepFailure.notScanned) {
+        _ = try await service.prepareSelection(scanID: firstScan.id, paths: [firstFile])
+    }
+    await #expect(throws: SweepFailure.notScanned) {
+        _ = try await service.expandDirectory(scanID: firstScan.id, node: firstDirectory)
+    }
+    #expect(throws: SweepFailure.notScanned) {
+        _ = try service.clean(selection, using: .direct(confirmation))
+    }
+    serviceAPI.discardScan(firstScan.id)
+    await scanBarrier.release()
+    let currentScan = try await scanningTask.value
+
+    let expansionTask = Task {
+        try await service.expandDirectory(scanID: currentScan.id, node: currentScan.root)
+    }
+    await expansionBarrier.waitUntilEntered()
+    await #expect(throws: SweepFailure.notScanned) {
+        _ = try await service.prepareSelection(scanID: firstScan.id, paths: [firstFile])
+    }
+    await #expect(throws: SweepFailure.notScanned) {
+        _ = try await service.expandDirectory(scanID: firstScan.id, node: firstDirectory)
+    }
+    #expect(throws: SweepFailure.notScanned) {
+        _ = try service.clean(selection, using: .direct(confirmation))
+    }
+    serviceAPI.discardScan(firstScan.id)
+    await expansionBarrier.release()
+    let expanded = try await expansionTask.value
+    #expect(expanded.id == currentScan.id)
+    let retainedFile = try #require(findSweepNode(named: "inside.txt", in: expanded.root)?.url)
+    let retainedSelection = try await service.prepareSelection(
+        scanID: currentScan.id, paths: [retainedFile])
+    #expect(retainedSelection.paths == [retainedFile])
+}
+
 private struct SweepFixture: Sendable {
     let container: URL
     let scope: URL

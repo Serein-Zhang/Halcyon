@@ -7,6 +7,7 @@ package protocol SweepService: AnyObject, Sendable {
     var availability: ModuleBackendAvailability { get }
     var supportsScanIndex: Bool { get }
     func clearScanIndex() async throws
+    func discardScan(_ scanID: UUID)
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error>
     func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection
@@ -18,6 +19,7 @@ package protocol SweepService: AnyObject, Sendable {
 extension SweepService {
     package var supportsScanIndex: Bool { false }
     package func clearScanIndex() async throws { throw CocoaError(.featureUnsupported) }
+    package func discardScan(_ scanID: UUID) {}
     package func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult {
         throw CocoaError(.featureUnsupported)
     }
@@ -200,6 +202,20 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         guard let indexStore else { throw CocoaError(.featureUnsupported) }
         try indexStore.clear()
     }
+    package func discardScan(_ scanID: UUID) {
+        let handle = state.withLock { current -> SweepScanHandle? in
+            guard current.scanID == scanID else { return nil }
+            let handle = current.scanHandle
+            current.scanID = nil
+            current.isScanning = false
+            current.scanHandle = nil
+            current.registry = nil
+            current.scope = nil
+            current.confirmation = nil
+            return handle
+        }
+        handle?.cancel()
+    }
 
     private let state = SweepLockedState()
     private let indexStore: SweepScanIndexStore?
@@ -311,19 +327,21 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     /// Refreshes the named subtree without replacing the scan ID or other
     /// branches. The supplied node is a lookup, not filesystem authority.
     package func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult {
-        guard let expandOperation else { throw CocoaError(.featureUnsupported) }
         try Task.checkCancellation()
         let expansionID = UUID()
         let path = node.url
-        let (scope, target) = try state.withLock { current -> (SweepScope, SweepDirectoryTarget) in
+        let (scope, target, expandOperation) = try state.withLock {
+            current -> (SweepScope, SweepDirectoryTarget, SweepExpansionOperation) in
+            guard current.scanID == scanID else { throw SweepFailure.notScanned }
+            guard let expandOperation else { throw CocoaError(.featureUnsupported) }
             guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
-            guard current.scanID == scanID, let scope = current.scope,
+            guard let scope = current.scope,
                   node.kind == .folder, let path, path.isFileURL,
                   let target = current.registry?.directoryTargets[path],
                   target.url.absoluteString == path.absoluteString else { throw SweepFailure.notScanned }
             current.operationID = expansionID
             current.confirmation = nil
-            return (scope, target)
+            return (scope, target, expandOperation)
         }
         defer { endOperation(expansionID) }
         let worker = Task.detached(priority: .userInitiated) { try await expandOperation(scope, target) }
@@ -400,7 +418,6 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         let begin = try state.withLock { current -> (candidates: [SweepCandidate], scope: SweepScope?, plan: SweepDirectDeletionPlan?) in
             // The batch is detached. Do not start it for a caller already cancelled.
             try cancellationCheck()
-            guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
             let candidates = try Self.validatedCandidates(
                 scanID: selection.scanID, paths: selection.paths, state: current)
             let verified = try Self.makeSelection(scanID: selection.scanID, candidates: candidates,
@@ -659,8 +676,9 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     private static func validatedCandidates(
         scanID: UUID, paths: Set<URL>, state current: SweepServiceState
     ) throws -> [SweepCandidate] {
+        guard current.scanID == scanID else { throw SweepFailure.notScanned }
         guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
-        guard current.scanID == scanID, let registry = current.registry else { throw SweepFailure.notScanned }
+        guard let registry = current.registry else { throw SweepFailure.notScanned }
         guard !paths.isEmpty else { throw SweepFailure.emptySelection }
         guard paths.count <= maximumSelectionCount else { throw SweepFailure.selectionTooLarge }
 

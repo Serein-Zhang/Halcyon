@@ -123,6 +123,8 @@ final class SweepViewModel: ObservableObject {
 
     private var scanTask: Task<Void, Never>?
     private var expansionTask: Task<Void, Never>?
+    /// The service that issued the current scan's credentials, kept so the session can revoke them.
+    private var sessionService: (any SweepService)?
     private var expandedDirectories: Set<SweepNode.ID> = []
     private var requestID: UUID?
     private var activeBatch: SweepBatch?
@@ -168,7 +170,9 @@ final class SweepViewModel: ObservableObject {
             finderOnlyRestoreCount: trashedItems.filter(\.canRestoreInFinderOnly).count)
     }
     var isBusy: Bool { !canNavigate || expansionTarget != nil }
-    var canStartScan: Bool { !isOperating && pendingDirectDeletion == nil && expansionTarget == nil }
+    var canStartScan: Bool {
+        !isOperating && pendingDirectDeletion == nil && expansionTarget == nil
+    }
     var canCleanSelection: Bool { !isBusy && scanResult != nil && !selectedPaths.isEmpty }
     /// Direct deletion is never offered for a selection that holds Trash-only app data.
     var canDeleteDirectly: Bool {
@@ -201,6 +205,7 @@ final class SweepViewModel: ObservableObject {
         batchProgress = nil
         batchResult = nil
         phase = .scanning
+        sessionService = service
 
         let work = Task { [weak self] in
             guard let self else { return }
@@ -222,7 +227,8 @@ final class SweepViewModel: ObservableObject {
                     switch event {
                     case .progress(let progress):
                         scanProgress = SweepScanProgress(
-                            usage: progress.usage, items: progress.items, currentPath: progress.currentPath)
+                            usage: progress.usage, items: progress.items,
+                            currentPath: progress.currentPath)
                         updatePreview(with: progress)
                     case .finished(let result):
                         scanPreview = nil
@@ -260,6 +266,9 @@ final class SweepViewModel: ObservableObject {
 
     /// The main window owns the session; its page may come and go independently.
     func discardSession() {
+        // Credentials issued for this scan must not outlive the window that showed its result.
+        if let scanID = scanResult?.id { sessionService?.discardScan(scanID) }
+        sessionService = nil
         cancelScan()
         expansionTask?.cancel()
         groupingCache.invalidate()
@@ -286,7 +295,8 @@ final class SweepViewModel: ObservableObject {
         let generation = (scanPreview?.generation ?? 0) + 1
         if let cachedAt = progress.cachedAt {
             guard scanPreview == nil else { return }
-            scanPreview = ScanPreview(root: root.previewTree(depth: 2), cachedAt: cachedAt, generation: generation)
+            scanPreview = ScanPreview(
+                root: root.previewTree(depth: 2), cachedAt: cachedAt, generation: generation)
             return
         }
         let instant = now()
@@ -294,14 +304,17 @@ final class SweepViewModel: ObservableObject {
             return
         }
         lastLivePreviewAt = instant
-        scanPreview = ScanPreview(root: root.previewTree(depth: 2), cachedAt: nil, generation: generation)
+        scanPreview = ScanPreview(
+            root: root.previewTree(depth: 2), cachedAt: nil, generation: generation)
     }
 
     @discardableResult
-    func drill(into node: SweepNode, using service: (any SweepService)? = nil) -> Task<Void, Never>? {
+    func drill(into node: SweepNode, using service: (any SweepService)? = nil) -> Task<Void, Never>?
+    {
         guard !isBusy, let parent = currentNode,
-              let child = parent.children.first(where: { $0.id == node.id }),
-              child.kind == .folder, let url = child.url, !isRemoved(url) else { return nil }
+            let child = parent.children.first(where: { $0.id == node.id }),
+            child.kind == .folder, let url = child.url, !isRemoved(url)
+        else { return nil }
         path.append(child)
         expansionError = nil
         guard child.children.isEmpty, !expandedDirectories.contains(child.id) else { return nil }
@@ -314,7 +327,8 @@ final class SweepViewModel: ObservableObject {
         return expand(node, using: service)
     }
 
-    private func expand(_ node: SweepNode, using service: (any SweepService)?) -> Task<Void, Never>? {
+    private func expand(_ node: SweepNode, using service: (any SweepService)?) -> Task<Void, Never>?
+    {
         guard let resultID = scanResult?.id else { return nil }
         guard let service else {
             expansionError = String(localized: "当前扫描服务不支持展开此文件夹。")
@@ -334,7 +348,8 @@ final class SweepViewModel: ObservableObject {
                 // A successful service call already refreshed the registry. Keep the same
                 // branch in the UI even if the user went back before this continuation resumed.
                 guard let self, let result = scanResult, result.id == resultID else { return }
-                guard branch.id == resultID, branch.root.id == node.id, branch.root.kind == .folder else {
+                guard branch.id == resultID, branch.root.id == node.id, branch.root.kind == .folder
+                else {
                     throw SweepFailure.changedSinceScan
                 }
                 installExpansion(branch.root, in: result, along: trail)
@@ -353,7 +368,9 @@ final class SweepViewModel: ObservableObject {
         return work
     }
 
-    private func installExpansion(_ branch: SweepNode, in result: SweepScanResult, along trail: [SweepNode.ID]) {
+    private func installExpansion(
+        _ branch: SweepNode, in result: SweepScanResult, along trail: [SweepNode.ID]
+    ) {
         // Rebuild only arrays on the breadcrumb spine. Unrelated branches keep their storage.
         var ancestors: [(node: SweepNode, index: Int)] = []
         var parent = result.root
@@ -386,7 +403,8 @@ final class SweepViewModel: ObservableObject {
         }
         path = Array(reversedPath.dropLast().reversed().prefix(path.count))
         resultTreeRevision += 1
-        phase = .finished(SweepScanResult(id: result.id, root: replacement, coverage: result.coverage))
+        phase = .finished(
+            SweepScanResult(id: result.id, root: replacement, coverage: result.coverage))
     }
 
     func cancelDirectoryExpansion() {
@@ -450,7 +468,8 @@ final class SweepViewModel: ObservableObject {
             guard let url = node.url, node.canClean, !isRemoved(url) else { continue }
             if selected {
                 guard updated.paths.count < Self.selectionLimit, !updated.paths.contains(url),
-                      !Self.hasAncestor(in: updated.keys, of: url) else { continue }
+                    !Self.hasAncestor(in: updated.keys, of: url)
+                else { continue }
                 let key = Self.pathKey(url)
                 if node.kind == .folder {
                     let prefix = key.hasSuffix("/") ? key : key + "/"
@@ -633,16 +652,19 @@ final class SweepViewModel: ObservableObject {
     }
 }
 
-private extension SweepNode {
-    func replacingChildren(with children: [Self]) -> Self {
-        Self(id: id, name: name, kind: kind, usage: usage, isComplete: isComplete, itemCount: itemCount,
-             children: children, owner: owner, category: category, safety: safety,
-             isTrashOnly: isTrashOnly, protectionReason: protectionReason)
+extension SweepNode {
+    fileprivate func replacingChildren(with children: [Self]) -> Self {
+        Self(
+            id: id, name: name, kind: kind, usage: usage, isComplete: isComplete,
+            itemCount: itemCount,
+            children: children, owner: owner, category: category, safety: safety,
+            isTrashOnly: isTrashOnly, protectionReason: protectionReason)
     }
 
     // Previewing a level needs only its rows and the next level shown inside folder tiles.
-    func previewTree(depth: Int) -> Self {
+    fileprivate func previewTree(depth: Int) -> Self {
         guard !children.isEmpty else { return self }
-        return replacingChildren(with: depth == 0 ? [] : children.map { $0.previewTree(depth: depth - 1) })
+        return replacingChildren(
+            with: depth == 0 ? [] : children.map { $0.previewTree(depth: depth - 1) })
     }
 }
