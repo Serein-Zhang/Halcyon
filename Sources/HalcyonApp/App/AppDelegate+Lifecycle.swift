@@ -66,7 +66,8 @@ extension AppDelegate {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = String(localized: "无法确认风扇已交回系统")
-                alert.informativeText = String(localized: "\(failure)\n建议重启 Mac，不要继续增加负载。")
+                alert.informativeText = String(
+                    localized: "\(DisplayText.sentences(failure))\n建议重启 Mac，不要继续增加负载。")
                 alert.addButton(withTitle: String(localized: "保持打开"))
                 alert.addButton(withTitle: String(localized: "仍然退出"))
                 if alert.runModal() != .alertSecondButtonReturn {
