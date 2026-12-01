@@ -29,11 +29,6 @@ struct SensorsPageSnapshots {
         let preferences = SensorPreferences(defaults: defaults)
         let alerts = TemperatureAlertController(defaults: defaults)
         let end = Date(timeIntervalSince1970: 1_800_000_000)
-        for index in 0..<180 {
-            let sample = Self.fixture(at: end.addingTimeInterval(Double(index - 179) * 2), index: index)
-            model.record(sample)
-            state.snapshot = sample
-        }
         _ = NSApplication.shared
 
         func page() -> some View {
@@ -46,6 +41,20 @@ struct SensorsPageSnapshots {
                 .environment(\.chartRendersFinalSample, true)
                 .defaultAppStorage(defaults)
         }
+        for (appearanceName, appearance) in [
+            ("light", NSAppearance.Name.aqua), ("dark", .darkAqua),
+        ] {
+            try Self.render(
+                page(), size: NSSize(width: 660, height: 900), appearance: appearance,
+                to: directory.appendingPathComponent("sensors-before-first-sample-\(appearanceName).png"))
+        }
+
+        for index in 0..<180 {
+            let sample = Self.fixture(at: end.addingTimeInterval(Double(index - 179) * 2), index: index)
+            model.record(sample)
+            state.snapshot = sample
+        }
+
 
         let folded = SensorGroupDisclosure()
         var unfolded = SensorGroupDisclosure()
@@ -65,6 +74,29 @@ struct SensorsPageSnapshots {
                     page(), size: variant.size, appearance: appearance,
                     to: directory.appendingPathComponent(
                         "sensors-\(variant.name)-\(appearanceName).png"))
+            }
+        }
+        let sensor = try #require(state.snapshot?.sensors.first { $0.id == "hid:PMU2 tdie2" })
+        defaults.set(HistoryLength.sixtyMinutes.rawValue, forKey: SettingsKey.historyLength)
+        defaults.set(ChartRange.thirtyMinutes.rawValue, forKey: SettingsKey.chartRange)
+        for (unitName, unit) in [
+            ("celsius", TemperatureUnit.celsius), ("fahrenheit", .fahrenheit),
+        ] {
+            defaults.set(unit.rawValue, forKey: SettingsKey.temperatureUnit)
+            for (appearanceName, appearance) in [
+                ("light", NSAppearance.Name.aqua), ("dark", .darkAqua),
+            ] {
+                let detail = SensorDetailView(sensor: sensor)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .environmentObject(state)
+                    .environmentObject(model)
+                    .environmentObject(preferences)
+                    .environmentObject(alerts)
+                    .environment(\.chartRendersFinalSample, true)
+                    .defaultAppStorage(defaults)
+                try Self.render(
+                    detail, size: NSSize(width: 700, height: 1050), appearance: appearance,
+                    to: directory.appendingPathComponent("sensors-detail-\(unitName)-\(appearanceName).png"))
             }
         }
     }
@@ -117,7 +149,8 @@ struct SensorsPageSnapshots {
         system.cpuUsage = 0.3 + wave * 0.05
         return HardwareSnapshot(
             model: "MacBook Pro · Apple M3 Pro", pressure: .nominal,
-            temperature: TemperatureReading(label: "PMU tdie1", celsius: 58 + wave * 3),
+            // Like HardwareMonitor, the primary reading is the hottest PMU die (PMU2 tdie2 here).
+            temperature: TemperatureReading(label: "PMU tdie 最高读数", celsius: 83 + wave * 2),
             fans: .available([
                 FanReading(id: 0, rpm: 1800 + wave * 100, minimumRPM: 1200, maximumRPM: 6000)
             ]),

@@ -15,7 +15,8 @@ struct SensorDetailView: View {
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard
         .historyLength
-    @State private var rangeMinutes = 15
+    @AppStorage(SettingsKey.chartRange) private var chartRange = ChartRange.fifteenMinutes
+    @State private var rangeMinutes: Int?
     /// Set once the sensor has been added to (or found in) the menu bar from this sheet.
     @State private var shownInMenuBar = false
 
@@ -23,12 +24,11 @@ struct SensorDetailView: View {
 
     var body: some View {
         let history = model.history
-        let end = history.latest?.date ?? Date()
-        let minutes = min(rangeMinutes, historyLength.rawValue)
-        let start = end.addingTimeInterval(-Double(minutes) * 60)
-        let values = history.sensorSeries(for: sensor.id, minutes: minutes)
+        let window = MonitoringChartWindow(
+            history: history, minutes: rangeMinutes ?? chartRange.rawValue, historyLength: historyLength)
+        let values = history.sensorSeries(for: sensor.id, minutes: window.minutes)
         let points = TelemetryHistory.series(
-            values, since: start, maximumGap: max(history.intervalSeconds * 2, 1))
+            values, since: window.start, maximumGap: max(history.intervalSeconds * 2, 1))
         let current = state.snapshot?.sensors.first { $0.id == sensor.id }?.celsius
         let statistics = history.sensorStatistics[sensor.id]
         ScrollView {
@@ -38,45 +38,69 @@ struct SensorDetailView: View {
                     ? sensor.group.title : "\(sensor.group.title) · \(sensor.source)"
             ) {
                 Button("完成") { dismiss() }
-                    .buttonStyle(PressScaleButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
             } content: {
                 DesignCard(hoverable: false) {
-                    CardHeaderRow(String(localized: "历史"), symbol: "chart.xyaxis.line") {
-                        SegmentedControl(
-                            String(localized: "历史范围"),
+                    CardHeaderRow(String(localized: "温度"), symbol: "chart.xyaxis.line") {
+                        SelectMenu(
+                            String(localized: "时间范围"),
+                            selection: Binding(
+                                get: { window.minutes },
+                                set: { rangeMinutes = $0 }),
                             options: Self.ranges.filter { $0 <= historyLength.rawValue }.map {
                                 .init(String(localized: "\($0) 分钟"), value: $0)
-                            },
-                            selection: Binding(
-                                get: { min(rangeMinutes, historyLength.rawValue) },
-                                set: { rangeMinutes = $0 }))
+                            })
                             .controlSize(.small)
-                            .frame(maxWidth: 280)
+                            .fixedSize()
                             .help("图表受设置中的历史长度限制。")
                     }
                 } content: {
-                    HStack(alignment: .firstTextBaseline, spacing: 18) {
-                        statistic(String(localized: "当前"), current, emphasized: true)
-                        statistic(String(localized: "最低"), statistics?.minimum)
-                        statistic(String(localized: "平均"), statistics?.average)
-                        statistic(String(localized: "最高"), statistics?.maximum)
+                    if window.limitedByHistory {
+                        HistoryLimitNote(historyLength: historyLength)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 18) {
+                            statistic(String(localized: "当前"), current, emphasized: true)
+                            statistic(String(localized: "最低"), statistics?.minimum)
+                            statistic(String(localized: "平均"), statistics?.average)
+                            statistic(String(localized: "最高"), statistics?.maximum)
+                        }
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 2),
+                            alignment: .leading, spacing: 12
+                        ) {
+                            statistic(String(localized: "当前"), current, emphasized: true)
+                            statistic(String(localized: "最低"), statistics?.minimum)
+                            statistic(String(localized: "平均"), statistics?.average)
+                            statistic(String(localized: "最高"), statistics?.maximum)
+                        }
                     }
                     .padding(.vertical, 8)
                     HairlineDivider()
                     LiveChart(
-                        title: String(localized: "温度"),
+                        title: String(localized: "温度历史"),
                         series: [.init(
                             id: sensor.id, name: String(localized: "当前"),
                             color: current.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                                 ?? DesignTokens.Colors.textTertiary,
                             points: points)],
-                        domain: start...end,
+                        domain: window.domain,
                         format: { DisplayFormat.temperature($0, unit: unit) },
-                        axisFormat: { DisplayFormat.temperatureValue($0, unit: unit, fractionDigits: 0) },
+                        axisFormat: { MonitoringFormat.axis(unit.value(fromCelsius: $0)) },
                         scale: .automatic(minimumSpan: 6),
                         threshold: preferences.sensorThresholds[sensor.id] ?? 75,
-                        height: 200, startLabel: String(localized: "−\(minutes) 分钟"))
+                        height: 200, startLabel: window.startLabel)
+                } footer: {
+                    // The dashed line is this sensor's alert threshold when one is set, otherwise
+                    // the general attention reference; say which, so it is not read as an alert.
+                    if let threshold = preferences.sensorThresholds[sensor.id] {
+                        Text("虚线为该传感器的提醒阈值 \(DisplayFormat.temperature(threshold, unit: unit, fractionDigits: 0))，曲线接近时显示。")
+                            .monitoringFootnote()
+                    } else {
+                        Text("虚线为注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，与提醒无关，曲线接近时显示。")
+                            .monitoringFootnote()
+                    }
                 }
                 DesignCard(hoverable: false) {
                     CardHeaderRow(String(localized: "传感器设置"), symbol: "slider.horizontal.3")
@@ -90,11 +114,14 @@ struct SensorDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
         }
         .frame(minWidth: 650, minHeight: 500)
         .background(DesignTokens.Colors.canvas)
+        .onAppear {
+            if rangeMinutes == nil { rangeMinutes = chartRange.rawValue }
+        }
         .onExitCommand { dismiss() }
     }
 
@@ -103,14 +130,18 @@ struct SensorDetailView: View {
         let threshold = preferences.sensorThresholds[sensor.id]
         return VStack(alignment: .leading, spacing: 0) {
             OptionRow {
-                Text("来源").foregroundStyle(.secondary)
+                Text("来源").foregroundStyle(DesignTokens.Colors.textSecondary)
                 Spacer(minLength: 16)
-                Text(verbatim: sensor.source)
+                Text(verbatim: sensor.source.isEmpty ? DisplayFormat.unavailable : sensor.source)
+                    .foregroundStyle(
+                        sensor.source.isEmpty ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                    .accessibilityLabel(
+                        sensor.source.isEmpty ? String(localized: "不可用") : sensor.source)
                     .fixedSize(horizontal: false, vertical: true)
             }
             OptionDivider()
             OptionRow {
-                Text("原始键").foregroundStyle(.secondary)
+                Text("原始键").foregroundStyle(DesignTokens.Colors.textSecondary)
                 Spacer(minLength: 16)
                 Text(verbatim: sensor.id)
                     .font(DesignTokens.TypeSize.bodyFont.monospaced())
@@ -177,10 +208,12 @@ struct SensorDetailView: View {
                         }
                     )
                 ) {
-                    HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("该传感器的温度提醒")
                         if alerts.isRequestingAuthorization {
-                            ProgressView().controlSize(.small)
+                            Text("正在请求通知权限…")
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,7 +229,9 @@ struct SensorDetailView: View {
                 Spacer(minLength: 16)
                 Text(DisplayFormat.temperature(threshold, unit: unit, fractionDigits: 0))
                     .monospacedDigit()
-                    .foregroundStyle(threshold == nil ? .secondary : .primary)
+                    .foregroundStyle(
+                        threshold == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                    .accessibilityHidden(true)
                 Stepper(
                     "提醒阈值",
                     value: Binding(
@@ -205,6 +240,9 @@ struct SensorDetailView: View {
                     ), in: -20...125, step: 1
                 )
                 .labelsHidden()
+                .accessibilityValue(
+                    threshold.map { DisplayFormat.temperature($0, unit: unit, fractionDigits: 0) }
+                        ?? String(localized: "不可用"))
             }
             .disabled(threshold == nil)
             if let message = alerts.message {
@@ -226,6 +264,7 @@ struct SensorDetailView: View {
         SensorTemperatureReadout(
             celsius: value, unit: unit, label: title, size: emphasized ? 44 : 24,
             color: emphasized ? nil : DesignTokens.Colors.textPrimary)
+            .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -31,7 +31,7 @@ struct GPUCard: View {
                 scale: .percentage, height: 120, startLabel: charts.startLabel)
         } footer: {
             Text("显示首个可读取 GPU 的设备占用；部分机型可能不可读。")
-                .performanceFootnote()
+                .monitoringFootnote()
         }
     }
 }
@@ -41,11 +41,12 @@ struct DiskCard: View {
     let charts: SystemCharts
 
     var body: some View {
-        let used = SystemValue.usedFraction(
+        // The bar shows the same quantity as the readout above it: the share still available.
+        let available = SystemValue.availableFraction(
             available: metrics?.diskAvailableBytes, total: metrics?.diskTotalBytes)
-        let status: Color? = if let used, used >= 0.95 {
+        let status: Color? = if let available, available <= 0.05 {
             DesignTokens.Colors.statusCritical
-        } else if let used, used >= 0.85 {
+        } else if let available, available <= 0.15 {
             DesignTokens.Colors.statusAttention
         } else { nil }
         DesignCard {
@@ -54,15 +55,16 @@ struct DiskCard: View {
             ByteReadout(
                 label: String(localized: "启动卷可用容量"), bytes: metrics?.diskAvailableBytes,
                 style: .file)
-            FactRow(label: String(localized: "总量"), value: SystemValue.disk(metrics?.diskTotalBytes))
-            LoadIntensityBar(fraction: used, tint: DesignTokens.Colors.disk, statusColor: status)
-            HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
+            FactRow(label: String(localized: "总量"), bytes: metrics?.diskTotalBytes, style: .file)
+            LoadIntensityBar(fraction: available, tint: DesignTokens.Colors.disk, statusColor: status)
+            HStack(alignment: .top, spacing: 24) {
                 RateReadout(label: String(localized: "读取"), rate: metrics?.diskReadBytesPerSecond)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 RateReadout(label: String(localized: "写入"), rate: metrics?.diskWriteBytesPerSecond)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             LiveChart(
-                title: "",
+                title: String(localized: "磁盘读写历史"),
                 series: [
                     .init(id: "read", name: String(localized: "读取"), color: DesignTokens.Colors.disk, points: charts.points(\.diskReadBytesPerSecond)),
                     .init(id: "write", name: String(localized: "写入"), color: DesignTokens.Colors.disk, points: charts.points(\.diskWriteBytesPerSecond), dashed: true),
@@ -71,10 +73,9 @@ struct DiskCard: View {
                 axisFormat: { SystemValue.axisRate($0) },
                 scale: .automatic(minimumSpan: 1024, floor: 0), height: 120,
                 startLabel: charts.startLabel)
-                .accessibilityLabel("磁盘读写历史")
         } footer: {
             Text("容量为启动卷；可用容量取系统报告的「重要用途」值。速率为可读取的磁盘设备合计。")
-                .performanceFootnote()
+                .monitoringFootnote()
         }
     }
 }
@@ -89,16 +90,17 @@ struct NetworkCard: View {
         } content: {
             FactRow(
                 label: String(localized: "主物理接口"),
-                value: metrics?.networkInterfaceName ?? DisplayFormat.unavailable)
-            HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
+                value: metrics?.networkInterfaceName.flatMap { $0.isEmpty ? nil : $0 })
+            HStack(alignment: .top, spacing: 24) {
                 RateReadout(
                     label: String(localized: "下载"), rate: metrics?.networkDownloadBytesPerSecond)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 RateReadout(
                     label: String(localized: "上传"), rate: metrics?.networkUploadBytesPerSecond)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             LiveChart(
-                title: "",
+                title: String(localized: "网络速率历史"),
                 series: [
                     .init(id: "download", name: String(localized: "下载"), color: DesignTokens.Colors.networkDownload, points: charts.points(\.networkDownloadBytesPerSecond)),
                     .init(id: "upload", name: String(localized: "上传"), color: DesignTokens.Colors.networkUpload, points: charts.points(\.networkUploadBytesPerSecond)),
@@ -107,10 +109,9 @@ struct NetworkCard: View {
                 axisFormat: { SystemValue.axisRate($0) },
                 scale: .automatic(minimumSpan: 1024, floor: 0), height: 120,
                 startLabel: charts.startLabel)
-                .accessibilityLabel("网络速率历史")
         } footer: {
             Text("速率为可读取的物理网卡合计，不包括回环和虚拟接口。")
-                .performanceFootnote()
+                .monitoringFootnote()
         }
     }
 }
@@ -145,25 +146,6 @@ private struct RateReadout: View {
     }
 }
 
-struct FactRow: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
-            Text(label).foregroundStyle(DesignTokens.Colors.textSecondary)
-            Spacer(minLength: 8)
-            Text(verbatim: value)
-                .monospacedDigit()
-                .foregroundStyle(value == DisplayFormat.unavailable
-                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(DesignTokens.TypeSize.bodyFont)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 enum SystemValue {
     static func fraction(_ value: Double?) -> Double? {
         value.flatMap { $0.isFinite && (0...1).contains($0) ? $0 : nil }
@@ -172,11 +154,6 @@ enum SystemValue {
     static func memory(_ value: UInt64?) -> String {
         guard let value, value <= UInt64(Int64.max) else { return DisplayFormat.unavailable }
         return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .memory)
-    }
-
-    static func disk(_ value: UInt64?) -> String {
-        guard let value, value <= UInt64(Int64.max) else { return DisplayFormat.unavailable }
-        return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
     }
 
     static func byteParts(_ value: UInt64?, style: ByteCountFormatter.CountStyle) -> (value: String, unit: String)? {
@@ -191,9 +168,9 @@ enum SystemValue {
         return (count, formatter.string(fromByteCount: Int64(value)))
     }
 
-    static func usedFraction(available: UInt64?, total: UInt64?) -> Double? {
+    static func availableFraction(available: UInt64?, total: UInt64?) -> Double? {
         guard let available, let total, total > 0, available <= total else { return nil }
-        return Double(total - available) / Double(total)
+        return Double(available) / Double(total)
     }
 
     static func rate(_ value: Double?) -> String {
@@ -213,13 +190,5 @@ enum SystemValue {
     static func load(_ value: Double?) -> String {
         guard let value, value.isFinite, value >= 0 else { return DisplayFormat.unavailable }
         return DisplayFormat.number(value, fractionDigits: 2)
-    }
-}
-
-extension Text {
-    func performanceFootnote() -> some View {
-        font(DesignTokens.TypeSize.metadataFont)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

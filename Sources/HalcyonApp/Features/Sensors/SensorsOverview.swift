@@ -16,35 +16,61 @@ struct TemperatureOverview: View {
         let useSensor = hottest.map { $0.celsius >= (primary?.celsius ?? -.infinity) } ?? false
         let celsius = useSensor ? hottest?.celsius : primary?.celsius
         let label = useSensor ? hottest?.name : primary?.label
+        let pressureTitle = snapshot.flatMap {
+            $0.pressure == .unknown ? nil : $0.pressure.title
+        }
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "当前最高温度"), symbol: "thermometer.medium")
+            CardHeaderRow(String(localized: "散热概况"), symbol: "thermometer.medium")
         } content: {
             HStack(alignment: .center, spacing: DesignTokens.Spacing.x6) {
-                VStack(spacing: 0) {
+                VStack(spacing: 4) {
                     TemperatureGauge(celsius: celsius, unit: unit)
                         .frame(width: 146, height: 146)
-                    Text(label ?? String(localized: "温度读数不可用"))
+                        .accessibilityLabel("当前最高温度")
+                        .accessibilityValue(
+                            celsius.map { DisplayFormat.temperature($0, unit: unit, fractionDigits: 0) }
+                                ?? String(localized: "不可用"))
+                    Text("当前最高温度")
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .accessibilityHidden(true)
+                    // Before the first sample nothing has failed yet: a dash, not “unavailable”.
+                    Text(label ?? (snapshot == nil
+                        ? DisplayFormat.unavailable : String(localized: "温度读数不可用")))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 170)
                 }
+                .frame(width: 170)
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
                     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
                         Text("系统热压力")
                             .font(DesignTokens.TypeSize.bodyFont)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Spacer(minLength: 0)
-                        StatusCapsule(
-                            title: snapshot?.pressure.title ?? String(localized: "等待读取"),
-                            color: pressureColor)
+                        if let pressureTitle {
+                            StatusCapsule(title: pressureTitle, color: pressureColor)
+                        } else {
+                            Text(verbatim: DisplayFormat.unavailable)
+                                .font(DesignTokens.TypeSize.bodyFont)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("系统热压力")
+                    .accessibilityValue(pressureTitle ?? String(localized: "不可用"))
                     HairlineDivider()
-                    HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
-                        fanReadings
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        dieReadout
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
+                            fanReadings
+                                .frame(minWidth: 138, maxWidth: .infinity, alignment: .leading)
+                            dieReadout.fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+                            fanReadings
+                            dieReadout
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,13 +93,16 @@ struct TemperatureOverview: View {
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             if let snapshot, !snapshot.fanList.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), alignment: .leading)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), alignment: .leading)], spacing: 8) {
                     ForEach(snapshot.fanList) { fan in
                         let rpm = fan.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
                         DesignReadout(
                             label: String(localized: "风扇 \(fan.id + 1)"),
                             value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm,
                             unit: "RPM", size: 24)
+                            .accessibilityLabel(String(localized: "风扇 \(fan.id + 1)"))
+                            .accessibilityValue(
+                                rpm.map { DisplayFormat.rpm($0) } ?? String(localized: "不可用"))
                     }
                 }
             } else {
@@ -82,7 +111,7 @@ struct TemperatureOverview: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("风扇实际转速")
     }
 
@@ -106,7 +135,7 @@ struct TemperatureOverview: View {
         }
         let average = count == 0 ? nil : sum / Double(count)
         return SensorTemperatureReadout(
-            celsius: average, unit: unit, label: String(localized: "芯片 die 平均"), size: 18,
+            celsius: average, unit: unit, label: String(localized: "芯片平均"), size: 24,
             color: DesignTokens.Colors.textPrimary)
             .help(String(localized: "最热 \(hottest?.name ?? DisplayFormat.unavailable)"))
     }
@@ -122,59 +151,62 @@ struct ThermalHistoryCard: View {
 
     var body: some View {
         let history = model.history
-        let primaryLabel = state.snapshot?.temperature?.label ?? DisplayFormat.unavailable
+        let primaryLabel = state.snapshot?.temperature?.label ?? String(localized: "主温度")
         let statistics = history.temperatureStatistics
-        let end = history.latest?.date ?? Date()
-        let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
+        let window = MonitoringChartWindow(history: history, range: range, historyLength: historyLength)
         let points = TelemetryHistory.downsample(
             TelemetryHistory.series(
-                history.samples(since: start), maximumGap: max(history.intervalSeconds * 2, 1),
+                history.samples(since: window.start), maximumGap: max(history.intervalSeconds * 2, 1),
                 value: { $0.temperature.map(unit.value(fromCelsius:)) }),
             maximumCount: 240)
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "主温度历史"), symbol: "chart.xyaxis.line") {
+            CardHeaderRow(String(localized: "主温度"), symbol: "chart.xyaxis.line") {
                 SegmentedControl(
                     String(localized: "时间范围"),
                     options: ChartRange.allCases.map { .init($0.title, value: $0) }, selection: $range)
                     .controlSize(.small)
-                    .frame(maxWidth: 240)
+                    .fixedSize()
             }
         } content: {
+            if window.limitedByHistory {
+                HistoryLimitNote(historyLength: historyLength)
+            }
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3),
                 alignment: .leading, spacing: 12
             ) {
                 SensorTemperatureReadout(
                     celsius: statistics?.minimum, unit: unit,
-                    label: String(localized: "会话最低"), size: 18,
+                    label: String(localized: "启动以来最低"), size: 18,
                     color: DesignTokens.Colors.textPrimary)
                 SensorTemperatureReadout(
                     celsius: statistics?.maximum, unit: unit,
-                    label: String(localized: "会话最高"), size: 18,
+                    label: String(localized: "启动以来最高"), size: 18,
                     color: DesignTokens.Colors.textPrimary)
                 trendReadout
             }
             HairlineDivider()
             LiveChart(
-                title: String(localized: "主温度"),
+                title: String(localized: "主温度历史"),
                 series: [.init(
                     id: "temperature", name: primaryLabel,
                     color: history.latest?.temperature.flatMap {
                         TemperatureRamp.color(at: $0, scheme: colorScheme)
                     } ?? DesignTokens.Colors.textTertiary, points: points)],
-                domain: start...end,
+                domain: window.domain,
                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                axisFormat: { DisplayFormat.number($0, fractionDigits: 0) },
+                axisFormat: { MonitoringFormat.axis($0) },
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
                 threshold: unit.value(fromCelsius: 75), height: 120,
-                startLabel: String(localized: "−\(min(range.rawValue, historyLength.rawValue)) 分钟"))
-            Text("注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))")
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-            if range.rawValue > historyLength.rawValue {
-                Text("历史长度设置为 \(historyLength.title)，图表最多显示这么长。")
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                startLabel: window.startLabel)
+        } footer: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                if let label = state.snapshot?.temperature?.label {
+                    Text("主温度即「\(label)」；上方「当前最高温度」取全部传感器中的最高值，两者可能不同。")
+                        .monitoringFootnote()
+                }
+                Text("注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，曲线接近时以虚线标出。")
+                    .monitoringFootnote()
             }
         }
     }
@@ -190,7 +222,7 @@ struct ThermalHistoryCard: View {
             unit: unit.symbol, size: 18)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("最近 1 分钟温度变化")
-            .accessibilityValue(value.map { "\($0) \(unit.symbol)" } ?? DisplayFormat.unavailable)
+            .accessibilityValue(value.map { "\($0) \(unit.symbol)" } ?? String(localized: "不可用"))
     }
 
     private var minuteDelta: Double? {

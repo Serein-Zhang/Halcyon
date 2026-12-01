@@ -109,6 +109,11 @@ struct SensorRow: View {
             ?? DesignTokens.Colors.textTertiary
         let low = DisplayFormat.temperatureValue(statistics?.minimum, unit: unit)
         let high = DisplayFormat.temperatureValue(statistics?.maximum, unit: unit)
+        let spokenReading = sensor.celsius.isFinite ? reading : String(localized: "不可用")
+        let spokenLow = statistics.map { DisplayFormat.temperature($0.minimum, unit: unit) }
+            ?? String(localized: "不可用")
+        let spokenHigh = statistics.map { DisplayFormat.temperature($0.maximum, unit: unit) }
+            ?? String(localized: "不可用")
         HStack(spacing: Self.spacing) {
             FavoriteButton(
                 isFavorite: sensorPreferences.isFavorite(sensor.id), rowHovered: isHovered,
@@ -161,13 +166,13 @@ struct SensorRow: View {
             .buttonStyle(PressReportingButtonStyle(isPressed: $isPressed))
             .accessibilityLabel(sensor.name)
             .accessibilityValue(
-                "\(reading)，最低 \(DisplayFormat.temperature(statistics?.minimum, unit: unit))，最高 \(DisplayFormat.temperature(statistics?.maximum, unit: unit))，来源 \(sensor.source)"
+                "\(spokenReading)，最低 \(spokenLow)，最高 \(spokenHigh)，来源 \(sensor.source)"
             )
             .accessibilityHint("打开传感器详情")
         }
         .padding(.vertical, 12)
         .background(RowHighlight(hovered: isHovered, pressed: isPressed))
-        .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
+        .scaleEffect(isPressed && !reduceMotion ? 0.985 : 1)
         .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: isPressed)
         .onHover { inside in
             withAnimation(DesignTokens.Motion.animation(
@@ -181,6 +186,7 @@ struct SensorRow: View {
 /// A favorite that the current sample does not contain: kept in place, unreadable, never zero.
 struct MissingFavoriteRow: View {
     let item: MissingFavorite
+    let window: SensorWindow
     @EnvironmentObject private var sensorPreferences: SensorPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -192,31 +198,36 @@ struct MissingFavoriteRow: View {
                     sensorPreferences.toggleFavorite(item.id)
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: item.name)
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Group {
-                    if item.name == item.id {
-                        Text("不可用")
-                    } else {
-                        Text(verbatim: "\(item.id) · ") + Text("不可用")
+            HStack(spacing: window.compact ? 12 : 20) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.name)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Group {
+                        if item.name == item.id {
+                            Text("不可用")
+                        } else {
+                            Text(verbatim: "\(item.id) · ") + Text("不可用")
+                        }
                     }
+                    .font(DesignTokens.TypeSize.metadataFont.monospaced())
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
-                .font(DesignTokens.TypeSize.metadataFont.monospaced())
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: DisplayFormat.unavailable)
+                    .font(DesignTokens.TypeSize.cardReadoutFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .frame(width: window.unit == .fahrenheit ? 112 : 96, alignment: .trailing)
+                // Matches the spacing and trailing chevron of a readable sensor row.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .hidden()
+                    .accessibilityHidden(true)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Text(verbatim: DisplayFormat.unavailable)
-                .font(DesignTokens.TypeSize.cardReadoutFont)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                .frame(width: 84, alignment: .trailing)
-            // Keeps the value column aligned with rows that open a detail.
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
-                .hidden()
-                .accessibilityHidden(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: item.name))
+            .accessibilityValue(Text("不可用"))
         }
         .padding(.vertical, 12)
         .background(RowHighlight(hovered: isHovered, pressed: false))
