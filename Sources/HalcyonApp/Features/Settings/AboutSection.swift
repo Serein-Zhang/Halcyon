@@ -1,24 +1,48 @@
 import HalcyonUI
 import SwiftUI
 
-/// The app's name and version on its brand tile, where the readings come from, and the privacy
-/// details.
+/// The app's version, author and project links, reading sources, and privacy details.
 struct AboutCard: View {
     @State private var showingPrivacy = false
 
     var body: some View {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
-        let build = info?["CFBundleVersion"] as? String ?? "—"
         SettingsCard(
             String(localized: "清晏 · Halcyon"), symbol: "info.circle",
-            note: String(localized: "版本、读数来源与隐私说明。")
+            note: String(localized: "版本、作者、读数来源与隐私说明。")
         ) {
             SettingsRow(String(localized: "版本")) {
-                Text(verbatim: "\(version) (\(build))")
+                Text(verbatim: AppVersion.current.display)
                     .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .textSelection(.enabled)
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "作者")) {
+                Link(destination: HelpLinks.author) {
+                    HStack(spacing: 3) {
+                        Text(verbatim: HelpLinks.authorName)
+                        Image(systemName: "arrow.up.right")
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(QuietButtonStyle(isLink: true))
+                .help("在浏览器中打开作者的 GitHub 主页")
+                .accessibilityLabel(Text("作者 \(HelpLinks.authorName)"))
+            }
+            SettingsDivider()
+            SettingsRow(String(localized: "项目主页")) {
+                Link(destination: HelpLinks.repository) {
+                    HStack(spacing: 3) {
+                        Text(verbatim: "GitHub")
+                        Image(systemName: "arrow.up.right")
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(QuietButtonStyle(isLink: true))
+                .help("在浏览器中打开清晏的 GitHub 仓库")
+                .accessibilityLabel("项目主页：GitHub")
             }
             SettingsDivider()
             SettingsRow(String(localized: "隐私")) {
@@ -48,7 +72,8 @@ struct AboutCard: View {
                         symbol: "lock.shield")
                 }
             }
-            .padding(.vertical, 12)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
         }
         .sheet(isPresented: $showingPrivacy) {
             PrivacyDetailsView()

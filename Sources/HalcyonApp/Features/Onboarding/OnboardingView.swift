@@ -7,9 +7,14 @@ struct OnboardingView: View {
 
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var step = 0
+    @State private var step: Int
 
     private static let stepCount = 4
+
+    init(initialStep: Int = 0, finish: @escaping () -> Void) {
+        _step = State(initialValue: initialStep)
+        self.finish = finish
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -21,11 +26,11 @@ struct OnboardingView: View {
                 Text("清晏 · Halcyon")
                     .font(DesignTokens.TypeSize.cardTitleFont)
                 Spacer()
-                Text("第 \(step + 1) 步，共 4 步")
+                Text("第 \(step + 1) 步，共 \(Self.stepCount) 步")
                     .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .accessibilityLabel("引导进度")
-                    .accessibilityValue(Text("第 \(step + 1) 步，共 4 步"))
+                    .accessibilityValue(Text("第 \(step + 1) 步，共 \(Self.stepCount) 步"))
             }
             .padding(DesignTokens.Spacing.pagePadding)
             HairlineDivider()
@@ -35,7 +40,8 @@ struct OnboardingView: View {
                         .id(step)
                         .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
                 }
-                .padding(32)
+                .padding(.horizontal, DesignTokens.Spacing.pagePadding)
+                .padding(.vertical, 28)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -81,7 +87,7 @@ struct OnboardingView: View {
             }
         }
         .controlSize(.large)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, DesignTokens.Spacing.pagePadding)
         .padding(.vertical, 14)
     }
 
@@ -101,8 +107,7 @@ struct OnboardingView: View {
                     ],
                     alignment: .leading, spacing: 8
                 ) {
-                    ForEach([SidebarPage.performance, .sensors, .batteryPower, .fanControl]) {
-                        page in
+                    ForEach(AppModule.allCases.map(\.page)) { page in
                         HStack(spacing: 9) {
                             Image(systemName: page.symbol)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -134,7 +139,7 @@ struct OnboardingView: View {
                 Text("清晏不收集或上传你的硬件读数、许可证或个人数据。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 note("若当前应用包配置了有效 HTTPS 更新源，清晏会通过 Sparkle 检查更新；未配置时不会启动更新器或发出更新请求。启用自动下载后会下载更新安装包。网络服务可看到请求所需的连接信息；自动检查可在设置中关闭。", symbol: "network")
-                note("你可以在「设置 › 关于 › 隐私说明」中查看本地存储与联网的完整说明。", symbol: "doc.text")
+                note("完整的本地存储与联网说明在「帮助」和「设置 › 关于」中都能找到。", symbol: "doc.text")
             }
         }
         .lineSpacing(4)

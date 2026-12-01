@@ -1,0 +1,125 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import HalcyonApp
+@testable import HalcyonCore
+@testable import HalcyonUI
+
+/// Offscreen snapshots of the help page and each onboarding step, in light and dark.
+@Suite(.serialized)
+struct HelpSnapshotTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderHelpAndOnboarding() throws {
+        let directory = URL(
+            fileURLWithPath: try #require(
+                ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "halcyon.help-snapshot.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let model = AppModel(settings: settings)
+        let state = PanelState(client: nil, installer: nil, defaults: defaults)
+        let preferences = SensorPreferences(defaults: defaults)
+        let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
+        let access = ProAccess(
+            storage: HelpSnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) })
+        let environment = (
+            draft: FanControlDraft(), login: LaunchAtLoginController(),
+            alerts: TemperatureAlertController(defaults: defaults),
+            automation: AutomationRulesController(defaults: defaults, controlRefusal: { nil }),
+            updater: Updater(infoDictionary: [:]))
+        func hosted<Content: View>(_ content: Content) -> some View {
+            content.font(DesignTokens.TypeSize.bodyFont)
+                .environmentObject(state)
+                .environmentObject(model)
+                .environmentObject(environment.draft)
+                .environmentObject(environment.login)
+                .environmentObject(environment.alerts)
+                .environmentObject(preferences)
+                .environmentObject(environment.automation)
+                .environmentObject(environment.updater)
+                .environmentObject(access)
+                .environmentObject(themeManager)
+                .environment(\.halcyonTheme, themeManager.descriptor)
+                .environment(\.appActions, AppActions())
+                .defaultAppStorage(defaults)
+        }
+        _ = NSApplication.shared
+        let requested = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
+            Set($0.split(separator: ",").map(String.init))
+        }
+        let allModules = Set(AppModule.allCases)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            if requested?.contains("help") ?? true {
+                model.applyModules(allModules)
+                try render(
+                    hosted(HelpView()), size: NSSize(width: 960, height: 5200), appearance: appearance,
+                    to: directory.appendingPathComponent("help-\(name).png"))
+                try render(
+                    hosted(HelpView()), size: NSSize(width: 680, height: 7000), appearance: appearance,
+                    to: directory.appendingPathComponent("help-\(name)-narrow.png"))
+                try render(
+                    hosted(HelpView(initialQuery: "废纸篓")), size: NSSize(width: 960, height: 1600),
+                    appearance: appearance,
+                    to: directory.appendingPathComponent("help-search-\(name).png"))
+                model.applyModules(allModules.subtracting([.sweep, .dailyTools]))
+                try render(
+                    hosted(HelpView()), size: NSSize(width: 960, height: 5200), appearance: appearance,
+                    to: directory.appendingPathComponent("help-modules-off-\(name).png"))
+            }
+            if requested?.contains("onboarding") ?? true {
+                for step in 0...3 {
+                    try render(
+                        hosted(OnboardingView(initialStep: step) {}),
+                        size: NSSize(width: 700, height: 540), appearance: appearance,
+                        to: directory.appendingPathComponent("onboarding-step\(step)-\(name).png"))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func render<Content: View>(
+        _ view: Content, size: NSSize, appearance: NSAppearance.Name, to url: URL
+    ) throws {
+        let hosting = NSHostingView(
+            rootView:
+                view
+                .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .background(DesignTokens.Colors.canvas))
+        hosting.sizingOptions = []
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = hosting
+        window.setContentSize(size)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.wantsLayer = true
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        hosting.layoutSubtreeIfNeeded()
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
+                pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                bitsPerPixel: 0))
+        bitmap.size = size
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    }
+}
+
+private final class HelpSnapshotLicenseStorage: LicenseStorage {
+    private var values: [String: Data] = [:]
+    func read(_ account: String) throws -> Data? { values[account] }
+    func write(_ data: Data, account: String) throws { values[account] = data }
+    func delete(_ account: String) throws { values.removeValue(forKey: account) }
+}
