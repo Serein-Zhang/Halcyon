@@ -4,7 +4,12 @@ import SwiftUI
 
 @MainActor
 final class SweepViewModel: ObservableObject {
-    enum Phase { case idle, scanning, finished(SweepScanResult), cancelled, failed(String) }
+    enum Phase {
+        case idle, scanning
+        case finished(SweepScanResult)
+        case cancelled
+        case failed(String)
+    }
     enum ExplorerMode: String, CaseIterable, Hashable { case space, owner, category }
     enum BatchKind: Equatable { case trash, direct, undo }
     struct TrashRecoverySummary: Equatable {
@@ -36,12 +41,17 @@ final class SweepViewModel: ObservableObject {
         let confirmation: SweepConfirmation
         let items: [SelectedItem]
 
+        /// The service recounted the selected roots when it issued the confirmation. A count of
+        /// zero means it did not: every real recount includes at least the roots themselves.
+        private var hasLiveRecount: Bool { confirmation.itemCount > 0 }
         /// 数量：how many items the deletion removes, as counted when the confirmation was issued.
-        var count: Int { selection.count }
+        var count: Int { hasLiveRecount ? confirmation.itemCount : selection.count }
         /// 总大小：the allocated size the deletion frees, as counted when the confirmation was issued.
-        var allocatedBytes: Int64 { selection.usage.allocated }
+        var allocatedBytes: Int64 {
+            hasLiveRecount ? confirmation.usage.allocated : selection.usage.allocated
+        }
         /// False when no selected item had a readable size, so 总大小 shows 「—」 instead of 0.
-        var isSizeKnown: Bool { items.contains { $0.usage != nil } }
+        var isSizeKnown: Bool { hasLiveRecount || items.contains { $0.usage != nil } }
         /// 另外 N 个所选根：selected roots not listed by name. Counts what the user picked, never
         /// the files inside those folders.
         var unlistedRootCount: Int { max(0, items.count - Self.listedItemLimit) }
@@ -144,7 +154,9 @@ final class SweepViewModel: ObservableObject {
     var canStartScan: Bool { !isOperating && pendingDirectDeletion == nil }
     var canCleanSelection: Bool { !isBusy && scanResult != nil && !selectedPaths.isEmpty }
     /// Direct deletion is never offered for a selection that holds Trash-only app data.
-    var canDeleteDirectly: Bool { canCleanSelection && !selectedItems.contains(where: \.isTrashOnly) }
+    var canDeleteDirectly: Bool {
+        canCleanSelection && !selectedItems.contains(where: \.isTrashOnly)
+    }
     var canCancelBatch: Bool { activeBatch != nil }
 
     @discardableResult
@@ -206,7 +218,9 @@ final class SweepViewModel: ObservableObject {
             } catch {
                 guard requestID == id else { return }
                 scanPreview = nil
-                phase = Task.isCancelled || error is CancellationError ? .cancelled : .failed(userMessage(for: error))
+                phase =
+                    Task.isCancelled || error is CancellationError
+                    ? .cancelled : .failed(userMessage(for: error))
             }
         }
         scanTask = work
@@ -233,13 +247,17 @@ final class SweepViewModel: ObservableObject {
         }
         guard scanPreview?.cachedAt == nil else { return }
         let instant = now()
-        if let last = lastLivePreviewAt, last.duration(to: instant) < Self.livePreviewInterval { return }
+        if let last = lastLivePreviewAt, last.duration(to: instant) < Self.livePreviewInterval {
+            return
+        }
         lastLivePreviewAt = instant
         scanPreview = ScanPreview(root: root, cachedAt: nil, generation: generation)
     }
 
     func drill(into node: SweepNode) {
-        guard !isBusy, node.isDrillable, currentNode?.children.contains(node) == true else { return }
+        guard !isBusy, node.isDrillable, currentNode?.children.contains(node) == true else {
+            return
+        }
         path.append(node)
     }
     /// Returns the folder that was left, so the map can point back at it.
@@ -268,7 +286,9 @@ final class SweepViewModel: ObservableObject {
         if !node.isComplete { return .unavailable(.incomplete) }
         if !node.canClean { return .unavailable(.protected) }
         if selectedPaths.contains(url) { return .selected }
-        if selectedPaths.contains(where: { Self.isAncestor($0, of: url) }) { return .coveredByAncestor }
+        if selectedPaths.contains(where: { Self.isAncestor($0, of: url) }) {
+            return .coveredByAncestor
+        }
         if selectedPaths.count >= Self.selectionLimit { return .limitReached }
         return .selectable
     }
@@ -282,7 +302,8 @@ final class SweepViewModel: ObservableObject {
         guard !isBusy, let url = node.url, node.canClean, !isRemoved(url) else { return }
         if selected {
             guard selectedPaths.count < Self.selectionLimit,
-                  !selectedPaths.contains(where: { Self.isAncestor($0, of: url) }) else { return }
+                !selectedPaths.contains(where: { Self.isAncestor($0, of: url) })
+            else { return }
             let descendants = selectedPaths.filter { Self.isAncestor(url, of: $0) }
             selectedPaths.subtract(descendants)
             selectedItems.removeAll { descendants.contains($0.id) }
@@ -290,7 +311,9 @@ final class SweepViewModel: ObservableObject {
                 selectedPaths.insert(url)
                 selectedItems.append(Self.selectedItem(node, url: url))
             }
-        } else { deselect(url) }
+        } else {
+            deselect(url)
+        }
     }
     func setSelected(_ selected: Bool, nodes: [SweepNode]) {
         for node in nodes { setSelected(selected, node: node) }
@@ -362,7 +385,8 @@ final class SweepViewModel: ObservableObject {
             guard let self else { return }
             defer { isOperating = false }
             do {
-                await execute(try service.clean(pending.selection, using: .direct(pending.confirmation)))
+                await execute(
+                    try service.clean(pending.selection, using: .direct(pending.confirmation)))
             } catch {
                 actionError = userMessage(for: error)
             }
@@ -421,16 +445,19 @@ final class SweepViewModel: ObservableObject {
             actionError = userMessage(for: error)
         }
     }
-    private func userMessage(for error: Error) -> String { (error as? SweepFailure)?.userMessage ?? error.localizedDescription }
+    private func userMessage(for error: Error) -> String {
+        (error as? SweepFailure)?.userMessage ?? error.localizedDescription
+    }
     private static func isAncestor(_ ancestor: URL, of descendant: URL) -> Bool {
         let a = ancestor.standardizedFileURL.path
         let d = descendant.standardizedFileURL.path
         return d.hasPrefix(a.hasSuffix("/") ? a : a + "/")
     }
     private static func selectedItem(_ node: SweepNode, url: URL) -> SelectedItem {
-        SelectedItem(id: url, name: node.displayName, usage: node.usage, isComplete: node.isComplete,
-                     safety: node.safety, category: node.category, owner: node.owner,
-                     isTrashOnly: node.isTrashOnly)
+        SelectedItem(
+            id: url, name: node.displayName, usage: node.usage, isComplete: node.isComplete,
+            safety: node.safety, category: node.category, owner: node.owner,
+            isTrashOnly: node.isTrashOnly)
     }
     deinit { scanTask?.cancel() }
 }
