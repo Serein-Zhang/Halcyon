@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
 package struct SweepTrashRecord: Sendable {
     package let originalURL: URL
@@ -35,6 +36,8 @@ package struct SweepDirectDeletionPlan: Sendable {
     package let itemCount: Int
     package let usage: SweepUsage
     fileprivate let roots: [Root]
+
+    var snapshotDigests: [SHA256Digest?] { roots.map(\.digest) }
 
     fileprivate struct Root: Sendable {
         let url: URL
@@ -81,7 +84,7 @@ package struct SweepFileActions: Sendable {
         let ownsDescriptor: Bool
     }
 
-    private struct DeletionTotals {
+    private struct DeletionTotals: Sendable {
         var itemCount = 0
         var usage = SweepUsage.zero
         private var hardLinks: [SweepFileKey: SweepIdentity] = [:]
@@ -106,6 +109,134 @@ package struct SweepFileActions: Sendable {
             guard !blockOverflow, !allocatedOverflow, !logicalOverflow else { throw sweepErrno(EOVERFLOW) }
             usage = SweepUsage(allocated: allocated, logical: logical)
         }
+
+        mutating func includeIndependent(_ identity: SweepIdentity) throws {
+            if !identity.isDirectory, identity.links > 1 { throw OrderedRecountRequired() }
+            try include(identity)
+        }
+
+        mutating func mergeIndependent(_ child: Self) throws {
+            let (items, itemsOverflow) = itemCount.addingReportingOverflow(child.itemCount)
+            let (allocated, allocatedOverflow) = usage.allocated.addingReportingOverflow(child.usage.allocated)
+            let (logical, logicalOverflow) = usage.logical.addingReportingOverflow(child.usage.logical)
+            guard !itemsOverflow, !allocatedOverflow, !logicalOverflow else { throw sweepErrno(EOVERFLOW) }
+            itemCount = items
+            usage = SweepUsage(allocated: allocated, logical: logical)
+        }
+    }
+
+    private struct OrderedRecountRequired: Error {
+        static func permitsRetry(_ error: any Error) -> Bool {
+            switch error {
+            case is OrderedRecountRequired, SweepFailure.fileSystem(code: EMFILE), SweepFailure.fileSystem(code: ENFILE):
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    private struct DirectInspection: Sendable {
+        var totals: DeletionTotals
+        let digest: SHA256Digest
+    }
+
+    /// A single confirmation can use at most eight lanes (including its caller).
+    /// A busy lane descends inline if it cannot reserve another lane without waiting.
+    private final class DirectInspectionPool: Sendable {
+        static let admission = DispatchSemaphore(value: 1)
+        private let lanes: DispatchSemaphore
+        private let directorySlots: DispatchSemaphore
+        private let allJobs = DispatchGroup()
+        private let stopped = OSAllocatedUnfairLock(initialState: false)
+        private let rejection = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
+
+        init(workers: Int, directorySlots: Int) {
+            lanes = DispatchSemaphore(value: workers)
+            self.directorySlots = DispatchSemaphore(value: directorySlots)
+        }
+
+        func reserveDirectory() throws {
+            guard directorySlots.wait(timeout: .now()) == .success else { throw OrderedRecountRequired() }
+        }
+
+        func releaseDirectory() { directorySlots.signal() }
+
+        final class Job: Sendable {
+            let ready = DispatchGroup()
+            let result = OSAllocatedUnfairLock<Result<DirectInspection, any Error>?>(initialState: nil)
+
+            init() { ready.enter() }
+
+            func value(checking: () throws -> Void) throws -> DirectInspection {
+                while ready.wait(timeout: .now() + .milliseconds(10)) != .success { try checking() }
+                try checking()
+                return try result.withLockUnchecked { try $0!.get() }
+            }
+        }
+
+        func start(_ read: @escaping @Sendable () throws -> DirectInspection) -> Job? {
+            guard lanes.wait(timeout: .now()) == .success else { return nil }
+            let job = Job()
+            allJobs.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try read() }
+                if case .failure(let error) = result,
+                   !(error is CancellationError), !OrderedRecountRequired.permitsRetry(error) {
+                    self.rejection.withLock { if $0 == nil { $0 = error } }
+                }
+                job.result.withLock { $0 = result }
+                self.lanes.signal()
+                job.ready.leave()
+                self.allJobs.leave()
+            }
+            return job
+        }
+
+        func checkWorker() throws {
+            if stopped.withLock({ $0 }) { throw CancellationError() }
+        }
+
+        func stopAndJoin() -> (any Error)? {
+            stopped.withLock { $0 = true }
+            allJobs.wait()
+            return rejection.withLock { $0 }
+        }
+    }
+
+    /// Feed the original readdir byte stream to SHA-256, waiting for child hashes
+    /// in listing order. Only data behind an outstanding child needs buffering.
+    private struct DirectDigest {
+        private var hash = SHA256()
+        private var tail: [UInt8] = []
+        private var pending: [(prefix: [UInt8], job: DirectInspectionPool.Job)] = []
+
+        var needsDrain: Bool { pending.count >= 8 || tail.count >= 64 * 1024 }
+
+        mutating func append(_ bytes: UnsafeRawBufferPointer) {
+            if pending.isEmpty { hash.update(bufferPointer: bytes) }
+            else { tail.append(contentsOf: bytes) }
+        }
+
+        mutating func append(_ job: DirectInspectionPool.Job) {
+            pending.append((tail, job))
+            tail = []
+        }
+
+        mutating func drain(checking: () throws -> Void, merge: ((DeletionTotals) throws -> Void)?) throws {
+            guard !pending.isEmpty else { return }
+            for (prefix, job) in pending {
+                let child = try job.value(checking: checking)
+                try merge?(child.totals)
+                if !prefix.isEmpty { prefix.withUnsafeBytes { hash.update(bufferPointer: $0) } }
+                child.digest.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            }
+            if !tail.isEmpty { tail.withUnsafeBytes { hash.update(bufferPointer: $0) } }
+            pending.removeAll(keepingCapacity: true)
+            tail.removeAll(keepingCapacity: true)
+        }
+
+        mutating func finalize() -> SHA256Digest { hash.finalize() }
     }
 
     /// Only exact post-unlink identities observed through the descriptor we held may
@@ -156,6 +287,7 @@ package struct SweepFileActions: Sendable {
     private let supportsTrash: @Sendable (URL) throws -> Bool?
     private let trashItem: @Sendable (URL) throws -> URL
     private let forcedMountPoint: @Sendable (URL) -> Bool
+    private let parallelDirectRecount: Bool
     private let exclusiveRenameOverride: Bool?
 
     /// Internal injection is used only by tests with fixtures under the worktree's `.build`.
@@ -165,7 +297,8 @@ package struct SweepFileActions: Sendable {
         trashItem: @escaping @Sendable (URL) throws -> URL,
         forcedMountPoint: @escaping @Sendable (URL) -> Bool = { _ in false },
         exclusiveRenameOverride: Bool? = nil,
-        refreshApplications: (@Sendable (Bool) -> SweepRunningApplications)? = nil
+        refreshApplications: (@Sendable (Bool) -> SweepRunningApplications)? = nil,
+        parallelDirectRecount: Bool = true
     ) {
         applications = SweepRunningApplications(paths: runningBundlePaths)
         self.refreshApplications = refreshApplications
@@ -173,6 +306,7 @@ package struct SweepFileActions: Sendable {
         self.trashItem = trashItem
         self.forcedMountPoint = forcedMountPoint
         self.exclusiveRenameOverride = exclusiveRenameOverride
+        self.parallelDirectRecount = parallelDirectRecount
     }
 
     package static func live() async -> Self {
@@ -326,10 +460,37 @@ package struct SweepFileActions: Sendable {
             let opened = try openCandidate(candidate.url, matching: candidate.identity, allowRootChange: true)
             defer { close(opened.parent); if let directory = opened.directory { close(directory) } }
             try ensureDirectPolicy(candidate.url, opened.identity)
-            let digest = try inspectDirectRoot(
-                opened, at: candidate.url, identity: opened.identity, checkCancellation: checkCancellation,
-                count: { try totals.include($0) }
-            )
+            var inspected: DirectInspection?
+            var rejectedParallelRead: (any Error)?
+            if parallelDirectRecount, candidates.count == 1, let directory = opened.directory {
+                let path = candidate.url.path
+                let policy = SweepPathPolicy.evaluate(path: path, isDirectory: true, running: applications)
+                do {
+                    inspected = try inspectParallelDirectRecount(
+                        directory, identity: opened.identity, path: path, policy: policy,
+                        volume: opened.parentVolume, checkCancellation: checkCancellation
+                    )
+                } catch let error where OrderedRecountRequired.permitsRetry(error) {
+                    // Hard links need ordered accounting. Descriptor pressure can race the reserve.
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // Retry with the ordered walker, but never issue a plan if the
+                    // first read definitively observed an error or filesystem mutation.
+                    rejectedParallelRead = error
+                }
+            }
+            let digest: SHA256Digest?
+            if let inspected {
+                totals = inspected.totals
+                digest = inspected.digest
+            } else {
+                digest = try inspectDirectRoot(
+                    opened, at: candidate.url, identity: opened.identity, checkCancellation: checkCancellation,
+                    count: { try totals.include($0) }
+                )
+                if let rejectedParallelRead { throw rejectedParallelRead }
+            }
             try requireInactive(at: candidate.url.path, identity: opened.identity, directory: opened.directory)
             try verifyParent(of: candidate.url, identity: opened.parentIdentity, volume: opened.parentVolume)
             guard try readIdentity(opened.parent, opened.name) == opened.identity else {
@@ -788,16 +949,66 @@ package struct SweepFileActions: Sendable {
         )
     }
 
+    private func inspectParallelDirectRecount(
+        _ directory: Int32, identity: SweepIdentity, path: String, policy: SweepPathPolicy,
+        volume: Volume, checkCancellation: @Sendable () throws -> Void
+    ) throws -> DirectInspection? {
+        guard identity.size >= 128 else { return nil }
+        var limit = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { return nil }
+        let available = Int(clamping: limit.rlim_cur)
+        // Each depth can hold two descriptors. Budget actual opens, leaving
+        // half of a small limit (up to 4096) for the app and other scans.
+        let reserve = min(4096, max(128, available / 2))
+        let directorySlots = max(0, (available - reserve - 3) / 2)
+        let workers = min(7, ProcessInfo.processInfo.activeProcessorCount - 1, directorySlots / 8)
+        guard workers > 0, var physical = try? SweepTraversalVolume.read(directory),
+              SweepTraversalIO.isLocalAPFS(&physical), DirectInspectionPool.admission.wait(timeout: .now()) == .success
+        else { return nil }
+        let pool = DirectInspectionPool(workers: workers, directorySlots: directorySlots)
+        defer { DirectInspectionPool.admission.signal() }
+        let inspection = Result {
+            try inspectIndependentDirectory(
+                directory, name: "", identity: identity, path: path, depth: 0, policy: policy,
+                volume: volume, pool: pool, checkCancellation: checkCancellation
+            )
+        }
+        let rejection = pool.stopAndJoin()
+        try checkCancellation()
+        if case .failure(let error) = inspection, OrderedRecountRequired.permitsRetry(error), let rejection {
+            // A different lane may have found a definite error before the ordered
+            // retry was requested. Starting over must not discard that observation.
+            throw rejection
+        }
+        var result = try inspection.get()
+        try result.totals.includeIndependent(identity)
+        return result
+    }
+
+    private func inspectIndependentDirectory(
+        _ descriptor: Int32, name: String, identity: SweepIdentity, path: String, depth: Int,
+        policy: SweepPathPolicy, volume: Volume, pool: DirectInspectionPool, checkCancellation: @Sendable () throws -> Void
+    ) throws -> DirectInspection {
+        var totals = DeletionTotals()
+        let digest = try inspectDirectTree(
+            descriptor, name: name, identity: identity, path: path, depth: depth, policy: policy,
+            volume: volume, links: .init(), manifest: nil, checkCancellation: checkCancellation,
+            count: { try totals.includeIndependent($0) }, pool: pool, merge: { try totals.mergeIndependent($0) }
+        )
+        return .init(totals: totals, digest: digest)
+    }
+
     private func inspectDirectTree(
         _ descriptor: Int32, name: String, identity: SweepIdentity, path: String, depth: Int, policy: SweepPathPolicy,
         volume: Volume, links: DeletedLinks, manifest: SweepManifest?,
-        checkCancellation: @Sendable () throws -> Void, count: ((SweepIdentity) throws -> Void)?
+        checkCancellation: @Sendable () throws -> Void, count: ((SweepIdentity) throws -> Void)?,
+        pool: DirectInspectionPool? = nil, merge: ((DeletionTotals) throws -> Void)? = nil
     ) throws -> SHA256Digest {
         try checkCancellation()
         guard depth < SweepWalker.maxDepth else { throw sweepErrno(ELOOP) }
         let listing = try SweepDirectoryListing(borrowing: descriptor)
         try manifest?.write(.enter, name: name, identity: identity)
-        var hash = SHA256()
+        var hash = DirectDigest()
         while try listing.next({ filename, length, _, _ -> Void in
             try checkCancellation()
             let current = try SweepIdentity.read(descriptor, filename)
@@ -814,28 +1025,50 @@ package struct SweepFileActions: Sendable {
             let original = try links.original(for: current)
             try count?(current)
             var encodedLength = length.littleEndian
-            withUnsafeBytes(of: &encodedLength) { hash.update(bufferPointer: $0) }
-            hash.update(bufferPointer: UnsafeRawBufferPointer(start: filename, count: Int(length)))
-            withUnsafeBytes(of: original) { hash.update(bufferPointer: $0) }
+            withUnsafeBytes(of: &encodedLength) { hash.append($0) }
+            hash.append(UnsafeRawBufferPointer(start: filename, count: Int(length)))
+            withUnsafeBytes(of: original) { hash.append($0) }
             if current.isDirectory, let childName {
                 let childPath = path + "/" + childName
                 guard !forcedMountPoint(URL(fileURLWithPath: childPath, isDirectory: true)) else {
                     throw SweepFailure.protectedLocation
                 }
+                try pool?.reserveDirectory()
+                var transferred = false
+                defer { if !transferred { pool?.releaseDirectory() } }
                 let child = openat(descriptor, filename, sweepDirectoryFlags)
                 guard child >= 0 else { throw Self.failure(forErrno: errno) }
-                defer { close(child) }
+                defer { if !transferred { close(child) } }
                 guard try SweepIdentity.read(child) == current else { throw SweepFailure.changedSinceScan }
                 try ensureSameFilesystem(child, identity: current, rootVolume: volume, rootDevice: identity.device)
+                // On local APFS the directory's size is a fan-out hint only.
+                // Do not dispatch empty directories or every level of a narrow chain.
+                if let pool, identity.size >= 128, current.size > 64,
+                   let job = pool.start({
+                       defer { close(child); pool.releaseDirectory() }
+                       return try inspectIndependentDirectory(
+                           child, name: childName, identity: current, path: childPath, depth: depth + 1,
+                           policy: childPolicy, volume: volume, pool: pool,
+                           checkCancellation: { try pool.checkWorker() }
+                       )
+                   }) {
+                    transferred = true
+                    hash.append(job)
+                    if hash.needsDrain { try hash.drain(checking: checkCancellation, merge: merge) }
+                    return
+                }
                 let digest = try inspectDirectTree(
                     child, name: childName, identity: current, path: childPath, depth: depth + 1, policy: childPolicy,
-                    volume: volume, links: links, manifest: manifest, checkCancellation: checkCancellation, count: count
+                    volume: volume, links: links, manifest: manifest, checkCancellation: checkCancellation,
+                    count: count, pool: pool, merge: merge
                 )
-                digest.withUnsafeBytes { hash.update(bufferPointer: $0) }
+                digest.withUnsafeBytes { hash.append($0) }
             } else if let childName {
                 try manifest?.write(.file, name: childName, identity: original)
             }
+            if hash.needsDrain { try hash.drain(checking: checkCancellation, merge: merge) }
         }) != nil {}
+        try hash.drain(checking: checkCancellation, merge: merge)
         try checkCancellation()
         guard try SweepIdentity.read(descriptor) == identity else { throw SweepFailure.changedSinceScan }
         try manifest?.write(.leave, name: name, identity: identity)

@@ -1,12 +1,16 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Testing
+import os
 
 @testable import HalcyonPlatform
 
 private enum FixtureError: Error {
     case invalidBuildDirectory
     case candidateNotFound
+    case compressedAttributeUnavailable(Int32)
+    case compressedFlagUnavailable(Int32)
 }
 
 private final class SweepFixture {
@@ -84,11 +88,58 @@ private final class TrashCallCounter: @unchecked Sendable {
 }
 
 
+private final class OneShotMutation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didRun = false
+    private var storedFailure: String?
+
+    @discardableResult
+    func run(_ mutation: () throws -> Void) -> Bool {
+        lock.lock()
+        guard !didRun else {
+            lock.unlock()
+            return false
+        }
+        didRun = true
+        lock.unlock()
+
+        do {
+            try mutation()
+        } catch {
+            lock.lock()
+            storedFailure = String(describing: error)
+            lock.unlock()
+        }
+        return true
+    }
+
+    var wasRun: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return didRun
+    }
+
+    var failureDescription: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedFailure
+    }
+}
+
 private final class TriggeredCancellation: @unchecked Sendable {
-    private(set) var triggered = false
+    private let lock = NSLock()
+    private var didTrigger = false
+
+    var triggered: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return didTrigger
+    }
 
     func trigger() {
-        triggered = true
+        lock.lock()
+        didTrigger = true
+        lock.unlock()
     }
 
     func check() throws {
@@ -101,7 +152,8 @@ private func fixtureActions(
     trash: FixtureTrash? = nil,
     runningBundlePaths: [String] = [],
     forcedMountPoint: @escaping @Sendable (URL) -> Bool = { _ in false },
-    exclusiveRenameOverride: Bool? = nil
+    exclusiveRenameOverride: Bool? = nil,
+    parallelDirectRecount: Bool = true
 ) -> SweepFileActions {
     SweepFileActions(
         runningBundlePaths: runningBundlePaths,
@@ -111,7 +163,8 @@ private func fixtureActions(
             return try trash.move(url)
         },
         forcedMountPoint: forcedMountPoint,
-        exclusiveRenameOverride: exclusiveRenameOverride
+        exclusiveRenameOverride: exclusiveRenameOverride,
+        parallelDirectRecount: parallelDirectRecount
     )
 }
 
@@ -126,9 +179,99 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         return nil
     }
 }
+private enum DirectRecountObservation {
+    case prepared(SweepDirectDeletionPlan)
+    case failed(SweepFailure)
+    case unexpected(String)
+}
+
+private func directRecount(_ actions: SweepFileActions, candidate: SweepCandidate) -> DirectRecountObservation {
+    do {
+        return .prepared(try actions.prepareDirectDeletion([candidate], checkCancellation: {}))
+    } catch let failure as SweepFailure {
+        return .failed(failure)
+    } catch {
+        return .unexpected(String(describing: error))
+    }
+}
+
+private func digestBytes(_ digests: [SHA256Digest?]) -> [[UInt8]?] {
+    digests.map { digest in
+        digest.map { value in value.withUnsafeBytes { Array($0) } }
+    }
+}
+
+private func fileSystemSize(at url: URL) throws -> Int64 {
+    var info = stat()
+    guard lstat(url.path, &info) == 0 else { throw sweepErrno(errno) }
+    return info.st_size
+}
+
+private func expectParallelBranches(_ root: URL, _ branches: [URL]) throws {
+    #expect(branches.count >= 2)
+    #expect(try fileSystemSize(at: root) >= 128)
+    for branch in branches {
+        #expect(try fileSystemSize(at: branch) > 64)
+    }
+}
+
+private func addParallelBranches(
+    in fixture: SweepFixture, under root: URL, branchCount: Int = 12, entriesPerBranch: Int = 12
+) throws -> [URL] {
+    var branches: [URL] = []
+    branches.reserveCapacity(branchCount)
+    for branchIndex in 0..<branchCount {
+        let branch = root.appendingPathComponent("parallel-\(branchIndex)", isDirectory: true)
+        try FileManager.default.createDirectory(at: branch, withIntermediateDirectories: false)
+        branches.append(branch)
+        for entryIndex in 0..<entriesPerBranch {
+            try fixture.file(
+                branch.appendingPathComponent("entry-\(entryIndex).txt"),
+                contents: "\(branchIndex)-\(entryIndex)"
+            )
+        }
+    }
+    return branches
+}
+
+private func isLocalAPFS(_ url: URL) throws -> Bool {
+    let descriptor = open(url.path, sweepDirectoryFlags)
+    guard descriptor >= 0 else { throw sweepErrno(errno) }
+    defer { _ = close(descriptor) }
+    var volume = statfs()
+    guard fstatfs(descriptor, &volume) == 0 else { throw sweepErrno(errno) }
+    let isAPFS = withUnsafeBytes(of: &volume.f_fstypename) {
+        $0.baseAddress.map { strncmp($0.assumingMemoryBound(to: CChar.self), "apfs", 5) == 0 } ?? false
+    }
+    return volume.f_flags & UInt32(MNT_LOCAL) != 0 && isAPFS
+}
+
+private func createCompressedFixture(at url: URL) throws -> SweepIdentity {
+    let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR, mode_t(0o600))
+    guard descriptor >= 0 else { throw sweepErrno(errno) }
+    defer { _ = close(descriptor) }
+
+    // decmpfs type 3 contains a zlib stream. On APFS, failure to set this xattr
+    // or flag fails the test with its errno instead of silently omitting compression.
+    let payload: [UInt8] = [
+        0x66, 0x70, 0x6d, 0x63, 0x03, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        120, 156, 237, 193, 1, 13, 0, 0, 0, 194, 160, 158, 239, 31, 196, 30, 14, 40, 0, 0, 0, 224, 221, 0, 131, 75, 160, 76
+    ]
+    let setAttribute = payload.withUnsafeBytes { bytes in
+        fsetxattr(descriptor, "com.apple.decmpfs", bytes.baseAddress, bytes.count, 0, XATTR_SHOWCOMPRESSION)
+    }
+    guard setAttribute == 0 else { throw FixtureError.compressedAttributeUnavailable(errno) }
+    guard fchflags(descriptor, UInt32(UF_COMPRESSED)) == 0 else {
+        throw FixtureError.compressedFlagUnavailable(errno)
+    }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { throw sweepErrno(errno) }
+    return SweepIdentity(info)
+}
 
 
-@Suite struct SweepFileActionsTests {
+
+@Suite(.serialized) struct SweepFileActionsTests {
     @Test(arguments: [true, false])
     func rejectsAddedFilesAfterConfirmationAndRestoresTheFolder(exclusive: Bool) throws {
         let fixture = try SweepFixture()
@@ -144,6 +287,203 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(outcomes == [.failed(.invalidConfirmation)])
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("before.txt").path))
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("added-after-confirmation.txt").path))
+    }
+
+    @Test(arguments: ["rename", "replace"], [false, true])
+    func refusesNestedDirectoryChangedDuringDirectDeletionRecount(mutation: String, parallel: Bool) throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let branches = try addParallelBranches(in: fixture, under: folder)
+        let nested = try fixture.directory("payload/nested")
+        let original = nested.appendingPathComponent("known.txt")
+        try fixture.file(original, contents: "original")
+        let moved = folder.appendingPathComponent("moved-nested", isDirectory: true)
+        let candidate = try fixture.candidate(at: folder)
+        try expectParallelBranches(folder, branches)
+        let gate = OneShotMutation()
+        let actions = fixtureActions(forcedMountPoint: { url in
+            guard url.path == nested.path else { return false }
+            _ = gate.run {
+                try FileManager.default.moveItem(at: nested, to: moved)
+                if mutation == "replace" {
+                    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+                    try Data("replacement".utf8).write(to: nested.appendingPathComponent("new.txt"))
+                }
+            }
+            return false
+        }, parallelDirectRecount: parallel)
+
+        let failure = capturedFailure {
+            _ = try actions.prepareDirectDeletion([candidate], checkCancellation: {})
+        }
+
+        #expect(gate.wasRun)
+        #expect(gate.failureDescription == nil)
+        #expect(failure == .changedSinceScan || (mutation == "rename" && failure == .fileSystem(code: ENOENT)))
+        #expect(try String(contentsOf: moved.appendingPathComponent("known.txt"), encoding: .utf8) == "original")
+        if mutation == "replace" {
+            #expect(try String(contentsOf: nested.appendingPathComponent("new.txt"), encoding: .utf8) == "replacement")
+        }
+    }
+
+    @Test(arguments: ["add", "remove"], [false, true])
+    func refusesNestedDirectoryChangedByEntryMutationDuringDirectDeletionRecount(mutation: String, parallel: Bool) throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let branches = try addParallelBranches(in: fixture, under: folder)
+        let nested = try fixture.directory("payload/nested")
+        let descendant = try fixture.directory("payload/nested/descendant")
+        let existing = nested.appendingPathComponent("existing.txt")
+        try fixture.file(existing, contents: "existing")
+        try fixture.file(descendant.appendingPathComponent("known.txt"), contents: "known")
+        let added = nested.appendingPathComponent("added-during-recount.txt")
+        let candidate = try fixture.candidate(at: folder)
+        try expectParallelBranches(folder, branches)
+        let gate = OneShotMutation()
+        let actions = fixtureActions(forcedMountPoint: { url in
+            guard url.path == nested.path else { return false }
+            _ = gate.run {
+                if mutation == "add" {
+                    try Data("added".utf8).write(to: added)
+                } else {
+                    try FileManager.default.removeItem(at: existing)
+                }
+            }
+            return false
+        }, parallelDirectRecount: parallel)
+
+        let failure = capturedFailure {
+            _ = try actions.prepareDirectDeletion([candidate], checkCancellation: {})
+        }
+
+        #expect(gate.wasRun)
+        #expect(gate.failureDescription == nil)
+        #expect(failure == .changedSinceScan)
+        #expect(FileManager.default.fileExists(atPath: added.path) == (mutation == "add"))
+        #expect(FileManager.default.fileExists(atPath: existing.path) == (mutation != "remove"))
+        #expect(try String(contentsOf: descendant.appendingPathComponent("known.txt"), encoding: .utf8) == "known")
+    }
+
+    @Test func directDeletionRecountCountsEverySelectedRootAndHardLinkNameButSizesTheInodeOnce() throws {
+        let fixture = try SweepFixture()
+        let firstRoot = try fixture.directory("first-root")
+        let secondRoot = try fixture.directory("second-root")
+        let firstName = firstRoot.appendingPathComponent("shared.txt")
+        let secondName = secondRoot.appendingPathComponent("shared.txt")
+        try fixture.file(firstName, contents: "shared")
+        try #require(link(firstName.path, secondName.path) == 0)
+        let candidates = [try fixture.candidate(at: firstRoot), try fixture.candidate(at: secondRoot)]
+
+        let plan = try fixtureActions().prepareDirectDeletion(candidates, checkCancellation: {})
+
+        #expect(plan.itemCount == 4)
+        #expect(plan.usage.logical == 6)
+    }
+
+    @Test func directDeletionRecountDiscardsParallelTotalsForHardLinksInOneRoot() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let branches = try addParallelBranches(in: fixture, under: folder)
+        let original = branches[0].appendingPathComponent("shared")
+        let alias = branches[1].appendingPathComponent("alias")
+        try fixture.file(original, contents: "shared")
+        let candidate = try fixture.candidate(at: folder)
+        let ordered = fixtureActions(parallelDirectRecount: false)
+        let beforeLink = try ordered.prepareDirectDeletion([candidate], checkCancellation: {})
+        try #require(link(original.path, alias.path) == 0)
+
+        let serial = try ordered.prepareDirectDeletion([candidate], checkCancellation: {})
+        let parallel = try fixtureActions().prepareDirectDeletion([candidate], checkCancellation: {})
+        #expect(serial.itemCount == beforeLink.itemCount + 1)
+        #expect(serial.usage.logical == beforeLink.usage.logical)
+        #expect(parallel.itemCount == serial.itemCount)
+        #expect(parallel.usage == serial.usage)
+        #expect(parallel.snapshotDigests == serial.snapshotDigests)
+    }
+
+    @Test(arguments: ["mount", "protected-name"], [false, true])
+    func directDeletionRecountRejectsNestedPolicyChanges(change: String, parallel: Bool) throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let branches = try addParallelBranches(in: fixture, under: folder)
+        let nested = branches[0].appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        let candidate = try fixture.candidate(at: folder)
+        if change == "protected-name" {
+            try fixture.file(nested.appendingPathComponent(".Trashes"))
+        }
+        let actions = fixtureActions(
+            forcedMountPoint: { change == "mount" && $0.path == nested.path },
+            parallelDirectRecount: parallel
+        )
+        #expect(capturedFailure {
+            _ = try actions.prepareDirectDeletion([candidate], checkCancellation: {})
+        } == .protectedLocation)
+    }
+
+    @Test(.disabled(if: geteuid() == 0, "Root 可绕过 mode 000 的目录读取限制"), arguments: [false, true])
+    func directDeletionRecountRefusesNestedDirectoryAfterPermissionsAreWithdrawn(parallel: Bool) throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        _ = try addParallelBranches(in: fixture, under: folder)
+        let nested = try fixture.directory("payload/nested")
+        let file = nested.appendingPathComponent("known.txt")
+        try fixture.file(file)
+        defer { _ = chmod(nested.path, mode_t(0o700)) }
+        let candidate = try fixture.candidate(at: folder)
+        let gate = OneShotMutation()
+        let actions = fixtureActions(forcedMountPoint: { url in
+            guard url.path == nested.path else { return false }
+            _ = gate.run {
+                guard chmod(nested.path, mode_t(0)) == 0 else {
+                    throw SweepFailure.fileSystem(code: errno)
+                }
+            }
+            return false
+        }, parallelDirectRecount: parallel)
+
+        let failure = capturedFailure {
+            _ = try actions.prepareDirectDeletion([candidate], checkCancellation: {})
+        }
+
+        #expect(chmod(nested.path, mode_t(0o700)) == 0)
+        #expect(gate.wasRun)
+        #expect(gate.failureDescription == nil)
+        #expect(failure == .permissionDenied)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test(arguments: [false, true])
+    func directDeletionRecountHonorsCancellationInsideNestedTraversal(parallel: Bool) throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        _ = try addParallelBranches(in: fixture, under: folder)
+        let nested = try fixture.directory("payload/nested")
+        let file = nested.appendingPathComponent("known.txt")
+        try fixture.file(file)
+        let candidate = try fixture.candidate(at: folder)
+        let gate = OneShotMutation()
+        let cancellation = TriggeredCancellation()
+        let actions = fixtureActions(forcedMountPoint: { url in
+            guard url.path == nested.path else { return false }
+            _ = gate.run { cancellation.trigger() }
+            return false
+        }, parallelDirectRecount: parallel)
+        var wasCancelled = false
+
+        do {
+            _ = try actions.prepareDirectDeletion([candidate], checkCancellation: { try cancellation.check() })
+        } catch is CancellationError {
+            wasCancelled = true
+        } catch {
+            Issue.record("Unexpected error while cancelling direct-deletion recount: \(error)")
+        }
+
+        #expect(gate.wasRun)
+        #expect(gate.failureDescription == nil)
+        #expect(cancellation.triggered)
+        #expect(wasCancelled)
+        #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test(arguments: [true, false])
@@ -885,5 +1225,109 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(capturedFailure { try actions.undo(record, checkCancellation: {}) } == .undoUnavailable)
         #expect(FileManager.default.fileExists(atPath: record.trashURL.path))
+    }
+    @Test func serialAndParallelDirectDeletionRecountsMatchForRepresentativeAPFSTree() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("direct-recount")
+        // Parallel direct recount is scoped to a single local APFS root.
+        guard try isLocalAPFS(folder) else { return }
+
+        let branches = try addParallelBranches(in: fixture, under: folder)
+        for branch in branches {
+            try FileManager.default.createDirectory(
+                at: branch.appendingPathComponent("worker-probe", isDirectory: true),
+                withIntermediateDirectories: false
+            )
+        }
+        var deep = folder
+        for depth in 0..<20 {
+            deep = deep.appendingPathComponent("deep-\(depth)", isDirectory: true)
+            try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: false)
+        }
+        try fixture.file(deep.appendingPathComponent("deep-leaf.txt"), contents: "deep")
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("empty", isDirectory: true),
+            withIntermediateDirectories: false
+        )
+        let outside = fixture.root.appendingPathComponent("outside-target.txt")
+        try fixture.file(outside, contents: "outside")
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("outside-link"),
+            withDestinationURL: outside
+        )
+
+        let sparse = folder.appendingPathComponent("sparse.bin")
+        let sparseDescriptor = open(sparse.path, O_CREAT | O_EXCL | O_RDWR, mode_t(0o600))
+        guard sparseDescriptor >= 0 else { throw sweepErrno(errno) }
+        do {
+            defer { _ = close(sparseDescriptor) }
+            guard ftruncate(sparseDescriptor, off_t(16 * 1_024 * 1_024)) == 0 else {
+                throw sweepErrno(errno)
+            }
+        }
+
+        let compressed = folder.appendingPathComponent("compressed.txt")
+        let compressedIdentity = try createCompressedFixture(at: compressed)
+        #expect(compressedIdentity.size == 4_096)
+        #expect(compressedIdentity.usage.allocated == 0)
+        #expect(try Data(contentsOf: compressed) == Data(repeating: 0x5A, count: 4_096))
+        try expectParallelBranches(folder, branches)
+
+        let candidate = try fixture.candidate(at: folder)
+        let directoryDescriptor = open(folder.path, sweepDirectoryFlags)
+        guard directoryDescriptor >= 0 else { throw sweepErrno(errno) }
+        defer { _ = close(directoryDescriptor) }
+        let invalidName: [CChar] = [CChar(bitPattern: UInt8.max), 0]
+        let invalidNameDescriptor = invalidName.withUnsafeBufferPointer { bytes in
+            openat(directoryDescriptor, bytes.baseAddress!, O_CREAT | O_EXCL | O_WRONLY, mode_t(0o600))
+        }
+        let invalidNameWasCreated: Bool
+        let invalidNameStatus: String
+        if invalidNameDescriptor >= 0 {
+            _ = close(invalidNameDescriptor)
+            invalidNameWasCreated = true
+            invalidNameStatus = "created"
+        } else {
+            let errorCode = errno
+            invalidNameWasCreated = false
+            invalidNameStatus = "filesystem rejected it with errno \(errorCode)"
+        }
+
+        let serial = directRecount(fixtureActions(parallelDirectRecount: false), candidate: candidate)
+        let caller = pthread_mach_thread_np(pthread_self())
+        let observedWorker = OSAllocatedUnfairLock(initialState: false)
+        let parallelActions = fixtureActions(forcedMountPoint: { url in
+            if url.lastPathComponent == "worker-probe", pthread_mach_thread_np(pthread_self()) != caller {
+                observedWorker.withLock { $0 = true }
+            }
+            return false
+        })
+        let parallel = directRecount(parallelActions, candidate: candidate)
+        let invalidNameNote: Comment = "Illegal UTF-8 fixture status: \(invalidNameStatus)"
+        if !invalidNameWasCreated {
+            #expect(
+                invalidNameStatus == "filesystem rejected it with errno \(EILSEQ)",
+                "APFS should reject the invalid-UTF-8 fixture with EILSEQ; observed \(invalidNameStatus)"
+            )
+        }
+
+        switch (serial, parallel) {
+        case (.prepared(let serialPlan), .prepared(let parallelPlan)):
+            #expect(observedWorker.withLock { $0 }, "The APFS fixture must actually dispatch subtrees.")
+            #expect(!invalidNameWasCreated, "If the volume accepts an invalid UTF-8 name, both modes must reject it.")
+            #expect(serialPlan.snapshotDigests.count == 1, invalidNameNote)
+            #expect(parallelPlan.snapshotDigests.count == 1, invalidNameNote)
+            #expect(serialPlan.snapshotDigests.allSatisfy { $0 != nil }, invalidNameNote)
+            #expect(parallelPlan.snapshotDigests.allSatisfy { $0 != nil }, invalidNameNote)
+            #expect(digestBytes(serialPlan.snapshotDigests) == digestBytes(parallelPlan.snapshotDigests), invalidNameNote)
+            #expect(serialPlan.itemCount == parallelPlan.itemCount, invalidNameNote)
+            #expect(serialPlan.usage.logical == parallelPlan.usage.logical, invalidNameNote)
+            #expect(serialPlan.usage.allocated == parallelPlan.usage.allocated, invalidNameNote)
+        case (.failed(let serialFailure), .failed(let parallelFailure)):
+            #expect(invalidNameWasCreated, "Both modes may reject only an established invalid-UTF-8 fixture.")
+            #expect(serialFailure == parallelFailure, invalidNameNote)
+        default:
+            Issue.record("Serial and parallel direct recounts disagreed. \(invalidNameNote)")
+        }
     }
 }
