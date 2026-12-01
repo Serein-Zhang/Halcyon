@@ -58,7 +58,8 @@ extension AppDelegate {
                 }
                 widgetBridge.publish(
                     snapshot: snapshot, status: state.status,
-                    presets: draft.presets, curves: state.curves)
+                    presets: draft.presets, curves: state.curves,
+                    statusWord: model.statusAssessment?.word)
                 updateStatusItem()
                 try? await Task.sleep(for: .seconds(settings.samplingInterval.seconds))
             }

@@ -29,6 +29,17 @@
 	<string>4</string>
 	<key>CFBundleGetInfoString</key>
 	<string>清晏 · Halcyon beta0.3 (4)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.serein.halcyon</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>halcyon</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>

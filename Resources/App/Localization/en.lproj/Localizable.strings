@@ -1576,3 +1576,10 @@
 "开始或停止保持唤醒" = "Start or stop Keep Awake";
 "无法切换保持唤醒：%@" = "Could not toggle Keep Awake: %@";
 "日常工具已关闭，无法录制或使用此快捷键。" = "Everyday Tools is off. This shortcut can’t be recorded or used.";
+
+/* 帮助页日常工具入口 */
+"如何从菜单栏或概览管理日常工具？" = "How can I manage Everyday Tools from the menu bar or Overview?";
+"菜单栏面板可直接开始或停止保持唤醒。工具生效时，面板会显示当前工具；限时工具还会显示剩余时间。点「停止」可结束当前显示的工具。" = "You can start or stop Keep Awake directly from the menu bar panel. When a tool is active, the panel shows the current tool; timed tools also show the time remaining. Select “Stop” to end the tool shown.";
+"有工具生效时，概览页会显示提示卡片；可从卡片停止当前工具，或打开日常工具页。" = "When a tool is active, Overview shows a notice card. Use it to stop the current tool or open the Everyday Tools page.";
+"在「快捷指令」App 中可使用「开始保持唤醒」「停止保持唤醒」和「获取保持唤醒状态」。" = "The Shortcuts app provides “Start Keep Awake,” “Stop Keep Awake,” and “Get Keep Awake Status.”";
+"在「设置」中关闭日常工具模块前，清晏会先尝试恢复所有生效中的工具；确认恢复后才会关闭模块。" = "Before you turn off the Everyday Tools module in Settings, Halcyon tries to restore all active tools and turns off the module only after restoration is confirmed.";
