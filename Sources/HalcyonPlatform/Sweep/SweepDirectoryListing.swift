@@ -1,15 +1,5 @@
 import Darwin
 
-final class SweepOwnedDirectory: Sendable {
-    let fd: Int32
-    private let permit: SweepPrefetch.DescriptorPermit?
-    init(_ fd: Int32, permit: SweepPrefetch.DescriptorPermit?) {
-        self.fd = fd
-        self.permit = permit
-    }
-    func reserveFallbackStream() throws -> SweepPrefetch.DescriptorPermit? { try permit?.reserveSibling() }
-    deinit { _ = close(fd) }
-}
 
 /// One directory's enumerator and its descriptor. `taking` consumes the descriptor on
 /// both success and failure; `borrowing` isolates enumeration from the caller's descriptor.
@@ -19,72 +9,26 @@ final class SweepDirectoryListing {
     let fd: Int32
     private let stream: UnsafeMutablePointer<DIR>?
     private let bulk: SweepBulkDirectory?
-    private let ownsDescriptor: Bool
-    private let retainedDescriptor: SweepOwnedDirectory?
-    private let streamPermit: SweepPrefetch.DescriptorPermit?
     private var reachedEnd = false
 
-    var usesBulk: Bool { bulk != nil }
-    var currentDirectoryEntries: UInt32? { bulk?.currentDirectoryEntries }
-    var currentDirectoryHint: SweepDirectoryHint? { bulk?.currentDirectoryHint }
 
-    /// Pin the lookup descriptor while another thread runs openat. The enumerator
-    /// and its offset still belong exclusively to the ordered reader.
-    struct Anchor: @unchecked Sendable {
-        fileprivate let listing: SweepDirectoryListing
-
-        func withDescriptor<T>(_ body: (Int32) throws -> T) rethrows -> T {
-            try withExtendedLifetime(listing) { try body(listing.fd) }
-        }
-    }
-
-    var anchor: Anchor { Anchor(listing: self) }
-
-    convenience init(borrowing fd: Int32, useBulk: Bool = false, nativeSizes: Bool = false) throws {
+    convenience init(borrowing fd: Int32, useBulk: Bool = false) throws {
         let isolated = openat(fd, ".", sweepDirectoryFlags)
         guard isolated >= 0 else { throw sweepErrno(errno) }
-        try self.init(taking: isolated, useBulk: useBulk, nativeSizes: nativeSizes)
+        try self.init(taking: isolated, useBulk: useBulk)
     }
 
-    convenience init(streamingBorrowed owner: SweepOwnedDirectory, verifiedAPFSDevice: Int64) throws {
-        let fd = owner.fd
-        if let bulk = SweepBulkDirectory(fd: fd, isolated: true, verifiedAPFSDevice: verifiedAPFSDevice, nativeSizes: true) {
-            self.init(retaining: owner, bulk: bulk)
-        } else {
-            let permit = try owner.reserveFallbackStream()
-            let isolated = openat(fd, ".", sweepDirectoryFlags)
-            guard isolated >= 0 else {
-                if errno == EMFILE || errno == ENFILE { throw SweepParallelBudget.descriptors }
-                throw sweepErrno(errno)
-            }
-            try self.init(taking: isolated, useBulk: false, retaining: owner, streamPermit: permit)
-        }
-    }
 
-    private init(retaining owner: SweepOwnedDirectory, bulk: SweepBulkDirectory) {
-        fd = owner.fd
-        self.bulk = bulk
-        stream = nil
-        ownsDescriptor = false
-        retainedDescriptor = owner
-        streamPermit = nil
-    }
-
-    init(taking fd: Int32, useBulk: Bool, verifiedAPFSDevice: Int64? = nil, nativeSizes: Bool = false,
-         retaining owner: SweepOwnedDirectory? = nil, streamPermit: SweepPrefetch.DescriptorPermit? = nil) throws {
+    init(taking fd: Int32, useBulk: Bool, verifiedAPFSDevice: Int64? = nil) throws {
         var descriptor = fd
         var transferred = false
         defer { if !transferred { _ = close(descriptor) } }
 
         if useBulk {
-            if let bulk = SweepBulkDirectory(fd: descriptor, isolated: true, verifiedAPFSDevice: verifiedAPFSDevice,
-                                             nativeSizes: nativeSizes) {
+            if let bulk = SweepBulkDirectory(fd: descriptor, isolated: true, verifiedAPFSDevice: verifiedAPFSDevice) {
                 self.fd = descriptor
                 self.bulk = bulk
                 stream = nil
-                ownsDescriptor = true
-                retainedDescriptor = owner
-                self.streamPermit = streamPermit
                 transferred = true
                 return
             }
@@ -100,19 +44,15 @@ final class SweepDirectoryListing {
         self.fd = descriptor
         self.stream = stream
         bulk = nil
-        ownsDescriptor = true
-        retainedDescriptor = owner
-        self.streamPermit = streamPermit
         transferred = true
     }
 
     deinit {
         if let stream { _ = closedir(stream) }
-        else if ownsDescriptor { _ = close(fd) }
+        else { _ = close(fd) }
     }
 
-    /// The NUL-terminated name is valid only in `body`. A directory hint is for prefetch
-    /// scheduling only. The caller must get real metadata when `identity` is missing.
+    /// The NUL-terminated name is valid only in `body`.
     func next<R>(_ body: (UnsafePointer<CChar>, UInt16, SweepIdentity?, Bool) throws -> R) throws -> R? {
         guard !reachedEnd else { return nil }
         if let bulk {

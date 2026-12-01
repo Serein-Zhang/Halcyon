@@ -27,7 +27,14 @@ package final class SweepScanIndexStore: @unchecked Sendable {
     }
 
     package static func benchmark(directory: URL, writer: DispatchQueue) -> SweepScanIndexStore {
-        SweepScanIndexStore(directory: directory, journal: SweepSystemJournal(indexDirectory: directory), writer: writer)
+        benchmark(directory: directory, writer: writer, journalDiagnostic: nil)
+    }
+
+    package static func benchmark(directory: URL, writer: DispatchQueue,
+                                  journalDiagnostic: (@Sendable (String) -> Void)?) -> SweepScanIndexStore {
+        SweepScanIndexStore(directory: directory,
+                            journal: SweepSystemJournal(indexDirectory: directory, diagnostic: journalDiagnostic),
+                            writer: writer)
     }
 
     init(directory: URL, journal: any SweepEventJournal,
@@ -43,19 +50,20 @@ package final class SweepScanIndexStore: @unchecked Sendable {
     package func waitForPendingWrites() { writer.sync {} }
 
     func begin(path: String, root: SweepIdentity, fd: Int32, allowingReuse: Bool,
-               preview: (SweepNode, Date) -> Void) -> SweepIndexSession {
+               collectingShards: Bool = true, preview: (SweepNode, Date) -> Void) -> SweepIndexSession {
         let current = lock.withLock {
             revision &+= 1
             return revision
         }
         guard let (scope, eligible) = Scope.read(path: path, root: root, fd: fd, token: volumeToken),
               let device = Int32(exactly: scope.device) else { return SweepIndexSession() }
-        let loaded = allowingReuse ? load(scope: scope) : nil
+        let loaded = allowingReuse ? load(scope: scope, includingShards: collectingShards) : nil
         if let loaded { preview(loaded.root, loaded.envelope.date) }
-        let baseline = eligible ? journal.checkpoint(device: device) : nil
+        let useJournal = eligible && collectingShards
+        let baseline = useJournal ? journal.checkpoint(device: device) : nil
         return SweepIndexSession(
             root: path, device: device, fsid: (scope.fsid0, scope.fsid1),
-            journal: eligible ? journal : nil, baseline: baseline, previous: loaded?.envelope.cursor,
+            journal: useJournal ? journal : nil, baseline: baseline, previous: loaded?.envelope.cursor,
             shards: loaded?.shards ?? [:], checkScope: { [volumeToken] in
                 let check = open(path, sweepAbsoluteDirectoryFlags)
                 guard check >= 0 else { return false }
@@ -85,7 +93,7 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         }
     }
 
-    private func load(scope: Scope) -> (envelope: Envelope, root: SweepNode, shards: SweepIndexSession.Shards)? {
+    private func load(scope: Scope, includingShards: Bool) -> (envelope: Envelope, root: SweepNode, shards: SweepIndexSession.Shards)? {
         guard let parent = try? openDirectory(create: false) else { return nil }
         defer { close(parent) }
         var original = stat()
@@ -109,7 +117,7 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         guard SHA256.hash(data: payload).elementsEqual(header.dropFirst()),
               let envelope = try? PropertyListDecoder().decode(Envelope.self, from: payload),
               envelope.scope.matches(scope), let root = envelope.preview.restore(path: scope.path),
-              let shards = SweepShardTable.decode(envelope.table) else { return nil }
+              let shards = (includingShards ? SweepShardTable.decode(envelope.table) : [:]) else { return nil }
         return (envelope, root, shards)
     }
 

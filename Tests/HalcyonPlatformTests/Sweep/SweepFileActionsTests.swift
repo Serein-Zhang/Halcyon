@@ -544,6 +544,43 @@ private func capturedFailure(_ operation: () throws -> Void) -> SweepFailure? {
         #expect(try String(contentsOf: file, encoding: .utf8) == "changed after scan")
     }
 
+    @Test(arguments: ["insert", "remove", "rename", "resize", "replace", "move", "empty-directory"])
+    func parallelDigestRejectsMutatedDescendantsBeforeCallingTrash(mutation: String) throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("payload")
+        let source = try fixture.directory("payload/source")
+        let destination = try fixture.directory("payload/destination")
+        let leaf = source.appendingPathComponent("leaf")
+        let held = destination.appendingPathComponent("distinct-inode")
+        try fixture.file(leaf)
+        try fixture.file(held)
+        let original = try fixture.candidate(at: folder)
+        let expected = try #require(original.digest)
+        #expect(original.digestVersion == .directoryV1)
+
+        let manager = FileManager.default
+        switch mutation {
+        case "insert": try fixture.file(source.appendingPathComponent("another"))
+        case "remove": try manager.removeItem(at: leaf)
+        case "rename": try manager.moveItem(at: leaf, to: source.appendingPathComponent("renamed"))
+        case "resize": try fixture.file(leaf, contents: "longer contents")
+        case "replace":
+            try manager.removeItem(at: leaf)
+            try manager.moveItem(at: held, to: leaf)
+        case "move": try manager.moveItem(at: leaf, to: destination.appendingPathComponent("leaf"))
+        case "empty-directory": _ = try fixture.directory("payload/source/empty")
+        default: Issue.record("Unknown fixture mutation: \(mutation)")
+        }
+        let updated = try fixture.candidate(at: folder)
+        #expect(updated.identity == original.identity)
+        #expect(try #require(updated.digest) != expected)
+        let calls = TrashCallCounter()
+        let actions = SweepFileActions(runningBundlePaths: [], supportsTrash: { _ in true },
+            trashItem: { _ in calls.increment(); throw SweepFailure.trashUnavailable })
+        #expect(capturedFailure { _ = try actions.trash(original, checkCancellation: {}) } == .changedSinceScan)
+        #expect(calls.calls == 0)
+    }
+
     @Test func refusesHotTrashWithoutAProof() throws {
         let fixture = try SweepFixture()
         let folder = try fixture.directory("payload")

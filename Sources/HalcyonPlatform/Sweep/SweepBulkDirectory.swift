@@ -3,17 +3,12 @@ import Darwin.sys.vnode
 
 struct SweepDirectoryHint {
     let inode: Int64
-    let mode: Int64
     let flags: Int64
     let birth: timespec
-    let modification: timespec
-    let change: timespec
 
-    func matches(_ identity: SweepIdentity) -> Bool {
-        identity.isDirectory && identity.inode == inode && identity.mode == mode && identity.flags == flags
+    func matchesObject(_ identity: SweepIdentity) -> Bool {
+        identity.isDirectory && identity.inode == inode
             && identity.birthSeconds == Int64(birth.tv_sec) && identity.birthNanos == Int64(birth.tv_nsec)
-            && identity.modificationSeconds == Int64(modification.tv_sec) && identity.modificationNanos == Int64(modification.tv_nsec)
-            && identity.changeSeconds == Int64(change.tv_sec) && identity.changeNanos == Int64(change.tv_nsec)
     }
 }
 
@@ -278,15 +273,13 @@ final class SweepBulkDirectory {
         guard fields.take(dev_t.self) == device else { return nil }
         _ = fields.take(fsobj_type_t.self)
         let birth = fields.take(timespec.self)
-        let modification = fields.take(timespec.self)
-        let change = fields.take(timespec.self)
+        fields.offset += 2 * MemoryLayout<timespec>.size
         let mode = fields.take(UInt32.self)
         let flags = fields.take(UInt32.self)
         let inode = fields.take(UInt64.self)
         guard inode != 0, flags & liveStatFlags == 0, mode <= UInt32(UInt16.max),
               mode & UInt32(S_IFMT) == 0 || mode & UInt32(S_IFMT) == UInt32(S_IFDIR) else { return nil }
-        return SweepDirectoryHint(inode: Int64(bitPattern: inode), mode: Int64(mode | UInt32(S_IFDIR)),
-                                  flags: Int64(flags), birth: birth, modification: modification, change: change)
+        return SweepDirectoryHint(inode: Int64(bitPattern: inode), flags: Int64(flags), birth: birth)
     }
 
     private static func exactIdentity(_ bytes: UnsafeRawBufferPointer, fieldsStart: Int, device: Int32,

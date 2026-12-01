@@ -16,17 +16,25 @@ package struct SweepScanner: Sendable {
     private let indexStore: SweepScanIndexStore?
     private let pendingApplicationPaths: [String]?
     private let timings: (@Sendable (SweepScanTiming) -> Void)?
+    private let workerCount: Int?
+    private let directoryOpened: (@Sendable (String) -> Void)?
+    private let hardLinkLimit: Int
 
     package init(runningBundlePaths: [String], indexStore: SweepScanIndexStore? = nil) {
         self.init(applications: SweepRunningApplications(paths: runningBundlePaths), indexStore: indexStore)
     }
 
     init(applications: SweepRunningApplications, indexStore: SweepScanIndexStore? = nil,
-         pendingApplicationPaths: [String]? = nil, timings: (@Sendable (SweepScanTiming) -> Void)? = nil) {
+         pendingApplicationPaths: [String]? = nil, timings: (@Sendable (SweepScanTiming) -> Void)? = nil,
+         workerCount: Int? = nil, directoryOpened: (@Sendable (String) -> Void)? = nil,
+         hardLinkLimit: Int = 65_536) {
         self.applications = applications
         self.indexStore = indexStore
         self.pendingApplicationPaths = pendingApplicationPaths
         self.timings = timings
+        self.workerCount = workerCount
+        self.directoryOpened = directoryOpened
+        self.hardLinkLimit = hardLinkLimit
     }
 
     package static func live() async -> Self {
@@ -108,7 +116,10 @@ package struct SweepScanner: Sendable {
         let rootName = URL(fileURLWithPath: path, isDirectory: true).lastPathComponent
         let rootIsPackage = SweepClassification.isPackage(rootName)
         mark("open_scope", &stageStart)
-        let session = indexStore?.begin(path: path, root: identity, fd: fd, allowingReuse: allowingReuse) { snapshot, date in
+        let session = (target == nil ? indexStore : nil)?.begin(
+            path: path, root: identity, fd: fd, allowingReuse: allowingReuse,
+            collectingShards: path != "/" && path != SweepClassification.dataPath
+        ) { snapshot, date in
             progress(SweepScanProgress(usage: .zero, items: 0, partialRoot: snapshot, cachedAt: date, currentPath: path))
         }
         // A previous preview should reach the UI before potentially slow signing/owner lookups.
@@ -123,15 +134,23 @@ package struct SweepScanner: Sendable {
         } else { ready = self }
         try Task.checkCancellation()
         mark("policies", &stageStart)
-        let walker = SweepWalker(
-            scanner: ready, device: identity.device, accountSizes: true, progress: publisher == nil ? progress : nil,
-            publisher: publisher, index: session,
+        let localAPFS = SweepTraversalIO.isLocalAPFS(&volume)
+        let requestedWorkers = workerCount ?? (localAPFS && SweepTraversalIO.hasEmbeddedSolidStateStorage(&volume) ? 15 : 1)
+        let workers = max(1, min(requestedWorkers, (SweepScanKernel.DescriptorBudget.softLimit - 8) / 4))
+        let kernel = SweepScanKernel(
+            applications: ready.applications, workerCount: workers,
+            bulkDevice: localAPFS ? Int32(identity.device) : nil, device: Int32(identity.device),
+            volume: physicalVolume, rootFD: fd, rootPath: path, rootIdentity: identity,
             readOnly: ancestorRestricted || volume.f_flags & UInt32(MNT_RDONLY) != 0
                 || Self.insidePackage(path) || rootIsPackage,
-            traversal: .inventory(SweepTraversalIO(volume: &volume)))
-        let entry = try walker.directory(
-            fd, identity: identity, path: path, depth: 0, visible: true,
-            name: rootName, ancestorRestricted: ancestorRestricted, volume: volume, needsDigest: target != nil)
+            indexReader: session?.reader, collectShards: session?.cachesSubtrees == true,
+            digestRoot: target != nil, directoryOpened: directoryOpened, hardLinkLimit: hardLinkLimit)
+        let walked = try kernel.walk(name: rootName, ancestorRestricted: ancestorRestricted,
+                                     checking: { try Task.checkCancellation() }, report: { snapshot in
+            if let publisher { publisher.offer(snapshot) }
+            else { progress(snapshot.event()) }
+        }, index: session)
+        let entry = walked.root
         try Task.checkCancellation()
         mark("walk", &stageStart)
         var index: [URL: SweepCandidate] = [:]
@@ -155,14 +174,15 @@ package struct SweepScanner: Sendable {
              reusedItems: verified ? session?.reusedItems ?? 0 : 0)
         if !verified {
             try Task.checkCancellation()
-            return try SweepScanner(applications: ready.applications, indexStore: indexStore, timings: timings)
+            return try SweepScanner(applications: ready.applications, indexStore: indexStore, timings: timings,
+                                    workerCount: workerCount, directoryOpened: directoryOpened, hardLinkLimit: hardLinkLimit)
                 .scan(scope, allowingReuse: false, target: target, publisher: publisher,
                       deferIndexWrite: deferIndexWrite, progress: progress)
         }
         let pendingWrite = session?.deferredWrite(root: root)
         if !deferIndexWrite { pendingWrite?() }
         try Task.checkCancellation()
-        return SweepInventory(root: root, coverage: walker.coverage, candidates: index,
+        return SweepInventory(root: root, coverage: walked.coverage, candidates: index,
                               reusedSubtrees: session?.reusedSubtrees ?? 0, reusedItems: session?.reusedItems ?? 0,
                               directoryTargets: directories ?? [:], indexWrite: deferIndexWrite ? pendingWrite : nil)
     }
@@ -301,6 +321,7 @@ package struct SweepCandidate: Sendable {
     let digest: SHA256Digest?
     package var isTrashOnly = false
     var reuseProof: SweepReuseProof? = nil
+    var digestVersion: SweepDigestVersion = .legacy
 }
 
 struct SweepFileKey: Hashable, Sendable {
@@ -399,695 +420,6 @@ func sweepErrno(_ code: Int32) -> SweepFailure {
     code == EACCES || code == EPERM ? .permissionDenied : .fileSystem(code: code)
 }
 
-/// Descriptor-relative walk: no symlink traversal, cross-volume descent or trusted cleanup
-/// credentials from disk. Only visible nodes and the currently open directory stack are retained.
-final class SweepWalker {
-    enum Traversal {
-        case verification
-        case inventory(SweepTraversalIO)
-    }
-
-    static let maxDepth = 96
-    static let visibleDepth = 3
-    static let childrenLimit = 20
-
-    let scanner: SweepScanner
-    private var packageTypes: [String: Bool] = [:]
-    let device: Int64
-    let readOnly: Bool
-    let manifest: SweepManifest?
-    private let index: SweepIndexSession?
-    private let indexReader: SweepIndexSession.Reader?
-    private var restoredShards: [SweepIndexHit] = []
-    private let traversal: Traversal
-    private let links: SweepHardLinks?
-    private let linkQuota: SweepLinkQuota
-    private var speculativeShards: SweepParallelShards?
-    private let progress: ((SweepScanProgress) -> Void)?
-    private let publisher: SweepPreviewPublisher?
-    private let checkCancellation: @Sendable () throws -> Void
-    private var items = 0
-    private var lastProgressPoll = 0
-    private var usage = SweepUsage.zero
-    private var publishAfter = ContinuousClock.now
-    private var progressRoot: (path: String, name: String)?
-    private var progressRows: [SweepPreviewSnapshot.Row] = []
-    private var previewItems = 0
-    private var previewUsage = SweepUsage.zero
-    private var lastCompletedPath: String?
-    private var activityPool: SweepPrefetch?
-    private var permissionDenied = 0
-    private var otherUnreadable = 0
-    private var skippedMounts = 0
-    private var examples: [URL] = []
-
-    init(
-        scanner: SweepScanner, device: Int64, accountSizes: Bool = false,
-        manifest: SweepManifest? = nil, progress: ((SweepScanProgress) -> Void)? = nil,
-        publisher: SweepPreviewPublisher? = nil,
-        index: SweepIndexSession? = nil, readOnly: Bool = false,
-        traversal: Traversal = .verification,
-        speculativeShards: SweepParallelShards? = nil,
-        indexReader: SweepIndexSession.Reader? = nil,
-        linkQuota: SweepLinkQuota = .shared,
-        checkCancellation: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() }
-    ) {
-        self.scanner = scanner
-        self.device = device
-        self.manifest = manifest
-        if case .inventory = traversal, manifest == nil {
-            self.traversal = traversal
-            self.index = index
-            self.indexReader = index?.reader ?? indexReader
-        } else {
-            self.traversal = .verification
-            self.index = nil
-            self.indexReader = nil
-        }
-        self.progress = progress
-        self.publisher = publisher
-        self.readOnly = readOnly
-        self.checkCancellation = checkCancellation
-        self.speculativeShards = speculativeShards
-        self.linkQuota = linkQuota
-        links = accountSizes ? SweepHardLinks(checkCancellation: checkCancellation) : nil
-    }
-
-    var coverage: SweepScanCoverage {
-        SweepScanCoverage(permissionDenied: permissionDenied, otherUnreadable: otherUnreadable,
-                          skippedMounts: skippedMounts, unreadableExamples: examples)
-    }
-
-    private func publish(_ frames: [Frame]) throws {
-        guard progress != nil || publisher != nil || activityPool != nil, items - lastProgressPoll >= 128 else { return }
-        lastProgressPoll = items
-        let now = ContinuousClock.now
-        guard now >= publishAfter, let root = frames.first else { return }
-        publishAfter = now + .milliseconds(350)
-        let currentPath = frames.count > 1 ? frames.last?.path : lastCompletedPath ?? root.path
-        if let activityPool {
-            activityPool.report(SweepWalkActivity(path: currentPath ?? root.path, items: items, usage: usage))
-        }
-        guard progress != nil || publisher != nil else { return }
-        // Provisional rows are deliberately shallow and have no cleanup authority. Include
-        // the active branch, so one very large first directory does not leave the page empty.
-        var rows = root.entry.children.prefix(Self.childrenLimit).map { entry in
-            SweepPreviewSnapshot.Row(name: entry.name, kind: entry.kind, usage: entry.usage,
-                                     complete: entry.complete, items: entry.items)
-        }
-        if frames.count > 1 {
-            let active = frames[1]
-            let base = root.entry.usage ?? .zero
-            let measured = SweepUsage(allocated: usage.allocated - base.allocated, logical: usage.logical - base.logical)
-            rows.append(SweepPreviewSnapshot.Row(name: active.name, kind: active.entry.kind, usage: measured,
-                                                 complete: false, items: max(0, items - root.entry.items)))
-        } else {
-            progressRows = rows
-        }
-        try emitPreview(rootPath: root.path, rootName: root.name, rootKind: root.entry.kind,
-                        measured: usage, count: items, rows: rows, currentPath: currentPath)
-    }
-
-    private func publishWhileWaiting(_ pool: SweepPrefetch) throws {
-        guard progress != nil || publisher != nil, let root = progressRoot, ContinuousClock.now >= publishAfter,
-              let activity = pool.activity, activity.items >= 128 else { return }
-        let count = max(items, activity.items)
-        let measured = SweepUsage(allocated: max(usage.allocated, activity.usage.allocated),
-                                  logical: max(usage.logical, activity.usage.logical))
-        var rows = progressRows
-        let prefix = root.path == "/" ? "/" : root.path + "/"
-        if activity.path.hasPrefix(prefix),
-           let name = activity.path.dropFirst(prefix.count).split(separator: "/", maxSplits: 1).first {
-            if !rows.contains(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
-                rows.append(SweepPreviewSnapshot.Row(name: String(name), kind: .folder, usage: activity.usage,
-                                                     complete: false, items: activity.items))
-            }
-        }
-        publishAfter = .now + .milliseconds(350)
-        try emitPreview(rootPath: root.path, rootName: root.name, rootKind: .folder, measured: measured,
-                        count: count, rows: rows, currentPath: activity.path)
-    }
-
-    private func emitPreview(rootPath: String, rootName: String, rootKind: SweepNode.Kind, measured: SweepUsage,
-                             count: Int, rows: [SweepPreviewSnapshot.Row], currentPath: String?) throws {
-        // Worker activity is a provisional lower bound. Do not sum overlapping
-        // branches or make the visible counter walk backwards during hand-off.
-        previewItems = max(previewItems, count)
-        previewUsage = SweepUsage(allocated: max(previewUsage.allocated, measured.allocated),
-                                  logical: max(previewUsage.logical, measured.logical))
-        let snapshot = SweepPreviewSnapshot(rootPath: rootPath, rootName: rootName, rootKind: rootKind,
-                                            usage: previewUsage, items: previewItems, rows: rows, currentPath: currentPath)
-        if let publisher { publisher.offer(snapshot) }
-        else { progress?(snapshot.event()) }
-        try checkCancellation()
-    }
-
-    private func includeDirectory(_ child: Entry, visible: Bool, in frame: inout Frame) {
-        appendDigest(child.digest, to: &frame)
-        frame.entry.include(child, visible: visible)
-    }
-
-    private func count(_ size: SweepUsage, items additionalItems: Int = 1) {
-        let total = items.addingReportingOverflow(additionalItems)
-        items = total.overflow ? .max : total.partialValue
-        usage.add(size)
-    }
-
-    private func record(_ error: SweepFailure, path: @autoclosure () -> String) {
-        if error == .permissionDenied {
-            if permissionDenied < .max { permissionDenied += 1 }
-        } else if otherUnreadable < .max {
-            otherUnreadable += 1
-        }
-        if examples.count < 64 { examples.append(URL(fileURLWithPath: path())) }
-    }
-
-    private struct DirectoryRequest {
-        let fd: Int32
-        // The caller owns this descriptor until a directory listing consumes it.
-        let retainedOwner: SweepOwnedDirectory?
-        let identity: SweepIdentity
-        let path: String
-        let depth: Int
-        let visible: Bool
-        let name: String
-        let ancestorRestricted: Bool
-        let needsDigest: Bool
-        let mayParallelize: Bool
-        let policy: SweepPathPolicy
-    }
-
-    private struct Frame {
-        var fd: Int32 { directory.fd }
-        let directory: SweepDirectoryListing
-        let metadataWindow: SweepMetadataWindow?
-        let mayParallelize: Bool
-        let identity: SweepIdentity
-        let path: String
-        let depth: Int
-        let name: String
-        let ancestorRestricted: Bool
-        let showChildren: Bool
-        let policy: SweepPathPolicy
-        var entry: Entry
-        var hash: SHA256?
-        var pendingVisibility: Bool?
-        var childDirectories: [String] = []
-        var childDirectoryBytes = 0
-
-        mutating func rememberDirectory(_ name: String, length: UInt16) {
-            guard entry.cacheable else { return }
-            let bytes = childDirectoryBytes + Int(length)
-            guard childDirectories.count < 256, bytes <= 32 * 1024 else {
-                childDirectories = []
-                entry.cacheable = false
-                return
-            }
-            childDirectoryBytes = bytes
-            childDirectories.append(name)
-        }
-    }
-
-    private enum FrameStart {
-        case active(Frame)
-        case completed(Entry)
-    }
-
-    private enum Step {
-        case keepGoing
-        case child(Entry)
-        case completedDirectory(Entry, visible: Bool)
-        case descend(DirectoryRequest)
-        case end
-    }
-
-    func directory(
-        _ fd: Int32, identity: SweepIdentity, path: String, depth: Int, visible: Bool,
-        name: String = "", ancestorRestricted: Bool = false, volume suppliedVolume: statfs? = nil,
-        inheritedPolicy: SweepPathPolicy? = nil, needsDigest: Bool = true,
-        sharedPrefetch: SweepPrefetch? = nil, sharedOwner: SweepOwnedDirectory? = nil
-    ) throws -> Entry {
-        let volumeID: SweepTraversalVolume
-        let useBulk: Bool
-        let prefetch: SweepPrefetch?
-        if let sharedPrefetch {
-            volumeID = sharedPrefetch.walkVolume
-            useBulk = true
-            prefetch = sharedPrefetch
-            activityPool = sharedPrefetch
-        } else {
-            var volume = try suppliedVolume ?? SweepTraversalVolume.read(fd)
-            volumeID = SweepTraversalVolume(volume)
-            let localAPFS = SweepTraversalIO.isLocalAPFS(&volume)
-            switch traversal {
-            case .inventory(let io):
-                useBulk = localAPFS && io != .readdir
-                prefetch = useBulk && io == .prefetchedBulk
-                    ? SweepPrefetch(device: device, volume: volumeID) : nil
-            case .verification:
-                // Action verification still takes identities exclusively from live stat.
-                useBulk = localAPFS
-                prefetch = nil
-            }
-        }
-        if progress != nil || publisher != nil { progressRoot = (path, name) }
-        defer {
-            if sharedPrefetch == nil { prefetch?.drain() }
-        }
-        var frames: [Frame] = []
-        if sharedPrefetch == nil { frames.reserveCapacity(Self.maxDepth + 1) }
-        switch try startFrame(
-            fd: fd, ownsFD: false, sharedOwner: sharedOwner, identity: identity, path: path, depth: depth,
-            visible: visible, name: name, ancestorRestricted: ancestorRestricted,
-            policy: inheritedPolicy ?? SweepPathPolicy.evaluate(path: path, isDirectory: true, running: scanner.applications),
-            needsDigest: needsDigest, useBulk: useBulk, prefetch: prefetch)
-        {
-        case .completed(let entry):
-            return entry
-        case .active(let frame):
-            frames.append(frame)
-        }
-
-        var cancellationPhase = 0
-        while !frames.isEmpty {
-            if sharedPrefetch == nil || cancellationPhase == 0 { try checkCancellation() }
-            cancellationPhase = (cancellationPhase + 1) & 31
-            try publish(frames)
-            let index = frames.count - 1
-            switch try nextStep(&frames[index], volume: volumeID) {
-            case .keepGoing:
-                continue
-            case .child(let child):
-                frames[index].entry.include(child, visible: true)
-            case .completedDirectory(let child, let visible):
-                includeDirectory(child, visible: visible, in: &frames[index])
-            case .descend(let request):
-                // This local DFS can coexist with workers handling sibling subtrees.
-                switch try startFrame(
-                    fd: request.fd, ownsFD: request.retainedOwner == nil, sharedOwner: request.retainedOwner,
-                    identity: request.identity,
-                    path: request.path, depth: request.depth, visible: request.visible, name: request.name,
-                    ancestorRestricted: request.ancestorRestricted, policy: request.policy,
-                    needsDigest: request.needsDigest, useBulk: useBulk,
-                    prefetch: request.mayParallelize ? prefetch : nil)
-                {
-                case .active(let childFrame):
-                    frames[index].pendingVisibility = request.visible
-                    frames.append(childFrame)
-                case .completed(let child):
-                    includeDirectory(child, visible: request.visible, in: &frames[index])
-                }
-            case .end:
-                try finish(&frames[index])
-                let completed = frames.removeLast()
-                guard !frames.isEmpty else { return completed.entry }
-                let parentIndex = frames.count - 1
-                guard let visible = frames[parentIndex].pendingVisibility else {
-                    throw SweepFailure.fileSystem(code: EIO)
-                }
-                frames[parentIndex].pendingVisibility = nil
-                includeDirectory(completed.entry, visible: visible, in: &frames[parentIndex])
-            }
-        }
-        throw SweepFailure.scanEndedWithoutResult
-    }
-
-    private func startFrame(
-        fd: Int32, ownsFD: Bool, sharedOwner: SweepOwnedDirectory? = nil, identity: SweepIdentity, path: String,
-        depth: Int, visible: Bool, name: String, ancestorRestricted: Bool, policy: SweepPathPolicy,
-        needsDigest: Bool, useBulk: Bool, prefetch: SweepPrefetch?
-    ) throws -> FrameStart {
-        var transferred = false
-        defer {
-            if ownsFD && !transferred { _ = close(fd) }
-        }
-        try checkCancellation()
-        let kind: SweepNode.Kind = visible && isPackage(name) ? .package : .folder
-        let activeBundle = scanner.applications.bundleKeys.contains(identity.key)
-        var entry = Entry(
-            name: name, kind: kind, identity: identity, usage: identity.usage,
-            protected: readOnly || ancestorRestricted || identity.isRestricted || activeBundle || policy.blocked,
-            reason: activeBundle ? .runningApplication : policy.reason, trashOnly: policy.trashOnly,
-            listsOwners: policy.listsOwners && visible)
-        let showChildren = visible && kind == .folder
-            && (depth < Self.visibleDepth || policy.listsOwners || policy.inspectChildren)
-        entry.cacheable = (index?.cachesSubtrees ?? speculativeShards?.enabled ?? false) && !showChildren
-            && !entry.protected && !policy.inspectChildren && !policy.listsOwners
-        guard depth < Self.maxDepth else {
-            record(.fileSystem(code: ELOOP), path: path)
-            count(identity.usage)
-            entry.complete = false
-            entry.cacheable = false
-            return .completed(entry)
-        }
-
-        // Reuse only invisible descendants. The session checks live identity, journal
-        // coverage and current protection; a hit carries a proof, never a cleanup digest.
-        if entry.cacheable,
-           let hit = try indexReader?(path, fd, identity, scanner.applications, checkCancellation, activityPool) {
-            if let index { index.accept(hit) }
-            else { restoredShards.append(hit) }
-            entry.usage = hit.usage
-            entry.items = hit.items
-            entry.reuseProof = hit.proof
-            count(hit.usage, items: hit.items)
-            return .completed(entry)
-        }
-        count(identity.usage)
-        let directory: SweepDirectoryListing
-        do {
-            if let sharedOwner {
-                directory = try SweepDirectoryListing(streamingBorrowed: sharedOwner, verifiedAPFSDevice: identity.device)
-            } else if ownsFD {
-                transferred = true
-                directory = try SweepDirectoryListing(taking: fd, useBulk: useBulk,
-                                                      verifiedAPFSDevice: useBulk ? identity.device : nil,
-                                                      nativeSizes: prefetch != nil)
-            } else {
-                directory = try SweepDirectoryListing(borrowing: fd, useBulk: useBulk, nativeSizes: prefetch != nil)
-            }
-        } catch let error as SweepFailure {
-            record(error, path: path)
-            entry.complete = false
-            entry.cacheable = false
-            return .completed(entry)
-        }
-        try manifest?.write(.enter, name: name, identity: identity)
-        let restrictions = ancestorRestricted || identity.protectsDescendants || activeBundle
-        let hash = !entry.protected && (needsDigest || (visible && depth > 0)) ? SHA256() : nil
-        let work: SweepPrefetch.Work?
-        if directory.usesBulk, let prefetch, prefetch.hasWorkers {
-            let cache = index?.cachesSubtrees ?? speculativeShards?.enabled ?? false
-            let hashChildren = hash != nil
-            work = { [scanner, device, readOnly, indexReader, linkQuota] owner, childIdentity, child, check in
-                let walker = SweepWalker(scanner: scanner, device: device, readOnly: readOnly,
-                                         traversal: .inventory(.bulk), speculativeShards: .init(enabled: cache),
-                                         indexReader: indexReader, linkQuota: linkQuota, checkCancellation: check)
-                let entry = try walker.directory(
-                    owner.fd, identity: childIdentity, path: Self.join(path, child), depth: depth + 1, visible: showChildren,
-                    name: child, ancestorRestricted: restrictions,
-                    inheritedPolicy: policy.child(child, parent: path, isDirectory: true, running: scanner.applications),
-                    needsDigest: hashChildren, sharedPrefetch: prefetch, sharedOwner: owner)
-                return SweepParallelResult(entry: entry, coverage: walker.coverage,
-                                           shards: walker.speculativeShards?.records ?? [], restored: walker.restoredShards)
-            }
-        } else {
-            work = nil
-        }
-        let frame = Frame(
-            directory: directory,
-            metadataWindow: work.flatMap { work in
-                prefetch.map { pool in
-                    SweepMetadataWindow(listing: directory, prefetch: pool, work: work, checkCancellation: checkCancellation,
-                                        waiting: { [weak self, weak pool] in
-                        if let self, let pool { try self.publishWhileWaiting(pool) }
-                    })
-                }
-            },
-            mayParallelize: prefetch != nil,
-            identity: identity, path: path, depth: depth, name: name, ancestorRestricted: restrictions,
-            showChildren: showChildren, policy: policy, entry: entry,
-            hash: hash)
-        return .active(frame)
-    }
-
-    private func isPackage(_ name: String) -> Bool {
-        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
-        let ext = name[name.index(after: dot)...].lowercased()
-        if let cached = packageTypes[ext] { return cached }
-        let result = SweepClassification.isPackage(name)
-        if packageTypes.count < 512 { packageTypes[ext] = result }
-        return result
-    }
-
-    private func nextStep(_ frame: inout Frame, volume: SweepTraversalVolume) throws -> Step {
-        let listing = frame.directory
-        let result: Result<Step, Error>?
-        do {
-            if let window = frame.metadataWindow {
-                result = try window.next { filename, length, metadata, hint, prepared in
-                    Result { try step(filename, length: length, metadata: metadata, hint: hint,
-                                      prepared: prepared, frame: &frame, volume: volume) }
-                }
-            } else {
-                result = try listing.next { filename, length, metadata, _ in
-                    Result { try step(filename, length: length, metadata: metadata, hint: listing.currentDirectoryHint,
-                                      prepared: nil, frame: &frame, volume: volume) }
-                }
-            }
-        } catch let error as SweepFailure {
-            record(error, path: frame.path)
-            frame.entry.complete = false
-            frame.entry.cacheable = false
-            if error == .fileSystem(code: EILSEQ) {
-                count(.zero)
-                frame.entry.addItems(1)
-                return .keepGoing
-            }
-            return .end
-        }
-        return try result?.get() ?? .end
-    }
-
-    private func step(
-        _ filename: UnsafePointer<CChar>, length: UInt16,
-        metadata: SweepIdentity?, hint: SweepDirectoryHint?, prepared: SweepParallelOutcome?,
-        frame: inout Frame, volume: SweepTraversalVolume
-    ) throws -> Step {
-        if prepared == nil, let hint,
-           let descended = try openHintedDirectory(filename, length: length, hint: hint, frame: &frame, volume: volume) {
-            return descended
-        }
-        let info: SweepIdentity
-        do {
-            if case .inventory = traversal, let metadata, !metadata.isDirectory {
-                info = metadata
-            } else {
-                info = try SweepIdentity.read(frame.fd, filename)
-            }
-        } catch let error as SweepFailure {
-            record(error, path: Self.join(frame.path, String(cString: filename)))
-            return unavailable(filename, in: &frame)
-        }
-        if info.device != device {
-            return skippedMount(filename, in: &frame)
-        }
-        if info.isDirectory {
-            let childName = String(cString: filename)
-            let childPath = Self.join(frame.path, childName)
-            let childFD: Int32
-            appendEntryToHash(&frame, filename: filename, length: length, identity: info)
-            let mayParallelize: Bool
-            if case .orderedOnly(let exhausted)? = prepared {
-                if speculativeShards != nil { throw exhausted }
-                mayParallelize = false
-            } else {
-                mayParallelize = frame.mayParallelize
-            }
-            if case .ready(let completed)? = prepared, completed.entry.identity == info {
-                var child = completed.entry
-                var savedRoot = false
-                if let index {
-                    for hit in completed.restored { index.accept(hit) }
-                    for shard in completed.shards {
-                        let saved = index.recordSubtree(path: shard.path, usage: shard.usage, items: shard.items,
-                                                        directories: shard.directories)
-                        if shard.path.utf8.elementsEqual(childPath.utf8) { savedRoot = saved }
-                    }
-                }
-                if speculativeShards != nil {
-                    restoredShards.append(contentsOf: completed.restored)
-                    savedRoot = speculativeShards?.include(completed.shards, root: childPath) == true
-                } else if !child.linkEffects.isEmpty {
-                    _ = try child.resolveLinks { [links] inode in try links?.insert(inode) ?? true }
-                }
-                child.cacheable = child.cacheable && (savedRoot || child.reuseProof != nil)
-                frame.rememberDirectory(childName, length: length)
-                count(child.usage ?? .zero, items: child.items)
-                if progress != nil || publisher != nil || activityPool != nil { lastCompletedPath = childPath }
-                permissionDenied += min(Int.max - permissionDenied, completed.coverage.permissionDenied)
-                otherUnreadable += min(Int.max - otherUnreadable, completed.coverage.otherUnreadable)
-                skippedMounts += min(Int.max - skippedMounts, completed.coverage.skippedMounts)
-                examples.append(contentsOf: completed.coverage.unreadableExamples.prefix(64 - examples.count))
-                return .completedDirectory(child, visible: frame.showChildren)
-            }
-            let permit = try activityPool?.reserveDescriptor()
-            childFD = openat(frame.fd, filename, sweepDirectoryFlags)
-            guard childFD >= 0 else {
-                if activityPool != nil, errno == EMFILE || errno == ENFILE { throw SweepParallelBudget.descriptors }
-                record(sweepErrno(errno), path: childPath)
-                return unavailable(filename, in: &frame, identity: info)
-            }
-            let opened: SweepIdentity
-            let openedVolume: statfs
-            do {
-                opened = try SweepIdentity.read(childFD)
-                openedVolume = try SweepTraversalVolume.read(childFD)
-            } catch let error as SweepFailure {
-                _ = close(childFD)
-                record(error, path: childPath)
-                return unavailable(filename, in: &frame, identity: info)
-            } catch {
-                _ = close(childFD)
-                throw error
-            }
-            guard SweepTraversalVolume(openedVolume) == volume else {
-                _ = close(childFD)
-                return skippedMount(filename, in: &frame)
-            }
-            guard info == opened else {
-                _ = close(childFD)
-                record(.changedSinceScan, path: childPath)
-                return unavailable(filename, in: &frame)
-            }
-            return descend(childFD, permit: permit, identity: info, name: childName, length: length,
-                           path: childPath, mayParallelize: mayParallelize, frame: &frame)
-        }
-
-        let deferredLink = info.links > 1 && speculativeShards != nil ? try linkQuota.reserve() : nil
-        let duplicate = try info.links > 1 && deferredLink == nil && !(links?.insert(info.inode) ?? true)
-        let size = duplicate || deferredLink != nil ? .zero : info.usage
-        count(size)
-        // Outside structural policy roots, ordinary invisible leaves need no Swift name/Entry.
-        let needsName = frame.showChildren || manifest != nil || (!frame.policy.blocksDescendants
-            && (frame.policy.inspectChildren || filename[0] == 46))
-        let name = needsName ? String(cString: filename) : nil
-        let policy: SweepPathPolicy
-        if let name {
-            policy = frame.policy.child(name, parent: frame.path, isDirectory: false, running: scanner.applications)
-        } else {
-            policy = frame.policy.blocksDescendants ? frame.policy : SweepPathPolicy(trashOnly: frame.policy.trashOnly)
-        }
-        let activeBundle = scanner.applications.bundleKeys.contains(info.key)
-        let blocked = readOnly || frame.ancestorRestricted || info.isRestricted || activeBundle || policy.blocked
-        let reason = activeBundle ? .runningApplication : policy.reason
-        let cacheable = info.isRegular && info.links == 1 && !blocked
-        if let manifest, let name { try manifest.write(.file, name: name, identity: info) }
-        appendEntryToHash(&frame, filename: filename, length: length, identity: info)
-        if frame.showChildren, let name {
-            if let deferredLink {
-                frame.entry.include(Entry(
-                    name: name, kind: info.isLink ? .symbolicLink : .file, identity: info, usage: size,
-                    protected: blocked, reason: reason, trashOnly: policy.trashOnly, cacheable: false),
-                    visible: true, deferringLeafLink: deferredLink)
-                return .keepGoing
-            }
-            return .child(Entry(
-                name: name, kind: info.isLink ? .symbolicLink : .file, identity: info, usage: size,
-                protected: blocked, reason: reason, trashOnly: policy.trashOnly, cacheable: cacheable))
-        }
-        frame.entry.includeUsage(size, protected: blocked, reason: reason, trashOnly: policy.trashOnly, cacheable: cacheable)
-        if let deferredLink { frame.entry.linkEffects.append(.file(info.inode, info.usage, deferredLink)) }
-        return .keepGoing
-    }
-
-    private func openHintedDirectory(
-        _ filename: UnsafePointer<CChar>, length: UInt16, hint: SweepDirectoryHint,
-        frame: inout Frame, volume: SweepTraversalVolume
-    ) throws -> Step? {
-        let permit = try activityPool?.reserveDescriptor()
-        let fd = openat(frame.fd, filename, sweepDirectoryFlags)
-        guard fd >= 0 else {
-            if activityPool != nil, errno == EMFILE || errno == ENFILE { throw SweepParallelBudget.descriptors }
-            return nil // Recover actual lookup/error and known size by the ordinary path.
-        }
-        var transferred = false
-        defer { if !transferred { _ = close(fd) } }
-        // A denied or otherwise inaccessible fd follows the normal error path,
-        // which preserves partial accounting with the original no-follow lookup.
-        guard let identity = try? SweepIdentity.read(fd),
-              let physical = try? SweepTraversalVolume.read(fd) else { return nil }
-        let mounted = SweepTraversalVolume(physical)
-        guard identity.device == device, mounted == volume else { return skippedMount(filename, in: &frame) }
-        let name = String(cString: filename)
-        let path = Self.join(frame.path, name)
-        guard hint.matches(identity) else {
-            record(.changedSinceScan, path: path)
-            return unavailable(filename, in: &frame)
-        }
-        appendEntryToHash(&frame, filename: filename, length: length, identity: identity)
-        transferred = true
-        return descend(fd, permit: permit, identity: identity, name: name, length: length,
-                       path: path, mayParallelize: frame.mayParallelize, frame: &frame)
-    }
-
-    private func descend(
-        _ fd: Int32, permit: SweepPrefetch.DescriptorPermit?, identity: SweepIdentity, name: String, length: UInt16,
-        path: String, mayParallelize: Bool, frame: inout Frame
-    ) -> Step {
-        frame.rememberDirectory(name, length: length)
-        return .descend(DirectoryRequest(
-            fd: fd, retainedOwner: permit.map { SweepOwnedDirectory(fd, permit: $0) },
-            identity: identity, path: path, depth: frame.depth + 1,
-            visible: frame.showChildren, name: name, ancestorRestricted: frame.ancestorRestricted,
-            needsDigest: frame.hash != nil && frame.entry.complete && !frame.entry.protected && frame.entry.reuseProof == nil,
-            mayParallelize: mayParallelize,
-            policy: frame.policy.child(name, parent: frame.path, isDirectory: true, running: scanner.applications)))
-    }
-
-    private func skippedMount(_ filename: UnsafePointer<CChar>, in frame: inout Frame) -> Step {
-        if skippedMounts < .max { skippedMounts += 1 }
-        return unavailable(filename, in: &frame)
-    }
-
-    private func unavailable(
-        _ filename: UnsafePointer<CChar>, in frame: inout Frame, identity: SweepIdentity? = nil
-    ) -> Step {
-        let size = identity?.usage
-        count(size ?? .zero)
-        if frame.showChildren {
-            return .child(Entry(
-                name: String(cString: filename), kind: identity == nil ? .unavailable : .folder,
-                identity: identity, usage: size, complete: false, protected: true, cacheable: false))
-        }
-        frame.entry.includeUsage(size, complete: false, protected: true, cacheable: false)
-        return .keepGoing
-    }
-
-    private static func join(_ parent: String, _ name: String) -> String {
-        parent == "/" ? "/" + name : parent + "/" + name
-    }
-
-    private func appendEntryToHash(
-        _ frame: inout Frame, filename: UnsafePointer<CChar>, length: UInt16, identity: SweepIdentity
-    ) {
-        guard frame.hash != nil, frame.entry.complete, !frame.entry.protected, frame.entry.reuseProof == nil else { return }
-        withUnsafeBytes(of: length) { frame.hash?.update(bufferPointer: $0) }
-        frame.hash?.update(bufferPointer: UnsafeRawBufferPointer(start: filename, count: Int(length)))
-        withUnsafeBytes(of: identity) { frame.hash?.update(bufferPointer: $0) }
-    }
-
-    private func appendDigest(_ digest: SHA256Digest?, to frame: inout Frame) {
-        guard frame.entry.complete, !frame.entry.protected, frame.entry.reuseProof == nil else { return }
-        digest?.withUnsafeBytes { frame.hash?.update(bufferPointer: $0) }
-    }
-
-    private func finish(_ frame: inout Frame) throws {
-        if try SweepIdentity.read(frame.fd) != frame.identity {
-            record(.changedSinceScan, path: frame.path)
-            frame.entry.complete = false
-        }
-        try manifest?.write(.leave, name: frame.name, identity: frame.identity)
-        if frame.entry.listsOwners { frame.entry.children.sort(by: Entry.larger) }
-        // Only a complete ordered walk can contribute a directory summary. A failed
-        // record (including the index's own budget) propagates to all enclosing entries.
-        if frame.entry.cacheable, !frame.entry.protected, frame.entry.complete, let size = frame.entry.usage {
-            if let index {
-                frame.entry.cacheable = index.recordSubtree(
-                    path: frame.path, usage: size, items: frame.entry.items, directories: frame.childDirectories)
-            } else {
-                frame.entry.cacheable = speculativeShards?.record(
-                    path: frame.path, usage: size, items: frame.entry.items, directories: frame.childDirectories) == true
-            }
-        } else {
-            frame.entry.cacheable = false
-        }
-        if frame.entry.complete, !frame.entry.protected, frame.entry.reuseProof == nil {
-            frame.entry.digest = frame.hash?.finalize()
-        }
-    }
-
-}
 
 struct Entry: Sendable {
     let name: String
@@ -1108,7 +440,7 @@ struct Entry: Sendable {
     var otherItems = 0
     var otherIncomplete = false
     var otherHasSize = false
-    var linkEffects: [SweepLinkEffect] = []
+    var digestVersion: SweepDigestVersion = .legacy
 
     mutating func addItems(_ count: Int) {
         let sum = items.addingReportingOverflow(max(0, count))
@@ -1129,28 +461,13 @@ struct Entry: Sendable {
         addItems(count)
     }
 
-    mutating func include(_ child: Self, visible: Bool, deferringLeafLink: SweepLinkToken? = nil) {
+    mutating func include(_ child: Self, visible: Bool) {
         includeUsage(child.usage, items: child.items, complete: child.complete, protected: child.protected,
                      reason: child.reason, trashOnly: child.trashOnly, cacheable: child.cacheable)
         reuseProof = reuseProof ?? child.reuseProof
-        if deferringLeafLink != nil || !child.linkEffects.isEmpty {
-            if visible { linkEffects.append(.visible(child, deferringLeafLink)) }
-            else if child.linkEffects.count == 1 { linkEffects.append(child.linkEffects[0]) }
-            else { linkEffects.append(.branch(child.linkEffects)) }
-            return
-        }
         if visible { rank(child) }
     }
 
-    mutating func resolveLinks(_ choose: (Int64) throws -> Bool) rethrows -> SweepUsage {
-        let effects = linkEffects
-        linkEffects = []
-        var added = SweepUsage.zero
-        for effect in effects { added.add(try effect.apply(choose, to: &self)) }
-        usage?.add(added)
-        if listsOwners { children.sort(by: Self.larger) }
-        return added
-    }
 
     mutating func rank(_ child: Self) {
         if listsOwners {
@@ -1214,7 +531,8 @@ struct Entry: Sendable {
         let blocked = protected || !complete || isScopeRoot
         if !blocked, let identity, let usage {
             index[url] = SweepCandidate(
-                url: url, usage: usage, identity: identity, digest: digest, isTrashOnly: trashOnly, reuseProof: reuseProof)
+                url: url, usage: usage, identity: identity, digest: digest, isTrashOnly: trashOnly,
+                reuseProof: reuseProof, digestVersion: digestVersion)
         }
         var nodes = try children.map { child in
             try child.makeNode(path: path == "/" ? "/" + child.name : path + "/" + child.name, index: &index,
@@ -1234,7 +552,7 @@ struct Entry: Sendable {
 
 /// Only multiply linked inodes need tracking. Pathological scans spill to a private SQLite
 /// temporary database instead of growing memory; the result remains exact on all supported volumes.
-private final class SweepHardLinks {
+final class SweepHardLinks {
     private var seen: Set<Int64> = []
     private var db: OpaquePointer?
     private var stmt: OpaquePointer?
