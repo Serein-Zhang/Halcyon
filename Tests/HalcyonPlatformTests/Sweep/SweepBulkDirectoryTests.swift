@@ -127,7 +127,7 @@ private func fallbackNames(taking fd: Int32) throws -> Set<[UInt8]> {
     #expect(observed.count == 9)
 }
 
-@Test func bulkResourceForkRequiresLiveStat() throws {
+@Test func bulkResourceForkUsesBSDDataAndAllocationSemantics() throws {
     let fixture = try BulkFixture()
     guard try fixture.isLocalAPFS() else { return }
 
@@ -142,23 +142,29 @@ private func fallbackNames(taking fd: Int32) throws -> Set<[UInt8]> {
     try #require(getxattr(forked.path, "com.apple.ResourceFork", nil, 0, 0, 0) == resourceFork.count)
 
     let fd = fixture.fd
-    let listing = try #require(SweepBulkDirectory(fd: fd))
-    var observed: Set<String> = []
-    while let name = try listing.next({ filename, _, identity in
-        let name = String(cString: filename)
-        guard name == "resource-fork" else { return name }
-        #expect(identity == nil)
-        let file = openat(fd, filename, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        try #require(file >= 0)
-        defer { _ = close(file) }
-        let actual = try SweepIdentity.read(file)
-        #expect(try SweepIdentity.read(fd, filename) == actual)
-        #expect(actual.size == Int64(dataFork.count))
-        return name
-    }) {
-        #expect(observed.insert(name).inserted)
+    for nativeSizes in [false, true] {
+        let listing = try #require(SweepBulkDirectory(fd: fd, nativeSizes: nativeSizes))
+        var observed: Set<String> = []
+        while let name = try listing.next({ filename, _, identity in
+            let name = String(cString: filename)
+            guard name == "resource-fork" else { return name }
+            let file = openat(fd, filename, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            try #require(file >= 0)
+            defer { _ = close(file) }
+            let actual = try SweepIdentity.read(file)
+            #expect(try SweepIdentity.read(fd, filename) == actual)
+            #expect(actual.size == Int64(dataFork.count))
+            if nativeSizes, geteuid() != 0 {
+                #expect(identity == actual)
+            } else {
+                #expect(identity == nil)
+            }
+            return name
+        }) {
+            #expect(observed.insert(name).inserted)
+        }
+        #expect(observed == ["resource-fork"])
     }
-    #expect(observed == ["resource-fork"])
 }
 
 @Test func bulkCompressedRecordRequiresLiveStatEvenWhenOtherMetadataLooksOrdinary() throws {

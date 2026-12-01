@@ -8,9 +8,14 @@ fail() {
 }
 
 usage() {
+    # shellcheck disable=SC2016 # The help names the caller's TMPDIR literally.
     printf '%s\n' '
 usage:
   sweep-scan-benchmark.sh compile [--baseline|--index|--reuse-index] SOURCE_DIR [SCOPE ...]
+  sweep-scan-benchmark.sh service-compile [SCOPE ...]
+  sweep-scan-benchmark.sh service OUTPUT SCOPE [plain|cold|warm] [4|16|32]
+  sweep-scan-benchmark.sh parallel-compile [SCOPE ...]
+  sweep-scan-benchmark.sh parallel OUTPUT SCOPE WORKERS
   sweep-scan-benchmark.sh scan OUTPUT SCOPE [plain|cold|warm]
   sweep-scan-benchmark.sh fts OUTPUT SCOPE [default|nostat]
   sweep-scan-benchmark.sh du OUTPUT SCOPE [allocated|apparent]
@@ -20,6 +25,8 @@ compile prints a private OUTPUT under $TMPDIR on the internal startup Data
 volume. Reuse it for separate cold/warm processes; OS caches are not flushed.
 The default / --reuse-index builds the current scanner; --baseline builds an
 older scanner without an index, and --index builds the legacy synchronous index.
+The parallel commands build and run the independent read-only traversal prototype.
+Use 1, 2, 4, 8, 12 or 15 workers to reproduce the thread curve.
 
 SCOPE is a directory, --startup-volume (Data only), or --startup-group (the
 sealed System snapshot then Data, measured as distinct physical trees).
@@ -28,6 +35,10 @@ those attributes). du runs /usr/bin/du with -x and byte output; allocated is
 the default and apparent reports logical size. The benchmark workspace is
 deliberately visible to startup-volume scans; no files or index writes are
 filtered. Index persistence wait is reported separately.
+service-compile uses swiftc -O to build the production Sweep platform and
+service sources and their shared capability types, with no dependency fetch.
+service consumes the real LiveSweepService event stream; cold/warm use only
+private indexes in OUTPUT. Its folder scopes must be on startup Data.
 
 cleanup accepts only a private workspace created by compile, directly under
 the current $TMPDIR, on startup Data. It removes only that workspace.
@@ -127,6 +138,30 @@ require_outside_scope() {
 }
 
 compile() {
+    if [ "$command" = service-compile ]; then
+        sources=$(CDPATH='' cd -P -- "$SCRIPT_DIR/../../Sources" && pwd -P)
+        xcrun --no-cache swiftc -O -whole-module-optimization -swift-version 6 -package-name Halcyon \
+            -parse-as-library -module-cache-path "$WORK/module-cache" \
+            -module-name HalcyonPlatform -emit-module -emit-object \
+            -emit-module-path "$WORK/HalcyonPlatform.swiftmodule" -o "$WORK/HalcyonPlatform.o" \
+            "$sources"/HalcyonPlatform/Sweep/*.swift \
+            "$sources/HalcyonPlatform/DailyTools/DailyToolsSystemContracts.swift" || return
+        xcrun --no-cache swiftc -O -whole-module-optimization -swift-version 6 -package-name Halcyon \
+            -parse-as-library -module-cache-path "$WORK/module-cache" -I "$WORK" \
+            -module-name HalcyonCore -emit-module -emit-object \
+            -emit-module-path "$WORK/HalcyonCore.swiftmodule" -o "$WORK/HalcyonCore.o" \
+            "$sources"/HalcyonCore/Sweep/*.swift "$sources/HalcyonCore/App/ModuleServices.swift" || return
+        xcrun --no-cache swiftc -O -swift-version 6 -package-name Halcyon -parse-as-library \
+            -module-cache-path "$WORK/module-cache" -I "$WORK" \
+            "$SCRIPT_DIR/sweep-service-benchmark.swift" "$WORK/HalcyonCore.o" "$WORK/HalcyonPlatform.o" -o "$BINARY"
+        return
+    fi
+    if [ "$command" = parallel-compile ]; then
+        xcrun --no-cache swiftc -O -whole-module-optimization \
+            -module-cache-path "$WORK/module-cache" \
+            "$SCRIPT_DIR/sweep-parallel-prototype.swift" -o "$BINARY"
+        return
+    fi
     case "$api" in
         baseline) set -- ;;
         legacy-index) set -- -DSWEEP_SCAN_INDEX ;;
@@ -142,7 +177,7 @@ compile() {
 
 command=${1:-}
 case "$command" in
-    compile|scan|fts|du|cleanup) shift ;;
+    service-compile|service|compile|parallel-compile|scan|parallel|fts|du|cleanup) shift ;;
     *) usage ;;
 esac
 
@@ -163,20 +198,25 @@ TEMP_ROOT=$physical
 require_data_directory "$TEMP_ROOT"
 umask 077
 
-if [ "$command" = compile ]; then
-    case "${1:-}" in
-        --baseline) api=baseline; shift ;;
-        --index) api=legacy-index; shift ;;
-        --reuse-index) api=current; shift ;;
-        *) api=current ;;
-    esac
-    [ "$#" -ge 1 ] || usage
+if [ "$command" = compile ] || [ "$command" = service-compile ] || [ "$command" = parallel-compile ]; then
     SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd -P)
-    resolve_directory "$1"
-    SOURCE=$physical
-    shift
+    if [ "$command" = compile ]; then
+        case "${1:-}" in
+            --baseline) api=baseline; shift ;;
+            --index) api=legacy-index; shift ;;
+            --reuse-index) api=current; shift ;;
+            *) api=current ;;
+        esac
+        [ "$#" -ge 1 ] || usage
+        resolve_directory "$1"
+        SOURCE=$physical
+        shift
+    fi
     for requested do
         resolve_scope "$requested"
+        if [ "$command" = service-compile ] && [ "$scope" = folder ]; then
+            require_data_directory "$directory"
+        fi
         require_outside_scope "$TEMP_ROOT"
     done
     WORK=$(mktemp -d "${TEMP_ROOT%/}/sweep-scan-bench.XXXXXX") || fail 'cannot create private output'
@@ -188,6 +228,8 @@ if [ "$command" = compile ]; then
 else
     if [ "$command" = cleanup ]; then
         [ "$#" -eq 1 ] || usage
+    elif [ "$command" = service ]; then
+        [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage
     else
         [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
     fi
@@ -201,6 +243,9 @@ else
     esac
     if [ "$command" != cleanup ]; then
         resolve_scope "$2"
+        if [ "$command" = service ] && [ "$scope" = folder ]; then
+            require_data_directory "$directory"
+        fi
         require_outside_scope "$WORK"
         if [ "$scope" = folder ]; then
             if contains_directory "$WORK" "$directory"; then
@@ -232,11 +277,15 @@ if [ "$command" != compile ]; then
 fi
 export TMPDIR="$WORK" SQLITE_TMPDIR="$WORK" TMP="$WORK" TEMP="$WORK"
 export CLANG_MODULE_CACHE_PATH="$WORK/module-cache" SWIFT_MODULE_CACHE_PATH="$WORK/module-cache"
-BINARY="$WORK/sweep-scan-benchmark"
+case "$command" in
+    parallel|parallel-compile) BINARY="$WORK/sweep-parallel-prototype" ;;
+    service|service-compile) BINARY="$WORK/sweep-service-benchmark" ;;
+    *) BINARY="$WORK/sweep-scan-benchmark" ;;
+esac
 cd -- "$WORK"
 
 
-if [ "$command" = compile ]; then
+if [ "$command" = compile ] || [ "$command" = service-compile ] || [ "$command" = parallel-compile ]; then
     if ! compile >"$WORK/compile.log" 2>&1; then
         cat -- "$WORK/compile.log" >&2
         rm -rf -- "$WORK"
@@ -250,16 +299,35 @@ fi
     fail "no benchmark binary; run compile first: $BINARY"
 case "$command:${3-}" in
     scan:) mode=plain ;;
+    service:) mode=plain; busy_ms=16 ;;
     fts:) mode=default ;;
     du:) mode=allocated ;;
-    scan:plain|scan:cold|scan:warm|fts:default|fts:nostat|du:allocated|du:apparent) mode=$3 ;;
+    scan:plain|scan:cold|scan:warm|service:plain|service:cold|service:warm|fts:default|fts:nostat|du:allocated|du:apparent) mode=$3 ;;
+    parallel:*) [ -n "${3:-}" ] || usage; mode=$3 ;;
     *) usage ;;
 esac
+if [ "$command" = service ]; then
+    case "${4:-16}" in
+        4|16|32) busy_ms=${4:-16} ;;
+        *) usage ;;
+    esac
+fi
 
 # Do not continuously mutate a captured log during a Data walk. Each result is
 # small, and both successful and failed runs retain their diagnostics after exit.
 status=0
-result=$("$BINARY" "$command" "$scope" "$directory" "$mode" "$data_disk" "$system_disk" 2>&1) || status=$?
+if [ "$command" = parallel ]; then
+    if [ "$scope" = --startup-group ]; then
+        set -- / "$directory"
+    else
+        set -- "$directory"
+    fi
+    result=$("$BINARY" "$mode" "$@" 2>&1) || status=$?
+elif [ "$command" = service ]; then
+    result=$("$BINARY" service "$scope" "$directory" "$mode" "$busy_ms" "$data_disk" "$system_disk" 2>&1) || status=$?
+else
+    result=$("$BINARY" "$command" "$scope" "$directory" "$mode" "$data_disk" "$system_disk" 2>&1) || status=$?
+fi
 require_data_directory "$WORK"
 log=$(mktemp "$WORK/$command.XXXXXX") || fail 'cannot create benchmark log'
 printf '%s\n' "$result" >"$log"

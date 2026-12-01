@@ -127,6 +127,29 @@ import Testing
     #expect(currentSelection.paths == [currentURL])
 }
 
+@Test func sweepSlowConsumerReceivesOnlyLatestProgressThenFinalResult() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let scope = SweepScope.folder(fixture.scope)
+    let inventory = try SweepScanner(runningBundlePaths: []).scan(scope, progress: { _ in })
+    let gate = SweepTestBarrier()
+    let service = LiveSweepService(scan: { _, progress in
+        for items in 1...1_000 { progress(SweepScanProgress(usage: .init(allocated: 0, logical: 0), items: items)) }
+        await gate.pause()
+        return inventory
+    }, actions: fakeSweepActions(), now: { .now })
+    var iterator = service.scan(scope).makeAsyncIterator()
+    await gate.waitUntilEntered()
+    let latest = try await iterator.next()
+    await gate.release()
+    if case .progress(let point)? = latest { #expect(point.items == 1_000) }
+    else { Issue.record("Latest progress was not delivered") }
+    let finished = try await iterator.next()
+    if case .finished(let result)? = finished { #expect(result.root == inventory.root) }
+    else { Issue.record("The final inventory was not delivered") }
+    #expect(try await iterator.next() == nil)
+}
+
 @Test func sweepConfirmationBindsSelectionExpiresAndCannotBeReplayed() async throws {
     let fixture = try makeSweepFixture()
     defer { fixture.remove() }
