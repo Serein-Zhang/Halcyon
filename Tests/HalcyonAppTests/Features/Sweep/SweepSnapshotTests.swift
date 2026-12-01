@@ -24,31 +24,35 @@ struct SweepSnapshotTests {
             ("light", .aqua), ("dark", .darkAqua),
         ]
         let wideStates = [
-            "idle-ready", "idle-unavailable", "scanning", "results-space", "results-drilled",
-            "results-owner", "results-category", "results-drilled-deep", "cleaned-partial", "failed", "cancelled", "empty",
+            "idle-ready", "idle-unavailable", "scanning", "scanning-preview", "scanning-cached",
+            "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep",
+            "results-trash-only", "results-running",
+            "cleaned-partial", "failed", "cancelled", "empty",
+            "results-permission", "folder-clutter", "empty-folder",
         ]
         let narrowStates: Set<String> = [
+            "scanning-preview", "scanning-cached",
             "results-space", "results-drilled", "results-drilled-deep", "results-owner",
-            "results-category", "cleaned-partial",
+            "results-category", "cleaned-partial", "folder-clutter",
         ]
 
         for appearance in appearances {
             for stateName in wideStates {
                 let fixture = try await Self.makeState(named: stateName)
                 try Self.render(
-                    SweepView(model: fixture.model), width: 900, height: 1500,
-                    appearance: appearance.appearance, service: fixture.service,
-                    to: directory.appendingPathComponent(
-                        "sweep-\(stateName)-\(appearance.name).png"))
+                    Self.snapshotView(named: stateName, model: fixture.model),
+                    width: 900, height: 1500, appearance: appearance.appearance,
+                    service: fixture.service,
+                    to: directory.appendingPathComponent("sweep-\(stateName)-\(appearance.name).png"))
                 await Self.finishIfNeeded(fixture)
 
                 if narrowStates.contains(stateName) {
                     let narrow = try await Self.makeState(named: stateName)
                     try Self.render(
-                        SweepView(model: narrow.model), width: 660, height: 1500,
-                        appearance: appearance.appearance, service: narrow.service,
-                        to: directory.appendingPathComponent(
-                            "sweep-\(stateName)-\(appearance.name)-narrow.png"))
+                        Self.snapshotView(named: stateName, model: narrow.model),
+                        width: 660, height: 1500, appearance: appearance.appearance,
+                        service: narrow.service,
+                        to: directory.appendingPathComponent("sweep-\(stateName)-\(appearance.name)-narrow.png"))
                     await Self.finishIfNeeded(narrow)
                 }
             }
@@ -56,11 +60,119 @@ struct SweepSnapshotTests {
             let deletion = try await Self.makeDeletionPrompt()
             try Self.render(
                 SweepDeletionSheet(prompt: deletion.prompt, onConfirm: {}, onCancel: {}),
-                width: 440, height: 340, appearance: appearance.appearance,
+                width: 440, height: 520, appearance: appearance.appearance,
                 service: deletion.service,
                 to: directory.appendingPathComponent("sweep-deletion-sheet-\(appearance.name).png"))
+
+            // The map and the list sharing one keyboard pointer: focus ring, tooltip and row highlight.
+            let drilled = try await Self.makeState(named: "results-drilled")
+            let drilledRoot = try #require(drilled.model.scanResult?.root)
+            for (suffix, path) in [
+                ("folder", "Users/serein/Library/Containers"), ("protected", "Users/serein/Library/Mail"),
+                ("resets", "Users/serein/Library/Group Containers"),
+            ] {
+                let node = try #require(SweepFixtures.node(path, in: drilledRoot))
+                try Self.render(
+                    Self.pointedExplorer(drilled.model, root: drilledRoot, pointer: SweepMapPointer(node: node.id, source: .keyboard)),
+                    width: 900, height: 470, appearance: appearance.appearance, service: drilled.service,
+                    to: directory.appendingPathComponent("sweep-pointer-\(suffix)-\(appearance.name).png"))
+            }
+            let clutter = try await Self.makeState(named: "folder-clutter")
+            let clutterRoot = try #require(clutter.model.scanResult?.root)
+            try Self.render(
+                Self.pointedExplorer(
+                    clutter.model, root: clutterRoot,
+                    pointer: SweepMapPointer(node: .aggregate(parent: SweepFixtures.clutteredDownloadsFolder), source: .keyboard)),
+                width: 900, height: 470, appearance: appearance.appearance, service: clutter.service,
+                to: directory.appendingPathComponent("sweep-pointer-rest-\(appearance.name).png"))
+            let running = try await Self.makeState(named: "results-running")
+            let runningRoot = try #require(running.model.scanResult?.root)
+            let wechat = try #require(
+                SweepFixtures.node("Users/serein/Library/Application Support/WeChat", in: runningRoot))
+            try Self.render(
+                Self.pointedExplorer(
+                    running.model, root: runningRoot,
+                    pointer: SweepMapPointer(node: wechat.id, source: .keyboard)),
+                width: 900, height: 470, appearance: appearance.appearance, service: running.service,
+                to: directory.appendingPathComponent("sweep-pointer-running-\(appearance.name).png"))
+        }
+
+        for (name, appearance) in [
+            ("hc-light", NSAppearance.Name.accessibilityHighContrastAqua),
+            ("hc-dark", .accessibilityHighContrastDarkAqua),
+        ] {
+            for stateName in [
+                "results-drilled", "folder-clutter", "scanning-preview", "scanning-cached",
+                "results-trash-only", "results-running",
+            ] {
+                let fixture = try await Self.makeState(named: stateName)
+                try Self.render(
+                    Self.snapshotView(named: stateName, model: fixture.model),
+                    width: 900, height: 1500, appearance: appearance,
+                    service: fixture.service,
+                    to: directory.appendingPathComponent("sweep-\(stateName)-\(name).png"))
+                if narrowStates.contains(stateName) {
+                    let narrow = try await Self.makeState(named: stateName)
+                    try Self.render(
+                        Self.snapshotView(named: stateName, model: narrow.model),
+                        width: 660, height: 1500, appearance: appearance,
+                        service: narrow.service,
+                        to: directory.appendingPathComponent("sweep-\(stateName)-\(name)-narrow.png"))
+                    await Self.finishIfNeeded(narrow)
+                }
+                await Self.finishIfNeeded(fixture)
+            }
+
+            let deletion = try await Self.makeDeletionPrompt()
+            try Self.render(
+                SweepDeletionSheet(prompt: deletion.prompt, onConfirm: {}, onCancel: {}),
+                width: 440, height: 520, appearance: appearance, service: deletion.service,
+                to: directory.appendingPathComponent("sweep-deletion-sheet-\(name).png"))
+
+            let running = try await Self.makeState(named: "results-running")
+            let runningRoot = try #require(running.model.scanResult?.root)
+            let wechat = try #require(
+                SweepFixtures.node("Users/serein/Library/Application Support/WeChat", in: runningRoot))
+            try Self.render(
+                Self.pointedExplorer(
+                    running.model, root: runningRoot,
+                    pointer: SweepMapPointer(node: wechat.id, source: .keyboard)),
+                width: 900, height: 470, appearance: appearance, service: running.service,
+                to: directory.appendingPathComponent("sweep-pointer-running-\(name).png"))
         }
     }
+
+    /// The wide explorer's map and list with a pointer held fixed, laid out as the page lays them.
+    @MainActor
+    private static func pointedExplorer(
+        _ model: SweepViewModel, root: SweepNode, pointer: SweepMapPointer
+    ) -> some View {
+        let level = model.currentNode ?? root
+        let mapSize = CGSize(width: 504, height: 400)
+        let layout = SweepMapCompaction.layout(for: level, in: mapSize)
+        let hues = SweepMapPalette.hueIndices(
+            for: level.children, startingAt: SweepMapPalette.offset(root: root, path: model.path))
+        return HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
+            SweepTreemapView(root: root, model: model, pointer: .constant(pointer))
+                .frame(width: mapSize.width, height: mapSize.height)
+            SweepLevelList(
+                level: level, layout: layout, model: model, hues: hues, pointer: .constant(pointer),
+                revealRestRequest: 0, isCompact: true)
+                .frame(width: 300, height: mapSize.height)
+        }
+        .padding(DesignTokens.Spacing.cardPadding)
+        .background(DesignTokens.Colors.surface, in: RoundedRectangle(cornerRadius: DesignTokens.Corner.card))
+        .padding(.horizontal, DesignTokens.Spacing.pagePadding)
+        .padding(.vertical, DesignTokens.Spacing.x4)
+    }
+    @MainActor
+    private static func snapshotView(named stateName: String, model: SweepViewModel) -> AnyView {
+        if stateName == "scanning-cached" {
+            return AnyView(SweepView(model: model).environment(\.locale, Locale(identifier: "zh-Hans")))
+        }
+        return AnyView(SweepView(model: model))
+    }
+
 
     /// Read-only: scans the folder in `HALCYON_SWEEP_REAL_SCAN` and renders it. Never cleans.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil
@@ -118,9 +230,28 @@ struct SweepSnapshotTests {
         switch name {
         case "idle-ready":
             return RenderFixture(model: model, service: service)
-        case "scanning", "cancelled":
+        case "scanning", "scanning-preview", "scanning-cached", "cancelled":
             service.holdsScanOpen = true
-            service.scanEvents = [.progress(SweepFixtures.progress)]
+            let fullRoot = SweepFixtures.realisticResult().root
+            service.root = fullRoot
+            let progress: SweepScanProgress
+            switch name {
+            case "scanning-preview":
+                progress = SweepScanProgress(
+                    usage: SweepUsage(allocated: 71_000_000_000, logical: 74_000_000_000),
+                    items: 3_240, partialRoot: SweepFixtures.realisticPreviewRoot(),
+                    currentPath: "/Users/serein/Library/Developer/Xcode/DerivedData/Halcyon-41vazwkfbv/Build/Intermediates.noindex")
+            case "scanning-cached":
+                service.supportsScanIndex = true
+                progress = SweepScanProgress(
+                    usage: SweepUsage(allocated: 530_000_000_000, logical: 580_000_000_000),
+                    items: 24_000, partialRoot: fullRoot,
+                    cachedAt: Date(timeIntervalSince1970: 1_795_944_600),
+                    currentPath: "/Users/serein/Library/Developer/Xcode/DerivedData/Halcyon-41vazwkfbv/Build/Intermediates.noindex")
+            default:
+                progress = SweepFixtures.progress
+            }
+            service.scanEvents = [.progress(progress)]
             let task = model.start(.startupVolume, service: service)
             for _ in 0..<10_000 where model.scanProgress == nil {
                 await Task.yield()
@@ -139,8 +270,11 @@ struct SweepSnapshotTests {
             let task = model.start(.startupVolume, service: service)
             await task.value
             return RenderFixture(model: model, service: service)
-        case "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep", "cleaned-partial", "empty":
-            var result = SweepFixtures.realisticResult()
+        case "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep",
+             "results-trash-only", "results-running", "cleaned-partial", "empty":
+            var result = SweepFixtures.realisticResult(
+                markSlackTrashOnly: name == "results-trash-only",
+                markWeChatRunning: name == "results-running")
             service.root = result.root
             if name == "empty" {
                 let root = result.root
@@ -178,6 +312,22 @@ struct SweepSnapshotTests {
                         "Users/serein/Library/Caches/pip",
                         "Users/serein/Library/Caches/Yarn",
                     ], model: model, root: result.root)
+            case "results-trash-only":
+                Self.drillToLibrary(model, root: result.root)
+                Self.select(
+                    [
+                        "Users/serein/Library/Application Support/Slack",
+                        "Users/serein/Library/Caches/Homebrew",
+                    ], model: model, root: result.root)
+            case "results-running":
+                Self.drillToLibrary(model, root: result.root)
+                if let support = SweepFixtures.node(
+                    "Users/serein/Library/Application Support", in: result.root)
+                {
+                    model.drill(into: support)
+                } else {
+                    Issue.record("夹具缺少正在使用应用数据路径")
+                }
             case "cleaned-partial":
                 Self.drillToLibrary(model, root: result.root)
                 let partialURL = SweepFixtures.url("Users/serein/Library/Developer")
@@ -201,6 +351,28 @@ struct SweepSnapshotTests {
                 break
             }
             return RenderFixture(model: model, service: service)
+        case "results-permission":
+            let result = SweepFixtures.permissionLimitedResult()
+            service.root = result.root
+            service.scanEvents = [.progress(SweepFixtures.progress), .finished(result)]
+            await model.start(.startupVolume, service: service).value
+            return RenderFixture(model: model, service: service)
+        case "folder-clutter":
+            let result = SweepFixtures.clutteredDownloadsResult()
+            service.root = result.root
+            service.scanEvents = [.finished(result)]
+            await model.start(.folder(SweepFixtures.clutteredDownloadsFolder), service: service).value
+            for name in ["Docker.dmg", "WeChatMac.dmg", "截屏 2026-11-03 10.43.21.png"] {
+                if let node = result.root.children.first(where: { $0.name == name }) {
+                    model.setSelected(true, node: node)
+                }
+            }
+            return RenderFixture(model: model, service: service)
+        case "empty-folder":
+            let result = SweepFixtures.emptyFolderResult()
+            service.scanEvents = [.finished(result)]
+            await model.start(.folder(result.root.url ?? SweepFixtures.clutteredDownloadsFolder), service: service).value
+            return RenderFixture(model: model, service: service)
         default:
             Issue.record("未知快照状态：\(name)")
             return RenderFixture(model: model, service: service)
@@ -217,14 +389,17 @@ struct SweepSnapshotTests {
         let task = model.start(.startupVolume, service: service)
         await task.value
         drillToLibrary(model, root: result.root)
-        select(
-            [
-                "Users/serein/Library/Developer",
-                "Users/serein/Library/Caches",
-                "Users/serein/Library/Application Support/Slack",
-                "Users/serein/Library/Containers/com.docker.docker",
-                "Users/serein/Library/Group Containers",
-            ], model: model, root: result.root)
+        let selectedPaths = [
+            "Users/serein/Library/Caches/Google",
+            "Users/serein/Library/Caches/com.spotify.client",
+            "Users/serein/Library/Caches/Homebrew",
+            "Users/serein/Library/Caches/pip",
+            "Users/serein/Library/Caches/Yarn",
+            "Users/serein/Library/Developer/Xcode/DerivedData",
+            "Users/serein/Downloads/macOS Tahoe Installer.dmg",
+        ]
+        select(selectedPaths, model: model, root: result.root)
+        #expect(model.canDeleteDirectly, "所选七项应全部允许直接删除")
         await model.requestDirectDeletion(using: service)
         return (try #require(model.pendingDirectDeletion), service)
     }
@@ -265,10 +440,15 @@ struct SweepSnapshotTests {
         _ view: Content, width: CGFloat, height: CGFloat?, appearance: NSAppearance.Name,
         service: any SweepService, to url: URL
     ) throws {
-        let colorScheme: ColorScheme = appearance == .darkAqua ? .dark : .light
+        let colorScheme: ColorScheme =
+            [.darkAqua, .accessibilityHighContrastDarkAqua].contains(appearance) ? .dark : .light
+        // An offscreen window does not see the system Increase Contrast setting; the high-contrast
+        // appearances stand in for it, so the environment says so explicitly.
+        let increased = [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua].contains(appearance)
         let rootView = view
             .font(DesignTokens.TypeSize.bodyFont)
             .environment(\.colorScheme, colorScheme)
+            .environment(\._colorSchemeContrast, increased ? .increased : .standard)
             .environment(\.sweepService, service)
             .frame(width: width, height: height, alignment: .topLeading)
             .background(DesignTokens.Colors.canvas)

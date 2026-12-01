@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import HalcyonCore
 import HalcyonUI
@@ -9,9 +10,32 @@ struct SweepBasketBar: View {
 
     @State private var isExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private struct SelectionTotals: Equatable {
+        let count: Int
+        let allocated: Int64?
+        let isLowerBound: Bool
+
+        var size: SweepSizeLabel {
+            guard let allocated else { return SweepFormat.size(nil, isComplete: false) }
+            let value = SweepFormat.bytes(allocated)
+            return SweepSizeLabel(
+                text: isLowerBound ? "≥ \(value)" : value,
+                accessibilityText: isLowerBound ? String(localized: "至少 \(value)") : value,
+                isUnknown: false,
+                isLowerBound: isLowerBound)
+        }
+    }
 
     var body: some View {
-        Group {
+        let summary = model.selectionSummary
+        let totals = SelectionTotals(
+            count: summary.count,
+            allocated: model.selectedItems.contains { $0.usage != nil } ? summary.allocated : nil,
+            isLowerBound: summary.isLowerBound)
+
+        VStack(spacing: 0) {
             if model.selectedItems.isEmpty && !model.isOperating && model.actionError == nil {
                 EmptyView()
             } else {
@@ -19,7 +43,7 @@ struct SweepBasketBar: View {
                     if model.isOperating {
                         operationProgress
                     } else if !model.selectedItems.isEmpty {
-                        selectionContent
+                        selectionContent(totals: totals, resetsStateCount: summary.resetsStateCount)
                     }
                     if let actionError = model.actionError {
                         errorMessage(actionError)
@@ -39,60 +63,56 @@ struct SweepBasketBar: View {
                 }
             }
         }
+        .onChange(of: totals) { announceSelection($0) }
     }
 
-    private var selectionContent: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            HStack(spacing: DesignTokens.Spacing.x3) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                    HStack(spacing: DesignTokens.Spacing.x2) {
-                        Text("已选 \(SweepFormat.count(model.selectionSummary.count)) 项")
-                            .font(DesignTokens.TypeSize.cardTitleFont)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        Text(selectionSizeLabel)
-                            .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-                    if model.selectionSummary.resetsStateCount > 0 {
-                        Label {
-                            Text("其中 \(SweepFormat.count(model.selectionSummary.resetsStateCount)) 项会重置应用状态")
-                        } icon: {
-                            Image(systemName: "exclamationmark.circle.fill")
+    private func selectionContent(totals: SelectionTotals, resetsStateCount: Int) -> some View {
+        let selection = selectionReadout(totals: totals, resetsStateCount: resetsStateCount)
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
+                    selection
+                    Spacer(minLength: DesignTokens.Spacing.x2)
+                    fullActionRow
+                }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    selection
+                    ViewThatFits(in: .horizontal) {
+                        fullActionRow
+                        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
+                            selectionActions
+                            cleaningActions
                         }
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.statusAttention)
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                Spacer(minLength: DesignTokens.Spacing.x2)
-                Button {
-                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    Label(isExpanded ? String(localized: "收起") : String(localized: "查看"), systemImage: isExpanded ? "chevron.up" : "chevron.down")
-                }
-                .buttonStyle(QuietButtonStyle())
-                .accessibilityHint(isExpanded ? String(localized: "收起已选项目列表") : String(localized: "展开已选项目列表"))
-
-                Button("清空") {
-                    model.clearSelection()
-                    isExpanded = false
-                }
-                .buttonStyle(QuietButtonStyle())
-                .disabled(!model.canCleanSelection)
-
-                Button("直接删除…") {
-                    Task { await model.requestDirectDeletion(using: service) }
-                }
-                .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
-                .disabled(!model.canCleanSelection)
-
-                Button("移入废纸篓") {
-                    Task { await model.moveSelectionToTrash(using: service) }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(!model.canCleanSelection)
             }
+            let trashNote = Text(String(localized: "移入废纸篓：可撤销"))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            let trashOnlyCount = model.selectionSummary.trashOnlyCount
+            let directNote = trashOnlyCount > 0
+                ? Text(String(localized: "其中 \(SweepFormat.count(trashOnlyCount)) 项是应用数据，只能移入废纸篓，所以不能直接删除"))
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                : Text(String(localized: "直接删除：不可撤销"))
+                    .foregroundStyle(DesignTokens.Colors.statusCritical)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignTokens.Spacing.x1) {
+                    trashNote
+                    Text(verbatim: "·")
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .accessibilityHidden(true)
+                    directNote
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
+                    trashNote
+                    directNote
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(DesignTokens.TypeSize.metadataFont)
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
 
             if isExpanded {
                 ScrollView {
@@ -116,17 +136,137 @@ struct SweepBasketBar: View {
                     RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
                         .stroke(DesignTokens.Colors.hairline, lineWidth: 1)
                 }
+                .transition(.opacity)
                 .accessibilityLabel("已选项目")
             }
         }
     }
 
-    private var selectionSizeLabel: String {
-        guard model.selectedItems.contains(where: { $0.usage != nil }) else {
-            return String(localized: "共 —")
+    private func selectionReadout(totals: SelectionTotals, resetsStateCount: Int) -> some View {
+        let size = totals.size
+        let sizeLabel = totals.allocated == nil
+            ? String(localized: "共 —") : String(localized: "共 \(size.text)")
+        let countReadout = animatedText(
+            String(localized: "已选 \(SweepFormat.count(totals.count)) 项"), value: Double(totals.count))
+            .font(DesignTokens.TypeSize.cardTitleFont.monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+        let sizeReadout = animatedText(sizeLabel, value: totals.allocated.map(Double.init))
+            .font(.system(size: 17, weight: .semibold).monospacedDigit())
+            .foregroundStyle(size.isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                    countReadout
+                    Text(verbatim: "·")
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .accessibilityHidden(true)
+                    sizeReadout
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    countReadout
+                    sizeReadout
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(selectionAnnouncement(for: totals, size: size))
+
+            if resetsStateCount > 0 {
+                Label {
+                    animatedText(
+                        String(localized: "其中 \(SweepFormat.count(resetsStateCount)) 项会重置应用状态"),
+                        value: Double(resetsStateCount))
+                } icon: {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .accessibilityHidden(true)
+                }
+                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.statusAttention)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        let lowerBound = model.selectionSummary.isLowerBound ? "≥ " : ""
-        return String(localized: "共 \(lowerBound)\(SweepFormat.bytes(model.selectionSummary.allocated))")
+    }
+
+    private var fullActionRow: some View {
+        HStack(spacing: DesignTokens.Spacing.x3) {
+            selectionActions
+            cleaningActions
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var selectionActions: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Button {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                Label(isExpanded ? String(localized: "收起") : String(localized: "查看"), systemImage: isExpanded ? "chevron.up" : "chevron.down")
+            }
+            .buttonStyle(QuietButtonStyle())
+            .accessibilityHint(isExpanded ? String(localized: "收起已选项目列表") : String(localized: "展开已选项目列表"))
+
+            Button("清空") {
+                model.clearSelection()
+                isExpanded = false
+            }
+            .buttonStyle(QuietButtonStyle())
+            .disabled(!model.canCleanSelection)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var cleaningActions: some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Button("直接删除…") {
+                Task { await model.requestDirectDeletion(using: service) }
+            }
+            .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusCritical))
+            .disabled(!model.canDeleteDirectly)
+            .help(model.selectionSummary.trashOnlyCount > 0
+                ? String(localized: "所选项目含只能移入废纸篓的应用数据")
+                : String(localized: "不经过废纸篓，不可撤销"))
+
+            Button("移入废纸篓") {
+                Task { await model.moveSelectionToTrash(using: service) }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(!model.canCleanSelection)
+    }
+
+    private func animatedText(_ label: String, value: Double?) -> some View {
+        Group {
+            if #available(macOS 14.0, *), let value, !reduceMotion {
+                Text(verbatim: label).contentTransition(.numericText(value: value))
+            } else {
+                Text(verbatim: label).contentTransition(.opacity)
+            }
+        }
+        .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: label)
+    }
+
+    private func selectionAnnouncement(for totals: SelectionTotals, size: SweepSizeLabel) -> String {
+        let count = SweepFormat.count(totals.count)
+        if totals.count == 0 {
+            return String(localized: "已选 \(count) 项，共 —")
+        }
+        return String(localized: "已选 \(count) 项，共 \(size.accessibilityText)")
+    }
+
+    private func announceSelection(_ totals: SelectionTotals) {
+        let announcement = selectionAnnouncement(for: totals, size: totals.size)
+        if #available(macOS 14.0, *) {
+            AccessibilityNotification.Announcement(announcement).post()
+        } else if let app = NSApp {
+            NSAccessibility.post(
+                element: app,
+                notification: .announcementRequested,
+                userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
     }
 
     @ViewBuilder
@@ -215,6 +355,14 @@ private struct SweepBasketItemRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if item.isTrashOnly {
+                Label(String(localized: "仅废纸篓"), systemImage: "trash")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize()
+                    .help(String(localized: "只能移入废纸篓，不能直接删除"))
+                    .accessibilityLabel(String(localized: "只能移入废纸篓，不能直接删除"))
+            }
             Text(SweepFormat.size(item.usage, isComplete: item.isComplete).text)
                 .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)

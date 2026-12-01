@@ -8,6 +8,7 @@ struct SweepOperationPanel: View {
     let service: any SweepService
 
     @State private var showsAllCompleted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -30,12 +31,15 @@ struct SweepOperationPanel: View {
 
     private func header(for result: SweepBatchResult) -> some View {
         let recoverySummary = model.trashRecoverySummary
+        let receipt = result.undoReceipt
+        let hasUndo = model.lastBatchKind == .trash && receipt != nil && receipt == model.undoReceipt
+            && !recoverySummary.allTrashedItemsRequireFinderRestore
+        let hasUnfinished = hasUnfinishedItems(in: result)
 
-        return HStack(spacing: DesignTokens.Spacing.x2) {
-            Image(systemName: hasUnfinishedItems(in: result) ? "exclamationmark.triangle.fill" : completionSymbol)
+        return HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: hasUnfinished ? "exclamationmark.triangle.fill" : completionSymbol)
                 .foregroundStyle(
-                    hasUnfinishedItems(in: result)
-                        ? DesignTokens.Colors.statusAttention : DesignTokens.Colors.textSecondary)
+                    hasUnfinished ? DesignTokens.Colors.statusAttention : DesignTokens.Colors.textSecondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 Text(completionTitle(for: result))
@@ -44,23 +48,35 @@ struct SweepOperationPanel: View {
                 Text(completionSize(for: result))
                     .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if hasUndo, !model.isBusy {
+                    let count = SweepFormat.count(recoverySummary.trashedItemCount - recoverySummary.finderOnlyRestoreCount)
+                    Text(String(localized: "撤销会把 \(count) 项放回原处"))
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if recoverySummary.finderOnlyRestoreCount > 0 {
                     Text(trashRecoveryMessage(for: recoverySummary))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if model.lastBatchKind == .direct, result.items.contains(where: { $0.outcome == .deleted }) {
+                    Text(String(localized: "已直接删除的项目不可撤销"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.statusCritical)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: DesignTokens.Spacing.x2)
-            if let receipt = result.undoReceipt,
-               model.lastBatchKind == .trash,
-               !recoverySummary.allTrashedItemsRequireFinderRestore {
+            if hasUndo {
                 Button("撤销") {
                     Task { await model.undo(using: service) }
                 }
                 .buttonStyle(SoftButtonStyle())
-                .disabled(model.isBusy || model.undoReceipt != receipt)
-                .accessibilityHint("恢复本次移入废纸篓的项目。")
+                .disabled(model.isBusy)
+                .fixedSize()
             }
             Button {
                 model.dismissBatchResult()
@@ -94,7 +110,7 @@ struct SweepOperationPanel: View {
                         SweepOperationItemRow(item: item, name: itemName(for: item.url))
                     }
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
                             showsAllCompleted.toggle()
                         }
                     } label: {
@@ -108,6 +124,7 @@ struct SweepOperationPanel: View {
                     if showsAllCompleted {
                         ForEach(Array(completed.dropFirst(5)), id: \.url) { item in
                             SweepOperationItemRow(item: item, name: itemName(for: item.url))
+                                .transition(.opacity)
                         }
                     }
                 }
@@ -185,10 +202,9 @@ struct SweepOperationPanel: View {
     }
     private func trashRecoveryMessage(for summary: SweepViewModel.TrashRecoverySummary) -> String {
         summary.allTrashedItemsRequireFinderRestore
-            ? String(localized: "可在访达废纸篓中恢复")
+            ? String(localized: "只能在访达废纸篓中恢复")
             : String(localized: "其中 \(SweepFormat.count(summary.finderOnlyRestoreCount)) 项只能在访达废纸篓中恢复")
     }
-
 
     private func hasUnfinishedItems(in result: SweepBatchResult) -> Bool {
         result.items.contains { isUnfinished($0.outcome) }
@@ -238,14 +254,14 @@ private struct SweepOperationItemRow: View {
                             .foregroundStyle(DesignTokens.Colors.statusAttention)
                     }
                 }
-                Text(item.url.path)
+                Text(SweepFormat.displayPath(item.url))
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 if case .trashed = item.outcome, item.canRestoreInFinderOnly {
-                    Text("可在访达废纸篓中恢复")
+                    Text(String(localized: "只能在访达废纸篓中恢复"))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -257,7 +273,7 @@ private struct SweepOperationItemRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let location = recoveryLocation(for: failure) {
                         HStack(spacing: DesignTokens.Spacing.x2) {
-                            Text(location.path)
+                            Text(SweepFormat.displayPath(location))
                                 .font(DesignTokens.TypeSize.metadataFont)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .textSelection(.enabled)

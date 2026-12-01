@@ -1,0 +1,288 @@
+import CoreGraphics
+import Foundation
+import HalcyonCore
+import HalcyonPlatform
+
+/// The item the map and the list point at together. It drives the tile and row highlight, the
+/// tooltip and the readout line; only a keyboard pointer draws a focus ring.
+struct SweepMapPointer: Equatable {
+    enum Source: Equatable {
+        case pointer
+        case keyboard
+        case list
+    }
+
+    /// A tile on the current level.
+    let node: SweepNode.ID
+    /// An item drawn inside that folder tile's preview, when the pointer is over it.
+    var child: SweepNode.ID?
+    var source: Source
+
+    init(node: SweepNode.ID, child: SweepNode.ID? = nil, source: Source) {
+        self.node = node
+        self.child = child
+        self.source = source
+    }
+
+    /// Whether a current-level tile or list row stands for what is pointed at.
+    func highlights(_ id: SweepNode.ID) -> Bool { node == id }
+}
+
+enum SweepMapDirection: Equatable, CaseIterable {
+    case up, down, left, right
+}
+
+/// Keys the map understands while it holds keyboard focus.
+enum SweepMapKey: Equatable {
+    case move(SweepMapDirection)
+    /// Return or ⌘↓.
+    case open
+    /// Space.
+    case toggle
+    /// Esc or ⌘↑.
+    case back
+}
+
+enum SweepMapCommand: Equatable {
+    /// Move the keyboard pointer to this tile.
+    case point(SweepNode.ID)
+    /// Open a folder, then point at `then` when given, else at the new level's first target.
+    case drill(SweepNode, then: SweepNode.ID?)
+    case select(SweepNode)
+    case deselect(SweepNode)
+    /// The pointed item cannot take the action; say why next to it.
+    case explain(SweepSelectionExplanation)
+    /// Show the items folded into the 「其余」 tile in the list.
+    case revealRest
+    case back
+    case none
+}
+
+enum SweepMapKeyboard {
+    /// What a key does on the current level. `tiles` is the level as drawn (see
+    /// `SweepMapCompaction`), so the folded 「其余」 tile is a target like any other.
+    static func command(
+        for key: SweepMapKey,
+        pointer: SweepMapPointer?,
+        tiles: [SweepMapTile],
+        canGoBack: Bool,
+        state: (SweepNode) -> SweepViewModel.NodeSelectionState
+    ) -> SweepMapCommand {
+        if key == .back { return canGoBack ? .back : .none }
+        guard let pointer, let tile = tiles.first(where: { $0.id == pointer.node }) else {
+            return initialTarget(in: tiles).map(SweepMapCommand.point) ?? .none
+        }
+        switch key {
+        case .move(let direction):
+            return SweepMapNavigation.neighbor(
+                of: tile.id, toward: direction, in: tiles.map { (id: $0.id, rect: $0.rect) }
+            ).map(SweepMapCommand.point) ?? .none
+        case .open:
+            if tile.node.isDrillable { return .drill(tile.node, then: pointer.child) }
+            if tile.node.kind == .aggregate, !tile.node.children.isEmpty { return .revealRest }
+            return .none
+        case .toggle:
+            return toggle(pointer: pointer, tile: tile.node, state: state)
+        case .back:
+            return .none
+        }
+    }
+
+    /// Where a fresh keyboard pointer lands: the largest item that can be acted on.
+    static func initialTarget(in tiles: [SweepMapTile]) -> SweepNode.ID? {
+        (tiles.first { $0.node.kind != .aggregate } ?? tiles.first)?.id
+    }
+
+    /// Space acts on what the tooltip describes: the preview item under the pointer, else the tile.
+    private static func toggle(
+        pointer: SweepMapPointer, tile: SweepNode,
+        state: (SweepNode) -> SweepViewModel.NodeSelectionState
+    ) -> SweepMapCommand {
+        var target = tile
+        if let childID = pointer.child {
+            guard let child = tile.children.first(where: { $0.id == childID }) else {
+                // Only a preview's own 「其余」 block has no node of its own.
+                return .explain(SweepSelectionExplanation(kind: .foldedRest))
+            }
+            target = child
+        }
+        let current = state(target)
+        switch current {
+        case .selectable: return .select(target)
+        case .selected: return .deselect(target)
+        default:
+            return SweepSelectionExplanation.reason(for: target, state: current).map(SweepMapCommand.explain) ?? .none
+        }
+    }
+}
+
+enum SweepMapNavigation {
+    /// The tile an arrow key moves to: the nearest one past the origin's edge in that direction,
+    /// preferring the one across from the origin's centre. Nil at the map's edge.
+    static func neighbor<ID: Equatable>(
+        of id: ID, toward direction: SweepMapDirection, in rects: [(id: ID, rect: CGRect)]
+    ) -> ID? {
+        guard let origin = rects.first(where: { $0.id == id })?.rect else { return nil }
+        var best: (id: ID, score: CGFloat)?
+        for candidate in rects where candidate.id != id {
+            guard let score = score(from: origin, to: candidate.rect, toward: direction) else { continue }
+            if best.map({ score < $0.score }) ?? true { best = (candidate.id, score) }
+        }
+        return best?.id
+    }
+
+    /// Lower is closer. Distance along the direction weighs four times the miss across it, so an
+    /// adjacent tile on another line still beats a distant one on the same line.
+    private static func score(from origin: CGRect, to rect: CGRect, toward direction: SweepMapDirection) -> CGFloat? {
+        let tolerance: CGFloat = 1
+        let gap: CGFloat
+        let span: ClosedRange<CGFloat>
+        let centre: CGFloat
+        switch direction {
+        case .right:
+            guard rect.minX >= origin.maxX - tolerance else { return nil }
+            gap = rect.minX - origin.maxX
+            span = rect.minY...rect.maxY
+            centre = origin.midY
+        case .left:
+            guard rect.maxX <= origin.minX + tolerance else { return nil }
+            gap = origin.minX - rect.maxX
+            span = rect.minY...rect.maxY
+            centre = origin.midY
+        case .down:
+            guard rect.minY >= origin.maxY - tolerance else { return nil }
+            gap = rect.minY - origin.maxY
+            span = rect.minX...rect.maxX
+            centre = origin.midX
+        case .up:
+            guard rect.maxY <= origin.minY + tolerance else { return nil }
+            gap = origin.minY - rect.maxY
+            span = rect.minX...rect.maxX
+            centre = origin.midX
+        }
+        let miss = centre < span.lowerBound ? span.lowerBound - centre : max(0, centre - span.upperBound)
+        return max(0, gap) * 4 + miss
+    }
+}
+
+enum SweepMapHitTest {
+    /// What sits under a point in the map's coordinate space: a tile, and the preview item under it
+    /// when that tile draws its contents. The 2 pt gaps belong to the tile they surround.
+    static func pointer(at location: CGPoint, in tiles: [SweepMapTile]) -> SweepMapPointer? {
+        guard let tile = tiles.first(where: { $0.rect.contains(location) }) else { return nil }
+        var child: SweepNode.ID?
+        let frame = SweepTileGeometry.visualFrame(of: tile.rect)
+        if tile.node.isDrillable, let preview = SweepTileGeometry.previewRect(in: frame.size) {
+            let local = CGPoint(x: location.x - frame.minX - preview.minX, y: location.y - frame.minY - preview.minY)
+            child = SweepTileGeometry.previewTiles(for: tile.node, in: preview.size)
+                .first { $0.rect.contains(local) }?.id
+        }
+        return SweepMapPointer(node: tile.id, child: child, source: .pointer)
+    }
+}
+
+extension SweepTileGeometry {
+    /// Where a tile is drawn inside its layout cell: inset by half the gap on every side.
+    static func visualFrame(of cell: CGRect) -> CGRect {
+        CGRect(
+            x: cell.minX + gap / 2, y: cell.minY + gap / 2,
+            width: max(0.5, cell.width - gap), height: max(0.5, cell.height - gap))
+    }
+
+    /// The next level inside a folder tile, compacted like a level of its own so drawing and
+    /// hit-testing agree.
+    static func previewTiles(for node: SweepNode, in size: CGSize) -> [SweepMapTile] {
+        layout(SweepMapCompaction.layout(for: node, in: size).mapItems, in: CGRect(origin: .zero, size: size))
+    }
+
+    /// The current level as drawn in a map of this size.
+    static func levelTiles(for node: SweepNode, in size: CGSize) -> [SweepMapTile] {
+        layout(SweepMapCompaction.layout(for: node, in: size).mapItems, in: CGRect(origin: .zero, size: size))
+    }
+}
+
+/// A level as the map draws it and the list shows it.
+struct SweepLevelLayout: Equatable {
+    /// Drawn on the map, largest first: real items and at most one 「其余」 node.
+    let mapItems: [SweepNode]
+    /// Real items folded into the 「其余」 node, largest first.
+    let folded: [SweepNode]
+    /// Items with no readable or no positive size: listed after everything else, never drawn.
+    let undrawn: [SweepNode]
+
+    /// The 「其余」 tile, when the map draws one. It holds the folded items and the scanner's own
+    /// aggregate as children, has no path and is never selectable.
+    var rest: SweepNode? { mapItems.first { $0.kind == .aggregate } }
+}
+
+enum SweepMapCompaction {
+    /// A tile smaller than 24 × 24 pt can show neither a name nor a mark, and is a poor pointer
+    /// target; the map folds such items instead of drawing slivers.
+    static let minimumTileArea: CGFloat = 576
+
+    /// Folds the tail of items too small for a tile of their own into one neutral 「其余」 node,
+    /// together with the scanner's aggregate. A single small item stays as it is unless an
+    /// aggregate is there to take it, so folding never just swaps one small tile for another.
+    static func layout(for level: SweepNode, in size: CGSize) -> SweepLevelLayout {
+        var measured: [SweepNode] = []
+        var aggregates: [SweepNode] = []
+        var undrawn: [SweepNode] = []
+        for child in level.children {
+            if child.kind == .aggregate, (child.allocated ?? 0) > 0 {
+                aggregates.append(child)
+            } else if child.kind != .aggregate, child.usage != nil {
+                measured.append(child)
+            } else {
+                undrawn.append(child)
+            }
+        }
+        measured.sort(by: isLarger)
+
+        let area = Double(max(0, size.width) * max(0, size.height))
+        let total = Double(sum(measured + aggregates).allocated)
+        var foldStart = measured.count
+        if area > 0, total > 0 {
+            foldStart = measured.firstIndex {
+                area * Double($0.allocated ?? 0) / total < Double(minimumTileArea)
+            } ?? measured.count
+        }
+        let tail = measured[foldStart...]
+        let folds = level.url != nil && (tail.count >= 2 || (!tail.isEmpty && !aggregates.isEmpty))
+
+        guard folds, let parent = level.url else {
+            undrawn.append(contentsOf: measured.filter { ($0.allocated ?? 0) <= 0 })
+            let drawn = measured.filter { ($0.allocated ?? 0) > 0 } + aggregates
+            return SweepLevelLayout(mapItems: drawn.sorted(by: isLarger), folded: [], undrawn: undrawn)
+        }
+        let folded = Array(tail)
+        let members = folded + aggregates
+        let usage = sum(members)
+        let rest = SweepNode(
+            id: .aggregate(parent: parent), name: "", kind: .aggregate,
+            usage: SweepUsage(allocated: usage.allocated, logical: usage.logical),
+            isComplete: members.allSatisfy(\.isComplete),
+            // Same measure as the scanner's own aggregate: every item inside, counted recursively.
+            itemCount: members.reduce(0) { total, node in
+                let sum = total.addingReportingOverflow(max(0, node.itemCount))
+                return sum.overflow ? .max : sum.partialValue
+            },
+            children: members, category: .other, safety: .protectedReadOnly)
+        let drawn = Array(measured[..<foldStart]) + [rest]
+        return SweepLevelLayout(mapItems: drawn.sorted(by: isLarger), folded: folded, undrawn: undrawn)
+    }
+
+    /// Largest first; equal sizes by name so the order never shuffles between renders.
+    private static func isLarger(_ left: SweepNode, _ right: SweepNode) -> Bool {
+        let a = left.allocated ?? 0
+        let b = right.allocated ?? 0
+        return a == b ? left.name.localizedStandardCompare(right.name) == .orderedAscending : a > b
+    }
+
+    private static func sum(_ nodes: [SweepNode]) -> (allocated: Int64, logical: Int64) {
+        nodes.reduce((allocated: Int64(0), logical: Int64(0))) { total, node in
+            let allocated = total.allocated.addingReportingOverflow(max(0, node.usage?.allocated ?? 0))
+            let logical = total.logical.addingReportingOverflow(max(0, node.usage?.logical ?? 0))
+            return (allocated.overflow ? .max : allocated.partialValue, logical.overflow ? .max : logical.partialValue)
+        }
+    }
+}

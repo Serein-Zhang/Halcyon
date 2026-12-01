@@ -1,0 +1,276 @@
+import AppKit
+import HalcyonCore
+import HalcyonPlatform
+import HalcyonUI
+import SwiftUI
+
+struct SweepNodeRow: View {
+    let node: SweepNode
+    @ObservedObject var model: SweepViewModel
+    let referenceAllocated: Int64?
+    var tint: Color?
+    var isHighlighted = false
+    var isCompact = false
+    var isRestExpanded: Bool?
+    var onRevealRest: (() -> Void)?
+    var onHoverChange: ((Bool) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovering = false
+
+    private var selectionState: SweepViewModel.NodeSelectionState { model.selectionState(for: node) }
+    private var explanation: SweepSelectionExplanation? {
+        SweepSelectionExplanation.reason(for: node, state: selectionState)
+    }
+    private var explanationText: String {
+        guard let explanation else { return "" }
+        return String(localized: "\(explanation.title)。\(explanation.detail)")
+    }
+    private var sizeLabel: SweepSizeLabel { SweepFormat.size(node.usage, isComplete: node.isComplete) }
+    private var isSelected: Bool { selectionState == .selected }
+    private var isRemoved: Bool { selectionState == .removed }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
+            selectionControl
+                .frame(width: 18, height: 20)
+            nodeIcon
+                .frame(width: 18, height: 20)
+
+            Button(action: activateRow) {
+                HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: DesignTokens.Spacing.x1) {
+                            rowName
+                                .font(DesignTokens.TypeSize.bodyFont)
+                                .foregroundStyle(isRemoved ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                                .strikethrough(isRemoved)
+                            if isRemoved {
+                                Text(String(localized: "已移除"))
+                                    .font(DesignTokens.TypeSize.metadataFont)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .fixedSize()
+                            }
+                        }
+                        if !isCompact {
+                            Text(metadata)
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if node.safety == .resetsApplicationState {
+                        HStack(spacing: 2) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(isCompact ? String(localized: "会重置") : String(localized: "会重置应用状态"))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                        }
+                        .foregroundStyle(DesignTokens.Colors.statusAttention)
+                        .fixedSize()
+                        .help(String(localized: "会重置应用状态"))
+                        .accessibilityLabel(String(localized: "会重置应用状态"))
+                    }
+
+                    VStack(alignment: .trailing, spacing: 3) {
+                        HStack(spacing: DesignTokens.Spacing.x1) {
+                            if let tint { SweepSwatch(color: tint) }
+                            Text(sizeLabel.text)
+                                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                                .foregroundStyle(sizeLabel.isUnknown
+                                    ? (contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                                    : DesignTokens.Colors.textPrimary)
+                                .fixedSize()
+                                .accessibilityLabel(sizeLabel.accessibilityText)
+                        }
+                        SweepAllocationBar(
+                            value: node.usage?.allocated, total: referenceAllocated,
+                            tint: tint ?? node.category.color, height: 3, width: isCompact ? 40 : 72)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .frame(width: 10)
+                        .opacity(node.isDrillable ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(node.displayName)
+            .accessibilityValue(accessibilityValue)
+            .accessibilityHint(Text(rowHint))
+            .help(explanationText)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x1)
+        .padding(.vertical, isCompact ? 4 : DesignTokens.Spacing.x2)
+        .frame(minHeight: isCompact ? 36 : 44)
+        .background(
+            isHovering || isHighlighted
+                ? (contrast == .increased ? DesignTokens.Colors.pressFill : DesignTokens.Colors.hoverFill)
+                : Color.clear,
+            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+        .onHover { hovering in
+            withAnimation(DesignTokens.Motion.animation(
+                for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
+                isHovering = hovering
+            }
+            onHoverChange?(hovering)
+        }
+        .contextMenu {
+            if node.isDrillable {
+                Button {
+                    activateRow()
+                } label: {
+                    Label(String(localized: "进入"), systemImage: "folder")
+                }
+                .disabled(model.isBusy)
+            }
+            switch selectionState {
+            case .selectable, .selected:
+                Button {
+                    model.setSelected(!isSelected, node: node)
+                } label: {
+                    Label(
+                        isSelected ? String(localized: "移出清理") : String(localized: "加入清理"),
+                        systemImage: isSelected ? "checkmark.circle" : "plus.circle")
+                }
+                .disabled(model.isBusy)
+            default:
+                EmptyView()
+            }
+            if let url = node.url {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } label: {
+                    Label(String(localized: "在访达中显示"), systemImage: "arrow.up.forward.app")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var selectionControl: some View {
+        switch selectionState {
+        case .selectable, .selected:
+            Button { model.setSelected(!isSelected, node: node) } label: {
+                SweepSelectionMark(isSelected: isSelected)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isBusy)
+            .help(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
+            .accessibilityLabel(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
+        case .coveredByAncestor:
+            SweepSelectionMark(isSelected: true, isCovered: true)
+                .accessibilityHidden(false)
+                .help(explanationText)
+                .accessibilityLabel(explanation?.title ?? "")
+                .accessibilityValue(explanationText)
+        case .unavailable(.aggregate):
+            if let isRestExpanded, let onRevealRest {
+                Button {
+                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                        onRevealRest()
+                    }
+                } label: {
+                    Image(systemName: isRestExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isBusy)
+                .help(explanationText)
+                .accessibilityLabel(isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目"))
+                .accessibilityValue(explanationText)
+            } else {
+                Color.clear.accessibilityHidden(true)
+            }
+        case .unavailable(.preview):
+            Color.clear.accessibilityHidden(true)
+        default:
+            Image(systemName: explanation?.symbol ?? "circle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                .help(explanationText)
+                .accessibilityLabel(explanation?.title ?? "")
+                .accessibilityValue(explanationText)
+        }
+    }
+
+    @ViewBuilder
+    private var nodeIcon: some View {
+        if let owner = node.owner {
+            SweepOwnerIcon(
+                owner: owner, size: 18, fallbackSymbol: node.kindSymbol,
+                fallbackTint: tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
+        } else {
+            Image(systemName: node.kindSymbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var rowName: some View {
+        if node.kind == .aggregate {
+            ViewThatFits(in: .horizontal) {
+                Text(node.displayName).fixedSize()
+                Text(String(localized: "其余")).fixedSize()
+            }
+        } else {
+            Text(node.displayName)
+                .lineLimit(1)
+                .truncationMode(node.nameTruncation)
+        }
+    }
+
+    private var metadata: String {
+        if let explanation, explanation.kind != .scanPreview { return explanation.title }
+        var parts: [String] = []
+        if let owner = node.owner { parts.append(owner.name) }
+        parts.append(node.category.title)
+        return parts.joined(separator: " · ")
+    }
+
+    private var accessibilityValue: String {
+        var parts = [sizeLabel.accessibilityText]
+        if node.safety == .resetsApplicationState { parts.append(String(localized: "会重置应用状态")) }
+        if explanation == nil, node.isTrashOnly { parts.append(String(localized: "只能移入废纸篓，不能直接删除")) }
+        if explanation != nil { parts.append(explanationText) }
+        return parts.joined(separator: "。")
+    }
+
+    private var rowHint: String {
+        if let isRestExpanded {
+            return isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目")
+        }
+        if node.isDrillable { return String(localized: "进入此文件夹") }
+        if explanation != nil { return explanationText }
+        return isSelected ? String(localized: "取消清理选择") : String(localized: "切换清理选择")
+    }
+
+    private func activateRow() {
+        guard !model.isBusy else { return }
+        let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
+        if let onRevealRest {
+            withAnimation(animation) { onRevealRest() }
+        } else if node.isDrillable {
+            withAnimation(animation) { model.drill(into: node) }
+        } else {
+            withAnimation(animation) {
+                switch selectionState {
+                case .selectable: model.setSelected(true, node: node)
+                case .selected: model.setSelected(false, node: node)
+                default: break
+                }
+            }
+        }
+    }
+}
+

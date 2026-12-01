@@ -5,12 +5,22 @@ import UniformTypeIdentifiers
 
 struct SweepView: View {
     @Environment(\.sweepService) private var service
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model: SweepViewModel
     @State private var availability: ModuleBackendAvailability?
     @State private var target: SweepScanTarget = .startupVolume
     @State private var folder: URL?
     @State private var choosingFolder = false
     @State private var folderError: String?
+    @State private var confirmingIndexClear = false
+    @State private var isClearingIndex = false
+    @State private var indexMessage: IndexMessage?
+
+    private struct IndexMessage: Identifiable {
+        let id = UUID()
+        let title: String
+        let detail: String?
+    }
 
     init(model: SweepViewModel = SweepViewModel()) {
         _model = StateObject(wrappedValue: model)
@@ -20,6 +30,18 @@ struct SweepView: View {
 
     private var canBeginScan: Bool {
         capability == .ready && model.canStartScan && (target != .folder || folder != nil)
+    }
+
+    private var isRescan: Bool {
+        switch (target, model.scanScope) {
+        case (.startupVolume, .some(.startupVolume)):
+            return true
+        case (.folder, .some(.folder(let scannedFolder))):
+            guard let folder else { return false }
+            return folder.standardizedFileURL.path == scannedFolder.standardizedFileURL.path
+        default:
+            return false
+        }
     }
 
     var body: some View {
@@ -40,7 +62,22 @@ struct SweepView: View {
                 SweepBasketBar(model: model, service: service)
             }
         }
-        .onAppear { availability = service.availability }
+        .onAppear {
+            availability = service.availability
+            switch model.scanScope {
+            case .some(.startupVolume):
+                target = .startupVolume
+                folder = nil
+            case .some(.folder(let url)):
+                target = .folder
+                folder = url
+            case .none:
+                break
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { availability = service.availability }
+        }
         .onDisappear { model.cancelScan() }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
@@ -62,6 +99,21 @@ struct SweepView: View {
                     onConfirm: { _ = model.confirmDirectDeletion(using: service) },
                     onCancel: { model.dismissDirectDeletion() })
             }
+        }
+        .confirmationDialog(
+            String(localized: "清除本地索引？"),
+            isPresented: $confirmingIndexClear
+        ) {
+            Button(String(localized: "清除索引"), role: .destructive, action: clearIndex)
+            Button(String(localized: "取消"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "索引只记录各文件夹的大小与目录结构，不含任何文件内容，用来在下次扫描时先显示上次的结果。清除后不影响你的文件，下次扫描会从头计量。"))
+        }
+        .alert(item: $indexMessage) { message in
+            Alert(
+                title: Text(message.title),
+                message: message.detail.map(Text.init),
+                dismissButton: .default(Text(String(localized: "好"))))
         }
     }
 
@@ -110,12 +162,37 @@ struct SweepView: View {
                 Button(action: startScan) {
                     Label(
                         scanButtonTitle,
-                        systemImage: model.scanScope == nil ? "play.fill" : "arrow.clockwise")
+                        systemImage: isRescan ? "arrow.clockwise" : "play.fill")
                         .frame(height: 22)
                 }
                 .controlSize(.small)
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!canBeginScan)
+            }
+
+            if service.supportsScanIndex {
+                Menu {
+                    Button(String(localized: "清除本地索引…")) { confirmingIndexClear = true }
+                        .disabled(model.isBusy || isClearingIndex)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .tint(DesignTokens.Colors.textSecondary)
+                .frame(width: 30, height: 30)
+                .background(
+                    DesignTokens.Colors.hoverFill,
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                        .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .help(String(localized: "更多…"))
+                .accessibilityLabel(String(localized: "更多…"))
             }
         }
         .fixedSize()
@@ -129,26 +206,41 @@ struct SweepView: View {
                 target: target, folder: folder,
                 availability: capability, folderError: folderError)
         case .scanning:
-            SweepScanningCard(progress: model.scanProgress)
+            SweepScanProgressPanel(
+                items: model.scanProgress?.items,
+                allocated: model.scanProgress?.usage.allocated,
+                logical: model.scanProgress?.usage.logical,
+                startedAt: model.scanStartedAt,
+                currentPath: model.scanProgress?.currentPath)
+            if let preview = model.scanPreview {
+                SweepScanPreviewCard(preview: preview, model: model)
+            }
         case .cancelled:
             SweepCancelledCard(canRetry: canBeginScan, onRetry: startScan)
         case .failed(let message):
             SweepFailureCard(message: message, canRetry: canBeginScan, onRetry: startScan)
         case .finished(let result):
             SweepOperationPanel(model: model, service: service)
+            SweepOverviewCard(
+                result: result,
+                scope: model.scanScope,
+                selection: model.selectionSummary,
+                resultDate: model.resultDate,
+                showsPermissionGuide: !result.root.children.isEmpty)
             if result.root.children.isEmpty {
-                SweepEmptyResultCard(coverage: result.coverage)
+                SweepEmptyResultCard(
+                    coverage: result.coverage,
+                    isRootComplete: result.root.isComplete,
+                    canRetry: canBeginScan,
+                    onRetry: startScan)
             } else {
-                SweepOverviewCard(result: result, scope: model.scanScope)
                 SweepExplorer(model: model, root: result.root)
             }
         }
     }
 
     private var scanButtonTitle: String {
-        model.scanScope == nil
-            ? String(localized: "开始扫描")
-            : String(localized: "重新扫描")
+        isRescan ? String(localized: "重新扫描") : String(localized: "开始扫描")
     }
 
     private func startScan() {
@@ -161,6 +253,23 @@ struct SweepView: View {
         case .folder:
             guard let folder else { return }
             model.start(.folder(folder), service: service)
+        }
+    }
+
+    private func clearIndex() {
+        isClearingIndex = true
+        Task {
+            defer { isClearingIndex = false }
+            do {
+                try await service.clearScanIndex()
+                indexMessage = IndexMessage(
+                    title: String(localized: "已清除本地索引"),
+                    detail: String(localized: "下次扫描会从头计量。"))
+            } catch {
+                indexMessage = IndexMessage(
+                    title: String(localized: "未能清除本地索引"),
+                    detail: (error as? SweepFailure)?.userMessage ?? error.localizedDescription)
+            }
         }
     }
 }

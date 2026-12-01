@@ -116,6 +116,25 @@ struct SweepTileLabel: Equatable {
         return Self(content: .none, clearance: .none)
     }
 
+    /// A warning mark always stays in the corner. When it would push the name off a narrow tile,
+    /// the text drops below the marks instead of beside them.
+    static func layout(for size: CGSize, selectionMark: Bool, warningMark: Bool) -> Self {
+        let extra = selectionMark && warningMark ? badgeReserve : 0
+        let beside = layout(
+            for: CGSize(width: max(0, size.width - extra), height: size.height),
+            reservesBadge: selectionMark || warningMark)
+        guard warningMark else { return beside }
+        let below = layout(
+            for: CGSize(width: size.width, height: max(0, size.height - badgeHeight)), reservesBadge: false)
+        if beside.content != .nameAndSize, below.content == .nameAndSize {
+            return Self(content: .nameAndSize, clearance: .top)
+        }
+        if beside.content == .size || beside.content == .none, below.content == .name {
+            return Self(content: .name, clearance: .top)
+        }
+        return beside
+    }
+
     /// Nested previews use smaller type, carry no corner mark and need less room.
     static func previewContent(for size: CGSize) -> Content {
         let width = size.width - 10
@@ -154,22 +173,26 @@ struct SweepMapTile: Identifiable {
     var id: SweepNode.ID { node.id }
 }
 
-/// The item under the pointer, either a tile on the current level or one drawn inside it.
-struct SweepMapHover: Equatable {
-    let node: SweepNode.ID
-    var child: SweepNode.ID?
-}
 
 enum SweepMapTone {
-    static func fill(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.46 : 0.34 }
-    static func hoverFill(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.60 : 0.46 }
-    static func frameFill(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.26 : 0.18 }
-    static func removedFill(_ scheme: ColorScheme) -> Double { 0.10 }
+    // Dark fills leave enough luminance separation for primary text, including hovered previews.
+    static func fill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        0.34 + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
+    }
+    static func hoverFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        (scheme == .dark ? 0.37 : 0.46) + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
+    }
+    static func frameFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        (scheme == .dark ? 0.22 : 0.18) + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
+    }
+    static func removedFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        0.10 + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
+    }
 
     /// Preview tiles step through three tones so neighbours separate without new hues.
-    static func previewFill(_ index: Int, _ scheme: ColorScheme) -> Double {
-        let steps: [Double] = scheme == .dark ? [0.50, 0.36, 0.43] : [0.40, 0.27, 0.33]
-        return steps[index % steps.count]
+    static func previewFill(_ index: Int, _ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        let steps: [Double] = scheme == .dark ? [0.31, 0.22, 0.27] : [0.40, 0.27, 0.33]
+        return steps[index % steps.count] + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
     }
 }
 
