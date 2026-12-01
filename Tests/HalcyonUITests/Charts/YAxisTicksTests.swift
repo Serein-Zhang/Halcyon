@@ -90,6 +90,14 @@ private struct TickDomainGenerator: RandomNumberGenerator {
     #expect(YAxisDomainCalculator.ticks(for: range, scale: scale) == YAxisDomainCalculator.ticks(for: range))
 }
 
+@Test func yAxisAutomaticScaleKeepsSingleTemperatureSampleAwayFromZero() {
+    let state = YAxisDomainCalculator.update(
+        values: [87], now: Date(timeIntervalSince1970: 1_500),
+        scale: .automatic(minimumSpan: 6))
+    #expect(state.range.contains(87))
+    #expect(!state.range.contains(0))
+}
+
 @Test func yAxisExpandsImmediatelyAndWaitsBeforeLargeShrink() {
     let start = Date(timeIntervalSince1970: 2_000)
     let scale = LiveChartScale.automatic(minimumSpan: 1, floor: 0)
