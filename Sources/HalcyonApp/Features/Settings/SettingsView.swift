@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, modules, menuBar, notifications, hotkeys, fanControl, about
+    case general, appearance, modules, menuBar, notifications, permissions, hotkeys, fanControl, about
 
     var id: Self { self }
     var title: String {
@@ -15,6 +15,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .modules: String(localized: "模块")
         case .menuBar: String(localized: "菜单栏")
         case .notifications: String(localized: "通知")
+        case .permissions: String(localized: "权限")
         case .hotkeys: String(localized: "快捷键")
         case .fanControl: String(localized: "折扇")
         case .about: String(localized: "关于")
@@ -90,6 +91,7 @@ struct SettingsView: View {
                         case .modules: modules
                         case .menuBar: MenuBarItemsSection()
                         case .notifications: notifications
+                        case .permissions: PermissionsSection()
                         case .hotkeys: HotkeysSection()
                         case .fanControl:
                             HelperSection()

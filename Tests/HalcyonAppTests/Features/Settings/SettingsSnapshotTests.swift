@@ -63,6 +63,7 @@ struct SettingsSnapshotTests {
                 .environmentObject(themeManager)
                 .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
+                .environment(\.systemPermissionReader, .snapshotFixture)
                 .defaultAppStorage(defaults)
         }
 

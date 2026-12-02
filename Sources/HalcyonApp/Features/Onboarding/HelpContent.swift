@@ -456,7 +456,7 @@ struct HelpContent: Sendable {
                 question: String(localized: "为什么拂尘的统计和「关于本机」不一样，或者有文件夹读不到？"),
                 answer: [
                     String(localized: "拂尘只统计你选择的范围，而且只在同一卷内统计；显示的是分配大小，不等于 APFS 去重后的实际占用。"),
-                    String(localized: "没有读取权限的位置会如实记为未读，而不是当成空的。在「系统设置 › 隐私与安全性 › 完全磁盘访问」中允许清晏可扩大可读范围，但系统保护目录仍只读。"),
+                    String(localized: "没有读取权限的位置会如实记为未读，而不是当成空的。在「设置 › 权限」中点「完全磁盘访问」的「打开系统设置」。若系统设置停在「隐私与安全」，请点「完全磁盘访问权限」。允许后重新打开清晏，可扩大可读范围，但系统保护目录仍只读。"),
                 ]),
             HelpQuestion(
                 id: "everyday-awake-desktop", topic: .everyday,
@@ -479,7 +479,7 @@ struct HelpContent: Sendable {
                 question: String(localized: "日常工具哪些操作需要系统权限？"),
                 answer: [
                     String(localized: "键盘清洁固定 30 秒，只屏蔽键盘，仍可用鼠标停止。它需要「辅助功能」和「输入监控」权限；「锁定屏幕」只需要「辅助功能」权限。"),
-                    String(localized: "可从日常工具页的权限提示打开相应系统设置。其余工具不需要辅助功能或输入监控权限；所有日常工具都不使用风扇后台助手。"),
+                    String(localized: "可从日常工具页的权限提示或「设置 › 权限」打开相应系统设置；清晏不会自行请求这些权限。其余工具不需要辅助功能或输入监控权限；所有日常工具都不使用风扇后台助手。"),
                     String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
                 ]),
             HelpQuestion(
@@ -501,6 +501,13 @@ struct HelpContent: Sendable {
                 question: String(localized: "如何让清晏在登录时自动打开？"),
                 answer: [
                     String(localized: "在「设置 › 通用 › 启动」中打开「登录时启动」。如果 macOS 要求批准，按提示到「系统设置 › 通用 › 登录项」中允许清晏。"),
+                ]),
+            HelpQuestion(
+                id: "privacy-permissions", topic: .privacy,
+                question: String(localized: "清晏什么时候会请求系统权限？"),
+                answer: [
+                    String(localized: "清晏不会在启动、登录或打开窗口时请求权限。完全磁盘访问、辅助功能和输入监控都是可选的，可在首次引导的「可选权限」一步或「设置 › 权限」中查看状态。只有你点按钮才会打开系统设置，由你决定是否允许；拂尘和日常工具页的权限提示也是如此。"),
+                    String(localized: "通知权限只在你打开提醒时请求。安装风扇后台助手需要的管理员授权与这些权限无关，只在首次切换到非自动风扇模式时出现。"),
                 ]),
             HelpQuestion(
                 id: "privacy-network", topic: .privacy,

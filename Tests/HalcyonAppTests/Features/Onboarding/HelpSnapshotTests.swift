@@ -81,6 +81,7 @@ struct HelpSnapshotTests {
                 .environmentObject(themeManager)
                 .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
+                .environment(\.systemPermissionReader, .snapshotFixture)
                 .defaultAppStorage(defaults)
         }
         _ = NSApplication.shared
@@ -113,7 +114,7 @@ struct HelpSnapshotTests {
                     to: directory.appendingPathComponent("help-modules-off-\(name).png"))
             }
             if requested?.contains("onboarding") ?? true {
-                for step in 0...3 {
+                for step in 0..<OnboardingView.stepCount {
                     try render(
                         hosted(OnboardingView(initialStep: step) {}),
                         size: NSSize(width: 700, height: 540), appearance: appearance,

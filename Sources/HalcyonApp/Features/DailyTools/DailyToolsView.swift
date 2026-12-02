@@ -103,7 +103,6 @@ struct DailyToolsView: View {
 /// Shared presentation; the page owns observation and hosts can supply completed readback.
 struct DailyToolsContent: View {
     @Environment(\.dailyToolsService) private var service
-    @Environment(\.openURL) private var openURL
     @ObservedObject var model: DailyToolsViewModel
     let now: () -> Date
 
@@ -510,18 +509,13 @@ struct DailyToolsContent: View {
     }
 
     private func permissionLink(_ permission: DailyToolsPermission) -> some View {
-        let title: String
-        let destination: String
-        switch permission {
-        case .accessibility:
-            title = String(localized: "打开辅助功能设置")
-            destination = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-        case .inputMonitoring:
-            title = String(localized: "打开输入监控设置")
-            destination = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
-        }
+        let title =
+            switch permission {
+            case .accessibility: String(localized: "打开辅助功能设置")
+            case .inputMonitoring: String(localized: "打开输入监控设置")
+            }
         return Button {
-            if let url = URL(string: destination) { openURL(url) }
+            SystemPermission(permission).openSettings()
         } label: {
             Label(title, systemImage: "arrow.up.forward.square")
         }
