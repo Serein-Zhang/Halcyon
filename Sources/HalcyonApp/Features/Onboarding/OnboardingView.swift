@@ -9,7 +9,7 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step: Int
 
-    private static let stepCount = 4
+    static let stepCount = 5
 
     init(initialStep: Int = 0, finish: @escaping () -> Void) {
         _step = State(initialValue: initialStep)
@@ -136,8 +136,19 @@ struct OnboardingView: View {
                 Text("到「设置 › 菜单栏 › 菜单栏项目」选择要显示的读数，到「设置 › 快捷键 › 全局快捷键」录制快捷键。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 launchAtLoginCard
+            case 3:
+                heading(title(of: 3), symbol: "lock.shield")
+                Text("下面几项权限都是可选的，不给也能正常使用清晏，只是少了对应的功能。清晏不会自行请求；点「打开系统设置」后，由你在系统设置里决定是否允许。")
+                    .font(DesignTokens.TypeSize.bodyFont)
+                SystemPermissionsList()
+                    .padding(.horizontal, DesignTokens.Spacing.cardPadding)
+                    .padding(.vertical, 2)
+                    .background(
+                        DesignTokens.Colors.surface,
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Corner.card, style: .continuous))
+                note("如果系统设置的列表里没有清晏，点「+」选择清晏，或把访达中已选中的清晏拖进列表。以后可在「设置 › 权限」中查看和更改。", symbol: "info.circle")
             default:
-                heading(title(of: 3), symbol: "hand.raised")
+                heading(title(of: 4), symbol: "hand.raised")
                 Text("清晏不收集或上传你的硬件读数、许可证或个人数据。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 note("清晏只在配置了更新源时使用 Sparkle 检查更新，启用自动下载才会自动下载更新包。可在「设置 › 关于 › 更新」中关闭自动检查。", symbol: "network")
@@ -220,6 +231,7 @@ struct OnboardingView: View {
         case 0: String(localized: "欢迎使用清晏")
         case 1: SidebarPage.fanControl.title
         case 2: String(localized: "菜单栏与登录启动")
+        case 3: String(localized: "可选权限")
         default: String(localized: "隐私")
         }
     }

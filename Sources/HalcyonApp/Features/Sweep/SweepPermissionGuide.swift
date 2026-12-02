@@ -37,9 +37,7 @@ struct SweepPermissionGuide: View {
             }
 
             Button {
-                guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-                else { return }
-                NSWorkspace.shared.open(url)
+                SystemPermission.fullDiskAccess.openSettings()
             } label: {
                 Label(String(localized: "打开隐私设置"), systemImage: "arrow.up.forward.square")
             }
