@@ -16,7 +16,7 @@
 | **系统** | macOS 13 或更高版本 |
 | **硬件** | 监测：Apple 芯片与 Intel Mac。风扇控制：原生运行的 Apple 芯片 Mac 且检测到 1–4 台风扇；`Mac17,9` 已实机验证，其他符合条件的机型为测试版。没有风扇的 Mac 也可使用「高温辅助」；调暗需要支持的内置屏 |
 | **语言** | 简体中文、English，跟随 macOS 的应用语言设置 |
-| **获取** | [下载 beta0.3 DMG](https://github.com/Serein-Zhang/Halcyon/releases/tag/beta0.3-build4)（需有仓库访问权限）或[从源码构建](#从源码构建) |
+| **获取** | [下载 beta0.3.1 DMG](https://github.com/Serein-Zhang/Halcyon/releases/tag/beta0.3.1-build5)（需有仓库访问权限）或[从源码构建](#从源码构建) |
 | **费用** | 监测免费；风扇控制需要 Pro（首次尝试控制时开始 14 天试用），购买尚未开放 |
 
 ## 当前功能
