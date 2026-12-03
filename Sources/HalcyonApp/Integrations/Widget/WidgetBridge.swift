@@ -45,12 +45,14 @@ struct WidgetSnapshot: Codable, Sendable, Equatable {
     var statusReason: String? = nil
     var pressure: Pressure? = nil
     var temperatureUnit: TemperatureUnit? = nil
+    /// The display source title, already localised by the app.
+    var temperatureSourceTitle: String? = nil
     /// Set when the app quits; the readings are then no longer current.
     var stoppedAt: Date? = nil
 
     enum CodingKeys: String, CodingKey {
         case sampledAt, temperature, fans, fanState, mode, systemWatts, temperatureHistory
-        case statusLevel, statusReason, pressure, temperatureUnit, stoppedAt
+        case statusLevel, statusReason, pressure, temperatureUnit, temperatureSourceTitle, stoppedAt
     }
 
     /// Readings older than this are shown as「—」with their sample time.
@@ -79,6 +81,7 @@ extension WidgetSnapshot {
         statusReason = optional(String.self, .statusReason).flatMap { $0.isEmpty ? nil : $0 }
         pressure = optional(String.self, .pressure).flatMap(Pressure.init(rawValue:))
         temperatureUnit = optional(String.self, .temperatureUnit).flatMap(TemperatureUnit.init(rawValue:))
+        temperatureSourceTitle = optional(String.self, .temperatureSourceTitle).flatMap { $0.isEmpty ? nil : $0 }
         stoppedAt = optional(Date.self, .stoppedAt)
     }
 }
@@ -133,6 +136,7 @@ struct WidgetReadings: Equatable, Sendable {
     let statusReason: String?
     let mode: String?
     let temperature: Double?
+    let temperatureSourceTitle: String?
     let unit: WidgetSnapshot.TemperatureUnit
     let fans: WidgetFanReading
     let pressure: WidgetSnapshot.Pressure?
@@ -153,6 +157,7 @@ struct WidgetReadings: Equatable, Sendable {
             statusReason = nil
             mode = nil
             temperature = nil
+            temperatureSourceTitle = nil
             fans = .unknown
             pressure = nil
             systemWatts = nil
@@ -163,6 +168,7 @@ struct WidgetReadings: Equatable, Sendable {
         statusReason = snapshot.statusLevel == nil ? nil : snapshot.statusReason
         mode = snapshot.mode
         temperature = snapshot.temperature
+        temperatureSourceTitle = snapshot.temperatureSourceTitle
         fans = WidgetFanReading(snapshot)
         pressure = snapshot.pressure
         systemWatts = snapshot.systemWatts
@@ -255,8 +261,8 @@ import WidgetKit
 
 /// Owned by AppDelegate and fed once per hardware sample. It never asks for extra sampling: it folds
 /// each sample into a per-minute temperature history and writes the shared file (then reloads the
-/// widget timelines) at most once a minute, sooner only when the status word, fan mode, fan state or
-/// thermal pressure changes. On quit it marks the file as stopped.
+/// widget timelines) at most once a minute, sooner only when the selected temperature source, status
+/// word, fan mode, fan state or thermal pressure changes. On quit it marks the file as stopped.
 @MainActor
 final class WidgetBridge: NSObject {
     static let writeInterval: TimeInterval = 60
@@ -314,22 +320,28 @@ final class WidgetBridge: NSObject {
         }
         record(
             WidgetSnapshot(
-                sampledAt: snapshot.sampledAt, temperature: (snapshot.temperature?.celsius).finite,
+                sampledAt: snapshot.sampledAt, temperature: (snapshot.primaryTemperature?.celsius).finite,
                 fans: fans, fanState: fanState, mode: status.title(presets: presets, curves: curves),
                 systemWatts: snapshot.power.systemWatts.finite, temperatureHistory: [],
                 statusLevel: statusWord.map { WidgetSnapshot.StatusLevel($0.level) },
                 statusReason: statusWord?.reason,
-                pressure: WidgetSnapshot.Pressure(rawValue: snapshot.pressure.rawValue)),
+                pressure: WidgetSnapshot.Pressure(rawValue: snapshot.pressure.rawValue),
+                temperatureSourceTitle: snapshot.primaryTemperatureSource.title),
             now: Date())
     }
 
     /// Folds one sample into the history and writes when due. `reading.temperatureHistory` is ignored.
     func record(_ reading: WidgetSnapshot, now: Date) {
+        if let latest, latest.temperatureSourceTitle != reading.temperatureSourceTitle {
+            bucket = nil
+            closedHistory.removeAll(keepingCapacity: true)
+        }
         accumulate(date: reading.sampledAt, celsius: reading.temperature)
         latest = reading
         let changed = lastWritten.map {
             $0.statusLevel != reading.statusLevel || $0.mode != reading.mode
                 || $0.fanState != reading.fanState || $0.pressure != reading.pressure
+                || $0.temperatureSourceTitle != reading.temperatureSourceTitle
         } ?? true
         let due: Bool
         if let lastWrite, now >= lastWrite {

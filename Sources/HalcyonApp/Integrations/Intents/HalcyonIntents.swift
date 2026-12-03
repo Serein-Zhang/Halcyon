@@ -41,18 +41,22 @@ struct SetFanModeIntent: AppIntent {
 }
 
 struct GetChipTemperatureIntent: AppIntent {
-    static let title = LocalizedStringResource("获取芯片温度", table: "HalcyonIntents")
+    static let title = LocalizedStringResource("获取主温度", table: "HalcyonIntents")
     static let description = IntentDescription(
-        LocalizedStringResource("获取最新采样的芯片温度，单位为摄氏度。", table: "HalcyonIntents"))
+        LocalizedStringResource("获取设置中所选温度来源的最新读数，单位为摄氏度。", table: "HalcyonIntents"))
     static let openAppWhenRun = true
 
     @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<Double> {
+    func perform() async throws -> some IntentResult & ReturnsValue<Double> & ProvidesDialog {
         guard let bridge = IntentBridgeRegistry.bridge else { throw HalcyonIntentError.appNotReady }
-        guard let temperature = bridge.snapshot?.temperature?.celsius, temperature.isFinite else {
-            throw HalcyonIntentError.temperatureUnavailable
-        }
-        return .result(value: temperature)
+        guard let snapshot = bridge.snapshot, let temperature = snapshot.primaryTemperature?.celsius,
+            temperature.isFinite
+        else { throw HalcyonIntentError.temperatureUnavailable }
+        let reading = temperature.formatted(.number.precision(.fractionLength(0...1)))
+        let source = snapshot.primaryTemperatureSource.title
+        return .result(
+            value: temperature,
+            dialog: IntentDialog(LocalizedStringResource("主温度：\(reading) °C（\(source)）", table: "HalcyonIntents")))
     }
 }
 
@@ -155,8 +159,8 @@ struct HalcyonShortcuts: AppShortcutsProvider {
             shortTitle: LocalizedStringResource("设置风扇模式", table: "HalcyonIntents"), systemImageName: "fanblades")
         AppShortcut(
             intent: GetChipTemperatureIntent(),
-            phrases: ["用 \(.applicationName) 获取芯片温度", "Get chip temperature with \(.applicationName)"],
-            shortTitle: LocalizedStringResource("芯片温度", table: "HalcyonIntents"), systemImageName: "thermometer.medium")
+            phrases: ["用 \(.applicationName) 获取主温度", "Get primary temperature with \(.applicationName)"],
+            shortTitle: LocalizedStringResource("主温度", table: "HalcyonIntents"), systemImageName: "thermometer.medium")
         AppShortcut(
             intent: GetFanSpeedsIntent(),
             phrases: ["用 \(.applicationName) 获取风扇转速", "Get fan speed with \(.applicationName)"],

@@ -195,6 +195,25 @@ struct WidgetBridgeWriteTests {
     }
 
     @Test
+    func changingPrimaryTemperatureSourceRefreshesWidgetAndRestartsItsTrend() throws {
+        let harness = try Harness()
+        let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
+        var chip = reading(0, celsius: 60)
+        chip.temperatureSourceTitle = "Chip peak"
+        bridge.record(chip, now: chip.sampledAt)
+
+        var cpu = reading(5, celsius: 47)
+        cpu.temperatureSourceTitle = "CPU average"
+        bridge.record(cpu, now: cpu.sampledAt)
+
+        let written = try #require(harness.written)
+        let readings = WidgetReadings(written, at: cpu.sampledAt)
+        #expect(readings.temperatureSourceTitle == "CPU average")
+        #expect(readings.temperature == 47)
+        #expect(readings.history.map(\.celsius) == [47])
+    }
+
+    @Test
     func historyKeepsTheLastHour() throws {
         let harness = try Harness()
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}

@@ -11,14 +11,14 @@
 "预设或曲线名称" = "Preset or Curve Name";
 "仅在按名称选择预设或曲线时填写。" = "Required only for a preset or curve selected by name.";
 "设置风扇模式为 ${mode}" = "Set fan mode to ${mode}";
-"获取芯片温度" = "Get Chip Temperature";
-"获取最新采样的芯片温度，单位为摄氏度。" = "Get the latest chip temperature in degrees Celsius.";
+"获取主温度" = "Get Primary Temperature";
+"获取设置中所选温度来源的最新读数，单位为摄氏度。" = "Get the latest temperature in degrees Celsius from the source selected in Settings.";
 "获取风扇转速" = "Get Fan Speeds";
 "按风扇编号顺序获取最新实测转速，单位为 RPM。" = "Get the latest fan speeds in RPM, ordered by fan number.";
-"芯片温度" = "Chip Temperature";
+"主温度" = "Primary Temperature";
 "风扇转速" = "Fan Speeds";
 "清晏尚未准备好，请先打开应用并等待采样。" = "Halcyon is not ready. Open the app and wait for a sample.";
-"当前无法读取芯片温度。" = "The chip temperature is currently unavailable.";
+"当前无法读取所选来源的主温度。" = "The selected temperature source is currently unavailable.";
 "当前无法读取所有风扇的转速。" = "One or more fan speeds are currently unavailable.";
 "保持唤醒模式" = "Keep Awake Mode";
 "仅系统" = "System Only";
@@ -33,3 +33,4 @@
 "获取保持唤醒状态" = "Get Keep Awake Status";
 "检查清晏是否正在保持唤醒。" = "Check whether Halcyon is currently keeping your Mac awake.";
 "保持唤醒状态" = "Keep Awake Status";
+"主温度：%@ °C（%@）" = "Primary temperature: %@ °C (%@)";

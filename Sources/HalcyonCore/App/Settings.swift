@@ -12,6 +12,8 @@ package enum SettingsKey {
     package static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
     package static let historyLength = "halcyon.settings.historyMinutes"
     package static let chartRange = "halcyon.settings.chartRangeMinutes"
+    package static let primaryTemperatureSource = "halcyon.settings.primaryTemperatureSource"
+    package static let longHistoryEnabled = "halcyon.settings.longHistoryEnabled"
     package static let highTemperatureAlertEnabled = "halcyon.settings.highTemperatureAlert.enabled"
     package static let highTemperatureThreshold = "halcyon.settings.highTemperatureAlert.thresholdCelsius"
     package static let menuBarSensorID = "halcyon.settings.menuBarSensorID"
@@ -113,6 +115,8 @@ package struct AppSettings: Equatable, Sendable {
     var menuBarDisplay = MenuBarDisplay.temperatureAndRPM
     package var samplingInterval = SamplingInterval.twoSeconds
     package var historyLength = HistoryLength.thirtyMinutes
+    package var primaryTemperatureSource = PrimaryTemperatureSource.chipMaximum
+    package var longHistoryEnabled = false
     var highTemperatureAlertEnabled = false
     var menuBarSensorID = ""
     var favoriteSensorIDs: [String] = []
@@ -144,6 +148,12 @@ package struct AppSettings: Equatable, Sendable {
         {
             historyLength = value
         }
+        if let raw = defaults.string(forKey: SettingsKey.primaryTemperatureSource),
+            let source = PrimaryTemperatureSource(rawValue: raw)
+        {
+            primaryTemperatureSource = source
+        }
+        longHistoryEnabled = defaults.bool(forKey: SettingsKey.longHistoryEnabled)
         menuBarSensorID = defaults.string(forKey: SettingsKey.menuBarSensorID) ?? ""
         favoriteSensorIDs = defaults.stringArray(forKey: SettingsKey.favoriteSensorIDs) ?? []
         if let stored = defaults.dictionary(forKey: SettingsKey.sensorThresholds) {

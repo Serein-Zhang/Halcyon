@@ -153,7 +153,7 @@ package enum StatusWordCalculator {
         if sustained(
             in: history, endingAt: now, duration: sustainedCriticalTemperatureInterval,
             current: temperature, threshold: sustainedCriticalTemperatureThreshold, inclusive: true,
-            value: { $0.temperature })
+            value: { $0.fixedTemperature })
         {
             return .elevated(reason: String(localized: "温度持续达到 95 °C，请立即检查负载与散热。"))
         }
@@ -179,7 +179,7 @@ package enum StatusWordCalculator {
         }
         if sustained(
             in: history, endingAt: now, duration: sustainedTemperatureInterval,
-            current: temperature, threshold: sustainedTemperatureThreshold, value: { $0.temperature })
+            current: temperature, threshold: sustainedTemperatureThreshold, value: { $0.fixedTemperature })
         {
             return .attention(reason: String(localized: "温度持续偏高，请检查当前负载与散热。"))
         }

@@ -70,6 +70,11 @@ private struct CounterSnapshot<Key: Hashable> {
     let time: TimeInterval
     let counters: [Key: ByteCounters]
 }
+struct NetworkInterfaceIdentity: Hashable {
+    let name: String
+    let index: UInt32
+    let linkState: UInt32
+}
 
 /// Uses only read-only Mach, Darwin and IOKit queries. Unavailable or sandbox-denied sources
 /// remain nil. All delta measurements use monotonic uptime and need a previous successful read.
@@ -78,8 +83,9 @@ final class SystemMetricsSampler {
     private let levels = SystemMetricsSampler.performanceLevels()
     private lazy var coreCounts = Self.classifyCoreCounts(levels)
     private var previousDisk: CounterSnapshot<UInt64>?
-    private var previousNetwork: CounterSnapshot<String>?
+    private var previousNetwork: CounterSnapshot<NetworkInterfaceIdentity>?
     private var diskServices: [io_object_t]?
+    private var diskRegistryIDs: [UInt64]?
     private var gpuServices: [io_object_t]?
     private var physicalInterfaces: Set<String>?
     private var registryRefreshTime: TimeInterval?
@@ -267,9 +273,20 @@ final class SystemMetricsSampler {
         let disks = Self.services(matching: "IOBlockStorageDriver")
         let gpus = Self.services(matching: "IOAccelerator")
         let interfaces = Self.services(matching: "IOEthernetInterface")
+        let registryIDs: [UInt64]? = disks.flatMap { services in
+            var ids: [UInt64] = []
+            ids.reserveCapacity(services.count)
+            for service in services {
+                var id: UInt64 = 0
+                guard IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS else { return nil }
+                ids.append(id)
+            }
+            return ids
+        }
         diskServices?.forEach { IOObjectRelease($0) }
         gpuServices?.forEach { IOObjectRelease($0) }
         diskServices = disks
+        diskRegistryIDs = registryIDs
         gpuServices = gpus
         if let interfaces {
             var names = Set<String>()
@@ -287,12 +304,11 @@ final class SystemMetricsSampler {
     }
 
     private func readDiskCounters() -> [UInt64: ByteCounters]? {
-        guard let diskServices, !diskServices.isEmpty else { return nil }
+        guard let diskServices, !diskServices.isEmpty,
+              let diskRegistryIDs, diskRegistryIDs.count == diskServices.count else { return nil }
         var counters: [UInt64: ByteCounters] = [:]
-        for service in diskServices {
-            var id: UInt64 = 0
-            guard IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS,
-                  let stats = IORegistryEntryCreateCFProperty(service, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+        for (service, id) in zip(diskServices, diskRegistryIDs) {
+            guard let stats = IORegistryEntryCreateCFProperty(service, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
                   let read = stats["Bytes (Read)"] as? NSNumber,
                   let written = stats["Bytes (Write)"] as? NSNumber else { return nil }
             counters[id] = ByteCounters(read: read.uint64Value, written: written.uint64Value)
@@ -300,12 +316,12 @@ final class SystemMetricsSampler {
         return counters
     }
 
-    private func readNetworkCounters() -> [String: ByteCounters]? {
+    private func readNetworkCounters() -> [NetworkInterfaceIdentity: ByteCounters]? {
         guard let physicalInterfaces, !physicalInterfaces.isEmpty else { return nil }
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0, let first else { return nil }
         defer { freeifaddrs(first) }
-        var counters: [String: ByteCounters] = [:]
+        var counters: [NetworkInterfaceIdentity: ByteCounters] = [:]
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let entry = cursor {
             defer { cursor = entry.pointee.ifa_next }
@@ -315,17 +331,30 @@ final class SystemMetricsSampler {
                   let namePointer = item.ifa_name, let data = item.ifa_data else { continue }
             let name = String(cString: namePointer)
             guard physicalInterfaces.contains(name) else { continue }
-            let index = if_nametoindex(name)
+            let index = Self.linkInterfaceIndex(from: address, name: name)
             guard index != 0 else { return nil }
             let stats = data.assumingMemoryBound(to: if_data.self).pointee
             // Rebaseline on observed link-state changes. Some drivers update ifi_lastchange
             // every second, so it is not a stable interface identity. More than one full
             // 4 GiB wrap between samples cannot be inferred from the 32-bit counters.
             let state = item.ifa_flags & (UInt32(IFF_UP) | UInt32(IFF_RUNNING))
-            let identity = "\(name):\(index):\(state)"
+            let identity = NetworkInterfaceIdentity(name: name, index: index, linkState: state)
             counters[identity] = ByteCounters(read: UInt64(stats.ifi_ibytes), written: UInt64(stats.ifi_obytes))
         }
         return counters.isEmpty ? nil : counters
+    }
+    /// Reads the `sockaddr_dl` index when its field is present and aligned; unusual malformed
+    /// entries retain the existing name-based lookup as a conservative fallback.
+    private static func linkInterfaceIndex(from address: UnsafeMutablePointer<sockaddr>, name: String) -> UInt32 {
+        guard let indexOffset = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_index),
+              Int(address.pointee.sa_len) >= indexOffset + MemoryLayout<UInt16>.size,
+              UInt(bitPattern: UnsafeRawPointer(address)) % UInt(MemoryLayout<sockaddr_dl>.alignment) == 0 else {
+            return if_nametoindex(name)
+        }
+        let index = address.withMemoryRebound(to: sockaddr_dl.self, capacity: 1) {
+            UInt32($0.pointee.sdl_index)
+        }
+        return index == 0 ? if_nametoindex(name) : index
     }
 
     private func primaryInterface() -> String? {

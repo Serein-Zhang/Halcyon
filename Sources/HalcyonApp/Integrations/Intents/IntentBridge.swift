@@ -25,7 +25,7 @@ enum HalcyonIntentError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .appNotReady: String(localized: "清晏尚未准备好，请先打开应用并等待采样。", table: "HalcyonIntents")
-        case .temperatureUnavailable: String(localized: "当前无法读取芯片温度。", table: "HalcyonIntents")
+        case .temperatureUnavailable: String(localized: "当前无法读取所选来源的主温度。", table: "HalcyonIntents")
         case .fansUnavailable: String(localized: "当前无法读取所有风扇的转速。", table: "HalcyonIntents")
         }
     }

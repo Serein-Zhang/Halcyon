@@ -242,13 +242,14 @@ struct HalcyonWidgetContent: View {
 
     private func temperatureBlock(size: CGFloat) -> some View {
         let text = WidgetFormat.temperature(readings.temperature, unit: readings.unit)
+        let title = readings.temperatureSourceTitle
         return VStack(alignment: .leading, spacing: 1) {
-            label("芯片温度")
+            label("主温度", value: title)
             reading(text, unit: WidgetFormat.unitSymbol(readings.unit), size: size,
                     color: palette.temperature(readings.temperature))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("芯片温度")
+        .accessibilityLabel(title.map { Text(verbatim: $0) } ?? Text("主温度"))
         .accessibilityValue(text.map { "\($0) \(WidgetFormat.unitSymbol(readings.unit))" } ?? String(localized: "不可读"))
     }
 
@@ -364,8 +365,8 @@ struct HalcyonWidgetContent: View {
             : date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    private func label(_ key: LocalizedStringKey) -> some View {
-        Text(key)
+    private func label(_ key: LocalizedStringKey, value: String? = nil) -> some View {
+        (value.map { Text(verbatim: $0) } ?? Text(key))
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(palette.secondary)
             .lineLimit(1)
@@ -663,7 +664,7 @@ struct HalcyonWidget: Widget {
             HalcyonWidgetView(entry: entry)
         }
         .configurationDisplayName("清晏监测")
-        .description("查看状态词、芯片温度、风扇实际转速与系统热压力。")
+        .description("查看状态词、主温度、风扇实际转速与系统热压力。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }

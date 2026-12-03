@@ -1,7 +1,7 @@
 "用 ${applicationName} 设置风扇模式" = "Set the fan mode in ${applicationName}";
 "Set fan mode with ${applicationName}" = "Set fan mode with ${applicationName}";
-"用 ${applicationName} 获取芯片温度" = "Get the chip temperature in ${applicationName}";
-"Get chip temperature with ${applicationName}" = "Get chip temperature with ${applicationName}";
+"用 ${applicationName} 获取主温度" = "Get the primary temperature in ${applicationName}";
+"Get primary temperature with ${applicationName}" = "Get primary temperature with ${applicationName}";
 "用 ${applicationName} 获取风扇转速" = "Get the fan speed in ${applicationName}";
 "Get fan speed with ${applicationName}" = "Get fan speed with ${applicationName}";
 "用 ${applicationName} 开始保持唤醒" = "Start Keep Awake in ${applicationName}";

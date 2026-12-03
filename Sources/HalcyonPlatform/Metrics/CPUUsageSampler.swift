@@ -3,13 +3,22 @@ import Darwin
 /// Whole-machine and per-logical-CPU busy fractions from Mach tick deltas.
 struct CPUUsageSampler {
     private var previous: [UInt32]?
+    private var current: [UInt32]?
 
     /// Both values are nil on the first call or when ticks are unreadable.
     mutating func sample() -> (total: Double?, cores: [Double]?) {
-        let current = Self.ticks()
-        defer { previous = current }
-        guard let previous, let current else { return (nil, nil) }
-        return Self.busyFractions(previous: previous, current: current)
+        guard Self.ticks(into: &current) else {
+            previous = nil
+            return (nil, nil)
+        }
+        let usage: (total: Double?, cores: [Double]?)
+        if let previous, let current {
+            usage = Self.busyFractions(previous: previous, current: current)
+        } else {
+            usage = (nil, nil)
+        }
+        swap(&previous, &current)
+        return usage
     }
 
     mutating func reset() {
@@ -17,7 +26,8 @@ struct CPUUsageSampler {
     }
 
     /// Per-CPU `CPU_STATE_MAX` tick counters (user, system, idle, nice), flattened in CPU order.
-    private static func ticks() -> [UInt32]? {
+    /// Reuses alternating buffers so each sample avoids allocating a new tick array.
+    private static func ticks(into output: inout [UInt32]?) -> Bool {
         var cpuCount: natural_t = 0
         var info: processor_info_array_t?
         var infoCount: mach_msg_type_number_t = 0
@@ -26,15 +36,21 @@ struct CPUUsageSampler {
                 mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount)
                 == KERN_SUCCESS,
             let info
-        else { return nil }
+        else { return false }
         defer {
             vm_deallocate(
                 mach_task_self_, vm_address_t(UInt(bitPattern: info)),
                 vm_size_t(infoCount) * vm_size_t(MemoryLayout<integer_t>.stride))
         }
         let count = Int(cpuCount) * Int(CPU_STATE_MAX)
-        guard count > 0, count <= Int(infoCount) else { return nil }
-        return UnsafeBufferPointer(start: info, count: count).map { UInt32(bitPattern: $0) }
+        guard count > 0, count <= Int(infoCount) else { return false }
+        if output == nil { output = [] }
+        output!.removeAll(keepingCapacity: true)
+        output!.reserveCapacity(count)
+        for tick in UnsafeBufferPointer(start: info, count: count) {
+            output!.append(UInt32(bitPattern: tick))
+        }
+        return true
     }
 
     /// Counters are 32-bit and each individual CPU state can wrap.

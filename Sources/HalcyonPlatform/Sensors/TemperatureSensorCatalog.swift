@@ -92,6 +92,7 @@ struct HIDTemperatureCatalog {
     }
 
     private let products: [Product]
+    private var hottestTemperatures: [Double?]
     private var services: [Service]
     private var sampleCount = 0
     private static let dormantRecheckInterval = 60
@@ -114,6 +115,7 @@ struct HIDTemperatureCatalog {
             return TemperatureSensorCatalog.naturallyPrecedes(lhs.source, rhs.source)
         }
         self.products = products
+        self.hottestTemperatures = [Double?](repeating: nil, count: products.count)
         let indicesBySource = Dictionary(
             uniqueKeysWithValues: products.enumerated().map { ($1.source, $0) })
         self.services = services.map {
@@ -128,7 +130,7 @@ struct HIDTemperatureCatalog {
         let recheck = sampleCount % Self.dormantRecheckInterval == 0
         sampleCount &+= 1
         var hottestDie: Double?
-        var hottest = [Double?](repeating: nil, count: products.count)
+        for index in hottestTemperatures.indices { hottestTemperatures[index] = nil }
         for index in services.indices {
             let isPMUDie = services[index].isPMUDie
             guard isPMUDie || (includeAuxiliary && (recheck || !services[index].isDormant)) else {
@@ -140,13 +142,14 @@ struct HIDTemperatureCatalog {
             guard valid else { continue }
             if isPMUDie { hottestDie = max(hottestDie ?? celsius, celsius) }
             if let productIndex = services[index].productIndex {
-                hottest[productIndex] = max(hottest[productIndex] ?? celsius, celsius)
+                hottestTemperatures[productIndex] = max(
+                    hottestTemperatures[productIndex] ?? celsius, celsius)
             }
         }
         var sensors: [TemperatureSensor] = []
         sensors.reserveCapacity(products.count)
         for (index, product) in products.enumerated() {
-            guard let celsius = hottest[index] else { continue }
+            guard let celsius = hottestTemperatures[index] else { continue }
             sensors.append(TemperatureSensor(
                 id: product.id, name: product.name, source: product.source, group: product.group,
                 celsius: celsius))

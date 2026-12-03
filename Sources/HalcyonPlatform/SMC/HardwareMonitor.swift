@@ -8,8 +8,27 @@ package final class HardwareMonitor {
     private var connection: SMCConnection?
     /// Fan and power key metadata belongs to this connection, not the monitor's lifetime.
     private var telemetryCache = CSMCTelemetryCache()
-    /// Cached `T***` key inventory; enumerated once, only when raw SMC sensors are requested.
-    private var smcTemperatureKeys: [SMCKeyInfo]?
+    private struct CachedTemperatureKey {
+        let info: SMCKeyInfo
+        let sensorID: String
+        let name: String
+        let group: TemperatureSensorGroup
+
+        init(info: SMCKeyInfo, label: SMCTemperatureAnnotations.Label?) {
+            self.info = info
+            sensorID = "smc:\(info.key)"
+            name = label?.name ?? info.key
+            group = label?.group ?? .smcRaw
+        }
+    }
+
+    /// The raw inventory is enumerated only when the thermals page requests all keys.
+    private var smcTemperatureKeys: [CachedTemperatureKey]?
+    private var selectedTemperatureKeys: (requested: Set<String>, keys: [CachedTemperatureKey])?
+    private lazy var annotations = SMCTemperatureAnnotations(
+        chipBrand: Self.systemString("machdep.cpu.brand_string") ?? "")
+    private lazy var labeledTemperatureKeys = Set(annotations.keys)
+    private lazy var cpuTemperatureKeys = Set(annotations.keys.filter { annotations[$0]?.group == .cpu })
     private let systemMetrics = SystemMetricsSampler()
     private var systemMetricsSampled = true
     #if arch(arm64)
@@ -38,15 +57,16 @@ package final class HardwareMonitor {
     /// Read all raw SMC temperature keys when requested, or just the selected keys otherwise.
     package func snapshot(
         groups: SamplingGroups = .all, includeSMCSensors: Bool = false,
-        smcSensorKeys: Set<String> = []
+        smcSensorKeys: Set<String> = [],
+        primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum
     ) -> HardwareSnapshot {
         let pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
         let fans = groups.contains(.fans) ? fanReadings() : .notSampled
-        let (primary, hidSensors) = hidTemperatures(
-            includeAuxiliary: groups.contains(.auxiliarySensors))
-        let smcSensors =
-            includeSMCSensors || !smcSensorKeys.isEmpty
-            ? smcTemperatureSensors(keys: includeSMCSensors ? nil : smcSensorKeys) : []
+        let (chipReading, hidSensors) = hidTemperatures(
+            includeAuxiliary: groups.contains(.auxiliarySensors)
+                || primaryTemperatureSource == .allMaximum)
+        let smcSensors = smcTemperatureSensors(
+            includeAll: includeSMCSensors, selected: smcSensorKeys, source: primaryTemperatureSource)
         let sampleSystemMetrics = groups.contains(.systemMetrics)
         let system: SystemMetrics?
         if sampleSystemMetrics {
@@ -57,8 +77,9 @@ package final class HardwareMonitor {
         }
         systemMetricsSampled = sampleSystemMetrics
         return HardwareSnapshot(
-            model: model, pressure: pressure, temperature: primary, fans: fans,
-            sensors: hidSensors + smcSensors,
+            model: model, pressure: pressure, temperature: chipReading, fans: fans,
+            sensors: smcSensors.isEmpty ? hidSensors : hidSensors + smcSensors,
+            primaryTemperatureSource: primaryTemperatureSource,
             power: powerReadings(
                 smc: groups.contains(.smcPower), battery: groups.contains(.battery)),
             cpuUsage: system?.cpuUsage, system: system)
@@ -88,15 +109,57 @@ package final class HardwareMonitor {
         return connection
     }
 
-    private func smcTemperatureSensors(keys selected: Set<String>?) -> [TemperatureSensor] {
-        guard let smc = openConnection() else { return [] }
-        if smcTemperatureKeys == nil { smcTemperatureKeys = try? Self.temperatureKeys(smc) }
-        guard let keys = smcTemperatureKeys else { return [] }
-        return TemperatureSensorCatalog.smcSensors(
-            keys.compactMap { info in
-                guard selected?.contains(info.key) ?? true else { return nil }
-                return (try? smc.read(info)).map { (key: info.key, value: $0) }
-            })
+    private func smcTemperatureSensors(
+        includeAll: Bool, selected: Set<String>, source: PrimaryTemperatureSource
+    ) -> [TemperatureSensor] {
+        let requested: Set<String>
+        if includeAll {
+            requested = []
+        } else {
+            switch source {
+            case .chipMaximum: requested = selected
+            case .cpuAverage, .cpuMaximum: requested = selected.union(cpuTemperatureKeys)
+            case .allMaximum: requested = selected.union(labeledTemperatureKeys)
+            }
+        }
+        guard includeAll || !requested.isEmpty, let smc = openConnection() else { return [] }
+
+        let keys: [CachedTemperatureKey]
+        if includeAll {
+            if smcTemperatureKeys == nil, let inventory = try? Self.temperatureKeys(smc) {
+                smcTemperatureKeys = inventory.map { CachedTemperatureKey(info: $0, label: annotations[$0.key]) }
+            }
+            keys = smcTemperatureKeys ?? []
+        } else if let cached = selectedTemperatureKeys, cached.requested == requested {
+            keys = cached.keys
+        } else if let inventory = smcTemperatureKeys {
+            keys = inventory.filter { requested.contains($0.info.key) }
+            selectedTemperatureKeys = (requested, keys)
+        } else {
+            // A saved favorite or aggregate requests exact keys; no full inventory scan is needed.
+            var retryDiscovery = false
+            keys = requested.sorted(by: TemperatureSensorCatalog.naturallyPrecedes).compactMap { key in
+                guard key.hasPrefix("T") else { return nil }
+                do {
+                    let info = try smc.keyInfo(key)
+                    guard Self.isTemperatureKey(info) else { return nil }
+                    return CachedTemperatureKey(info: info, label: annotations[key])
+                } catch SMCError.missingKey, SMCError.invalidKey, SMCError.invalidValue {
+                    return nil
+                } catch {
+                    retryDiscovery = true
+                    return nil
+                }
+            }
+            if !retryDiscovery { selectedTemperatureKeys = (requested, keys) }
+        }
+
+        return keys.compactMap { key in
+            guard let celsius = smc.readTemperature(key.info) else { return nil }
+            return TemperatureSensor(
+                id: key.sensorID, name: key.name, source: key.info.key, group: key.group,
+                celsius: celsius)
+        }
     }
 
     /// Every `T***` key whose declared type is `flt ` (4 bytes) or `sp78` (2 bytes). Read-only.
@@ -110,11 +173,13 @@ package final class HardwareMonitor {
             guard code & 0xFF00_0000 == prefix, let info = try? smc.keyInfo(code: code) else {
                 continue
             }
-            if (info.type == "flt " && info.size == 4) || (info.type == "sp78" && info.size == 2) {
-                keys.append(info)
-            }
+            if isTemperatureKey(info) { keys.append(info) }
         }
         return keys.sorted { TemperatureSensorCatalog.naturallyPrecedes($0.key, $1.key) }
+    }
+
+    private static func isTemperatureKey(_ info: SMCKeyInfo) -> Bool {
+        (info.type == "flt " && info.size == 4) || (info.type == "sp78" && info.size == 2)
     }
 
     /// SMC power keys. Semantics per exelban/stats fc3033afe6ea9e746048c7d903c325db78772136 (MIT),
@@ -170,14 +235,18 @@ package final class HardwareMonitor {
     }
 
     static func modelIdentifier() -> String {
+        systemString("hw.model") ?? String(localized: "未知机型")
+    }
+
+    private static func systemString(_ name: String) -> String? {
         var size = 0
-        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, (2...256).contains(size) else {
-            return String(localized: "未知机型")
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, (2...256).contains(size) else {
+            return nil
         }
         var bytes = [UInt8](repeating: 0, count: size)
-        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0,
+        guard sysctlbyname(name, &bytes, &size, nil, 0) == 0,
             (2...bytes.count).contains(size), bytes[size - 1] == 0
-        else { return String(localized: "未知机型") }
+        else { return nil }
         return String(decoding: bytes.prefix(size - 1), as: UTF8.self)
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 一次采样要读的硬件组。热压力、机型、主温度（Apple 芯片为 PMU die；Intel 为 TC0P）和被引用的 SMC 原始键总会读取。
+/// 可选采样组。机型、热压力、固定芯片参考读数以及被选中或引用的键不受组开关限制。
 package struct SamplingGroups: OptionSet, Sendable, Hashable {
     package let rawValue: Int
     package init(rawValue: Int) { self.rawValue = rawValue }
@@ -29,15 +29,22 @@ package enum ThermalPressure: String, Sendable {
 package struct TemperatureReading: Sendable {
     package let label: String
     package let celsius: Double
+    /// Underlying sensor name/FourCC when a single physical observation won the selection.
+    package let sensorSource: String?
 
-    package init(label: String, celsius: Double) {
+    package init(label: String, celsius: Double, sensorSource: String? = nil) {
         self.label = label
         self.celsius = celsius
+        self.sensorSource = sensorSource
     }
 }
 
 /// Grouping only reflects what the sensor's own name or a pinned public source states.
 package enum TemperatureSensorGroup: String, Sendable, CaseIterable {
+    /// CPU-associated temperatures. CPU-adjacent readings are not necessarily CPU-core readings.
+    case cpu
+    /// GPU-associated temperatures.
+    case gpu
     /// IOHID `PMU tdie*` die sensors. Not CPU core temperatures.
     case soc
     /// IOHID `NAND*` storage sensors.
@@ -126,10 +133,13 @@ package enum FanReadings: Sendable {
 package struct HardwareSnapshot: Sendable {
     package let model: String
     package let pressure: ThermalPressure
-    /// Primary reading: hottest valid `PMU tdie` on Apple silicon, `TC0P` on Intel.
+    /// Fixed hardware reading used by fan-control policy; independent of the optional display policy.
     package let temperature: TemperatureReading?
+    /// User-selected reading derived from the fixed reading and the validated sensor snapshot.
+    package let primaryTemperatureSource: PrimaryTemperatureSource
+    package let primaryTemperature: TemperatureReading?
     package let fans: FanReadings
-    /// Every validated temperature sensor, sorted by group then name. Empty when none is readable.
+    /// Validated temperature sensors, in stable order within each hardware source.
     package let sensors: [TemperatureSensor]
     package let power: PowerReadings
     /// Whole-machine CPU busy fraction 0...1 since the previous sample; nil on the first sample or failure.
@@ -141,6 +151,7 @@ package struct HardwareSnapshot: Sendable {
     package init(
         model: String, pressure: ThermalPressure, temperature: TemperatureReading?,
         fans: FanReadings, sensors: [TemperatureSensor] = [],
+        primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum,
         power: PowerReadings = PowerReadings(),
         cpuUsage: Double? = nil, system: SystemMetrics? = nil, sampledAt: Date = Date()
     ) {
@@ -148,6 +159,8 @@ package struct HardwareSnapshot: Sendable {
         self.pressure = pressure
         self.temperature = temperature
         self.fans = fans
+        self.primaryTemperatureSource = primaryTemperatureSource
+        self.primaryTemperature = primaryTemperatureSource.reading(chip: temperature, sensors: sensors)
         self.sensors = sensors
         self.power = power
         self.cpuUsage = cpuUsage
