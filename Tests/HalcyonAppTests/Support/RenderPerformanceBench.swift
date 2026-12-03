@@ -9,8 +9,9 @@ import Testing
 @testable import HalcyonApp
 @testable import HalcyonCore
 
-/// Opt-in CPU benchmark for the visible SwiftUI surfaces. The windows never become key and never
-/// accept mouse input; the test is disabled during the normal suite.
+/// Opt-in CPU benchmark for the visible SwiftUI surfaces. The windows never become key, never
+/// accept mouse input, sit at the normal window level, and only open on a secondary display so
+/// they never cover the user's main screen; with a single display the benchmark refuses to run.
 @Suite(.serialized)
 struct RenderPerformanceBench {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_RENDER_BENCH"] == "1"))
@@ -143,12 +144,14 @@ struct RenderPerformanceBench {
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.ignoresMouseEvents = true
-        window.level = .floating
+        window.level = .normal
         window.contentView = host
         window.setContentSize(size)
         host.frame = NSRect(origin: .zero, size: size)
-        guard let screen = NSScreen.screens.first else {
-            throw RenderBenchError.noScreen
+        // A window that is off every screen is occluded and stops rendering, so the benchmark needs
+        // a real display; it never uses the main one (the menu bar screen).
+        guard let screen = NSScreen.screens.dropFirst().last else {
+            throw RenderBenchError.noSecondaryScreen
         }
         window.setFrameOrigin(NSPoint(
             x: screen.visibleFrame.minX + 12,
@@ -397,6 +400,6 @@ private final class RenderBenchWindow: NSWindow {
 
 private enum RenderBenchError: Error {
     case defaultsUnavailable
-    case noScreen
+    case noSecondaryScreen
     case cpuClockReadFailed
 }
