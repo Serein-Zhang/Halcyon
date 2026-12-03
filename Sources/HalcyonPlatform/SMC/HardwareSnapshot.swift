@@ -147,13 +147,16 @@ package struct HardwareSnapshot: Sendable {
     /// Optional because historical/test snapshots may not contain system-wide metrics.
     package let system: SystemMetrics?
     package let sampledAt: Date
+    /// Monotonic start of this acquisition, before any hardware read. Used for control freshness.
+    package let samplingStartedAt: ContinuousClock.Instant
 
     package init(
         model: String, pressure: ThermalPressure, temperature: TemperatureReading?,
         fans: FanReadings, sensors: [TemperatureSensor] = [],
         primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum,
         power: PowerReadings = PowerReadings(),
-        cpuUsage: Double? = nil, system: SystemMetrics? = nil, sampledAt: Date = Date()
+        cpuUsage: Double? = nil, system: SystemMetrics? = nil, sampledAt: Date = Date(),
+        samplingStartedAt: ContinuousClock.Instant = .now
     ) {
         self.model = model
         self.pressure = pressure
@@ -166,5 +169,6 @@ package struct HardwareSnapshot: Sendable {
         self.cpuUsage = cpuUsage
         self.system = system
         self.sampledAt = sampledAt
+        self.samplingStartedAt = samplingStartedAt
     }
 }

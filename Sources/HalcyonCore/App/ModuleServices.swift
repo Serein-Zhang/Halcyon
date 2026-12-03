@@ -75,7 +75,7 @@ package protocol DailyToolsService: AnyObject, Sendable {
     @MainActor func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability
     /// Each state notification also invalidates this readback, even if the tool states are unchanged.
     @MainActor var actionProgress: DailyToolActionProgress { get }
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult
 }
 
 package enum ModuleServiceError: LocalizedError, Equatable, Sendable {

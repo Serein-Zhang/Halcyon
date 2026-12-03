@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Foundation
 import HalcyonCore
 import HalcyonPlatform
 import SwiftUI
@@ -8,6 +9,7 @@ import SwiftUI
 final class ThermalAssistController: ObservableObject {
     struct Application: Identifiable {
         let id: pid_t
+        let identity: ThermalProcessIdentity
         let name: String
     }
 
@@ -24,8 +26,14 @@ final class ThermalAssistController: ObservableObject {
     @Published private(set) var hot = false
     @Published private(set) var issue: String?
 
-    private let recovery = ThermalRecoverySession()
+    private let recovery: ThermalRecoverySession
     private let isPreview: Bool
+    private let processIdentity: (pid_t) -> ThermalProcessIdentity?
+    private let applicationProvider: () -> [Application]
+    private let readDisplay: () -> ThermalBuiltInDisplay.Reading?
+    private let canWriteDisplay: () -> Bool
+    private let now: () -> ContinuousClock.Instant
+    private let freshnessPublisher: () -> AnyPublisher<Date, Never>
     private weak var samples: SampledValue<HardwareSnapshot?>?
     private var lifecycle: Set<AnyCancellable> = []
     private var sampleObserver: AnyCancellable?
@@ -33,11 +41,37 @@ final class ThermalAssistController: ObservableObject {
     private var policy = ThermalAssistPolicy()
     private var selectedIdentities: [pid_t: ThermalProcessIdentity] = [:]
     private var attemptedWorkloads: Set<pid_t> = []
+    private var cancelledWorkloadRestores: Set<pid_t> = []
     private var displayAttempted = false
-    private var minimumSampleDate = Date.distantPast
+    private var isSleeping = false
+    private var wakeBoundary: ContinuousClock.Instant?
+    private var sleepBoundary: ContinuousClock.Instant?
     private var needsStartupRecovery = false
 
-    private init(isPreview: Bool = false) { self.isPreview = isPreview }
+    init(
+        isPreview: Bool = false,
+        recovery: ThermalRecoverySession? = nil,
+        processIdentity: @escaping (pid_t) -> ThermalProcessIdentity? = {
+            ThermalProcessRecovery.identity(of: $0)
+        },
+        applicationProvider: (() -> [Application])? = nil,
+        readDisplay: @escaping () -> ThermalBuiltInDisplay.Reading? = { ThermalBuiltInDisplay.read() },
+        canWriteDisplay: @escaping () -> Bool = { ThermalBuiltInDisplay.canWrite },
+        now: @escaping () -> ContinuousClock.Instant = { ContinuousClock().now },
+        freshnessPublisher: (() -> AnyPublisher<Date, Never>)? = nil
+    ) {
+        self.isPreview = isPreview
+        self.recovery = recovery ?? ThermalRecoverySession()
+        self.processIdentity = processIdentity
+        self.applicationProvider = applicationProvider ?? Self.runningApplications
+        self.readDisplay = readDisplay
+        self.canWriteDisplay = canWriteDisplay
+        self.now = now
+        self.freshnessPublisher = freshnessPublisher ?? {
+            Timer.publish(every: 5, tolerance: 2, on: .main, in: .common)
+                .autoconnect().eraseToAnyPublisher()
+        }
+    }
 
     static func preview() -> ThermalAssistController {
         let controller = ThermalAssistController(isPreview: true)
@@ -59,21 +93,32 @@ final class ThermalAssistController: ObservableObject {
             .store(in: &lifecycle)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.publisher(for: NSWorkspace.willSleepNotification)
+            .map { _ in ContinuousClock().now }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.prepareForSleep() } }
+            .sink { [weak self] instant in
+                MainActor.assumeIsolated { self?.prepareForSleep(at: instant) }
+            }
             .store(in: &lifecycle)
         workspace.publisher(for: NSWorkspace.didWakeNotification)
+            .map { _ in ContinuousClock().now }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.minimumSampleDate = Date() } }
+            .sink { [weak self] instant in
+                MainActor.assumeIsolated { self?.finishWake(at: instant) }
+            }
             .store(in: &lifecycle)
         workspace.publisher(for: NSWorkspace.didTerminateApplicationNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] note in
                 MainActor.assumeIsolated {
-                    guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                        self.selected.contains(app.processIdentifier)
+                    guard let self,
+                        let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                     else { return }
-                    self.setSelected(app.processIdentifier, false)
+                    let pid = app.processIdentifier
+                    if let identity = self.selectedIdentities[pid],
+                        self.processIdentity(pid) == identity
+                    {
+                        self.removeSelection(pid, restoring: true)
+                    }
                     self.refreshOptions()
                 }
             }
@@ -82,34 +127,45 @@ final class ThermalAssistController: ObservableObject {
 
     func refreshOptions() {
         guard !isPreview else { return }
-        applications = NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular, !app.isTerminated,
-                app.bundleURL?.pathExtension == "app", let name = app.localizedName,
-                ThermalProcessRecovery.identity(of: app.processIdentifier) != nil
-            else { return nil }
-            return Application(id: app.processIdentifier, name: name)
+        applications = applicationProvider().filter { processIdentity($0.id) == $0.identity }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+        let stalePIDs = selectedIdentities.compactMap { pid, identity in
+            processIdentity(pid) == identity ? nil : pid
         }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let available = ThermalBuiltInDisplay.read() != nil
+        for pid in stalePIDs { removeSelection(pid, restoring: true) }
+
+        let writable = canWriteDisplay()
+        let available = writable && readDisplay() != nil
         if displayAvailable != available { displayAvailable = available }
-        if !available && displayEnabled { setDisplayEnabled(false) }
+        if !writable && displayEnabled {
+            displayEnabled = false
+            displayAttempted = false
+            restore(workloads: false, display: true)
+        }
         if needsStartupRecovery { recoverAtLaunch() }
     }
 
-    func setSelected(_ pid: pid_t, _ isSelected: Bool) {
+    func isSelected(_ application: Application) -> Bool {
+        selectedIdentities[application.id] == application.identity
+    }
+
+    func setSelected(_ application: Application, _ isSelected: Bool) {
         guard !isPreview else { return }
         issue = nil
+        let pid = application.id
         if isSelected {
-            guard selectedIdentities[pid] == nil, applications.contains(where: { $0.id == pid }),
-                selected.count < 256, let identity = ThermalProcessRecovery.identity(of: pid)
+            guard selectedIdentities[pid] == nil,
+                applications.contains(where: { $0.id == pid && $0.identity == application.identity }),
+                processIdentity(pid) == application.identity,
+                selected.count < 256
             else { return }
-            selectedIdentities[pid] = identity
+            selectedIdentities[pid] = application.identity
             selected.insert(pid)
             evaluate()
-        } else if selectedIdentities.removeValue(forKey: pid) != nil {
-            selected.remove(pid)
-            attemptedWorkloads.remove(pid)
-            restore(workloads: true, display: false, onlyPID: pid)
+        } else if selectedIdentities[pid] == application.identity {
+            removeSelection(pid, restoring: true)
+            evaluate()
         }
     }
 
@@ -132,7 +188,7 @@ final class ThermalAssistController: ObservableObject {
         guard !isPreview, enabled != displayEnabled else { return }
         issue = nil
         if enabled {
-            guard displayAvailable, canStart() else { return }
+            guard displayAvailable, canWriteDisplay(), canStart() else { return }
         }
         displayEnabled = enabled
         if !enabled {
@@ -149,6 +205,16 @@ final class ThermalAssistController: ObservableObject {
         evaluate()
     }
 
+    private static func runningApplications() -> [Application] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, !app.isTerminated,
+                app.bundleURL?.pathExtension == "app", let name = app.localizedName,
+                let identity = ThermalProcessRecovery.identity(of: app.processIdentifier)
+            else { return nil }
+            return Application(id: app.processIdentifier, identity: identity, name: name)
+        }
+    }
+
     private func recoverAtLaunch() {
         do {
             try recovery.recoverAtLaunch()
@@ -156,7 +222,13 @@ final class ThermalAssistController: ObservableObject {
             needsStartupRecovery = false
         } catch {
             needsStartupRecovery = true
-            issue = String(localized: "上一次的降温控制尚未恢复。可重新连接内置屏后再试。")
+            if let recoveryError = error as? ThermalRecoverySessionError,
+                case .unreadableJournal = recoveryError
+            {
+                issue = String(localized: "上一次的降温控制记录无法读取；原记录已保留，新调整保持关闭。")
+            } else {
+                issue = String(localized: "暂未恢复降温控制；清晏会继续尝试。")
+            }
         }
     }
 
@@ -182,23 +254,40 @@ final class ThermalAssistController: ObservableObject {
         // SampledValue publishes before it replaces its storage; evaluate on the following main turn.
         sampleObserver = samples.objectWillChange.receive(on: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.evaluate() } }
-        freshnessObserver = Timer.publish(every: 5, tolerance: 2, on: .main, in: .common)
-            .autoconnect().sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    if let self, self.currentTemperature == nil { self.evaluate() }
+        freshnessObserver = freshnessPublisher().sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self,
+                    self.currentTemperature == nil || !self.cancelledWorkloadRestores.isEmpty
+                {
+                    self.evaluate()
                 }
             }
+        }
     }
 
     private var currentTemperature: Double? {
-        guard let sample = samples?.value, sample.sampledAt >= minimumSampleDate,
-            (-1...15).contains(Date().timeIntervalSince(sample.sampledAt))
+        guard !isSleeping, let sample = samples?.value else { return nil }
+        let current = now()
+        guard sample.samplingStartedAt <= current,
+            sample.samplingStartedAt.duration(to: current) <= .seconds(15)
         else { return nil }
+        if let wakeBoundary {
+            guard sample.samplingStartedAt >= wakeBoundary else { return nil }
+        } else if let sleepBoundary, sample.samplingStartedAt >= sleepBoundary {
+            return nil
+        }
         return sample.temperature?.celsius
     }
 
-    private func prepareForSleep() {
-        minimumSampleDate = .distantFuture
+    func prepareForSleep(at instant: ContinuousClock.Instant) {
+        sleepBoundary = instant
+        isSleeping = true
+        evaluate()
+    }
+
+    func finishWake(at instant: ContinuousClock.Instant) {
+        isSleeping = false
+        wakeBoundary = instant
         evaluate()
     }
 
@@ -213,28 +302,55 @@ final class ThermalAssistController: ObservableObject {
             updateObservers()
             return
         }
-        if workloadEnabled && attemptedWorkloads.count < selectedIdentities.count {
-            let targets = selectedIdentities.values.filter { attemptedWorkloads.insert($0.pid).inserted }
-            do {
-                try recovery.background(targets)
-            } catch {
+
+        retryCancelledWorkloads()
+        if workloadEnabled {
+            var failed = false
+            for (pid, identity) in selectedIdentities.sorted(by: { $0.key < $1.key })
+                where !attemptedWorkloads.contains(pid)
+            {
+                attemptedWorkloads.insert(pid)
+                do {
+                    try recovery.background([identity])
+                } catch {
+                    if let recoveryError = error as? ThermalRecoverySessionError,
+                        case .watchdogNotReady = recoveryError
+                    {
+                        attemptedWorkloads.remove(pid)
+                    }
+                    failed = true
+                }
+            }
+            if failed {
                 issue = String(localized: "部分应用无法降载。清晏没有暂停或退出这些应用。")
             }
-        } else if !workloadEnabled && recovery.activeWorkloads > 0 {
+        } else if recovery.activeWorkloads > 0 {
             restore(workloads: true, display: false)
         }
+
         if displayEnabled {
             do {
                 if recovery.dimmed {
-                    try recovery.releaseDisplayIfChanged()
+                    if try recovery.releaseDisplayIfChanged() == .userTookOver {
+                        displayAttempted = true
+                    }
                 } else if !displayAttempted {
-                    displayAttempted = true
-                    try recovery.dim()
+                    switch try recovery.dim() {
+                    case .written, .alreadyAtCap, .userTookOver:
+                        displayAttempted = true
+                    case .targetUnavailable:
+                        displayAttempted = false
+                    case .failed, .disabled:
+                        displayAttempted = true
+                        displayAvailable = false
+                        displayEnabled = false
+                        issue = String(localized: "无法调节内置屏亮度。该功能已关闭。")
+                        restore(workloads: false, display: true)
+                    }
                 }
             } catch {
-                if ThermalBuiltInDisplay.read() == nil { displayAvailable = false }
                 displayEnabled = false
-                issue = String(localized: "无法调节内置屏亮度。该功能已关闭。")
+                issue = String(localized: "暂未恢复降温控制；清晏会继续尝试。")
                 restore(workloads: false, display: true)
             }
         } else if recovery.dimmed {
@@ -244,12 +360,36 @@ final class ThermalAssistController: ObservableObject {
         updateObservers()
     }
 
+    private func retryCancelledWorkloads() {
+        for pid in cancelledWorkloadRestores.sorted() {
+            restore(workloads: true, display: false, onlyPID: pid)
+        }
+        refreshCancelledWorkloadRestores()
+    }
+
+    private func removeSelection(_ pid: pid_t, restoring: Bool) {
+        guard selectedIdentities.removeValue(forKey: pid) != nil else { return }
+        selected.remove(pid)
+        attemptedWorkloads.remove(pid)
+        if restoring {
+            cancelledWorkloadRestores.insert(pid)
+            restore(workloads: true, display: false, onlyPID: pid)
+        }
+        refreshCancelledWorkloadRestores()
+    }
+
+    private func refreshCancelledWorkloadRestores() {
+        cancelledWorkloadRestores = Set(
+            cancelledWorkloadRestores.filter { recovery.pendingWorkloadPIDs.contains($0) })
+    }
+
     private func restore(workloads: Bool, display: Bool, onlyPID: pid_t? = nil) {
         do {
             try recovery.restore(workloads: workloads, display: display, onlyPID: onlyPID)
         } catch {
             issue = String(localized: "暂未恢复降温控制；清晏会继续尝试。")
         }
+        refreshCancelledWorkloadRestores()
         publishAppliedState()
     }
 

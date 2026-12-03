@@ -49,3 +49,138 @@ import Testing
     #expect(unknown["Tp00"] == nil)
     #expect(unknown.keys.isEmpty)
 }
+
+@Test func smcFullInventoryFailureStillReadsFavoritesAndPrimaryDependencies() {
+    let annotations = SMCTemperatureAnnotations(chipBrand: "Apple M1")
+    let cpuKeys = Set(annotations.keys.filter { annotations[$0]?.group == .cpu })
+    let available = ["Tfav", "Tp01"]
+    let temperatures = ["Tfav": 74.0, "Tp01": 63.0]
+    var infoRequests: [String] = []
+    let reader = makeSMCTemperatureKeyReader(
+        inventory: [], keyCount: { throw SMCError.invalidValue },
+        infoForKey: { key in
+            infoRequests.append(key)
+            guard available.contains(key) else { throw SMCError.missingKey }
+            return makeSMCKeyInfo(key)
+        },
+        infoForCode: { _ in throw SMCError.invalidKey },
+        readTemperature: { temperatures[$0.key] })
+    let monitor = HardwareMonitor(temperatureKeyReader: reader, chipBrand: "Apple M1")
+
+    let sensors = monitor.smcTemperatureSensors(
+        includeAll: true, selected: ["Tfav"], source: .cpuMaximum)
+
+    #expect(Set(infoRequests) == cpuKeys.union(["Tfav"]))
+    #expect(Set(sensors.map(\.source)) == Set(available))
+}
+
+@Test func smcSingleKeyTemporaryFailureIsRetriedForSameRequest() {
+    var attempts = 0
+    let reader = makeSMCTemperatureKeyReader(
+        inventory: [],
+        infoForKey: { key in
+            attempts += 1
+            if attempts == 1 { throw SMCError.invalidValue }
+            return makeSMCKeyInfo(key)
+        },
+        infoForCode: { _ in throw SMCError.invalidKey },
+        readTemperature: { _ in 68.0 })
+    let monitor = HardwareMonitor(temperatureKeyReader: reader, chipBrand: "Apple M1")
+
+    let failed = monitor.smcTemperatureSensors(
+        includeAll: false, selected: ["Tp01"], source: .chipMaximum)
+    let recovered = monitor.smcTemperatureSensors(
+        includeAll: false, selected: ["Tp01"], source: .chipMaximum)
+
+    #expect(failed.isEmpty)
+    #expect(attempts == 2)
+    #expect(recovered.first?.celsius == 68.0)
+}
+
+@Test func smcSuccessfulInventoryReplacesStaleSingleKeyNegativeCache() {
+    let reader = makeSMCTemperatureKeyReader(
+        inventory: ["Tp01"],
+        infoForKey: { _ in throw SMCError.missingKey },
+        infoForCode: { key in makeSMCKeyInfo(key) },
+        readTemperature: { _ in 61.0 })
+    let monitor = HardwareMonitor(temperatureKeyReader: reader, chipBrand: "Apple M1")
+
+    let initiallyMissing = monitor.smcTemperatureSensors(
+        includeAll: false, selected: ["Tp01"], source: .chipMaximum)
+    let fullInventory = monitor.smcTemperatureSensors(
+        includeAll: true, selected: ["Tp01"], source: .chipMaximum)
+    let selectedAgain = monitor.smcTemperatureSensors(
+        includeAll: false, selected: ["Tp01"], source: .chipMaximum)
+
+    #expect(initiallyMissing.isEmpty)
+    #expect(fullInventory.map(\.source) == ["Tp01"])
+    #expect(selectedAgain.map(\.source) == ["Tp01"])
+}
+
+@Test func smcPartialInventoryIsRetriedAndKeepsNaturalOrder() {
+    var inventoryAttempts = 0
+    var failTp01Once = true
+    let reader = makeSMCTemperatureKeyReader(
+        inventory: ["Tp09", "Tp01", "Tg05"],
+        keyCount: {
+            inventoryAttempts += 1
+            return 3
+        },
+        infoForKey: { _ in throw SMCError.missingKey },
+        infoForCode: { key in
+            if key == "Tp01" && failTp01Once {
+                failTp01Once = false
+                throw SMCError.invalidValue
+            }
+            return makeSMCKeyInfo(key)
+        },
+        readTemperature: { _ in 55.0 })
+    var now = ContinuousClock.now
+    let monitor = HardwareMonitor(
+        temperatureKeyReader: reader, chipBrand: "Apple M1", now: { now })
+
+    let partial = monitor.smcTemperatureSensors(
+        includeAll: true, selected: [], source: .chipMaximum)
+    let throttled = monitor.smcTemperatureSensors(
+        includeAll: true, selected: [], source: .chipMaximum)
+    now = now.advanced(by: .seconds(5))
+    let recovered = monitor.smcTemperatureSensors(
+        includeAll: true, selected: [], source: .chipMaximum)
+    let cached = monitor.smcTemperatureSensors(
+        includeAll: true, selected: [], source: .chipMaximum)
+
+    #expect(partial.map(\.source) == ["Tg05", "Tp09"])
+    #expect(throttled.map(\.source) == ["Tg05", "Tp09"])
+    #expect(recovered.map(\.source) == ["Tg05", "Tp01", "Tp09"])
+    #expect(cached.map(\.source) == ["Tg05", "Tp01", "Tp09"])
+    #expect(inventoryAttempts == 2)
+}
+
+private func makeSMCTemperatureKeyReader(
+    inventory: [String], keyCount: (() throws -> Int)? = nil,
+    infoForKey: @escaping (String) throws -> SMCKeyInfo,
+    infoForCode: @escaping (String) throws -> SMCKeyInfo,
+    readTemperature: @escaping (SMCKeyInfo) -> Double?
+) -> SMCTemperatureKeyReader {
+    let keysByCode = Dictionary(uniqueKeysWithValues: inventory.map { (smcTestKeyCode($0), $0) })
+    return SMCTemperatureKeyReader(
+        keyCount: { try keyCount?() ?? inventory.count },
+        keyCode: { index in
+            guard inventory.indices.contains(index) else { throw SMCError.invalidKey }
+            return smcTestKeyCode(inventory[index])
+        },
+        keyInfo: { code in
+            guard let key = keysByCode[code] else { throw SMCError.invalidKey }
+            return try infoForCode(key)
+        },
+        keyInfoForKey: infoForKey,
+        readTemperature: readTemperature)
+}
+
+private func makeSMCKeyInfo(_ key: String) -> SMCKeyInfo {
+    SMCKeyInfo(code: smcTestKeyCode(key), key: key, type: "sp78", size: 2, attributes: 0)
+}
+
+private func smcTestKeyCode(_ key: String) -> UInt32 {
+    key.utf8.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import HalcyonPlatform
 import Testing
 
 @testable import HalcyonCore
@@ -44,7 +45,9 @@ struct ModuleServicesTests {
             }
         }
         for action in DailyToolAction.allCases {
-            await #expect(throws: ModuleServiceError.unavailable) { try await service.perform(action) }
+            await #expect(throws: ModuleServiceError.unavailable) {
+                try await service.perform(DailyToolActionRequest(action))
+            }
         }
     }
 
@@ -483,7 +486,7 @@ private actor ScriptedDailyToolsService: DailyToolsService {
             : .ready
     }
 
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
         if let failure { throw failure }
         return .completed
     }
@@ -517,7 +520,7 @@ private actor SuspendedDailyToolsService: DailyToolsService {
         .unavailable(reason: FixtureFailure.denied.localizedDescription)
     }
 
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
         throw FixtureFailure.denied
     }
 

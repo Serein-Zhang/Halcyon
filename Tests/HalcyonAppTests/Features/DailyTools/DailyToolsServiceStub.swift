@@ -1,12 +1,13 @@
 import Foundation
 import HalcyonCore
+import HalcyonPlatform
 
 @MainActor
 final class DailyToolsServiceStub: DailyToolsService {
     enum Request: Equatable {
         case activate(DailyToolEffect, Date?)
         case deactivate(DailyTool)
-        case perform(DailyToolAction)
+        case perform(DailyToolActionRequest)
     }
 
     nonisolated let availability: ModuleBackendAvailability
@@ -19,7 +20,7 @@ final class DailyToolsServiceStub: DailyToolsService {
     var deactivationErrors: [DailyTool: Error] = [:]
     var beforeActivation: (@MainActor () async -> Void)?
     var performError: Error?
-    var beforePerform: (@MainActor (DailyToolAction) async -> Void)?
+    var beforePerform: (@MainActor (DailyToolActionRequest) async -> Void)?
     var beforeDeactivation: (@MainActor (DailyTool) async -> Void)?
     var updatesReadback = true
     private(set) var requests: [Request] = []
@@ -59,9 +60,9 @@ final class DailyToolsServiceStub: DailyToolsService {
         if updatesReadback { currentStates[tool] = .inactive }
     }
 
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
-        requests.append(.perform(action))
-        await beforePerform?(action)
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
+        requests.append(.perform(request))
+        await beforePerform?(request)
         if let performError { throw performError }
         return .completed
     }

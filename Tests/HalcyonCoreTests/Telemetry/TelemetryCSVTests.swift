@@ -12,11 +12,17 @@ import Testing
         diskReadBytesPerSecond: 4096, diskWriteBytesPerSecond: 0)
     let csv = TelemetryCSV.history([sample], fanIDs: [0, 1])
     let header = [
-        "时间", "主温度 (°C)", "风扇 1 (RPM)", "风扇 2 (RPM)",
+        "时间", "主温度来源", "chipMaximum (°C)", "cpuAverage (°C)", "cpuMaximum (°C)", "allMaximum (°C)",
+        "风扇 1 (RPM)", "风扇 2 (RPM)",
         "系统功耗 (W)", "适配器输入 (W)", "CPU (%)", "电池功率 (W)", "电池电量 (%)",
         "内存已用 (%)", "GPU (%)", "下载 (B/s)", "上传 (B/s)", "磁盘读取 (B/s)", "磁盘写入 (B/s)",
     ].joined(separator: ",") + "\r\n"
-    #expect(csv == header + "1970-01-01T00:00:00.000Z,,3000.0,,12.5,,25.0,-9.25,75.0,62.5,32.0,1024.0,,4096.0,0.0\r\n")
+    let row = [
+        "1970-01-01T00:00:00.000Z", "chipMaximum", "", "", "", "",
+        "3000.0", "", "12.5", "", "25.0", "-9.25", "75.0", "62.5", "32.0",
+        "1024.0", "", "4096.0", "0.0",
+    ].joined(separator: ",") + "\r\n"
+    #expect(csv == header + row)
     let sensor = TemperatureSensor(id: "hid:x", name: "a,b", source: "x\"y", group: .other, celsius: 35.5)
     let table = TelemetryCSV.sensors([sensor], statistics: [:])
     let sensorHeader = "id,名称,分组,来源,当前 (°C),最低 (°C),平均 (°C),最高 (°C)\r\n"
@@ -25,12 +31,35 @@ import Testing
 
 @Test func historyCSVKeepsHeadersForEmptyHistoryAndExplicitFans() {
     let samples: [TelemetrySample] = []
+    let prefix = "时间,主温度来源,chipMaximum (°C),cpuAverage (°C),cpuMaximum (°C),allMaximum (°C)"
     let suffix = ",系统功耗 (W),适配器输入 (W),CPU (%),电池功率 (W),电池电量 (%),内存已用 (%),GPU (%),下载 (B/s),上传 (B/s),磁盘读取 (B/s),磁盘写入 (B/s)\r\n"
-    #expect(TelemetryCSV.history(samples) == "时间,主温度 (°C)" + suffix)
+    #expect(TelemetryCSV.history(samples) == prefix + suffix)
     #expect(
         TelemetryCSV.history(samples, fanIDs: [3, 1, 3])
-            == "时间,主温度 (°C),风扇 2 (RPM),风扇 4 (RPM)" + suffix
+            == prefix + ",风扇 2 (RPM),风扇 4 (RPM)" + suffix
     )
+}
+
+@Test func historyCSVSeparatesTemperaturesBySource() {
+    let cpuAverage = TelemetrySample(
+        date: Date(timeIntervalSince1970: 1), temperature: 51.5, fanRPM: [:],
+        systemWatts: nil, adapterWatts: nil, cpuUsage: nil, temperatureSource: .cpuAverage)
+    let allMaximum = TelemetrySample(
+        date: Date(timeIntervalSince1970: 2), temperature: 83.25, fanRPM: [:],
+        systemWatts: nil, adapterWatts: nil, cpuUsage: nil, temperatureSource: .allMaximum)
+    let header = [
+        "时间", "主温度来源", "chipMaximum (°C)", "cpuAverage (°C)", "cpuMaximum (°C)", "allMaximum (°C)",
+        "系统功耗 (W)", "适配器输入 (W)", "CPU (%)", "电池功率 (W)", "电池电量 (%)",
+        "内存已用 (%)", "GPU (%)", "下载 (B/s)", "上传 (B/s)", "磁盘读取 (B/s)", "磁盘写入 (B/s)",
+    ].joined(separator: ",") + "\r\n"
+    let emptyMetrics = Array(repeating: "", count: 11)
+    let firstRow = (
+        ["1970-01-01T00:00:01.000Z", "cpuAverage", "", "51.5", "", ""] + emptyMetrics
+    ).joined(separator: ",") + "\r\n"
+    let secondRow = (
+        ["1970-01-01T00:00:02.000Z", "allMaximum", "", "", "", "83.25"] + emptyMetrics
+    ).joined(separator: ",") + "\r\n"
+    #expect(TelemetryCSV.history([cpuAverage, allMaximum]) == header + firstRow + secondRow)
 }
 
 @Test func historyCSVDiscoversFansAcrossWrappedRingBuffer() {
@@ -51,17 +80,18 @@ import Testing
     samples.append(second)
 
     let header = [
-        "时间", "主温度 (°C)", "风扇 1 (RPM)", "风扇 2 (RPM)", "风扇 3 (RPM)", "风扇 4 (RPM)",
+        "时间", "主温度来源", "chipMaximum (°C)", "cpuAverage (°C)", "cpuMaximum (°C)", "allMaximum (°C)",
+        "风扇 1 (RPM)", "风扇 2 (RPM)", "风扇 3 (RPM)", "风扇 4 (RPM)",
         "系统功耗 (W)", "适配器输入 (W)", "CPU (%)", "电池功率 (W)", "电池电量 (%)",
         "内存已用 (%)", "GPU (%)", "下载 (B/s)", "上传 (B/s)", "磁盘读取 (B/s)", "磁盘写入 (B/s)",
     ].joined(separator: ",") + "\r\n"
     let firstRow = [
-        "1970-01-01T00:00:01.125Z", "", "", "2100.0", "", "4300.0",
-        "", "20.125", "", "-0.0", "", "", "", "0.0", "", "", "",
+        "1970-01-01T00:00:01.125Z", "chipMaximum", "", "", "", "",
+        "", "2100.0", "", "4300.0", "", "20.125", "", "-0.0", "", "", "", "0.0", "", "", "",
     ].joined(separator: ",") + "\r\n"
     let secondRow = [
-        "1970-01-01T00:00:02.500Z", "42.25", "", "", "3200.0", "",
-        "", "", "12.5", "", "", "", "", "", "", "", "",
+        "1970-01-01T00:00:02.500Z", "chipMaximum", "42.25", "", "", "",
+        "", "", "3200.0", "", "", "", "12.5", "", "", "", "", "", "", "", "",
     ].joined(separator: ",") + "\r\n"
     #expect(TelemetryCSV.history(samples, fanIDs: [2, 0, 1, 0]) == header + firstRow + secondRow)
 }

@@ -165,7 +165,7 @@ struct DailyToolsCompactEntryTests {
 
         await model.request(.lockScreen, isModuleEnabled: true, service: service)
 
-        #expect(service.requests == [.perform(.lockScreen)])
+        #expect(service.requests == [.perform(DailyToolActionRequest(.lockScreen))])
         #expect(model.requestError == TestFailure.denied.localizedDescription)
     }
 
@@ -189,11 +189,11 @@ struct DailyToolsCompactEntryTests {
 
         await model.request(.sleepDisplay, isModuleEnabled: true, service: service)
         #expect(model.pending)
-        #expect(service.requests == [.perform(.lockScreen)])
+        #expect(service.requests == [.perform(DailyToolActionRequest(.lockScreen))])
 
         release.continuation.finish()
         await request.value
-        #expect(service.requests == [.perform(.lockScreen)])
+        #expect(service.requests == [.perform(DailyToolActionRequest(.lockScreen))])
         model.cancelFeedback()
     }
 

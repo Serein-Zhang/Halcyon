@@ -69,8 +69,14 @@ package final class LiveDailyToolsService: DailyToolsService {
         guard !hasResources(for: tool) else {
             throw DailyToolsPlatformError.operationFailed(String(localized: "请先结束此工具，再重新启用。"))
         }
-        if tool == .cleanKeyboard && actionProgress.pending == .lockScreen {
-            throw DailyToolsPlatformError.operationFailed(String(localized: "锁屏请求尚未结束。"))
+        if tool == .cleanKeyboard {
+            if actionProgress.pending == .lockScreen {
+                throw DailyToolsPlatformError.operationFailed(String(localized: "锁屏请求尚未结束。"))
+            }
+            if actionProgress.pending == .pickColor {
+                throw DailyToolsPlatformError.operationFailed(
+                    String(localized: "请先结束屏幕取色，再启用键盘清洁。"))
+            }
         }
 
         let now = clock.now
@@ -130,10 +136,14 @@ package final class LiveDailyToolsService: DailyToolsService {
         if action == .lockScreen && keyboard.hasResources {
             return .unavailable(reason: String(localized: "请先结束键盘清洁，再锁定屏幕。"))
         }
+        if action == .pickColor && keyboard.hasResources {
+            return .unavailable(reason: String(localized: "请先结束键盘清洁，再启动屏幕取色。"))
+        }
         return actions.availability(for: action)
     }
 
-    package func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+    package func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
+        let action = request.action
         try Task.checkCancellation()
         if case .unavailable(let reason, let permission) = actionAvailability(action) {
             if let permission { throw DailyToolsPlatformError.permissionDenied(reason, permission) }
@@ -151,7 +161,7 @@ package final class LiveDailyToolsService: DailyToolsService {
             publishReadback(force: true)
         }
         do {
-            let result = try await actions.perform(action)
+            let result = try await actions.perform(request)
             actionProgress.results[action] = result
             return result
         } catch {

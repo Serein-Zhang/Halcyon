@@ -47,14 +47,14 @@ private func snapshot(
 
 @Test func missingStatusWordInputsDoNotStandInForNormalReadings() {
     let both = StatusWordCalculator.evaluate(snapshot: snapshot(pressure: .unknown, temperature: nil))
-    #expect(both.word == .attention(reason: String(localized: "暂无法判断：系统热压力未知，主温度暂不可用。")))
+    #expect(both.word == .attention(reason: String(localized: "暂无法判断：系统热压力未知，固定芯片温度暂不可用。")))
     let pressure = StatusWordCalculator.evaluate(snapshot: snapshot(pressure: .unknown))
     #expect(pressure.word == .attention(reason: String(localized: "暂无法判断：系统热压力未知。")))
 
     let unavailable: [Double?] = [nil, .nan, .infinity, -.infinity]
     for temperature in unavailable {
         let result = StatusWordCalculator.evaluate(snapshot: snapshot(temperature: temperature))
-        #expect(result.word == .attention(reason: String(localized: "暂无法判断：主温度暂不可用。")))
+        #expect(result.word == .attention(reason: String(localized: "暂无法判断：固定芯片温度暂不可用。")))
     }
 }
 
@@ -158,7 +158,7 @@ private func snapshot(
     #expect(StatusWordCalculator.evaluate(snapshot: warm, history: warmHistory).level == .attention)
     let missing = snapshot(at: warm.sampledAt, temperature: nil)
     #expect(StatusWordCalculator.evaluate(snapshot: missing, history: warmHistory).word
-        == .attention(reason: String(localized: "暂无法判断：主温度暂不可用。")))
+        == .attention(reason: String(localized: "暂无法判断：固定芯片温度暂不可用。")))
     let cooled = snapshot(at: warm.sampledAt, temperature: 80)
     #expect(StatusWordCalculator.evaluate(snapshot: cooled, history: warmHistory).level == .clear)
     #expect(StatusWordCalculator.evaluate(snapshot: snapshot(temperature: 95)).level == .clear)
@@ -210,7 +210,7 @@ private func snapshot(
 
     let missing = StatusWordCalculator.evaluate(
         snapshot: snapshot(at: start.addingTimeInterval(59), temperature: nil), previous: recovering)
-    #expect(missing.word == .attention(reason: String(localized: "暂无法判断：主温度暂不可用。")))
+    #expect(missing.word == .attention(reason: String(localized: "暂无法判断：固定芯片温度暂不可用。")))
     #expect(missing.recoveryStartedAt == nil)
     #expect(missing.holdsClearUntilStable)
 

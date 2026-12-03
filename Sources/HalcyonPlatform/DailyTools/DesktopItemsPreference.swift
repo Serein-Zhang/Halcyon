@@ -85,6 +85,9 @@ package final class DesktopItemsPreference: DailyTemporaryEffectSystem {
         }
         if store.bool(forKey: record.key) == true {
             try store.set(record.original, forKey: record.key)
+            guard store.bool(forKey: record.key) != true else {
+                throw DailyToolsPlatformError.operationFailed(String(localized: "系统未确认桌面项目已恢复。"))
+            }
         }
         ledger.removeObject(forKey: Self.restoreLedgerKey)
     }
@@ -98,12 +101,13 @@ package final class DesktopItemsPreference: DailyTemporaryEffectSystem {
 
     private var restoreRecord: RestoreRecord? {
         guard let entry = ledger.dictionary(forKey: Self.restoreLedgerKey),
-              let key = entry["key"] as? String
+              let key = entry["key"] as? String,
+              key == "StandardHideDesktopIcons" || key == "HideDesktop"
         else { return nil }
         let original: Bool?
         if let storedOriginal = entry["original"] {
-            guard let value = storedOriginal as? Bool else { return nil }
-            original = value
+            guard let value = storedOriginal as? Bool, value == false else { return nil }
+            original = false
         } else {
             original = nil
         }

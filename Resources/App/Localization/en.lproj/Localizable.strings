@@ -1471,6 +1471,8 @@
 "系统未确认工具已生效。" = "macOS did not confirm that the tool took effect.";
 "清晏正在退出。" = "Halcyon is quitting.";
 "请先结束键盘清洁，再锁定屏幕。" = "Stop Keyboard Cleaning before locking the screen.";
+"请先结束屏幕取色，再启用键盘清洁。" = "Finish picking a screen color before starting Keyboard Cleaning.";
+"请先结束键盘清洁，再启动屏幕取色。" = "Stop Keyboard Cleaning before picking a screen color.";
 "请等待当前操作结束。" = "Wait for the current action to finish.";
 "系统未确认工具已恢复。" = "macOS did not confirm that the tool stopped.";
 "保持唤醒的时长必须是有限的正数。" = "The Keep Awake duration must be finite and greater than zero.";
@@ -1583,9 +1585,9 @@
 /* 状态词与采样开销 */
 "风扇控制失败：%@" = "Fan control failed: %@";
 "风扇已交回系统自动控制：%@" = "The fans returned to System Auto: %@";
-"暂无法判断：系统热压力未知，主温度暂不可用。" = "Status uncertain: thermal pressure and primary temperature are unavailable.";
+"暂无法判断：系统热压力未知，固定芯片温度暂不可用。" = "Status uncertain: thermal pressure and the fixed chip temperature are unavailable.";
 "暂无法判断：系统热压力未知。" = "Status uncertain: thermal pressure is unknown.";
-"暂无法判断：主温度暂不可用。" = "Status uncertain: the primary temperature is unavailable.";
+"暂无法判断：固定芯片温度暂不可用。" = "Status uncertain: the fixed chip temperature is unavailable.";
 /* 组件补充与设计文档 */
 "正在进行" = "In progress";
 "暂无读数" = "No reading";
@@ -1829,6 +1831,8 @@
 "高温触发温度" = "High-temperature Trigger";
 "降至 %@ 或更低时恢复。" = "Restores at %@ or below.";
 "高温降载" = "High-temperature Workload Reduction";
+"固定芯片温度" = "Fixed Chip Temperature";
+"降载期间该应用新开的子进程会继承后台优先级，清晏恢复时不一定能一并恢复，退出并重新打开该应用即可完全恢复。" = "Child processes the app starts while workload reduction is active inherit background priority. Halcyon may not restore their priority; quit and reopen the app to restore it fully.";
 "将所选应用调为后台优先级，不暂停应用，也不设硬性功耗上限。" = "Moves selected apps to background priority without pausing them or imposing a hard power limit.";
 "仅调整所选应用的后台优先级。" = "Sets background priority for selected apps only.";
 "高温调暗" = "High-temperature Dimming";
@@ -1850,7 +1854,7 @@
 "已开启 · 当前没有降载应用" = "On · No apps currently at reduced priority";
 "已开启 · 等待达到触发温度" = "On · Waiting for the trigger temperature";
 "已生效：内置屏已调暗至 45%" = "Applied: Built-in display dimmed to 45%";
-"内置屏不可用；此项已禁用" = "Built-in display unavailable; control disabled";
+"无法调节内置屏亮度；此项已停用" = "Built-in display brightness cannot be adjusted; control disabled";
 "已开启 · 当前未调暗" = "On · Display not currently dimmed";
 "部分设置未能应用：%@" = "Couldn’t apply some settings: %@";
 "高温辅助设置错误" = "Thermal Assist Error";
@@ -1887,7 +1891,7 @@
 "识别剪贴板里的图片或拷贝的图片文件中的中英文文字，并把文字复制到剪贴板；在本机完成，不上传。" = "Recognize Chinese and English text in a clipboard image or copied image file, then copy the text to the clipboard. Recognition runs on this Mac; nothing is uploaded.";
 "清除剪贴板内容，例如拷贝过密码之后。" = "Clear the clipboard, for example after copying a password.";
 "恢复上一次剪贴板操作之前的内容。" = "Restore the clipboard contents from before the last clipboard action.";
-"请求除清晏和访达以外的应用正常退出；有未保存内容的应用会先询问你，不会强制退出。" = "Ask apps other than Halcyon and Finder to quit normally. Apps with unsaved work ask you first; they are never force-quit.";
+"请求确认列表中的应用正常退出；是否提示保存未保存内容取决于应用，不会强制退出。" = "Ask the apps listed for confirmation to quit normally. Each app decides whether to prompt you to save. Halcyon never force-quits apps.";
 "%lld 分 %lld 秒" = "%lld min %lld sec";
 
 /* Daily Tools (expanded) */
@@ -1917,10 +1921,8 @@
 "%@：仍在运行，可能在等你保存" = "%@: Still running, possibly waiting for you to save";
 "%@：系统未送达退出请求" = "%@: macOS didn’t deliver the quit request";
 "退出全部应用？" = "Quit All Apps?";
-"将请求以下应用正常退出。有未保存内容的应用会先询问你，你可以在那里取消；清晏不会强制退出任何应用。" = "Halcyon will ask these apps to quit normally. Apps with unsaved work will ask you first, and you can cancel there. Halcyon won’t force-quit any app.";
 "现在没有需要退出的应用。" = "There are no apps to quit right now.";
-"另有 %lld 个" = "%lld more";
-"退出 %lld 个应用" = "Quit Apps (%lld)";
+"请求退出 %lld 个应用" = "Ask %lld Apps to Quit";
 "键盘清洁时长" = "Keyboard Cleaning Duration";
 "键盘清洁时长（秒）" = "Keyboard Cleaning Duration (seconds)";
 "输入 10 到 600 之间的秒数。" = "Enter a duration between 10 and 600 seconds.";
@@ -1947,11 +1949,11 @@
 "采样通常只留在内存中。默认关闭的长期历史仅在你开启后把汇总读数保存在本机；可在「设置 › 温度与历史」中停止保存或将已有历史移入废纸篓。启用小组件时，最近的读数、模式摘要和短期温度历史另存于本机共享容器。主动导出的 CSV 写入你选择的位置。" = "Samples normally stay in memory. Long-term history is off by default and saves aggregated readings on this Mac only when you enable it. In Settings › Temperature & History, you can stop saving or move existing history to the Trash. When widgets are enabled, recent readings, mode summaries, and short-term temperature history are saved separately in a local shared container. CSV files are written only to the location you choose when exporting.";
 "主温度来源" = "Primary temperature source";
 "选择清晏用于主温度读数的统计口径。" = "Choose how Halcyon calculates its primary temperature reading.";
-"Apple 未公开 macOS 自动调速所依据的具体传感器或规则。此设置只更改清晏显示的主温度读数，不会影响 macOS 系统调速，也不会更改应用风扇曲线。" = "Apple has not disclosed which sensors or rules macOS uses for automatic fan control. Changing the primary temperature does not affect macOS fan control or the app’s fan curves.";
+"Apple 未公开 macOS 自动调速所依据的传感器或规则。此设置只改变主温度显示和历史记录；状态词、高温提醒、风扇曲线与规则的默认温度输入，以及高温辅助仍用固定芯片温度，不影响 macOS 调速。" = "Apple has not disclosed the sensors or rules that macOS uses for automatic fan control. This setting changes only the primary temperature display and history. Status, high-temperature alerts, the default temperature input for fan curves and rules, and thermal assistance still use the fixed chip temperature. It does not affect macOS fan control.";
 "长期保存" = "Long-term history";
 "在本机保留汇总遥测，以查看更长时间的变化。" = "Keep aggregated telemetry on this Mac to view longer trends.";
 "只保存汇总的温度、风扇、CPU、RAM、GPU、磁盘、网络、电池和功耗数字；不保存各个原始传感器读数、网络地址等明细。" = "Only aggregated temperature, fan, CPU, RAM, GPU, disk, network, battery, and power figures are saved, not individual sensor readings or network addresses.";
-"最近 24 小时通常每分钟保存一次，之后每小时保存一次，最多保留 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，总占用上限为 16 MiB。" = "History has one-minute resolution for the most recent 24 hours and one-hour resolution for older data, up to 365 days. Files are stored in ~/Library/Application Support/Halcyon/TelemetryArchive/ and use no more than 16 MiB.";
+"最近 24 小时通常每分钟保存一次，之后每小时保存一次，最长可查 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，归档文件内容总量上限为 16 MiB（按逻辑文件大小计，不含文件系统额外占用）。" = "History usually has one-minute resolution for the most recent 24 hours and one-hour resolution for older data. You can view up to 365 days. Files are stored in ~/Library/Application Support/Halcyon/TelemetryArchive/; their combined logical size is limited to 16 MiB, excluding filesystem overhead.";
 "关闭开关只停止新增记录，不会删除已保存数据；可在下方单独将其移入废纸篓。" = "Turning this off stops new records. Existing history is kept unless you move it to the Trash below.";
 "保存长期历史" = "Save long-term history";
 "已开启；会继续保存汇总记录。" = "On. Aggregated records will continue to be saved.";
@@ -1984,7 +1986,7 @@
 "超出内存保留范围的时段不在图表中显示。" = "Times outside the in-memory retention window are not shown.";
 "无法读取长历史归档：%@。当前仍显示内存样本。" = "Could not read long-term history: %@. The chart still shows in-memory samples.";
 "正在读取长历史归档；归档以分钟或小时聚合，空档保持断线。" = "Loading long-term history. Archived values are grouped by minute or hour; gaps are left blank.";
-"已启用长历史，但所选范围内没有可用归档样本；图线只显示内存样本。" = "Long-term history is enabled, but no archived readings are available for this range. The chart shows only in-memory samples.";
+"所选范围内没有可用归档样本；图线只显示内存样本。" = "No archived readings are available for this range. The chart shows only in-memory samples.";
 "长历史归档可用，按分钟或小时聚合；采样空档保持断线，不跨空档连线。" = "Long-term history is grouped by minute or hour. The line does not connect across missing data.";
 "归档与内存交界（内存样本从此处开始）：%@。" = "In-memory samples start at %@.";
 "曲线对应当前选择的温度来源；实时读数来自所选来源，未知读数显示「—」。" = "The chart and live value use the selected temperature source. An unavailable reading is shown as “—.”";
@@ -2007,3 +2009,37 @@
 "键：%@" = "Key: %@";
 "实时" = "Live";
 "预设范围" = "Preset Ranges";
+
+/* Help: thermal assist, temperature history, everyday tools, and permissions. */
+"清晏用于监测的温度读数，可在「设置 › 温度与历史」更改来源。它与系统热压力、风扇转速是不同的量。" = "The temperature Halcyon displays for monitoring. You can change its source in Settings › Temperature & History. It is distinct from system thermal pressure and fan speed.";
+"支持风扇控制的 Mac 可在「风扇模式」卡切换模式，并使用预设、温度曲线和自动规则。没有风扇的 Mac 也可使用「高温辅助」。" = "On a Mac that supports fan control, use the Fan Mode card to switch modes and use presets, temperature curves, and automation rules. Thermal Assist is also available on fanless Macs.";
+"怎样更改主温度来源？" = "How do I change the primary temperature source?";
+"在「设置 › 温度与历史 › 主温度来源」中选择。默认是「芯片最高温度」，也可选择 CPU 平均温度、CPU 最高温度或所有部位最高温度。" = "Go to Settings › Temperature & History › Primary temperature source. The default is Peak Chip Temperature. You can also choose Average CPU Temperature, Peak CPU Temperature, or Highest Known Component Temperature.";
+"在「散热」页的「散热概况」可查看所选来源、实际读数来源与传感器键（如有）。更改来源不影响 macOS 自动调速或折扇的风扇曲线。状态词、高温提醒和高温辅助仍使用固定芯片读数。" = "Thermal Overview on the Thermals page shows your selected source, the source of the actual reading, and its sensor key if available. Changing the source does not affect macOS automatic fan control or Halcyon’s fan curves. Status words, high-temperature alerts, and Thermal Assist still use the fixed chip reading.";
+"怎样查看更早的温度历史？" = "How do I see older temperature readings?";
+"在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 温度与历史」打开「保存长期历史」；默认关闭。" = "Choose a preset time range or enter a custom duration in the primary temperature chart on the Thermals page. To keep aggregated readings after quitting Halcyon, turn on Save long-term history in Settings › Temperature & History. It is off by default.";
+"长期历史只在本机保存汇总，最多可查看 365 天。单个传感器的原始采样只留在内存，退出后清除。" = "Long-term history stores only aggregated data on this Mac and lets you view up to 365 days. Raw samples from individual sensors stay in memory and are cleared when Halcyon quits.";
+"关闭后不再写入或显示归档，但不会删除已有文件。要清除，可在同一设置页将已保存的历史移入废纸篓。" = "Turning off long-term history stops saving and displaying archived data but does not delete existing files. You can move saved history to the Trash from the same settings page.";
+"风扇控制面向一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证，其他符合条件的机型为测试版。Intel Mac、通过 Rosetta 运行、没有风扇或超过四台风扇的机型不能使用折扇的风扇控制。" = "Fan control is available when Halcyon runs natively on an Apple silicon Mac with one to four fans. It has been verified on a Mac17,9 and is in beta on other eligible models. Fan control is unavailable on Intel Macs, when Halcyon runs under Rosetta, or on Macs with no fans or more than four fans.";
+"没有风扇的 Mac 怎样使用高温辅助？" = "How do I use Thermal Assist on a fanless Mac?";
+"打开「折扇 › 高温辅助」。可分别打开「高温降载」和「高温调暗」，两项默认关闭，只在本次运行有效；不控制风扇，也不需要风扇后台助手。" = "Open Thermal Assist on the Fans page. You can turn on High-temperature Workload Reduction and High-temperature Dimming separately. Both are off by default and apply only until you quit Halcyon. Neither controls the fans or requires the fan helper.";
+"达到触发温度时，降载将你选中的应用调为后台优先级，不暂停应用，也不设功耗上限。调暗只降低可用的内置屏亮度，目标约为 45%；手动或系统的亮度调整优先。" = "At the trigger temperature, workload reduction switches your selected apps to background priority without pausing them or imposing a power cap. Dimming only lowers the built-in display’s brightness where supported, to about 45%. Manual and system brightness adjustments take precedence.";
+"温度降至比触发值低 5 °C 或更低、温度读数不可用或过期，或关闭功能时，清晏会尝试恢复自己的调整。触发使用固定芯片读数，不随设置中的主温度来源改变。" = "Halcyon tries to reverse its changes when the temperature drops at least 5 °C below the trigger, the reading is unavailable or stale, or you turn off the feature. Thermal Assist uses a fixed chip reading, regardless of the primary temperature source selected in Settings.";
+"降载只恢复选中的进程。降载期间新启动的子进程可能继承后台优先级，不会一并恢复。若仍受影响，请先关闭降载，再完全退出并重新打开相应应用。" = "Halcyon restores only the selected processes. Child processes started during workload reduction may inherit background priority and are not restored along with them. If an app is still affected, turn off workload reduction, then quit the app completely and reopen it.";
+"结束工具、到时或退出清晏时会尝试恢复原设置；若清晏意外退出，下次打开时会尝试恢复。" = "Halcyon tries to restore the original setting when you stop the tool, its timer expires, or you quit. If Halcyon quits unexpectedly, it tries again the next time you open it.";
+"屏幕取色、处理剪贴板、退出应用和推出磁盘会怎样操作？" = "How do color sampling, clipboard actions, quitting apps, and ejecting disks work?";
+"可在操作结果旁或「快捷工具」中撤销最近一次剪贴板改动。撤销备份只保留在内存中，最多 2 分钟；剪贴板出现新内容后不能撤销。标为隐藏或临时的内容不留备份。" = "Undo the most recent clipboard change next to the result or in Quick Tools. The backup stays in memory for at most two minutes. Undo is unavailable once new content replaces the clipboard. Content marked concealed or transient is not backed up.";
+"「退出全部应用」只会请求确认列表里的普通应用正常退出，不包括清晏、访达或系统目录下的应用。清晏不会强制退出；是否提示保存由各应用决定。" = "Quit All Apps only asks the regular apps on the confirmation list to quit normally. It excludes Halcyon, Finder, and apps in the system directory. Halcyon never force-quits apps; each app decides whether to prompt you to save.";
+"列表会显示「已允许」「未允许」或「无法判断」。「无法判断」表示没能确认权限状态，不等于未允许。" = "The list shows Allowed, Not allowed, or Can’t tell. Can’t tell means Halcyon could not confirm the permission status, not that the permission was denied.";
+"通知权限只在你打开提醒时请求。管理风扇后台助手可能需要单独的管理员授权，与这些可选权限无关。" = "Notification permission is requested only when you turn on alerts. Managing the fan helper may require separate administrator authorization, unrelated to these optional permissions.";
+/* 日常工具与高温辅助隐私 */
+"日常工具只在内存中保留剪贴板的撤销备份，最多 2 分钟；标为隐藏或临时的内容不备份。备份不会写入文件或日志。键盘清洁时长和临时隐藏桌面项目的恢复记录保存在本机偏好设置中。" = "Everyday Tools keeps clipboard undo backups in memory for up to two minutes. It does not back up content marked as concealed or transient or write backups to files or logs. Your keyboard-cleaning duration and the record needed to restore temporarily hidden desktop items are stored in local preferences.";
+"高温降载和调暗使用本地恢复记录，可能包含进程 ID、用户 ID、进程启动时间、显示器标识和亮度，不包含应用名称；尚未恢复的记录可能留待下次重试。" = "High-temperature workload reduction and dimming use local recovery records. These may contain process IDs, user IDs, process start times, display identifiers, and brightness levels, but not app names. Pending records may be kept for a later retry.";
+"系统未确认桌面项目已恢复。" = "macOS did not confirm that the desktop item setting was restored.";
+"剪贴板内容已更改，操作已取消。" = "The clipboard changed. The action was cancelled.";
+"无法完整备份剪贴板内容，操作已取消。" = "The clipboard could not be fully backed up. The action was cancelled.";
+"未能恢复剪贴板，暂时保留了备份，请尽快重试。" = "The clipboard could not be restored. The backup is still available; try again soon.";
+"保存出错，已停止新增记录。关闭后重新开启可重试，或先清除长期历史。" = "Saving failed, so no new records are being written. Turn saving off and on to retry, or clear the long-term history first.";
+"没有可移除的长期历史；之后会继续记录。" = "There was no long-term history to move to the Trash. Recording will continue.";
+"没有可移除的长期历史；保存已关闭，不会新增记录。" = "There was no long-term history to move to the Trash. Saving is off, so no new records will be written.";
+"上一次的降温控制记录无法读取；原记录已保留，新调整保持关闭。" = "Halcyon could not read the previous thermal assistance recovery record. The original record was kept, and new adjustments remain off.";

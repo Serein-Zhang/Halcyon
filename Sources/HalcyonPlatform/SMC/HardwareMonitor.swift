@@ -3,11 +3,22 @@ import Darwin
 import Foundation
 import IOKit
 
+struct SMCTemperatureKeyReader {
+    let keyCount: () throws -> Int
+    let keyCode: (Int) throws -> UInt32
+    let keyInfo: (UInt32) throws -> SMCKeyInfo
+    let keyInfoForKey: (String) throws -> SMCKeyInfo
+    let readTemperature: (SMCKeyInfo) -> Double?
+}
+
+
 package final class HardwareMonitor {
     let model = HardwareMonitor.modelIdentifier()
     private var connection: SMCConnection?
     /// Fan and power key metadata belongs to this connection, not the monitor's lifetime.
     private var telemetryCache = CSMCTelemetryCache()
+    private let injectedTemperatureKeyReader: SMCTemperatureKeyReader?
+    private let injectedChipBrand: String?
     private struct CachedTemperatureKey {
         let info: SMCKeyInfo
         let sensorID: String
@@ -22,7 +33,7 @@ package final class HardwareMonitor {
         }
     }
 
-    private struct SMCTemperatureSample {
+    struct SMCTemperatureSample {
         let celsius: Double?
     }
 
@@ -30,8 +41,12 @@ package final class HardwareMonitor {
     private var smcTemperatureKeys: [CachedTemperatureKey]?
     private var selectedTemperatureKeys: (requested: Set<String>, keys: [CachedTemperatureKey])?
     private var temperatureKeysByName: [String: CachedTemperatureKey] = [:]
+    private var incompleteSMCTemperatureKeys: [CachedTemperatureKey]?
+    private var nextSMCTemperatureInventoryRetry: ContinuousClock.Instant?
+    private let clockNow: () -> ContinuousClock.Instant
+    private static let temperatureInventoryRetryDelay: Duration = .seconds(5)
     private lazy var annotations = SMCTemperatureAnnotations(
-        chipBrand: Self.systemString("machdep.cpu.brand_string") ?? "")
+        chipBrand: injectedChipBrand ?? Self.systemString("machdep.cpu.brand_string") ?? "")
     private lazy var labeledTemperatureKeys = Set(annotations.keys)
     private lazy var cpuTemperatureKeys = Set(annotations.keys.filter { annotations[$0]?.group == .cpu })
     private let systemMetrics = SystemMetricsSampler()
@@ -57,7 +72,20 @@ package final class HardwareMonitor {
         }
     #endif
 
-    package init() {}
+    package init() {
+        injectedTemperatureKeyReader = nil
+        injectedChipBrand = nil
+        clockNow = { ContinuousClock.now }
+    }
+
+    init(
+        temperatureKeyReader: SMCTemperatureKeyReader, chipBrand: String,
+        now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
+        injectedTemperatureKeyReader = temperatureKeyReader
+        injectedChipBrand = chipBrand
+        clockNow = now
+    }
 
     /// Read all raw SMC temperature keys when requested, or just the selected keys otherwise.
     package func snapshot(
@@ -66,6 +94,7 @@ package final class HardwareMonitor {
         primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum,
         includeSystemDetails: Bool = true
     ) -> HardwareSnapshot {
+        let samplingStartedAt = ContinuousClock.now
         let pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
         let fans = groups.contains(.fans) ? fanReadings() : .notSampled
         let (chipReading, hidSensors, primarySMCTemperature) = hidTemperatures(
@@ -89,7 +118,7 @@ package final class HardwareMonitor {
             primaryTemperatureSource: primaryTemperatureSource,
             power: powerReadings(
                 smc: groups.contains(.smcPower), battery: groups.contains(.battery)),
-            cpuUsage: system?.cpuUsage, system: system)
+            cpuUsage: system?.cpuUsage, system: system, samplingStartedAt: samplingStartedAt)
     }
 
     /// The primary reading plus every validated HID sensor, from one pass over the services.
@@ -121,34 +150,96 @@ package final class HardwareMonitor {
         return connection
     }
 
-    private func smcTemperatureSensors(
+    func smcTemperatureSensors(
         includeAll: Bool, selected: Set<String>, source: PrimaryTemperatureSource,
-        primarySMCTemperature: SMCTemperatureSample?
+        primarySMCTemperature: SMCTemperatureSample? = nil
     ) -> [TemperatureSensor] {
         let requested: Set<String>
-        if includeAll {
-            requested = []
-        } else {
-            switch source {
-            case .chipMaximum: requested = selected
-            case .cpuAverage, .cpuMaximum:
-                requested = selected.isSubset(of: cpuTemperatureKeys)
-                    ? cpuTemperatureKeys : selected.union(cpuTemperatureKeys)
-            case .allMaximum:
-                requested = selected.isSubset(of: labeledTemperatureKeys)
-                    ? labeledTemperatureKeys : selected.union(labeledTemperatureKeys)
-            }
+        switch source {
+        case .chipMaximum: requested = selected
+        case .cpuAverage, .cpuMaximum:
+            requested = selected.isSubset(of: cpuTemperatureKeys)
+                ? cpuTemperatureKeys : selected.union(cpuTemperatureKeys)
+        case .allMaximum:
+            requested = selected.isSubset(of: labeledTemperatureKeys)
+                ? labeledTemperatureKeys : selected.union(labeledTemperatureKeys)
         }
-        guard includeAll || !requested.isEmpty, let smc = openConnection() else { return [] }
+        guard includeAll || !requested.isEmpty else { return [] }
+
+        let reader: SMCTemperatureKeyReader
+        if let injectedTemperatureKeyReader {
+            reader = injectedTemperatureKeyReader
+        } else {
+            guard let smc = openConnection() else { return [] }
+            reader = SMCTemperatureKeyReader(
+                keyCount: { try smc.keyCount() },
+                keyCode: { try smc.keyCode(at: $0) },
+                keyInfo: { try smc.keyInfo(code: $0) },
+                keyInfoForKey: { try smc.keyInfo($0) },
+                readTemperature: { smc.readTemperature($0) })
+        }
 
         let keys: [CachedTemperatureKey]
         if includeAll {
-            if smcTemperatureKeys == nil, let inventory = try? Self.temperatureKeys(smc) {
-                smcTemperatureKeys = inventory.map {
-                    CachedTemperatureKey(info: $0, label: annotations[$0.key])
+            if let smcTemperatureKeys {
+                keys = smcTemperatureKeys
+            } else {
+                let now = clockNow()
+                let discovered: [CachedTemperatureKey]
+                let isComplete: Bool
+                let didEnumerate: Bool
+                if let incompleteSMCTemperatureKeys,
+                   let retryAt = nextSMCTemperatureInventoryRetry, now < retryAt {
+                    discovered = incompleteSMCTemperatureKeys
+                    isComplete = false
+                    didEnumerate = false
+                } else {
+                    let inventory = Self.temperatureKeys(reader)
+                    discovered = inventory.keys.map {
+                        CachedTemperatureKey(info: $0, label: annotations[$0.key])
+                    }
+                    isComplete = inventory.isComplete
+                    didEnumerate = true
+                }
+
+                if isComplete {
+                    smcTemperatureKeys = discovered
+                    incompleteSMCTemperatureKeys = nil
+                    nextSMCTemperatureInventoryRetry = nil
+                    selectedTemperatureKeys = nil
+                    keys = discovered
+                } else {
+                    if didEnumerate {
+                        incompleteSMCTemperatureKeys = discovered
+                        nextSMCTemperatureInventoryRetry = now.advanced(
+                            by: Self.temperatureInventoryRetryDelay)
+                        selectedTemperatureKeys = nil
+                    }
+                    let discoveredKeys = Set(discovered.map(\.info.key))
+                    var retryLookup = false
+                    let fallback: [CachedTemperatureKey]
+                    if let cached = selectedTemperatureKeys, cached.requested == requested {
+                        fallback = cached.keys.filter { !discoveredKeys.contains($0.info.key) }
+                    } else {
+                        fallback = requested
+                            .subtracting(discoveredKeys)
+                            .sorted(by: TemperatureSensorCatalog.naturallyPrecedes)
+                            .compactMap {
+                                temperatureKey($0, reader: reader, retryLookup: &retryLookup)
+                            }
+                    }
+                    let resolved = (discovered.filter { requested.contains($0.info.key) } + fallback)
+                        .sorted {
+                            TemperatureSensorCatalog.naturallyPrecedes($0.info.key, $1.info.key)
+                        }
+                    if !retryLookup && !requested.isEmpty {
+                        selectedTemperatureKeys = (requested, resolved)
+                    }
+                    keys = (discovered + fallback).sorted {
+                        TemperatureSensorCatalog.naturallyPrecedes($0.info.key, $1.info.key)
+                    }
                 }
             }
-            keys = smcTemperatureKeys ?? []
         } else if let cached = selectedTemperatureKeys, cached.requested == requested {
             keys = cached.keys
         } else if let inventory = smcTemperatureKeys {
@@ -156,36 +247,23 @@ package final class HardwareMonitor {
             selectedTemperatureKeys = (requested, keys)
         } else {
             // A saved favorite or aggregate requests exact keys; no full inventory scan is needed.
-            var retryDiscovery = false
-            keys = requested.sorted(by: TemperatureSensorCatalog.naturallyPrecedes).compactMap {
-                key in
-                guard key.hasPrefix("T") else { return nil }
-                if let cached = temperatureKeysByName[key] { return cached }
-                do {
-                    let info = try smc.keyInfo(key)
-                    guard Self.isTemperatureKey(info) else {
-                        return nil
-                    }
-                    let temperatureKey = CachedTemperatureKey(
-                        info: info, label: annotations[key])
-                    temperatureKeysByName[key] = temperatureKey
-                    return temperatureKey
-                } catch SMCError.missingKey, SMCError.invalidKey, SMCError.invalidValue {
-                    return nil
-                } catch {
-                    retryDiscovery = true
-                    return nil
+            var retryLookup = false
+            let resolved = requested
+                .sorted(by: TemperatureSensorCatalog.naturallyPrecedes)
+                .compactMap {
+                    temperatureKey($0, reader: reader, retryLookup: &retryLookup)
                 }
-            }
-            if !retryDiscovery { selectedTemperatureKeys = (requested, keys) }
+            if !retryLookup { selectedTemperatureKeys = (requested, resolved) }
+            keys = resolved
         }
 
         return keys.compactMap { key in
             let celsius: Double?
             if key.info.key == "TC0P", let primarySMCTemperature {
+                // A failed primary read is still a sample; don't read the key again.
                 celsius = primarySMCTemperature.celsius
             } else {
-                celsius = smc.readTemperature(key.info)
+                celsius = reader.readTemperature(key.info)
             }
             guard let celsius else { return nil }
             return TemperatureSensor(
@@ -199,21 +277,67 @@ package final class HardwareMonitor {
         return SMCTemperatureSample(celsius: celsius)
     }
 
+    private func temperatureKey(
+        _ key: String, reader: SMCTemperatureKeyReader, retryLookup: inout Bool
+    ) -> CachedTemperatureKey? {
+        guard key.hasPrefix("T") else { return nil }
+        if let cached = temperatureKeysByName[key] { return cached }
+        do {
+            let info = try reader.keyInfoForKey(key)
+            guard Self.isTemperatureKey(info) else { return nil }
+            let temperatureKey = CachedTemperatureKey(info: info, label: annotations[key])
+            temperatureKeysByName[key] = temperatureKey
+            return temperatureKey
+        } catch SMCError.missingKey, SMCError.invalidKey {
+            return nil
+        } catch {
+            retryLookup = true
+            return nil
+        }
+    }
+
+    private struct TemperatureInventory {
+        let keys: [SMCKeyInfo]
+        let isComplete: Bool
+    }
+
     /// Every `T***` key whose declared type is `flt ` (4 bytes) or `sp78` (2 bytes). Read-only.
-    private static func temperatureKeys(_ smc: SMCConnection) throws -> [SMCKeyInfo] {
-        let count = try smc.keyCount()
-        guard (1...65_536).contains(count) else { throw SMCError.invalidValue }
+    private static func temperatureKeys(_ reader: SMCTemperatureKeyReader) -> TemperatureInventory {
+        let count: Int
+        do {
+            count = try reader.keyCount()
+        } catch {
+            return TemperatureInventory(keys: [], isComplete: false)
+        }
+        guard (1...65_536).contains(count) else {
+            return TemperatureInventory(keys: [], isComplete: false)
+        }
+
         let prefix = UInt32(UInt8(ascii: "T")) << 24
         var keys: [SMCKeyInfo] = []
+        var isComplete = true
         for index in 0..<count {
-            let code = try smc.keyCode(at: index)
-            guard code & 0xFF00_0000 == prefix, let info = try? smc.keyInfo(code: code) else {
+            let code: UInt32
+            do {
+                code = try reader.keyCode(index)
+            } catch {
+                isComplete = false
+                continue
+            }
+            guard code & 0xFF00_0000 == prefix else { continue }
+            let info: SMCKeyInfo
+            do {
+                info = try reader.keyInfo(code)
+            } catch {
+                isComplete = false
                 continue
             }
             if isTemperatureKey(info) { keys.append(info) }
         }
-        return keys.sorted { TemperatureSensorCatalog.naturallyPrecedes($0.key, $1.key) }
+        keys.sort { TemperatureSensorCatalog.naturallyPrecedes($0.key, $1.key) }
+        return TemperatureInventory(keys: keys, isComplete: isComplete)
     }
+
 
     private static func isTemperatureKey(_ info: SMCKeyInfo) -> Bool {
         (info.type == "flt " && info.size == 4) || (info.type == "sp78" && info.size == 2)

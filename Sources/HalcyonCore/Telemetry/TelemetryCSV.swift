@@ -16,7 +16,10 @@ package enum TelemetryCSV {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
 
         var csv = CSVWriter()
-        csv.appendRaw("时间,主温度 (°C)") // localization-ignore: stable CSV column identifiers
+        csv.appendRaw("时间,主温度来源") // localization-ignore: stable CSV column identifiers
+        for source in PrimaryTemperatureSource.allCases {
+            csv.appendRaw(",\(source.rawValue) (°C)") // localization-ignore: stable CSV column identifiers
+        }
         for fan in fans {
             csv.appendRaw(",风扇 \(fan + 1) (RPM)") // localization-ignore: stable CSV column identifiers
         }
@@ -25,7 +28,10 @@ package enum TelemetryCSV {
         csv.endRow()
         for sample in samples {
             csv.appendUnescaped(formatter.string(from: sample.date))
-            csv.appendNumber(sample.temperature)
+            csv.appendField(sample.temperatureSource.rawValue)
+            for source in PrimaryTemperatureSource.allCases {
+                csv.appendNumber(sample.temperatureSource == source ? sample.temperature : nil)
+            }
             for fan in fans {
                 csv.appendNumber(sample.fanRPM[fan])
             }

@@ -174,7 +174,7 @@ final class DailyToolsCompactModel: ObservableObject {
         }
         beginRequest()
         do {
-            let result = try await service.perform(action)
+            let result = try await service.perform(DailyToolActionRequest(action))
             pending = false
             showFeedback(Self.feedback(for: result))
         } catch {

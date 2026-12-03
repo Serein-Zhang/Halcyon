@@ -5,6 +5,8 @@ package struct DailyQuittableApplicationCandidate: Equatable, Sendable {
     package let id: Int32
     package let name: String
     package let bundleIdentifier: String?
+    package let launchDate: Date?
+    package let bundleURL: URL?
     package let isRegular: Bool
     package let isTerminated: Bool
     package let isCurrentProcess: Bool
@@ -13,6 +15,8 @@ package struct DailyQuittableApplicationCandidate: Equatable, Sendable {
         id: Int32,
         name: String,
         bundleIdentifier: String?,
+        launchDate: Date?,
+        bundleURL: URL?,
         isRegular: Bool,
         isTerminated: Bool,
         isCurrentProcess: Bool
@@ -20,6 +24,8 @@ package struct DailyQuittableApplicationCandidate: Equatable, Sendable {
         self.id = id
         self.name = name
         self.bundleIdentifier = bundleIdentifier
+        self.launchDate = launchDate
+        self.bundleURL = bundleURL
         self.isRegular = isRegular
         self.isTerminated = isTerminated
         self.isCurrentProcess = isCurrentProcess
@@ -29,36 +35,105 @@ package struct DailyQuittableApplicationCandidate: Equatable, Sendable {
 @MainActor
 package enum DailyQuittableApplications {
     package static func current() -> [DailyQuittableApplication] {
-        let candidates = NSWorkspace.shared.runningApplications.map { application in
-            DailyQuittableApplicationCandidate(
-                id: application.processIdentifier,
-                name: application.localizedName ?? application.bundleIdentifier ?? String(application.processIdentifier),
-                bundleIdentifier: application.bundleIdentifier,
-                isRegular: application.activationPolicy == .regular,
-                isTerminated: application.isTerminated,
-                isCurrentProcess: application.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+        let currentProcessIdentifier = ProcessInfo.processInfo.processIdentifier
+        let candidates = NSWorkspace.shared.runningApplications.map {
+            candidate(for: $0, currentProcessIdentifier: currentProcessIdentifier)
         }
-        return filteredCandidates(candidates)
+        return filteredCandidates(candidates, currentBundleIdentifier: Bundle.main.bundleIdentifier)
+    }
+
+    package static func candidate(
+        for application: NSRunningApplication,
+        currentProcessIdentifier: Int32 = ProcessInfo.processInfo.processIdentifier
+    ) -> DailyQuittableApplicationCandidate {
+        DailyQuittableApplicationCandidate(
+            id: application.processIdentifier,
+            name: application.localizedName ?? application.bundleIdentifier ?? String(application.processIdentifier),
+            bundleIdentifier: application.bundleIdentifier,
+            launchDate: application.launchDate,
+            bundleURL: application.bundleURL,
+            isRegular: application.activationPolicy == .regular,
+            isTerminated: application.isTerminated,
+            isCurrentProcess: application.processIdentifier == currentProcessIdentifier)
     }
 
     package nonisolated static func filteredCandidates(
-        _ candidates: [DailyQuittableApplicationCandidate]
+        _ candidates: [DailyQuittableApplicationCandidate],
+        currentBundleIdentifier: String?
     ) -> [DailyQuittableApplication] {
-        candidates
+        let candidatesByID = Dictionary(grouping: candidates, by: \.id)
+        return candidates
             .filter {
-                $0.isRegular
-                    && !$0.isTerminated
-                    && !$0.isCurrentProcess
-                    && $0.bundleIdentifier != "com.apple.finder"
+                candidatesByID[$0.id]?.count == 1
+                    && isEligible($0, currentBundleIdentifier: currentBundleIdentifier)
             }
-            .map {
-                DailyQuittableApplication(id: $0.id, name: $0.name, bundleIdentifier: $0.bundleIdentifier)
+            .compactMap { candidate in
+                guard let bundleIdentifier = candidate.bundleIdentifier,
+                    let launchDate = candidate.launchDate
+                else { return nil }
+                return DailyQuittableApplication(
+                    id: candidate.id, name: candidate.name,
+                    bundleIdentifier: bundleIdentifier, launchDate: launchDate)
             }
             .sorted { lhs, rhs in
                 let order = lhs.name.localizedStandardCompare(rhs.name)
                 if order == .orderedSame { return lhs.id < rhs.id }
                 return order == .orderedAscending
             }
+    }
+
+    package nonisolated static func matchingConfirmedApplications(
+        _ confirmedApplications: [DailyQuittableApplication],
+        liveCandidates: [DailyQuittableApplicationCandidate],
+        currentBundleIdentifier: String?
+    ) -> [DailyQuittableApplication] {
+        let confirmedByID = Dictionary(grouping: confirmedApplications, by: \.id)
+        let liveCandidatesByID = Dictionary(grouping: liveCandidates, by: \.id)
+        return confirmedApplications.filter { confirmed in
+            guard confirmedByID[confirmed.id]?.count == 1,
+                let candidates = liveCandidatesByID[confirmed.id],
+                candidates.count == 1,
+                let candidate = candidates.first
+            else { return false }
+            return matches(
+                confirmed, candidate: candidate,
+                currentBundleIdentifier: currentBundleIdentifier)
+        }
+    }
+
+    package nonisolated static func matches(
+        _ confirmed: DailyQuittableApplication,
+        candidate: DailyQuittableApplicationCandidate,
+        currentBundleIdentifier: String?
+    ) -> Bool {
+        guard confirmed.bundleIdentifier != nil,
+            confirmed.id == candidate.id,
+            confirmed.bundleIdentifier == candidate.bundleIdentifier,
+            confirmed.launchDate == candidate.launchDate
+        else { return false }
+        return isEligible(candidate, currentBundleIdentifier: currentBundleIdentifier)
+    }
+
+    private nonisolated static func isEligible(
+        _ candidate: DailyQuittableApplicationCandidate,
+        currentBundleIdentifier: String?
+    ) -> Bool {
+        guard candidate.id > 1,
+            candidate.isRegular,
+            !candidate.isTerminated,
+            !candidate.isCurrentProcess,
+            let bundleIdentifier = candidate.bundleIdentifier,
+            !bundleIdentifier.isEmpty,
+            bundleIdentifier != "com.apple.finder",
+            let currentBundleIdentifier,
+            !currentBundleIdentifier.isEmpty,
+            bundleIdentifier != currentBundleIdentifier,
+            candidate.launchDate != nil,
+            let bundleURL = candidate.bundleURL,
+            bundleURL.isFileURL
+        else { return false }
+        let pathComponents = bundleURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        return !(pathComponents.count > 1 && pathComponents[0] == "/" && pathComponents[1] == "System")
     }
 }
 
@@ -71,33 +146,40 @@ package enum ApplicationQuitter {
         let accepted: Bool
     }
 
-    package static func quitApplications() async throws -> [DailyApplicationQuitResult] {
+    package static func quitApplications(
+        _ confirmedApplications: [DailyQuittableApplication]
+    ) async throws -> [DailyApplicationQuitResult] {
         let runningApplications = NSWorkspace.shared.runningApplications
-        let candidates = runningApplications.map { application in
-            DailyQuittableApplicationCandidate(
-                id: application.processIdentifier,
-                name: application.localizedName ?? application.bundleIdentifier ?? String(application.processIdentifier),
-                bundleIdentifier: application.bundleIdentifier,
-                isRegular: application.activationPolicy == .regular,
-                isTerminated: application.isTerminated,
-                isCurrentProcess: application.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+        let runningApplicationsByID = Dictionary(grouping: runningApplications, by: \.processIdentifier)
+        let confirmedApplicationsByID = Dictionary(grouping: confirmedApplications, by: \.id)
+        let currentBundleIdentifier = Bundle.main.bundleIdentifier
+        let liveCandidates = runningApplications.map {
+            DailyQuittableApplications.candidate(for: $0)
         }
-        let selected = DailyQuittableApplications.filteredCandidates(candidates)
-        guard !selected.isEmpty else { return [] }
-        let applicationsByID = Dictionary(uniqueKeysWithValues: runningApplications.map {
-            ($0.processIdentifier, $0)
-        })
+        let stillConfirmed = DailyQuittableApplications.matchingConfirmedApplications(
+            confirmedApplications, liveCandidates: liveCandidates,
+            currentBundleIdentifier: currentBundleIdentifier)
+        guard !stillConfirmed.isEmpty else { return [] }
 
         var requests: [Request] = []
-        requests.reserveCapacity(selected.count)
-        for application in selected {
+        requests.reserveCapacity(stillConfirmed.count)
+        for confirmed in stillConfirmed {
             try Task.checkCancellation()
-            guard let runningApplication = applicationsByID[application.id] else { continue }
+            guard confirmedApplicationsByID[confirmed.id]?.count == 1,
+                let applications = runningApplicationsByID[confirmed.id],
+                applications.count == 1,
+                let application = applications.first
+            else { continue }
+            let latestCandidate = DailyQuittableApplications.candidate(for: application)
+            guard DailyQuittableApplications.matches(
+                confirmed, candidate: latestCandidate,
+                currentBundleIdentifier: currentBundleIdentifier)
+            else { continue }
             requests.append(Request(
-                application: runningApplication,
-                id: application.id,
-                name: application.name,
-                accepted: runningApplication.terminate()))
+                application: application,
+                id: confirmed.id,
+                name: confirmed.name,
+                accepted: application.terminate()))
         }
 
         let clock = ContinuousClock()

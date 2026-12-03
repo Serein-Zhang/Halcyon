@@ -1,5 +1,6 @@
 import HalcyonCore
 import HalcyonUI
+import HalcyonPlatform
 import SwiftUI
 
 /// A deliberate non-filesystem fallback for previews and tests.
@@ -57,7 +58,7 @@ final class UnavailableDailyToolsService: DailyToolsService {
         .unavailable(reason: String(localized: "后端尚未接入"))
     }
 
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
         throw ModuleServiceError.unavailable
     }
 }

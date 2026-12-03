@@ -20,6 +20,7 @@ package actor TelemetryArchive {
         .appendingPathComponent("TelemetryArchive", isDirectory: true)
 
     private static let maximumDirectoryBytes = 16 * 1024 * 1024
+    package static let maximumBucketBytes = 1024 * 1024
     // Keep up to one extra hour of minute buckets to align the resolution boundary.
     fileprivate static let minuteRetention = 25 * 60
     fileprivate static let hourRetention = 365 * 24
@@ -27,8 +28,8 @@ package actor TelemetryArchive {
 
     private let directory: URL
     private let fileManager = FileManager.default
+    private let trashItem: @Sendable (URL) throws -> Void
     private var activeMinute: TelemetryArchiveBucket?
-    private var activeHour: TelemetryArchiveBucket?
     private var lastRecordedDate: Date?
     private var minuteBuckets: [Int: TelemetryArchiveBucket] = [:]
     private var hourBuckets: [Int: TelemetryArchiveBucket] = [:]
@@ -36,48 +37,50 @@ package actor TelemetryArchive {
     private var storageFailed = false
     private var cleared = false
 
-    package init(directory: URL) {
+    package init(
+        directory: URL,
+        trashItem: @escaping @Sendable (URL) throws -> Void = { url in
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        }
+    ) {
         self.directory = directory
+        self.trashItem = trashItem
     }
 
-    /// Adds a sample to its minute and hour accumulators. Completed buckets are persisted on the
-    /// next sample after their boundary; gaps do not create synthetic buckets.
-    package func record(_ sample: TelemetrySample) {
-        guard !cleared, !storageFailed,
-            sample.date.timeIntervalSince1970.isFinite,
-            let minuteIndex = Self.bucketIndex(for: sample.date, interval: .minute),
-            let hourIndex = Self.bucketIndex(for: sample.date, interval: .hour)
-        else { return }
-        if let lastRecordedDate, sample.date < lastRecordedDate { return }
+    /// Completed buckets are persisted on the next sample after their boundary. Each completed
+    /// minute also contributes once to its hourly aggregate; gaps do not create synthetic buckets.
+    @discardableResult
+    package func record(_ sample: TelemetrySample) -> TelemetryArchiveSaveStatus {
+        guard !cleared else { return .ready }
+        guard !storageFailed else { return .failed }
+        guard sample.date.timeIntervalSince1970.isFinite,
+            let minuteIndex = Self.bucketIndex(for: sample.date, interval: .minute)
+        else { return .ready }
+        if let lastRecordedDate, sample.date < lastRecordedDate { return .ready }
         lastRecordedDate = sample.date
 
         if let activeMinute, activeMinute.index != minuteIndex {
             do {
+                let minuteStart = Date(timeIntervalSince1970: activeMinute.startSeconds)
+                guard let hourIndex = Self.bucketIndex(for: minuteStart, interval: .hour) else {
+                    throw TelemetryArchiveFailure.corruptData
+                }
+                var hourContribution = TelemetryArchiveBucket(index: hourIndex, resolution: .hour)
+                hourContribution.merge(activeMinute)
+                try persist(hourContribution)
                 try persist(activeMinute)
                 self.activeMinute = nil
             } catch {
                 storageFailed = true
-                return
-            }
-        }
-        if let activeHour, activeHour.index != hourIndex {
-            do {
-                try persist(activeHour)
-                self.activeHour = nil
-            } catch {
-                storageFailed = true
-                return
+                return .failed
             }
         }
 
         if activeMinute == nil {
             activeMinute = TelemetryArchiveBucket(index: minuteIndex, resolution: .minute)
         }
-        if activeHour == nil {
-            activeHour = TelemetryArchiveBucket(index: hourIndex, resolution: .hour)
-        }
         activeMinute?.include(sample)
-        activeHour?.include(sample)
+        return .ready
     }
 
     /// Returns complete buckets in `[cutoff, end)`, oldest first. A bucket crossing either query
@@ -128,23 +131,26 @@ package actor TelemetryArchive {
     }
 
     /// Moves this archive's directory to the user's Trash. On success this actor is inert, so a
-    /// later stray record call cannot recreate data after the user cleared history.
-    package func moveToTrash() throws {
-        guard !cleared else { return }
-        if fileManager.fileExists(atPath: directory.path) {
-            do {
-                try fileManager.trashItem(at: directory, resultingItemURL: nil)
-            } catch {
-                throw error
-            }
+    /// later stray record call cannot recreate data after the user cleared history. Missing paths
+    /// mean there is no removable archive; every other failure leaves this actor intact for a
+    /// later attempt.
+    package func moveToTrash() throws -> TelemetryArchiveClearResult {
+        guard !cleared else { return .noData }
+        let result: TelemetryArchiveClearResult
+        do {
+            try trashItem(directory)
+            result = .movedToTrash
+        } catch {
+            guard Self.isMissingItem(error) else { throw error }
+            result = .noData
         }
         activeMinute = nil
-        activeHour = nil
         minuteBuckets.removeAll(keepingCapacity: false)
         hourBuckets.removeAll(keepingCapacity: false)
         cacheLoaded = true
         storageFailed = false
         cleared = true
+        return result
     }
 
     private func persist(_ bucket: TelemetryArchiveBucket) throws {
@@ -152,9 +158,11 @@ package actor TelemetryArchive {
         let target = Self.fileURL(for: bucket, in: directory)
         var valueToWrite = bucket
 
-        if fileManager.fileExists(atPath: target.path) {
-            let previous = try Self.decodeBucket(at: target)
-            if previous.index == bucket.index, previous.resolution == bucket.resolution {
+        if let previous = try Self.existingBucket(at: target) {
+            guard previous.slot == bucket.slot, previous.resolution == bucket.resolution else {
+                throw TelemetryArchiveFailure.corruptData
+            }
+            if previous.index == bucket.index {
                 valueToWrite = previous
                 valueToWrite.merge(bucket)
             }
@@ -164,7 +172,8 @@ package actor TelemetryArchive {
         encoder.outputFormat = .binary
         let data = try encoder.encode(valueToWrite)
         let existingBytes = try directoryFileBytes(excluding: target)
-        guard data.count <= Self.maximumDirectoryBytes - existingBytes
+        guard data.count <= Self.maximumBucketBytes,
+            data.count <= Self.maximumDirectoryBytes - existingBytes
         else { throw TelemetryArchiveFailure.capacityExceeded }
 
         try data.write(to: target, options: .atomic)
@@ -174,6 +183,21 @@ package actor TelemetryArchive {
             case .hour: hourBuckets[bucket.slot] = valueToWrite
             }
         }
+    }
+
+    private static func existingBucket(at url: URL) throws -> TelemetryArchiveBucket? {
+        let values: URLResourceValues
+        do {
+            values = try url.resourceValues(
+                forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        } catch {
+            if isMissingItem(error) { return nil }
+            throw error
+        }
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw TelemetryArchiveFailure.corruptData
+        }
+        return try decodeBucket(at: url)
     }
 
     private func directoryFileBytes(excluding target: URL) throws -> Int {
@@ -197,7 +221,7 @@ package actor TelemetryArchive {
             files = try fileManager.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: nil)
         } catch {
-            if Self.isMissingDirectory(error) {
+            if Self.isMissingItem(error) {
                 cacheLoaded = true
                 return
             }
@@ -219,20 +243,38 @@ package actor TelemetryArchive {
         guard name.hasPrefix("minute-") || name.hasPrefix("hour-"), name.hasSuffix(".plist") else {
             return nil
         }
-        let bucket = try decodeBucket(at: url)
-        guard url == fileURL(for: bucket, in: url.deletingLastPathComponent()) else {
-            throw TelemetryArchiveFailure.corruptData
-        }
-        return bucket
+        return try decodeBucket(at: url)
     }
 
     private static func decodeBucket(at url: URL) throws -> TelemetryArchiveBucket {
         do {
-            let data = try Data(contentsOf: url)
-            let bucket = try PropertyListDecoder().decode(TelemetryArchiveBucket.self, from: data)
-            guard bucket.index == Int64(exactly: floor(bucket.startSeconds / bucket.resolution.interval)) else {
-                throw TelemetryArchiveFailure.corruptData
+            let values = try url.resourceValues(
+                forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                let fileSize = values.fileSize, fileSize >= 0,
+                fileSize <= maximumBucketBytes
+            else { throw TelemetryArchiveFailure.corruptData }
+
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            var data = Data()
+            data.reserveCapacity(fileSize)
+            while true {
+                let remaining = maximumBucketBytes + 1 - data.count
+                guard remaining > 0 else { throw TelemetryArchiveFailure.corruptData }
+                let readSize = min(64 * 1024, remaining)
+                guard let chunk = try handle.read(upToCount: readSize), !chunk.isEmpty else { break }
+                guard chunk.count <= maximumBucketBytes - data.count else {
+                    throw TelemetryArchiveFailure.corruptData
+                }
+                data.append(chunk)
             }
+            guard data.count == fileSize else { throw TelemetryArchiveFailure.corruptData }
+
+            let bucket = try PropertyListDecoder().decode(TelemetryArchiveBucket.self, from: data)
+            guard bucket.index == Int64(exactly: floor(bucket.startSeconds / bucket.resolution.interval)),
+                url == fileURL(for: bucket, in: url.deletingLastPathComponent())
+            else { throw TelemetryArchiveFailure.corruptData }
             return bucket
         } catch let error as TelemetryArchiveFailure {
             throw error
@@ -254,11 +296,12 @@ package actor TelemetryArchive {
         return Int64(value)
     }
 
-    private static func isMissingDirectory(_ error: Error) -> Bool {
+    private static func isMissingItem(_ error: Error) -> Bool {
         let value = error as NSError
         return
             (value.domain == NSCocoaErrorDomain
-            && value.code == CocoaError.fileReadNoSuchFile.rawValue)
+            && (value.code == CocoaError.fileReadNoSuchFile.rawValue
+                || value.code == CocoaError.fileNoSuchFile.rawValue))
             || (value.domain == NSPOSIXErrorDomain && value.code == POSIXErrorCode.ENOENT.rawValue)
     }
 }
@@ -355,8 +398,8 @@ private struct TelemetryArchiveBucket: Codable, Sendable {
         diskWriteBytesPerSecond.include(sample.diskWriteBytesPerSecond)
     }
 
+    /// Combines the metrics only: callers pair matching slots or add a minute to its containing hour.
     mutating func merge(_ other: Self) {
-        guard index == other.index, resolution == other.resolution else { return }
         if !mixedTemperatureSources {
             if other.mixedTemperatureSources {
                 discardTemperature()
@@ -421,6 +464,16 @@ private struct TelemetryArchiveBucket: Codable, Sendable {
         temperature = MetricAggregate()
         temperatureSource = nil
     }
+}
+
+package enum TelemetryArchiveClearResult: Equatable, Sendable {
+    case noData
+    case movedToTrash
+}
+
+package enum TelemetryArchiveSaveStatus: Equatable, Sendable {
+    case ready
+    case failed
 }
 
 private enum TelemetryArchiveFailure: Error {

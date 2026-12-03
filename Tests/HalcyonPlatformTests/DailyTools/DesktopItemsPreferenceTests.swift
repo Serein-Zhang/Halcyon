@@ -87,6 +87,56 @@ struct DesktopItemsPreferenceTests {
     }
 
     @Test
+    func invalidLedgerKeyIsDiscardedWithoutChangingPreferences() throws {
+        let fixture = try makeFixture()
+        defer { fixture.removeDomain() }
+        fixture.store.values["GloballyEnabled"] = true
+        fixture.store.values["StandardHideDesktopIcons"] = true
+        fixture.ledger.set(["key": "GloballyEnabled", "original": false], forKey: Self.restoreLedgerKey)
+
+        let recovered = DesktopItemsPreference(store: fixture.store, ledger: fixture.ledger)
+
+        #expect(fixture.store.values == ["GloballyEnabled": true, "StandardHideDesktopIcons": true])
+        #expect(fixture.store.setCalls.isEmpty)
+        #expect(!recovered.hasResources)
+    }
+
+    @Test
+    func invalidOriginalValueIsDiscardedWithoutWritingPreference() throws {
+        let fixture = try makeFixture()
+        defer { fixture.removeDomain() }
+        fixture.store.values["StandardHideDesktopIcons"] = true
+        fixture.ledger.set(["key": "StandardHideDesktopIcons", "original": true], forKey: Self.restoreLedgerKey)
+
+        let recovered = DesktopItemsPreference(store: fixture.store, ledger: fixture.ledger)
+
+        #expect(fixture.store.bool(forKey: "StandardHideDesktopIcons") == true)
+        #expect(fixture.store.setCalls.isEmpty)
+        #expect(!recovered.hasResources)
+    }
+
+    @Test
+    func failedRestoreVerificationKeepsLedgerAndCanBeRetried() throws {
+        let fixture = try makeFixture()
+        defer { fixture.removeDomain() }
+        fixture.store.values["StandardHideDesktopIcons"] = false
+        try fixture.preference.enable(for: nil)
+        fixture.store.ignoresWrites = true
+        let unconfirmed = DailyToolsPlatformError.operationFailed(String(localized: "系统未确认桌面项目已恢复。"))
+
+        #expect(throws: unconfirmed) { try fixture.preference.disable() }
+        #expect(fixture.preference.hasResources)
+        #expect(fixture.store.bool(forKey: "StandardHideDesktopIcons") == true)
+
+        fixture.store.ignoresWrites = false
+        try fixture.preference.disable()
+
+        #expect(fixture.store.bool(forKey: "StandardHideDesktopIcons") == false)
+        #expect(!fixture.preference.hasResources)
+    }
+
+
+    @Test
     func frontmostSchedulingUsesItsPreferenceKey() throws {
         let fixture = try makeFixture()
         defer { fixture.removeDomain() }
@@ -124,10 +174,13 @@ struct DesktopItemsPreferenceTests {
 @MainActor
 private final class InMemoryDesktopItemsPreferenceStore: DesktopItemsPreferenceStore {
     var values: [String: Bool] = [:]
+    var setCalls: [(String, Bool?)] = []
+    var ignoresWrites = false
 
     func bool(forKey key: String) -> Bool? { values[key] }
 
     func set(_ value: Bool?, forKey key: String) throws {
-        values[key] = value
+        setCalls.append((key, value))
+        if !ignoresWrites { values[key] = value }
     }
 }

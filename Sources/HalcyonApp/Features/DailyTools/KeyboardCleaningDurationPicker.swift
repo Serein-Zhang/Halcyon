@@ -34,7 +34,10 @@ struct KeyboardCleaningDurationPicker: View {
 
             if choice == .custom {
                 HStack(spacing: DesignTokens.Spacing.x2) {
-                    TextField(String(localized: "秒"), text: $secondsInput)
+                    TextField(
+                        String(localized: "秒"),
+                        text: KeyboardCleaningDurationEditor.inputBinding(
+                            text: $secondsInput, seconds: $seconds))
                         .textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing)
                         .padding(.horizontal, DesignTokens.Spacing.x2)
@@ -84,11 +87,13 @@ struct KeyboardCleaningDurationPicker: View {
             }
         }
         .onChange(of: seconds) { value in
+            let normalized = KeyboardCleaningDuration.clamped(value)
+            if normalized != value { seconds = normalized }
             if !secondsInputFocused {
-                secondsInput = String(Int(KeyboardCleaningDuration.clamped(value)))
+                secondsInput = String(Int(normalized))
             }
-            if case .preset(let selected) = choice, selected != value {
-                choice = choice(for: KeyboardCleaningDuration.clamped(value))
+            if case .preset(let selected) = choice, selected != normalized {
+                choice = choice(for: normalized)
             }
         }
         .onChange(of: secondsInputFocused) { focused in
@@ -112,13 +117,39 @@ struct KeyboardCleaningDurationPicker: View {
     }
 
     private func normalizeInput() {
-        let value = Double(secondsInput) ?? .nan
-        seconds = KeyboardCleaningDuration.clamped(value)
-        secondsInput = String(Int(seconds))
+        KeyboardCleaningDurationEditor.normalize(
+            text: $secondsInput, seconds: $seconds)
     }
 
     private func choice(for seconds: TimeInterval) -> KeyboardCleaningChoice {
         KeyboardCleaningDuration.presets.contains(seconds) ? .preset(seconds) : .custom
+    }
+}
+
+enum KeyboardCleaningDurationEditor {
+    static func inputBinding(
+        text: Binding<String>,
+        seconds: Binding<TimeInterval>
+    ) -> Binding<String> {
+        Binding(
+            get: { text.wrappedValue },
+            set: { value in
+                text.wrappedValue = value
+                guard let parsed = Double(value), parsed.isFinite else { return }
+                seconds.wrappedValue = KeyboardCleaningDuration.clamped(parsed)
+            })
+    }
+
+    static func normalize(text: Binding<String>, seconds: Binding<TimeInterval>) {
+        guard let parsed = Double(text.wrappedValue), parsed.isFinite else {
+            let normalized = KeyboardCleaningDuration.clamped(seconds.wrappedValue)
+            if normalized != seconds.wrappedValue { seconds.wrappedValue = normalized }
+            text.wrappedValue = String(Int(normalized))
+            return
+        }
+        let normalized = KeyboardCleaningDuration.clamped(parsed)
+        seconds.wrappedValue = normalized
+        text.wrappedValue = String(Int(normalized))
     }
 }
 

@@ -188,11 +188,11 @@ package enum StatusWordCalculator {
         let temperatureUnavailable = temperature?.isFinite != true
         switch (pressureUnknown, temperatureUnavailable) {
         case (true, true):
-            return .attention(reason: String(localized: "暂无法判断：系统热压力未知，主温度暂不可用。"))
+            return .attention(reason: String(localized: "暂无法判断：系统热压力未知，固定芯片温度暂不可用。"))
         case (true, false):
             return .attention(reason: String(localized: "暂无法判断：系统热压力未知。"))
         case (false, true):
-            return .attention(reason: String(localized: "暂无法判断：主温度暂不可用。"))
+            return .attention(reason: String(localized: "暂无法判断：固定芯片温度暂不可用。"))
         case (false, false):
             return .clear(reason: String(localized: "当前没有检测到需要处理的异常。"))
         }

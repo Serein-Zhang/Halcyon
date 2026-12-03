@@ -149,7 +149,8 @@ struct DailyToolsContent: View {
                     canConfirm: isActionAvailable(.ejectExternalDisks) && model.pendingAction == nil,
                     confirm: {
                         confirmation = nil
-                        model.perform(.ejectExternalDisks, service: service)
+                        model.perform(
+                            DailyToolActionRequest(.ejectExternalDisks), service: service)
                     },
                     cancel: { confirmation = nil })
             case .quitApplications:
@@ -159,7 +160,10 @@ struct DailyToolsContent: View {
                         && isActionAvailable(.quitApplications) && model.pendingAction == nil,
                     confirm: {
                         confirmation = nil
-                        model.perform(.quitApplications, service: service)
+                        model.perform(
+                            DailyToolActionRequest(
+                                .quitApplications, confirmedApplications: quittableApplications),
+                            service: service)
                     },
                     cancel: { confirmation = nil })
             }
@@ -426,7 +430,7 @@ struct DailyToolsContent: View {
                             break
                         }
                     } else {
-                        model.perform(action, service: service)
+                        model.perform(DailyToolActionRequest(action), service: service)
                     }
                 } label: {
                     Text(model.pendingAction == action ? String(localized: "处理中…") : String(localized: "执行"))
@@ -492,7 +496,8 @@ struct DailyToolsContent: View {
                         .transition(.opacity.combined(with: .offset(y: -4)))
                     Spacer(minLength: 0)
                     Button {
-                        model.perform(.undoClipboardChange, service: service)
+                        model.perform(
+                            DailyToolActionRequest(.undoClipboardChange), service: service)
                     } label: {
                         Text(String(localized: "撤销"))
                     }
@@ -732,7 +737,7 @@ private struct DailyToolsQuitConfirmation: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Text(String(localized: "将请求以下应用正常退出。有未保存内容的应用会先询问你，你可以在那里取消；清晏不会强制退出任何应用。"))
+            Text(String(localized: "请求确认列表中的应用正常退出；是否提示保存未保存内容取决于应用，不会强制退出。"))
                 .font(DesignTokens.TypeSize.bodyFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -741,25 +746,24 @@ private struct DailyToolsQuitConfirmation: View {
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             } else {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                    ForEach(applications.prefix(12)) { application in
-                        Label(application.name, systemImage: "app")
-                            .font(DesignTokens.TypeSize.bodyFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                        ForEach(applications) { application in
+                            Label(application.name, systemImage: "app")
+                                .font(DesignTokens.TypeSize.bodyFont)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
                     }
-                    if applications.count > 12 {
-                        Text(String(localized: "另有 \(applications.count - 12) 个"))
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxHeight: 240)
             }
             HStack(spacing: DesignTokens.Spacing.x2) {
                 Spacer(minLength: 0)
                 Button(String(localized: "取消"), action: cancel)
                     .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                Button(String(localized: "退出 \(applications.count) 个应用"), action: confirm)
+                Button(String(localized: "请求退出 \(applications.count) 个应用"), action: confirm)
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!canConfirm)
             }
