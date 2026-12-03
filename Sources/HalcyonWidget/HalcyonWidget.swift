@@ -660,7 +660,7 @@ struct TemperatureTrend: View {
 #endif
 struct HalcyonWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "HalcyonOverview", provider: HalcyonWidgetProvider()) { entry in
+        StaticConfiguration(kind: WidgetSharedStorage.widgetKind, provider: HalcyonWidgetProvider()) { entry in
             HalcyonWidgetView(entry: entry)
         }
         .configurationDisplayName("清晏监测")

@@ -195,18 +195,30 @@ package struct StatusItemsPresentation: Equatable {
     package let lines: [[Part]]
     package let showIcons: Bool
     package fileprivate(set) var fanRatings: FanRatings?
+    package var text: String {
+        lines.map { $0.map(\.value).joined(separator: "  ") }.joined(separator: "\n")
+    }
+    package var accessibilityText: String {
+        lines.joined().lazy.map(\.accessibilityValue).joined(separator: ", ")
+    }
 
     package init(lines: [[Part]], showIcons: Bool) {
         self.lines = lines
         self.showIcons = showIcons
     }
 
-    package var text: String {
-        lines.map { $0.map(\.value).joined(separator: "  ") }.joined(separator: "\n")
-    }
-
-    package var accessibilityText: String {
-        lines.flatMap { $0 }.map(\.accessibilityValue).joined(separator: ", ")
+    /// Fan inventory changes can update cached width reservations without changing the image.
+    package func hasSameImageContent(as other: Self) -> Bool {
+        guard showIcons == other.showIcons, lines.count == other.lines.count else { return false }
+        for (line, otherLine) in zip(lines, other.lines) {
+            guard line.count == otherLine.count else { return false }
+            for (part, otherPart) in zip(line, otherLine) {
+                guard part.symbol == otherPart.symbol, part.label == otherPart.label,
+                    part.reading == otherPart.reading, part.reservation == otherPart.reservation
+                else { return false }
+            }
+        }
+        return true
     }
 }
 
@@ -250,6 +262,8 @@ package enum StatusItemsText {
         presentation.fanRatings = ratings
         return presentation
     }
+
+
 
     private static func fanRatings(_ snapshot: HardwareSnapshot?, previous: FanRatings?) -> FanRatings? {
         guard let snapshot else { return previous }

@@ -259,6 +259,34 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
     #expect(differentMac == initial)
 }
 
+@Test func statusItemsSeparateRenderedImageFromAccessibilityAndFanCache() {
+    let configuration = StatusItemsConfiguration(items: [.init(kind: .temperature)])
+    let chipMaximum = HardwareSnapshot(
+        model: "Mac", pressure: .nominal,
+        temperature: TemperatureReading(label: "chip", celsius: 62),
+        fans: .fanless, primaryTemperatureSource: .chipMaximum)
+    let allMaximum = HardwareSnapshot(
+        model: "Mac", pressure: .nominal,
+        temperature: TemperatureReading(label: "chip", celsius: 62),
+        fans: .fanless, primaryTemperatureSource: .allMaximum)
+    let firstTemperature = StatusItemsText.make(chipMaximum, configuration: configuration, unit: .celsius)
+    let secondTemperature = StatusItemsText.make(allMaximum, configuration: configuration, unit: .celsius)
+    #expect(firstTemperature.text == secondTemperature.text)
+    #expect(firstTemperature.accessibilityText != secondTemperature.accessibilityText)
+    #expect(firstTemperature.hasSameImageContent(as: secondTemperature))
+
+    let fanConfiguration = StatusItemsConfiguration(items: [.init(kind: .fan, fanID: 0)])
+    let firstFan = StatusItemsText.make(
+        statusSnapshot(fans: .available([statusFan(0, 3000, maximum: 8201.1)])),
+        configuration: fanConfiguration, unit: .celsius, locale: statusLocale)
+    let secondFan = StatusItemsText.make(
+        statusSnapshot(fans: .available([statusFan(0, 3000, maximum: 8201.4)])),
+        configuration: fanConfiguration, unit: .celsius, locale: statusLocale, previous: firstFan)
+    #expect(firstFan != secondFan)
+    #expect(firstFan.text == secondFan.text)
+    #expect(firstFan.hasSameImageContent(as: secondFan))
+}
+
 @Test func statusItemsKeepLocalizedFanlessSampleWhileReadingsAreUnavailable() {
     let configuration = StatusItemsConfiguration(items: [.init(kind: .fastestFan)])
     for language in [Locale(identifier: "en"), Locale(identifier: "zh-Hans")] {

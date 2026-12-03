@@ -232,6 +232,7 @@ enum WidgetLink {
 enum WidgetSharedStorage {
     static let groupInfoKey = "HalcyonAppGroupIdentifier"
     static let filename = "widget-snapshot-v1.json"
+    static let widgetKind = "HalcyonOverview"
 
     static func fileURL(bundle: Bundle = .main) -> URL? {
         guard let group = bundle.object(forInfoDictionaryKey: groupInfoKey) as? String,
@@ -260,9 +261,9 @@ import OSLog
 import WidgetKit
 
 /// Owned by AppDelegate and fed once per hardware sample. It never asks for extra sampling: it folds
-/// each sample into a per-minute temperature history and writes the shared file (then reloads the
-/// widget timelines) at most once a minute, sooner only when the selected temperature source, status
-/// word, fan mode, fan state or thermal pressure changes. On quit it marks the file as stopped.
+/// each sample into a per-minute temperature history and writes the shared file at most once a minute,
+/// sooner only when the selected temperature source, status word, fan mode, fan state or thermal pressure
+/// changes. Reloads are scoped to this widget; on quit it marks the file as stopped.
 @MainActor
 final class WidgetBridge: NSObject {
     static let writeInterval: TimeInterval = 60
@@ -279,17 +280,21 @@ final class WidgetBridge: NSObject {
     private let logger = Logger(subsystem: "com.serein.halcyon", category: "widget")
     private let storageURL: URL?
     private let defaults: UserDefaults
+    private let encoder = JSONEncoder()
     private let reloadTimelines: @MainActor () -> Void
     private var closedHistory: [WidgetSnapshot.TemperaturePoint] = []
     private var bucket: Bucket?
     private var latest: WidgetSnapshot?
-    private var lastWritten: WidgetSnapshot?
-    private var lastWrite: Date?
+    private var lastAttempted: WidgetSnapshot?
+    private var lastPersisted: WidgetSnapshot?
+    private var lastWriteAttempt: Date?
     private var reportedStorageFailure = false
 
     init(
         storageURL: URL? = WidgetSharedStorage.fileURL(), defaults: UserDefaults = .standard,
-        reloadTimelines: @escaping @MainActor () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+        reloadTimelines: @escaping @MainActor () -> Void = {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSharedStorage.widgetKind)
+        }
     ) {
         self.storageURL = storageURL
         self.defaults = defaults
@@ -338,14 +343,14 @@ final class WidgetBridge: NSObject {
         }
         accumulate(date: reading.sampledAt, celsius: reading.temperature)
         latest = reading
-        let changed = lastWritten.map {
+        let changed = lastAttempted.map {
             $0.statusLevel != reading.statusLevel || $0.mode != reading.mode
                 || $0.fanState != reading.fanState || $0.pressure != reading.pressure
                 || $0.temperatureSourceTitle != reading.temperatureSourceTitle
         } ?? true
         let due: Bool
-        if let lastWrite, now >= lastWrite {
-            let elapsed = now.timeIntervalSince(lastWrite)
+        if let lastWriteAttempt, now >= lastWriteAttempt {
+            let elapsed = now.timeIntervalSince(lastWriteAttempt)
             due = elapsed >= Self.writeInterval || (changed && elapsed >= Self.changeWriteInterval)
         } else {
             due = true
@@ -406,28 +411,37 @@ final class WidgetBridge: NSObject {
         var payload = payload
         let unit = defaults.string(forKey: SettingsKey.temperatureUnit).flatMap(TemperatureUnit.init(rawValue:))
         payload.temperatureUnit = unit == .fahrenheit ? .fahrenheit : .celsius
+        if payload == lastPersisted {
+            lastAttempted = payload
+            lastWriteAttempt = now
+            return
+        }
         guard let storageURL else {
             if !reportedStorageFailure {
                 logger.warning("Widget app group is not configured or is inaccessible")
                 reportedStorageFailure = true
             }
             // Nothing can be written until the next launch; keep the cadence instead of retrying per sample.
-            lastWritten = payload
-            lastWrite = now
+            lastAttempted = payload
+            lastWriteAttempt = now
             return
         }
         do {
-            try JSONEncoder().encode(payload).write(to: storageURL, options: .atomic)
+            try encoder.encode(payload).write(to: storageURL, options: .atomic)
             reportedStorageFailure = false
         } catch {
             if !reportedStorageFailure {
                 logger.error("Cannot write widget snapshot: \(error.localizedDescription, privacy: .public)")
                 reportedStorageFailure = true
             }
+            // Bound repeated disk errors to the normal cadence while still detecting urgent state changes.
+            lastAttempted = payload
+            lastWriteAttempt = now
             return
         }
-        lastWritten = payload
-        lastWrite = now
+        lastAttempted = payload
+        lastPersisted = payload
+        lastWriteAttempt = now
         reloadTimelines()
     }
 }

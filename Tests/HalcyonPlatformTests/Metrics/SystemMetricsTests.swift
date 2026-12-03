@@ -49,6 +49,7 @@ import Testing
     let usage = CPUUsageSampler.busyFractions(previous: previous, current: current)
     #expect(usage.cores == [0.5, 0.25])
     #expect(usage.total == 70.0 / 180.0)
+    #expect(CPUUsageSampler.busyFraction(previous: previous, current: current) == 70.0 / 180.0)
     let noSecondCoreDelta = CPUUsageSampler.busyFractions(
         previous: previous, current: [130, 60, 850, 10, 10, 10, 900, 0])
     #expect(noSecondCoreDelta.total == 0.5)
@@ -87,6 +88,18 @@ import Testing
     #expect(resumed.system?.diskWriteBytesPerSecond == nil)
     #expect(resumed.system?.networkDownloadBytesPerSecond == nil)
     #expect(resumed.system?.networkUploadBytesPerSecond == nil)
+}
+
+@Test func detailDemandSkipsWindowOnlyFields() {
+    let monitor = HardwareMonitor()
+    let idle = monitor.snapshot(groups: [.systemMetrics], includeSystemDetails: false).system
+    #expect(idle?.loadAverage1 == nil)
+    #expect(idle?.cpuCoreUsage == nil)
+    #expect(idle?.swapTotalBytes == nil)
+    #expect(idle?.networkInterfaceName == nil)
+
+    let visible = monitor.snapshot(groups: [.systemMetrics], includeSystemDetails: true).system
+    #expect(visible?.loadAverage1 != nil)
 }
 
 @Test func coreClassificationUsesNamesRatherThanPerfLevelOrder() {

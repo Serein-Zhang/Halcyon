@@ -86,11 +86,11 @@ struct HIDTemperatureCatalog {
     }
 
     private struct Service {
+        let hidIndex: Int
         let productIndex: Int?
         let isPMUDie: Bool
         var isDormant = false
     }
-
     private let products: [Product]
     private var hottestTemperatures: [Double?]
     private var services: [Service]
@@ -118,8 +118,11 @@ struct HIDTemperatureCatalog {
         self.hottestTemperatures = [Double?](repeating: nil, count: products.count)
         let indicesBySource = Dictionary(
             uniqueKeysWithValues: products.enumerated().map { ($1.source, $0) })
-        self.services = services.map {
-            Service(productIndex: indicesBySource[$0.product], isPMUDie: $0.isPMUDie)
+        self.services = services.enumerated().compactMap { index, service in
+            guard !service.product.isEmpty || service.isPMUDie else { return nil }
+            return Service(
+                hidIndex: index, productIndex: indicesBySource[service.product],
+                isPMUDie: service.isPMUDie)
         }
     }
 
@@ -130,24 +133,30 @@ struct HIDTemperatureCatalog {
         let recheck = sampleCount % Self.dormantRecheckInterval == 0
         sampleCount &+= 1
         var hottestDie: Double?
+        var activeProductCount = 0
         for index in hottestTemperatures.indices { hottestTemperatures[index] = nil }
         for index in services.indices {
-            let isPMUDie = services[index].isPMUDie
-            guard isPMUDie || (includeAuxiliary && (recheck || !services[index].isDormant)) else {
+            let service = services[index]
+            guard service.isPMUDie || (includeAuxiliary && (recheck || !service.isDormant)) else {
                 continue
             }
-            let celsius = read(index)
+            let celsius = read(service.hidIndex)
             let valid = TemperatureSensorCatalog.isValidHIDCelsius(celsius)
             services[index].isDormant = !valid
             guard valid else { continue }
-            if isPMUDie { hottestDie = max(hottestDie ?? celsius, celsius) }
-            if let productIndex = services[index].productIndex {
-                hottestTemperatures[productIndex] = max(
-                    hottestTemperatures[productIndex] ?? celsius, celsius)
+            if service.isPMUDie { hottestDie = max(hottestDie ?? celsius, celsius) }
+            if let productIndex = service.productIndex {
+                if let current = hottestTemperatures[productIndex] {
+                    hottestTemperatures[productIndex] = max(current, celsius)
+                } else {
+                    hottestTemperatures[productIndex] = celsius
+                    activeProductCount += 1
+                }
             }
         }
+        guard activeProductCount > 0 else { return (hottestDie, []) }
         var sensors: [TemperatureSensor] = []
-        sensors.reserveCapacity(products.count)
+        sensors.reserveCapacity(activeProductCount)
         for (index, product) in products.enumerated() {
             guard let celsius = hottestTemperatures[index] else { continue }
             sensors.append(TemperatureSensor(

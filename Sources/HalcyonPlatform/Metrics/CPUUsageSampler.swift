@@ -5,15 +5,19 @@ struct CPUUsageSampler {
     private var previous: [UInt32]?
     private var current: [UInt32]?
 
+    /// Reuse the task's host port across samples instead of reacquiring it for every read.
+    private static let hostPort = mach_host_self()
+
     /// Both values are nil on the first call or when ticks are unreadable.
-    mutating func sample() -> (total: Double?, cores: [Double]?) {
+    mutating func sample(includeCores: Bool = true) -> (total: Double?, cores: [Double]?) {
         guard Self.ticks(into: &current) else {
             previous = nil
             return (nil, nil)
         }
         let usage: (total: Double?, cores: [Double]?)
         if let previous, let current {
-            usage = Self.busyFractions(previous: previous, current: current)
+            usage = Self.calculateBusyFractions(
+                previous: previous, current: current, includeCores: includeCores)
         } else {
             usage = (nil, nil)
         }
@@ -33,7 +37,7 @@ struct CPUUsageSampler {
         var infoCount: mach_msg_type_number_t = 0
         guard
             host_processor_info(
-                mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount)
+                hostPort, PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount)
                 == KERN_SUCCESS,
             let info
         else { return false }
@@ -54,14 +58,27 @@ struct CPUUsageSampler {
     }
 
     /// Counters are 32-bit and each individual CPU state can wrap.
-    static func busyFractions(previous: [UInt32], current: [UInt32]) -> (total: Double?, cores: [Double]?) {
+    static func busyFractions(
+        previous: [UInt32],
+        current: [UInt32]
+    ) -> (total: Double?, cores: [Double]?) {
+        calculateBusyFractions(previous: previous, current: current, includeCores: true)
+    }
+
+    private static func calculateBusyFractions(
+        previous: [UInt32],
+        current: [UInt32],
+        includeCores: Bool
+    ) -> (total: Double?, cores: [Double]?) {
         let states = Int(CPU_STATE_MAX)
         guard previous.count == current.count, !current.isEmpty, current.count % states == 0
         else { return (nil, nil) }
         var allBusy: UInt64 = 0
         var allTotal: UInt64 = 0
-        var cores: [Double]? = []
-        cores?.reserveCapacity(current.count / states)
+        var cores: [Double]? = includeCores ? [] : nil
+        if includeCores {
+            cores?.reserveCapacity(current.count / states)
+        }
         for start in stride(from: 0, to: current.count, by: states) {
             var busy: UInt64 = 0
             var total: UInt64 = 0
@@ -72,10 +89,12 @@ struct CPUUsageSampler {
             }
             allBusy += busy
             allTotal += total
-            if total == 0 {
-                cores = nil
-            } else {
-                cores?.append(Double(busy) / Double(total))
+            if includeCores {
+                if total == 0 {
+                    cores = nil
+                } else {
+                    cores?.append(Double(busy) / Double(total))
+                }
             }
         }
         let fraction = allTotal > 0 ? Double(allBusy) / Double(allTotal) : nil
@@ -83,6 +102,6 @@ struct CPUUsageSampler {
     }
 
     static func busyFraction(previous: [UInt32], current: [UInt32]) -> Double? {
-        busyFractions(previous: previous, current: current).total
+        calculateBusyFractions(previous: previous, current: current, includeCores: false).total
     }
 }
