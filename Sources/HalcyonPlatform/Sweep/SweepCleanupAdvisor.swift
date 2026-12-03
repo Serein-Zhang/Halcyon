@@ -1,0 +1,363 @@
+import Foundation
+
+package struct SweepCleanupSuggestion: Identifiable, Sendable {
+    package enum Category: String, CaseIterable, Hashable, Sendable {
+        case applicationCache
+        case logs
+        case xcodeDerivedData
+        case simulatorCache
+        case iosDeviceSupport
+        case npmCache
+        case pipCache
+        case homebrewCache
+        case gradleCache
+        case cargoCache
+        case goCache
+        case cocoaPodsCache
+        case yarnCache
+        case pnpmCache
+        case extractedArchive
+        case oldInstaller
+
+        package var title: String {
+            switch self {
+            case .applicationCache: String(localized: "应用缓存")
+            case .logs: String(localized: "日志")
+            case .xcodeDerivedData: String(localized: "Xcode DerivedData")
+            case .simulatorCache: String(localized: "模拟器缓存")
+            case .iosDeviceSupport: String(localized: "iOS DeviceSupport")
+            case .npmCache: String(localized: "npm 缓存")
+            case .pipCache: String(localized: "pip 缓存")
+            case .homebrewCache: String(localized: "Homebrew 缓存")
+            case .gradleCache: String(localized: "Gradle 缓存")
+            case .cargoCache: String(localized: "Cargo 缓存")
+            case .goCache: String(localized: "Go 模块缓存")
+            case .cocoaPodsCache: String(localized: "CocoaPods 缓存")
+            case .yarnCache: String(localized: "Yarn 缓存")
+            case .pnpmCache: String(localized: "pnpm 缓存")
+            case .extractedArchive: String(localized: "可能已解压的压缩包")
+            case .oldInstaller: String(localized: "较旧的安装包")
+            }
+        }
+
+        package var risk: Risk {
+            switch self {
+            case .applicationCache:
+                .automaticallyRecreated
+            case .logs, .extractedArchive, .oldInstaller:
+                .confirmFirst
+            case .xcodeDerivedData, .simulatorCache, .iosDeviceSupport,
+                 .npmCache, .pipCache, .homebrewCache, .gradleCache, .cargoCache,
+                 .goCache, .cocoaPodsCache, .yarnCache, .pnpmCache:
+                .redownloadOrRecompile
+            }
+        }
+
+        package var reason: String {
+            switch self {
+            case .applicationCache:
+                String(localized: "应用通常会在需要时重新生成缓存；首次加载可能变慢。")
+            case .logs:
+                String(localized: "系统和应用会继续记录新日志；清理后无法找回旧记录。")
+            case .xcodeDerivedData:
+                String(localized: "Xcode 可重新生成构建数据；之后的首次构建可能较慢。")
+            case .simulatorCache:
+                String(localized: "模拟器缓存可重新生成；之后可能需要重新准备模拟器数据。")
+            case .iosDeviceSupport:
+                String(localized: "Xcode 可能需要再次下载设备调试支持文件。")
+            case .npmCache, .pipCache, .homebrewCache, .gradleCache, .cargoCache,
+                 .goCache, .cocoaPodsCache, .yarnCache, .pnpmCache:
+                String(localized: "包管理器可能需要重新下载或编译依赖项。")
+            case .extractedArchive:
+                String(localized: "旁边有同名文件夹；压缩包仍可能是备份，请先确认内容。")
+            case .oldInstaller:
+                String(localized: "修改时间已超过 30 天；仅凭时间无法判断是否仍需要它。")
+            }
+        }
+    }
+
+    package enum Risk: String, Equatable, Sendable {
+        case automaticallyRecreated
+        case redownloadOrRecompile
+        case confirmFirst
+
+        package var title: String {
+            switch self {
+            case .automaticallyRecreated: String(localized: "可放心清理：会自动重建")
+            case .redownloadOrRecompile: String(localized: "可重建但要重新下载或编译")
+            case .confirmFirst: String(localized: "请先确认")
+            }
+        }
+    }
+
+    package let category: Category
+    package let nodes: [SweepNode]
+    package let risk: Risk
+    package let reason: String
+    /// Nil is reserved for an unknown estimate; unreadable sizes are never presented as zero.
+    package let expectedFreedBytes: Int64?
+
+    package var id: Category { category }
+    package var nodeIDs: [SweepNode.ID] { nodes.map(\.id) }
+    package var urls: [URL] { nodes.compactMap(\.url) }
+}
+
+package enum SweepCleanupAdvisor {
+    private static let minimumSuggestionBytes: Int64 = 50 * 1_024 * 1_024
+    private static let oldInstallerAge: TimeInterval = 30 * 24 * 60 * 60
+
+    private struct PathRule {
+        let path: String
+        let category: SweepCleanupSuggestion.Category
+    }
+
+    /// 只引用扫描树中实际存在且可清理的节点。时间读取由调用方注入，便于避免遍历时做文件系统 I/O。
+    package static func suggestions(
+        in root: SweepNode,
+        home: URL,
+        now: Date,
+        fileDates: @Sendable (URL) -> Date?,
+        isCancelled: () -> Bool = { false }
+    ) -> [SweepCleanupSuggestion] {
+        guard !isCancelled() else { return [] }
+        let homePath = normalizedPath(home)
+        let homeCachesPath = subpath(homePath, "Library", "Caches")
+        let systemCachesPath = "/Library/Caches"
+        let homeLogsPath = subpath(homePath, "Library", "Logs")
+        let systemLogsPath = "/Library/Logs"
+        let homeDownloadsPath = subpath(homePath, "Downloads")
+        let homeCacheRootPath = subpath(homePath, ".cache")
+
+        let pathRules: [PathRule] = [
+            PathRule(
+                path: subpath(homePath, "Library", "Developer", "Xcode", "DerivedData"),
+                category: .xcodeDerivedData),
+            PathRule(
+                path: subpath(homePath, "Library", "Developer", "CoreSimulator", "Caches"),
+                category: .simulatorCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Developer", "Xcode", "iOS DeviceSupport"),
+                category: .iosDeviceSupport),
+            PathRule(path: subpath(homePath, ".npm"), category: .npmCache),
+            PathRule(path: subpath(homePath, ".cache", "pip"), category: .pipCache),
+            PathRule(path: subpath(homePath, ".cache", "yarn"), category: .yarnCache),
+            PathRule(path: subpath(homePath, ".cache", "pnpm"), category: .pnpmCache),
+            PathRule(path: subpath(homePath, ".cache", "go-build"), category: .goCache),
+            PathRule(path: subpath(homePath, ".gradle", "caches"), category: .gradleCache),
+            PathRule(path: subpath(homePath, ".cargo", "registry"), category: .cargoCache),
+            PathRule(path: subpath(homePath, ".cargo", "git"), category: .cargoCache),
+            PathRule(path: subpath(homePath, "go", "pkg", "mod"), category: .goCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "Homebrew"), category: .homebrewCache),
+            PathRule(path: subpath(homePath, "Library", "Caches", "npm"), category: .npmCache),
+            PathRule(path: subpath(homePath, "Library", "Caches", "pip"), category: .pipCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "Gradle"), category: .gradleCache),
+            PathRule(path: subpath(homePath, "Library", "Caches", "Cargo"), category: .cargoCache),
+            PathRule(path: subpath(homePath, "Library", "Caches", "Go"), category: .goCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "go-build"), category: .goCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "CocoaPods"), category: .cocoaPodsCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "Yarn"), category: .yarnCache),
+            PathRule(path: subpath(homePath, "Library", "Caches", "pnpm"), category: .pnpmCache),
+        ]
+        let targetPaths = Set(pathRules.map(\.path))
+        let watchedParents: Set<String> = [
+            homeCachesPath, systemCachesPath, homeLogsPath, systemLogsPath,
+            homeDownloadsPath, homeCacheRootPath,
+        ]
+
+        var matchingNodes: [String: SweepNode] = [:]
+        var directChildren: [String: [SweepNode]] = [:]
+        var pending = [root]
+        while let node = pending.popLast() {
+            guard !isCancelled() else { return [] }
+            if let url = node.url {
+                let path = normalizedPath(url)
+                if targetPaths.contains(path) {
+                    matchingNodes[path] = node
+                }
+                if let parent = parentPath(of: path), watchedParents.contains(parent) {
+                    directChildren[parent, default: []].append(node)
+                }
+            }
+            pending.append(contentsOf: node.children)
+        }
+
+        var grouped: [SweepCleanupSuggestion.Category: [SweepNode]] = [:]
+        var includedPaths: Set<String> = []
+        var pathsWithIncludedDescendants: Set<String> = []
+
+        func include(_ node: SweepNode, path: String, category: SweepCleanupSuggestion.Category) {
+            guard node.canClean, node.usage != nil else { return }
+            var ancestor = parentPath(of: path)
+            while let parent = ancestor {
+                if includedPaths.contains(parent) { return }
+                if parent == "/" { break }
+                ancestor = parentPath(of: parent)
+            }
+            guard !includedPaths.contains(path),
+                  !pathsWithIncludedDescendants.contains(path)
+            else { return }
+            includedPaths.insert(path)
+            ancestor = parentPath(of: path)
+            while let parent = ancestor {
+                pathsWithIncludedDescendants.insert(parent)
+                if parent == "/" { break }
+                ancestor = parentPath(of: parent)
+            }
+            grouped[category, default: []].append(node)
+        }
+
+        for rule in pathRules {
+            guard !isCancelled() else { return [] }
+            if let node = matchingNodes[rule.path], !isExcludedDockerPath(rule.path) {
+                include(node, path: rule.path, category: rule.category)
+            }
+        }
+
+        for parentPath in [homeCacheRootPath, homeCachesPath, systemCachesPath] {
+            for node in directChildren[parentPath] ?? [] {
+                guard !isCancelled() else { return [] }
+                guard let url = node.url else { continue }
+                let path = normalizedPath(url)
+                guard !isExcludedDockerPath(path) else { continue }
+                if let category = managerCacheCategory(named: node.name) {
+                    include(node, path: path, category: category)
+                } else if parentPath != homeCacheRootPath {
+                    include(node, path: path, category: .applicationCache)
+                }
+            }
+        }
+
+        for parentPath in [homeLogsPath, systemLogsPath] {
+            for node in directChildren[parentPath] ?? [] {
+                guard !isCancelled() else { return [] }
+                guard let url = node.url else { continue }
+                include(node, path: normalizedPath(url), category: .logs)
+            }
+        }
+
+        let downloads = directChildren[homeDownloadsPath] ?? []
+        var extractedFolderNames = Set<String>()
+        for node in downloads {
+            guard !isCancelled() else { return [] }
+            if case .folder = node.kind {
+                extractedFolderNames.insert(normalizedFilename(node.name))
+            }
+        }
+        for node in downloads {
+            guard !isCancelled() else { return [] }
+            guard node.canClean, node.usage != nil, let url = node.url else { continue }
+            let path = normalizedPath(url)
+            if let basename = extractedArchiveBasename(node.name),
+               extractedFolderNames.contains(normalizedFilename(basename))
+            {
+                include(node, path: path, category: .extractedArchive)
+            }
+            if isInstaller(node.name) {
+                guard !isCancelled() else { return [] }
+                if let modifiedAt = fileDates(url),
+                   now.timeIntervalSince(modifiedAt) > oldInstallerAge
+                {
+                    include(node, path: path, category: .oldInstaller)
+                }
+            }
+        }
+
+        var suggestions: [SweepCleanupSuggestion] = []
+        for category in SweepCleanupSuggestion.Category.allCases {
+            guard !isCancelled() else { return [] }
+            guard let candidates = grouped[category], !candidates.isEmpty else { continue }
+            let nodes = candidates.sorted {
+                ($0.url?.path ?? $0.name) < ($1.url?.path ?? $1.name)
+            }
+            guard !isCancelled() else { return [] }
+            guard let allocatedBytes = allocatedBytes(in: nodes, isCancelled: isCancelled) else {
+                if isCancelled() { return [] }
+                continue
+            }
+            guard allocatedBytes >= minimumSuggestionBytes else { continue }
+            suggestions.append(SweepCleanupSuggestion(
+                category: category,
+                nodes: nodes,
+                risk: category.risk,
+                reason: category.reason,
+                expectedFreedBytes: allocatedBytes))
+        }
+        return isCancelled() ? [] : suggestions
+    }
+
+    private static func allocatedBytes(
+        in nodes: [SweepNode],
+        isCancelled: () -> Bool
+    ) -> Int64? {
+        var total: Int64 = 0
+        for node in nodes {
+            guard !isCancelled() else { return nil }
+            guard let allocated = node.usage?.allocated else { return nil }
+            let (sum, overflow) = total.addingReportingOverflow(allocated)
+            total = overflow ? .max : sum
+        }
+        return total
+    }
+
+    private static func managerCacheCategory(named name: String) -> SweepCleanupSuggestion.Category? {
+        switch name.lowercased() {
+        case "npm": .npmCache
+        case "pip": .pipCache
+        case "homebrew": .homebrewCache
+        case "gradle": .gradleCache
+        case "cargo": .cargoCache
+        case "go", "go-build", "gocache": .goCache
+        case "cocoapods", "org.cocoapods.cocoapods": .cocoaPodsCache
+        case "yarn": .yarnCache
+        case "pnpm": .pnpmCache
+        default: nil
+        }
+    }
+
+    private static func isExcludedDockerPath(_ path: String) -> Bool {
+        path.split(separator: "/").contains { $0.lowercased().contains("docker") }
+    }
+
+    private static func extractedArchiveBasename(_ name: String) -> String? {
+        let lowercased = name.lowercased()
+        for suffix in [".tar.gz", ".tgz", ".zip", ".7z"] where lowercased.hasSuffix(suffix) {
+            let basename = String(name.dropLast(suffix.count))
+            return basename.isEmpty ? nil : basename
+        }
+        return nil
+    }
+
+    private static func isInstaller(_ name: String) -> Bool {
+        let lowercased = name.lowercased()
+        return [".dmg", ".pkg", ".xip"].contains(where: lowercased.hasSuffix)
+    }
+
+    private static func normalizedFilename(_ name: String) -> String { name.lowercased() }
+
+    private static func parentPath(of path: String) -> String? {
+        guard let slash = path.lastIndex(of: "/") else { return nil }
+        return slash == path.startIndex ? "/" : String(path[..<slash])
+    }
+
+    private static func normalizedPath(_ url: URL) -> String {
+        normalizedPath(url.standardizedFileURL.path)
+    }
+
+    private static func normalizedPath(_ path: String) -> String {
+        let dataRoot = "/System/Volumes/Data"
+        guard path.hasPrefix(dataRoot + "/") else { return path }
+        return String(path.dropFirst(dataRoot.count))
+    }
+
+    private static func subpath(_ root: String, _ components: String...) -> String {
+        let url = components.reduce(URL(fileURLWithPath: root, isDirectory: true)) {
+            $0.appendingPathComponent($1, isDirectory: true)
+        }
+        return normalizedPath(url.standardizedFileURL.path)
+    }
+}

@@ -58,6 +58,15 @@ private func fallbackNames(taking fd: Int32) throws -> Set<[UInt8]> {
     }
 }
 
+/// macOS may attach system xattrs such as `com.apple.provenance` to freshly
+/// written files; any xattr makes the bulk row uncertain by design.
+private func hasExtendedAttributes(_ fd: Int32, _ name: UnsafePointer<CChar>) -> Bool {
+    let file = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard file >= 0 else { return false }
+    defer { _ = close(file) }
+    return flistxattr(file, nil, 0, 0) > 0
+}
+
 @Test func bulkOrdinaryFilesMatchStatAndUncertainFilesFallBack() throws {
     let fixture = try BulkFixture()
     let fd = fixture.fd
@@ -105,11 +114,11 @@ private func fallbackNames(taking fd: Int32) throws -> Set<[UInt8]> {
             defer { _ = close(file) }
             let opened = try SweepIdentity.read(file)
             #expect(opened == actual)
-            if unprivileged {
+            if unprivileged, !hasExtendedAttributes(fd, filename) {
                 let bulkIdentity = try #require(identity)
                 #expect(bulkIdentity == opened)
             } else {
-                #expect(identity == nil, "bulk cannot supply privileged st_gen")
+                #expect(identity == nil, "bulk cannot supply privileged st_gen or xattr-bearing files")
             }
         } else {
             #expect(identity == nil, "\(name) needs real fstatat")

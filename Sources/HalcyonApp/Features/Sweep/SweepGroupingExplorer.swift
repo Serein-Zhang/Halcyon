@@ -12,6 +12,7 @@ struct SweepGroupingExplorer: View {
     @State private var expanded: Set<SweepGroup.Key> = []
     @State private var pointer: SweepGroupPointer?
     @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(root: SweepNode, model: SweepViewModel, byOwner: Bool) {
         self.root = root
@@ -103,6 +104,11 @@ struct SweepGroupingExplorer: View {
                         }
                     }
                 }
+                .animation(
+                    reduceMotion
+                        ? nil
+                        : DesignTokens.Motion.animation(for: .standard, reduceMotion: false),
+                    value: result.groups.map(\.id))
             }
             Text(String(localized: "只汇总展示树中可见的最大归属节点；归入「其余项目」的部分不计入。"))
                 .font(DesignTokens.TypeSize.metadataFont)
@@ -149,6 +155,15 @@ struct SweepGroupRow: View {
         }
         return (hasSelectable, hasSelected, firstUnavailable)
     }
+
+    private var duplicateNames: Set<String> {
+        var seen: Set<String> = []
+        var duplicates: Set<String> = []
+        for node in group.nodes where !seen.insert(node.displayName).inserted {
+            duplicates.insert(node.displayName)
+        }
+        return duplicates
+    }
     var body: some View {
         let selection = selectionSummary
         let allSelected = selection.hasSelected && !selection.hasSelectable
@@ -172,7 +187,11 @@ struct SweepGroupRow: View {
         VStack(spacing: DesignTokens.Spacing.x1) {
             HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
                 Button {
-                    model.setSelected(!allSelected, nodes: group.nodes)
+                    withAnimation(
+                        reduceMotion ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false)
+                    ) {
+                        model.setSelected(!allSelected, nodes: group.nodes)
+                    }
                 } label: {
                     if groupUnavailableTitle != nil {
                         Image(systemName: "lock.fill")
@@ -192,7 +211,11 @@ struct SweepGroupRow: View {
                 .accessibilityLabel(selectionControlTitle)
 
                 Button {
-                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) { isExpanded.toggle() }
+                    withAnimation(
+                        reduceMotion ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false)
+                    ) {
+                        isExpanded.toggle()
+                    }
                 } label: {
                     HStack(spacing: DesignTokens.Spacing.x2) {
                         groupIcon
@@ -223,9 +246,16 @@ struct SweepGroupRow: View {
                                 tint: tint,
                                 height: 3, width: 72)
                         }
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        Image(systemName: reduceMotion
+                            ? (isExpanded ? "chevron.down" : "chevron.right")
+                            : "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .rotationEffect(.degrees(!reduceMotion && isExpanded ? 90 : 0))
+                            .contentTransition(.opacity)
+                            .animation(
+                                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                                value: isExpanded)
                             .accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
@@ -254,11 +284,12 @@ struct SweepGroupRow: View {
                     ForEach(group.nodes) { node in
                         SweepNodeRow(
                             node: node, model: model, referenceAllocated: referenceAllocated,
-                            onHoverChange: onHoverChange)
+                            onHoverChange: onHoverChange,
+                            showsLocationHint: duplicateNames.contains(node.displayName))
                     }
                 }
                 .padding(.leading, 28)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
     }

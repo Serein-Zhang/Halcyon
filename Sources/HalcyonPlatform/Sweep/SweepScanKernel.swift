@@ -4,12 +4,13 @@ import Darwin.sys.vnode
 import Foundation
 import os
 
-/// One pool per walk. Busy lanes keep a DFS stack; an idle lane takes a batch of work
-/// from the shared LIFO. A directory never waits for its descendants.
+/// One pool per walk. Busy lanes keep depth- and focus-partitioned DFS stacks; idle lanes
+/// take work from shared queues. A directory never waits for its descendants.
 struct SweepScanKernel: Sendable {
     static let bufferSize = 256 * 1024
     static let directoryDepth = 96
     static let visibleDepth = 3
+    static let shallowDepth = min(5, max(3, visibleDepth + 1))
     static let childrenLimit = 20
 
     let applications: SweepRunningApplications
@@ -25,6 +26,8 @@ struct SweepScanKernel: Sendable {
     let collectShards: Bool
     let digestRoot: Bool
     let directoryOpened: (@Sendable (String) -> Void)?
+    var visibleDepthPolicy = SweepVisibleDepthPolicy()
+    var control: SweepScanControl? = nil
     var hardLinkLimit = 65_536
     var physicalRootPath: String? = nil
 
@@ -47,6 +50,19 @@ struct SweepScanKernel: Sendable {
             incomplete = incomplete || other.incomplete
             uncacheable = uncacheable || other.uncacheable
             hasSize = hasSize || other.hasSize
+        }
+
+        func delta(since prior: Self) -> Self {
+            Summary(
+                items: max(0, items - prior.items),
+                usage: SweepUsage(allocated: max(0, usage.allocated - prior.usage.allocated),
+                                  logical: max(0, usage.logical - prior.usage.logical)),
+                protected: protected && !prior.protected,
+                running: running && !prior.running,
+                trashOnly: trashOnly && !prior.trashOnly,
+                incomplete: incomplete && !prior.incomplete,
+                uncacheable: uncacheable && !prior.uncacheable,
+                hasSize: hasSize && !prior.hasSize)
         }
     }
 
@@ -167,6 +183,7 @@ struct SweepScanKernel: Sendable {
         let kind: SweepNode.Kind
         let policy: SweepPathPolicy
         let showChildren: Bool
+        private let childLock = OSAllocatedUnfairLock(initialState: [Outline]())
 
         init(parent: Outline?, name: String, path: String, kind: SweepNode.Kind, policy: SweepPathPolicy,
              showChildren: Bool) {
@@ -177,6 +194,12 @@ struct SweepScanKernel: Sendable {
             self.policy = policy
             self.showChildren = showChildren
         }
+
+        func addDirectoryChild(_ child: Outline) {
+            childLock.withLock { $0.append(child) }
+        }
+
+        var directoryChildren: [Outline] { childLock.withLock { $0 } }
 
         static func == (lhs: Outline, rhs: Outline) -> Bool { lhs === rhs }
         func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
@@ -218,22 +241,55 @@ struct SweepScanKernel: Sendable {
         let digest: Bool
     }
 
+    struct PartialLeaf: Sendable {
+        let outline: Outline
+        let summary: Summary
+    }
+
+    struct PartialDirectory: Sendable {
+        let direct: Summary
+        let leaves: [PartialLeaf]
+        let unrankedLeaves: [PartialLeaf]
+        let omitted: Summary
+        let finished: Bool
+        let unavailable: Bool
+    }
+
     struct Snapshot: Sendable {
         var top: [Outline: Summary] = [:]
+        var partial: [Outline: PartialDirectory] = [:]
+        var hidden: [Outline: Summary] = [:]
+        var outstanding: [Outline: Int] = [:]
+        var failures: Set<Outline> = []
         var current: String?
-        var rootLeaves: [SweepPreviewSnapshot.Row]?
+        var stage: SweepScanStage?
 
         mutating func merge(_ other: Self) {
             for (node, summary) in other.top { top[node, default: .init()].merge(summary) }
+            partial.merge(other.partial) { _, fresh in fresh }
+            for (node, summary) in other.hidden { hidden[node, default: .init()].merge(summary) }
+            outstanding.merge(other.outstanding) { _, fresh in fresh }
+            failures.formUnion(other.failures)
             if let current = other.current { self.current = current }
-            if let rootLeaves = other.rootLeaves { self.rootLeaves = rootLeaves }
+            if let stage = other.stage { self.stage = stage }
         }
     }
 
     final class Scheduler: @unchecked Sendable {
         private let changed = NSCondition()
         private let shareLimit: Int
-        private var ready: [Job]
+        private let shallowDepth: Int
+        private let rootPath: String
+        private let control: SweepScanControl?
+        private var shallowReady: [Job] = []
+        private var deepReady: [Job] = []
+        private var focusedShallowReady: [Job] = []
+        private var focusedDeepReady: [Job] = []
+        private var focusPath: String?
+        private var focusGeneration: UInt64 = 0
+        private var shallowOutstanding = 0
+        private var bucketOutstanding: [Outline: Int] = [:]
+        private var bucketFailures: Set<Outline> = []
         private var active = 0
         private var lanes: [Lane] = []
         private var pending = Snapshot()
@@ -244,48 +300,192 @@ struct SweepScanKernel: Sendable {
         let descriptors: DescriptorBudget
         let reportsProgress: Bool
 
-        init(_ root: Job, workers: Int, reportsProgress: Bool) {
+        init(_ root: Job, workers: Int, reportsProgress: Bool, control: SweepScanControl?) {
             self.workers = workers
             self.reportsProgress = reportsProgress
+            self.control = control
+            rootPath = URL(fileURLWithPath: root.bucket.path, isDirectory: true).standardizedFileURL.path
+            shallowDepth = SweepScanKernel.shallowDepth
             shareLimit = workers * 32
             descriptors = DescriptorBudget(workers: workers)
-            ready = [root]
+            bucketOutstanding[root.bucket] = 1
+            pending.outstanding[root.bucket] = 1
+            if root.route.depth < shallowDepth { shallowOutstanding = 1 }
+            pending.stage = shallowOutstanding > 0 ? .shallow : .deep
+            if let focus = control?.snapshot() {
+                focusPath = focus.path
+                focusGeneration = focus.generation
+            }
+            if root.route.depth < shallowDepth { shallowReady = [root] }
+            else { deepReady = [root] }
         }
 
-        func next(afterWorking: Bool) -> Job? {
+        private var readyCount: Int {
+            shallowReady.count + deepReady.count + focusedShallowReady.count + focusedDeepReady.count
+        }
+
+        private func matchesFocus(_ job: Job, _ path: String) -> Bool {
+            let jobPath = job.route.path(from: rootPath)
+            return Self.isPathPrefix(jobPath, of: path) || Self.isPathPrefix(path, of: jobPath)
+        }
+
+        private static func isPathPrefix(_ prefix: String, of path: String) -> Bool {
+            path == prefix || path.hasPrefix(prefix == "/" ? "/" : prefix + "/")
+        }
+
+        private func partition(_ shallow: inout [Job], _ deep: inout [Job],
+                               focusedShallow: inout [Job], focusedDeep: inout [Job], path: String?) {
+            var previous = shallow
+            previous.append(contentsOf: deep)
+            previous.append(contentsOf: focusedShallow)
+            previous.append(contentsOf: focusedDeep)
+            shallow.removeAll(keepingCapacity: true)
+            deep.removeAll(keepingCapacity: true)
+            focusedShallow.removeAll(keepingCapacity: true)
+            focusedDeep.removeAll(keepingCapacity: true)
+            for job in previous {
+                let focused = path.map { matchesFocus(job, $0) } ?? false
+                if job.route.depth < shallowDepth {
+                    if focused { focusedShallow.append(job) } else { shallow.append(job) }
+                } else if focused {
+                    focusedDeep.append(job)
+                } else {
+                    deep.append(job)
+                }
+            }
+        }
+
+        private func applyFocus(_ focus: SweepScanControl.Snapshot?, localShallow: inout [Job],
+                                localDeep: inout [Job], focusedLocalShallow: inout [Job],
+                                focusedLocalDeep: inout [Job], localGeneration: inout UInt64) {
+            if let focus, focus.generation != focusGeneration {
+                focusGeneration = focus.generation
+                focusPath = focus.path
+                partition(&shallowReady, &deepReady, focusedShallow: &focusedShallowReady,
+                          focusedDeep: &focusedDeepReady, path: focus.path)
+                changed.broadcast()
+            }
+            if localGeneration != focusGeneration {
+                partition(&localShallow, &localDeep, focusedShallow: &focusedLocalShallow,
+                          focusedDeep: &focusedLocalDeep, path: focusPath)
+                localGeneration = focusGeneration
+            }
+        }
+
+        func next(localShallow: inout [Job], localDeep: inout [Job],
+                  focusedLocalShallow: inout [Job], focusedLocalDeep: inout [Job],
+                  localGeneration: inout UInt64, afterWorking: Bool) -> Job? {
             changed.lock()
             defer { changed.unlock() }
             if afterWorking { active -= 1 }
-            while ready.isEmpty {
-                guard active > 0, !stopped.withLock({ $0 }) else {
+            var focus = control?.snapshot()
+            applyFocus(focus, localShallow: &localShallow, localDeep: &localDeep,
+                       focusedLocalShallow: &focusedLocalShallow, focusedLocalDeep: &focusedLocalDeep,
+                       localGeneration: &localGeneration)
+            while true {
+                if stopped.withLock({ $0 }) { return nil }
+                let focused = focusedLocalShallow.popLast() ?? focusedShallowReady.popLast()
+                    ?? focusedLocalDeep.popLast() ?? focusedDeepReady.popLast()
+                let job: Job?
+                if let focused {
+                    job = focused
+                } else if shallowOutstanding > 0 {
+                    job = localShallow.popLast() ?? shallowReady.popLast()
+                } else {
+                    job = localDeep.popLast() ?? deepReady.popLast()
+                }
+                if let job {
+                    active += 1
+                    return job
+                }
+                guard active > 0 else {
                     changed.broadcast()
                     return nil
                 }
-                changed.wait()
+                _ = changed.wait(until: Date(timeIntervalSinceNow: 0.035))
+                focus = control?.snapshot()
+                applyFocus(focus, localShallow: &localShallow, localDeep: &localDeep,
+                           focusedLocalShallow: &focusedLocalShallow, focusedLocalDeep: &focusedLocalDeep,
+                           localGeneration: &localGeneration)
             }
-            active += 1
-            return ready.removeLast()
         }
 
-        func offer(_ children: inout [Job], local: inout [Job]) {
+        func offer(_ children: inout [Job], localShallow: inout [Job], localDeep: inout [Job],
+                   focusedLocalShallow: inout [Job], focusedLocalDeep: inout [Job]) {
             guard !children.isEmpty else { return }
-            if workers > 1 {
-                changed.lock()
-                if stopped.withLock({ $0 }) {
-                    changed.unlock()
-                    children.removeAll(keepingCapacity: false)
-                    return
-                }
-                let shared = min(children.count, max(0, shareLimit - ready.count))
-                if shared > 0 {
-                    ready.append(contentsOf: children.suffix(shared))
-                    children.removeLast(shared)
-                    changed.broadcast()
-                }
+            changed.lock()
+            if stopped.withLock({ $0 }) {
                 changed.unlock()
+                children.removeAll(keepingCapacity: false)
+                return
             }
-            local.append(contentsOf: children)
+            if let focus = control?.snapshot(), focus.generation != focusGeneration {
+                focusGeneration = focus.generation
+                focusPath = focus.path
+                partition(&shallowReady, &deepReady, focusedShallow: &focusedShallowReady,
+                          focusedDeep: &focusedDeepReady, path: focus.path)
+                changed.broadcast()
+            }
+            for job in children {
+                if let outline = job.outline, let parent = outline.parent { parent.addDirectoryChild(outline) }
+                bucketOutstanding[job.bucket, default: 0] += 1
+                pending.outstanding[job.bucket] = bucketOutstanding[job.bucket]
+                if job.route.depth < shallowDepth { shallowOutstanding += 1 }
+            }
+            let shared = workers > 1 ? min(children.count, max(0, shareLimit - readyCount)) : 0
+            if shared > 0 {
+                for job in children.suffix(shared) {
+                    if let focusPath, matchesFocus(job, focusPath) {
+                        if job.route.depth < shallowDepth { focusedShallowReady.append(job) }
+                        else { focusedDeepReady.append(job) }
+                    } else if job.route.depth < shallowDepth {
+                        shallowReady.append(job)
+                    } else {
+                        deepReady.append(job)
+                    }
+                }
+                children.removeLast(shared)
+            }
+            for job in children {
+                let focused = focusPath.map { matchesFocus(job, $0) } ?? false
+                if job.route.depth < shallowDepth {
+                    if focused { focusedLocalShallow.append(job) } else { localShallow.append(job) }
+                } else if focused {
+                    focusedLocalDeep.append(job)
+                } else {
+                    localDeep.append(job)
+                }
+            }
+            pending.stage = shallowOutstanding > 0 ? .shallow : .deep
+            changed.broadcast()
+            changed.unlock()
             children.removeAll(keepingCapacity: true)
+        }
+
+        func finishJob(_ job: Job, incomplete: Bool) {
+            changed.lock()
+            let remaining = max(0, bucketOutstanding[job.bucket, default: 1] - 1)
+            bucketOutstanding[job.bucket] = remaining
+            pending.outstanding[job.bucket] = remaining
+            if incomplete { bucketFailures.insert(job.bucket); pending.failures.insert(job.bucket) }
+            if job.route.depth < shallowDepth { shallowOutstanding = max(0, shallowOutstanding - 1) }
+            pending.stage = shallowOutstanding > 0 ? .shallow : .deep
+            changed.broadcast()
+            changed.unlock()
+        }
+
+        func publishDirectory(_ directory: PartialDirectory, outline: Outline, current: String?, first: Bool = false) {
+            var snapshot = Snapshot()
+            snapshot.partial[outline] = directory
+            snapshot.current = current
+            publish(&snapshot, first: first)
+        }
+
+        func publishHidden(_ summary: Summary, bucket: Outline, current: String?, first: Bool = false) {
+            var snapshot = Snapshot()
+            snapshot.hidden[bucket] = summary
+            snapshot.current = current
+            publish(&snapshot, first: first)
         }
 
         func claimFirstProgress() -> Bool {
@@ -300,13 +500,16 @@ struct SweepScanKernel: Sendable {
             changed.lock()
             pending.merge(snapshot)
             if first {
+                pending.outstanding.merge(bucketOutstanding) { _, fresh in fresh }
+                pending.failures.formUnion(bucketFailures)
                 firstSnapshot = pending
                 pending = Snapshot()
-                changed.broadcast()
             }
+            changed.broadcast()
             changed.unlock()
             snapshot.top.removeAll(keepingCapacity: true)
-            snapshot.rootLeaves = nil
+            snapshot.partial.removeAll(keepingCapacity: true)
+            snapshot.hidden.removeAll(keepingCapacity: true)
         }
 
         func finish(_ lane: Lane) {
@@ -319,7 +522,10 @@ struct SweepScanKernel: Sendable {
         func stopForAccountingError() {
             changed.lock()
             stopped.withLock { $0 = true }
-            ready.removeAll(keepingCapacity: false)
+            shallowReady.removeAll(keepingCapacity: false)
+            deepReady.removeAll(keepingCapacity: false)
+            focusedShallowReady.removeAll(keepingCapacity: false)
+            focusedDeepReady.removeAll(keepingCapacity: false)
             changed.broadcast()
             changed.unlock()
         }
@@ -327,7 +533,10 @@ struct SweepScanKernel: Sendable {
         func result(checking: () throws -> Void, report: ((Snapshot) -> Void)?) throws -> [Lane] {
             var error: Error?
             var highWater = Snapshot()
-            var nextReport = ContinuousClock.now + .milliseconds(350)
+            var nextReport = ContinuousClock.now + .milliseconds(750)
+            var reportedStage: SweepScanStage?
+            var reportedFirst = false
+            var reportedFocusGeneration = control?.snapshot().generation ?? 0
             changed.lock()
             while lanes.count < workers {
                 _ = changed.wait(until: Date(timeIntervalSinceNow: 0.035))
@@ -336,28 +545,65 @@ struct SweepScanKernel: Sendable {
                     catch let cancelled {
                         error = cancelled
                         stopped.withLock { $0 = true }
-                        ready.removeAll(keepingCapacity: false)
+                        shallowReady.removeAll(keepingCapacity: false)
+                        deepReady.removeAll(keepingCapacity: false)
+                        focusedShallowReady.removeAll(keepingCapacity: false)
+                        focusedDeepReady.removeAll(keepingCapacity: false)
                         changed.broadcast()
                     }
                 }
-                if let report, error == nil, firstSnapshot != nil || .now >= nextReport {
-                    let progress: Snapshot
+                let stage: SweepScanStage = shallowOutstanding > 0 ? .shallow : .deep
+                let focusGeneration = control?.snapshot().generation ?? reportedFocusGeneration
+                let focusChanged = focusGeneration != reportedFocusGeneration
+                let stageChanged = reportedStage != stage
+                if let report, error == nil,
+                   firstSnapshot != nil || .now >= nextReport || focusChanged || stageChanged {
+                    var progress: Snapshot
+                    var first = false
                     if let firstSnapshot {
                         progress = firstSnapshot
                         self.firstSnapshot = nil
+                        reportedFirst = true
+                        first = true
                     } else {
                         progress = pending
                         pending = Snapshot()
                     }
-                    nextReport = .now + .milliseconds(350)
+                    if !first {
+                        progress.outstanding.merge(bucketOutstanding) { _, fresh in fresh }
+                        progress.failures.formUnion(bucketFailures)
+                    }
+                    progress.stage = stage
+                    nextReport = .now + .milliseconds(750)
+                    reportedStage = stage
+                    reportedFocusGeneration = focusGeneration
                     changed.unlock()
                     highWater.merge(progress)
                     report(highWater)
                     changed.lock()
                 }
             }
+            // A small scan may finish before any lane claims the first frame. Preserve a claimed
+            // frame's accounting; otherwise publish the accumulated lower bound at completion.
+            var unreported: Snapshot? = nil
+            if !reportedFirst {
+                if let firstSnapshot {
+                    unreported = firstSnapshot
+                } else {
+                    var progress = pending
+                    progress.outstanding.merge(bucketOutstanding) { _, fresh in fresh }
+                    progress.failures.formUnion(bucketFailures)
+                    progress.stage = shallowOutstanding > 0 ? .shallow : .deep
+                    unreported = progress
+                }
+            }
+            firstSnapshot = nil
+            pending = Snapshot()
             changed.unlock()
-            if error == nil, let firstSnapshot { report?(firstSnapshot) }
+            if error == nil, let report, let unreported {
+                highWater.merge(unreported)
+                report(highWater)
+            }
             if let error { throw error }
             try checking()
             let finished = lanes
@@ -458,44 +704,46 @@ struct SweepScanKernel: Sendable {
                        expectedIdentity: rootIdentity, hint: nil, ancestorBlocked: ancestorRestricted,
                        ancestorProtected: policy.blocksDescendants, inheritedTrashOnly: policy.trashOnly,
                        inheritedRunning: policy.reason == .runningApplication, digest: digest)
-        let scheduler = Scheduler(seed, workers: workerCount, reportsProgress: report != nil)
+        let scheduler = Scheduler(seed, workers: workerCount, reportsProgress: report != nil, control: control)
         for _ in 0..<workerCount {
             let thread = Thread {
                 let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.bufferSize, alignment: 8)
                 _ = buffer.bindMemory(to: CChar.self, capacity: Self.bufferSize)
                 var lane = Lane()
-                var local: [Job] = []
+                var localShallow: [Job] = []
+                var localDeep: [Job] = []
+                var focusedLocalShallow: [Job] = []
+                var focusedLocalDeep: [Job] = []
+                var focusGeneration: UInt64 = 0
                 var worked = false
-                while !scheduler.stopped.withLock({ $0 }), let job = local.popLast() ?? scheduler.next(afterWorking: worked) {
-                    worked = true
-                    autoreleasepool {
-                        scan(job, scheduler: scheduler, buffer: buffer, lane: &lane, local: &local)
+                while !scheduler.stopped.withLock({ $0 }) {
+                    guard let job = scheduler.next(localShallow: &localShallow, localDeep: &localDeep,
+                                                   focusedLocalShallow: &focusedLocalShallow,
+                                                   focusedLocalDeep: &focusedLocalDeep,
+                                                   localGeneration: &focusGeneration, afterWorking: worked) else { break }
+                    let incomplete = autoreleasepool {
+                        scan(job, scheduler: scheduler, buffer: buffer, lane: &lane,
+                             localShallow: &localShallow, localDeep: &localDeep,
+                             focusedLocalShallow: &focusedLocalShallow, focusedLocalDeep: &focusedLocalDeep)
                     }
+                    scheduler.finishJob(job, incomplete: incomplete)
+                    worked = true
                 }
-                local.removeAll(keepingCapacity: false)
-                buffer.deallocate()
+                localShallow.removeAll(keepingCapacity: false)
+                localDeep.removeAll(keepingCapacity: false)
+                focusedLocalShallow.removeAll(keepingCapacity: false)
+                focusedLocalDeep.removeAll(keepingCapacity: false)
                 scheduler.finish(lane)
             }
             thread.qualityOfService = .userInitiated
             thread.start()
         }
+        let kernel = self
         let progressConsumer: ((Snapshot) -> Void)? = report.map { deliver in
             { snapshot in
-                var sum = Summary()
-                for value in snapshot.top.values { sum.merge(value) }
-                guard sum.items > 0 else { return }
-                var rows = snapshot.rootLeaves ?? []
-                for (outline, row) in snapshot.top where outline !== root {
-                    rows.append(SweepPreviewSnapshot.Row(name: outline.name, kind: outline.kind, usage: row.usage,
-                                                         complete: false, items: row.items))
-                }
-                rows.sort { left, right in
-                    let lhs = left.usage?.allocated ?? -1, rhs = right.usage?.allocated ?? -1
-                    return lhs == rhs ? left.name < right.name : lhs > rhs
-                }
-                deliver(SweepPreviewSnapshot(rootPath: rootPath, rootName: name, rootKind: root.kind,
-                                             usage: sum.usage, items: sum.items, rows: Array(rows.prefix(Self.childrenLimit)),
-                                             currentPath: snapshot.current ?? rootPath))
+                deliver(SweepPreviewSnapshot(stage: snapshot.stage ?? .deep, currentPath: snapshot.current ?? rootPath) {
+                    kernel.makePreviewTree(snapshot, root: root)
+                })
             }
         }
         let lanes = try scheduler.result(checking: checking, report: progressConsumer)

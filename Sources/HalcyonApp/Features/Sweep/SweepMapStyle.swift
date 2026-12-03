@@ -6,10 +6,10 @@ import HalcyonUI
 import SwiftUI
 
 /// Map colours carry identity, not meaning: each measurable item on the current level takes its own
-/// hue by size rank, and nested previews reuse that hue at other tones. Neutral fills stay reserved
-/// for aggregates and items without a readable size; read-only items keep their hue under a hatch,
-/// so large protected folders still show where the space is. No hue is amber, orange, red or green,
-/// so the map never reads as a status.
+/// hue by stable name order, and nested previews reuse that hue at other tones. Neutral fills stay
+/// reserved for aggregates and items without a readable size; read-only items keep their hue under
+/// a hatch, so large protected folders still show where the space is. No hue is amber, orange, red
+/// or green, so the map never reads as a status.
 enum SweepMapPalette {
     static let hueCount = 7
 
@@ -31,14 +31,24 @@ enum SweepMapPalette {
         return (node.allocated ?? 0) <= 0
     }
 
-    /// Hue index per item. Ranks follow size so the largest item keeps the level's starting hue,
-    /// which is the hue its parent wore one level up.
+    /// Hue index per item. Stable name order keeps a tile's hue when its size changes, and nested
+    /// levels start at their parent's hue so drilling still reads as one place.
     static func hueIndices(for nodes: [SweepNode], startingAt offset: Int) -> [SweepNode.ID: Int] {
+        let ordered = nodes.filter { !isNeutral($0) }.sorted { left, right in
+            guard left.name == right.name else { return left.name < right.name }
+            switch (left.id, right.id) {
+            case let (.item(leftURL), .item(rightURL)),
+                 let (.aggregate(leftURL), .aggregate(rightURL)):
+                return leftURL.absoluteString < rightURL.absoluteString
+            case (.item, .aggregate):
+                return true
+            case (.aggregate, .item):
+                return false
+            }
+        }
         var result: [SweepNode.ID: Int] = [:]
-        var rank = 0
-        for node in SweepMapOrder.bySize(nodes) where !isNeutral(node) {
+        for (rank, node) in ordered.enumerated() {
             result[node.id] = (offset + rank) % hueCount
-            rank += 1
         }
         return result
     }
@@ -221,5 +231,36 @@ struct SweepHatch: Shape {
             x += spacing
         }
         return path
+    }
+}
+
+enum SweepMapMotion {
+    static func geometryAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false)
+    }
+
+    static func tileTransition(reduceMotion: Bool) -> AnyTransition {
+        let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
+        let insertion: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.94, anchor: .center))
+        return .asymmetric(
+            insertion: insertion.animation(animation),
+            removal: .opacity.animation(animation))
+    }
+
+    static func selectionMarkTransition(reduceMotion: Bool) -> AnyTransition {
+        let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
+        let insertion: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.76, anchor: .center))
+        return .asymmetric(
+            insertion: insertion.animation(animation),
+            removal: .opacity.animation(animation))
+    }
+    static func hoverTransition(reduceMotion: Bool) -> AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: reduceMotion)),
+            removal: .opacity.animation(DesignTokens.Motion.animation(for: .hoverOut, reduceMotion: reduceMotion)))
     }
 }

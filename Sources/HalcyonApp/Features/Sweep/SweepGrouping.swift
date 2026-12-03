@@ -67,18 +67,21 @@ enum SweepGrouping {
     ) -> SweepGroupingResult? {
         var ownerBuckets: [String: (SweepOwner, [SweepNode])] = [:]
         var categoryBuckets: [SweepCategory: [SweepNode]] = [:]
+        var seenURLs: Set<URL> = []
 
         let completed = walk(root, isCancelled: isCancelled) { node in
             switch mode {
             case .owner:
-                guard case .item = node.id, let owner = node.owner else { return false }
+                guard case .item = node.id, let owner = node.owner, let url = node.url else { return false }
+                guard seenURLs.insert(url.standardizedFileURL).inserted else { return true }
                 if ownerBuckets[owner.identifier] == nil {
                     ownerBuckets[owner.identifier] = (owner, [])
                 }
                 ownerBuckets[owner.identifier]?.1.append(node)
                 return true
             case .category:
-                guard case .item = node.id, node.category != .other else { return false }
+                guard case .item = node.id, node.category != .other, let url = node.url else { return false }
+                guard seenURLs.insert(url.standardizedFileURL).inserted else { return true }
                 categoryBuckets[node.category, default: []].append(node)
                 return true
             }
@@ -161,15 +164,16 @@ enum SweepGrouping {
     ) -> SweepGroup? {
         let sorted = nodes.sorted {
             switch ($0.usage?.allocated, $1.usage?.allocated) {
-            case let (left?, right?):
-                return left == right
-                    ? $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                    : left > right
+            case let (left?, right?) where left != right: return left > right
             case (_?, nil): return true
             case (nil, _?): return false
-            case (nil, nil):
-                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            default: break
             }
+            let nameOrder = $0.name.localizedStandardCompare($1.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            let leftPath = $0.url?.path ?? ""
+            let rightPath = $1.url?.path ?? ""
+            return leftPath.localizedStandardCompare(rightPath) == .orderedAscending
         }
         guard !isCancelled() else { return nil }
 

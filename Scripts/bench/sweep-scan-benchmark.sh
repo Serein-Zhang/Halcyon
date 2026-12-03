@@ -159,7 +159,8 @@ compile() {
             -emit-module-path "$WORK/HalcyonCore.swiftmodule" -o "$WORK/HalcyonCore.o" \
             "$sources"/HalcyonCore/Sweep/*.swift "$sources/HalcyonCore/App/ModuleServices.swift" || return
         set --
-        if [ "${SWEEP_BENCH_JOURNAL_DIAGNOSTICS:-0}" = 1 ]; then set -- -DSWEEP_BENCH_JOURNAL_DIAGNOSTICS; fi
+        if [ "${SWEEP_BENCH_HAS_SCAN_STAGE:-0}" = 1 ]; then set -- "$@" -DSWEEP_BENCH_HAS_SCAN_STAGE; fi
+        if [ "${SWEEP_BENCH_JOURNAL_DIAGNOSTICS:-0}" = 1 ]; then set -- "$@" -DSWEEP_BENCH_JOURNAL_DIAGNOSTICS; fi
         xcrun --no-cache swiftc -O -swift-version 6 -package-name Halcyon -parse-as-library \
             -module-cache-path "$WORK/module-cache" -I "$WORK" "$@" \
             "$SCRIPT_DIR/sweep-service-benchmark.swift" "$WORK/HalcyonCore.o" "$WORK/HalcyonPlatform.o" -o "$BINARY"

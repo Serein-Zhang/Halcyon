@@ -23,6 +23,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     private var _cleanCalls: [(SweepSelection, SweepCleanupMethod)] = []
     private var _undoCalls: [SweepUndoReceipt] = []
     private var _expandCalls: [(UUID, SweepNode)] = []
+    private var _focusCalls: [URL?] = []
     private var _clearScanIndexCalls = 0
     private var _continuations: [AsyncThrowingStream<SweepScanEvent, Error>.Continuation] = []
     private var trashRecords: [UUID: [URL]] = [:]
@@ -31,6 +32,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var cleanCalls: [(SweepSelection, SweepCleanupMethod)] { lock.withLock { _cleanCalls } }
     var undoCalls: [SweepUndoReceipt] { lock.withLock { _undoCalls } }
     var expandCalls: [(UUID, SweepNode)] { lock.withLock { _expandCalls } }
+    var focusCalls: [URL?] { lock.withLock { _focusCalls } }
     var clearScanIndexCalls: Int { lock.withLock { _clearScanIndexCalls } }
 
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
@@ -44,6 +46,10 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             else if !snapshot.2 { continuation.finish() }
         }
     }
+    func focusScan(on directory: URL?) {
+        lock.withLock { _focusCalls.append(directory) }
+    }
+
 
     func finishScan() {
         let continuations = lock.withLock { () -> [AsyncThrowingStream<SweepScanEvent, Error>.Continuation] in
@@ -374,7 +380,17 @@ enum SweepFixtures {
             usage: SweepUsage(allocated: 530_000_000_000, logical: 580_000_000_000),
             isComplete: false, itemCount: 24_000, children: [
                 users, applications,
-                node("Library", "Library", .folder, 18_000_000_000, .other, .protectedReadOnly),
+                node("Library", "Library", .folder, 18_000_000_000, .other, .protectedReadOnly,
+                     children: [
+                         node(
+                             "Library/Application Support", "Application Support", .folder,
+                             3_200_000_000, .applicationData, .protectedReadOnly,
+                             children: [
+                                 node(
+                                     "Library/Application Support/Shared", "Shared", .folder,
+                                     1_500_000_000, .applicationData, .protectedReadOnly)
+                             ])
+                     ]),
                 node("System", "System", .folder, 16_000_000_000, .other, .protectedReadOnly),
                 node("opt", "opt", .folder, 8_000_000_000, .developerArtifact, .safe, true, homebrew),
                 node("usr", "usr", .folder, 7_000_000_000, .other, .protectedReadOnly),
@@ -382,36 +398,6 @@ enum SweepFixtures {
                 aggregate("", 26_000_000_000, 18_000),
             ], category: .other, safety: .protectedReadOnly)
         return SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
-    }
-    static func realisticPreviewRoot() -> SweepNode {
-        let root = realisticResult().root
-        guard let users = node("Users", in: root),
-              let user = node("Users/serein", in: root),
-              let library = node("Users/serein/Library", in: root),
-              let developer = node("Users/serein/Library/Developer", in: root),
-              let derivedData = node("Users/serein/Library/Developer/Xcode/DerivedData", in: root),
-              let simulators = node("Users/serein/Library/Developer/CoreSimulator", in: root),
-              let applications = node("Applications", in: root),
-              let xcode = node("Applications/Xcode.app", in: root)
-        else {
-            return root
-        }
-
-        func partial(_ source: SweepNode, children: [SweepNode], allocated: Int64, itemCount: Int) -> SweepNode {
-            SweepNode(
-                id: source.id, name: source.name, kind: source.kind,
-                usage: SweepUsage(allocated: allocated, logical: allocated),
-                isComplete: false, itemCount: itemCount, children: children,
-                owner: source.owner, category: source.category, safety: source.safety,
-                isTrashOnly: source.isTrashOnly, protectionReason: source.protectionReason)
-        }
-
-        let developerPreview = partial(developer, children: [derivedData, simulators], allocated: 53_000_000_000, itemCount: 2_140)
-        let libraryPreview = partial(library, children: [developerPreview], allocated: 53_000_000_000, itemCount: 2_141)
-        let userPreview = partial(user, children: [libraryPreview], allocated: 53_000_000_000, itemCount: 2_142)
-        let usersPreview = partial(users, children: [userPreview], allocated: 53_000_000_000, itemCount: 2_143)
-        let applicationsPreview = partial(applications, children: [xcode], allocated: 18_000_000_000, itemCount: 1)
-        return partial(root, children: [usersPreview, applicationsPreview], allocated: 71_000_000_000, itemCount: 3_240)
     }
 
     static func realisticNode(_ relative: String) -> SweepNode? {

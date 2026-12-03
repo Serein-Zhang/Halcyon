@@ -113,6 +113,48 @@ import Testing
         #expect(app.owner?.applicationURL == URL(fileURLWithPath: "/Applications/Example Editor.APP"))
     }
 
+    @Test func packageManagerCachesAreClassifiedAsSafeRegenerableCaches() {
+        let paths = [
+            "/Users/Alice/.npm",
+            "/Users/Alice/.cache/pip",
+            "/Users/Alice/.cache/npm",
+            "/Users/Alice/.cache/yarn",
+            "/Users/Alice/.cache/pnpm",
+            "/Users/Alice/.cache/go-build",
+            "/Users/Alice/.gradle/caches/modules-2",
+            "/Users/Alice/.cargo/registry/cache",
+            "/Users/Alice/.cargo/git/checkouts",
+            "/Users/Alice/go/pkg/mod/example.com",
+            "/Users/Alice/Library/Caches/Homebrew",
+            "/Users/Alice/Library/Caches/pip",
+            "/Users/Alice/Library/Caches/CocoaPods",
+            "/System/Volumes/Data/Users/Alice/.cache/go-build",
+        ]
+        for path in paths {
+            let result = SweepClassification.classify(
+                path: path, kind: .folder, usage: SweepUsage(allocated: 1, logical: 1))
+            #expect(result.category == .cache)
+            #expect(result.safety == .safe)
+        }
+
+        #expect(classify("/Users/Alice/.cargo/bin").category != .cache)
+    }
+
+    @Test func packageManagerCachesDoNotOverrideDockerHomebrewOrProjectOwnership() {
+        let docker = classify("/Users/Alice/.docker/go/pkg/mod")
+        #expect(docker.category == .applicationData)
+        #expect(docker.safety != .safe)
+        #expect(docker.owner?.identifier == "com.docker.docker")
+
+        let homebrew = classify("/opt/homebrew/Cellar/x/.cargo/registry")
+        #expect(homebrew.category == .developerArtifact)
+        #expect(homebrew.safety != .safe)
+        #expect(homebrew.owner?.identifier == "homebrew")
+
+        let project = classify("/Users/Alice/Work/app/node_modules/.cache/npm")
+        #expect(project.category != .cache || project.safety != .safe)
+    }
+
     @Test @MainActor func applicationNamesAndRunningPathsUseInjectableSnapshots() {
         let snapshot: [URL?] = [
             URL(fileURLWithPath: "/Fixture/First.app"), nil, URL(fileURLWithPath: "/Fixture/Second.app"),

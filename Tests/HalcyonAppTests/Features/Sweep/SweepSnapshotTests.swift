@@ -31,14 +31,15 @@ struct SweepSnapshotTests {
             ("light", .aqua), ("dark", .darkAqua),
         ]
         let wideStates = [
-            "idle-ready", "idle-unavailable", "scanning", "scanning-preview", "scanning-cached",
+            "idle-ready", "idle-unavailable", "scanning", "scanning-preview", "scanning-browse", "scanning-cached",
+            "results-suggestions",
             "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep",
             "results-trash-only", "results-running",
             "cleaned-partial", "failed", "cancelled", "empty",
             "results-permission", "folder-clutter", "empty-folder",
         ]
         let narrowStates: Set<String> = [
-            "scanning-preview", "scanning-cached",
+            "scanning-preview", "scanning-browse", "scanning-cached",
             "results-space", "results-drilled", "results-drilled-deep", "results-owner",
             "results-category", "cleaned-partial", "folder-clutter",
         ]
@@ -235,11 +236,13 @@ struct SweepSnapshotTests {
         let hues = SweepMapPalette.hueIndices(
             for: level.children, startingAt: SweepMapPalette.offset(root: root, path: model.path))
         return HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
-            SweepTreemapView(root: root, model: model, pointer: .constant(pointer))
+            SweepTreemapView(
+                root: root, model: model, pointer: .constant(pointer),
+                allowsNavigation: true, allowsSelection: true)
                 .frame(width: mapSize.width, height: mapSize.height)
             SweepLevelList(
                 level: level, layout: layout, model: model, hues: hues, pointer: .constant(pointer),
-                revealRestRequest: 0, isCompact: true)
+                revealRestRequest: 0, isCompact: true, allowsNavigation: true, allowsSelection: true)
                 .frame(width: 300, height: mapSize.height)
         }
         .padding(DesignTokens.Spacing.cardPadding)
@@ -312,16 +315,16 @@ struct SweepSnapshotTests {
         switch name {
         case "idle-ready":
             return RenderFixture(model: model, service: service)
-        case "scanning", "scanning-preview", "scanning-cached", "cancelled":
+        case "scanning", "scanning-preview", "scanning-browse", "scanning-cached", "cancelled":
             service.holdsScanOpen = true
             let fullRoot = SweepFixtures.realisticResult().root
             service.root = fullRoot
             let progress: SweepScanProgress
             switch name {
-            case "scanning-preview":
+            case "scanning-preview", "scanning-browse":
                 progress = SweepScanProgress(
                     usage: SweepUsage(allocated: 71_000_000_000, logical: 74_000_000_000),
-                    items: 3_240, partialRoot: SweepFixtures.realisticPreviewRoot(),
+                    items: 3_240, partialRoot: Self.scanningTree(fullRoot),
                     currentPath: "/Users/serein/Library/Developer/Xcode/DerivedData/Halcyon-41vazwkfbv/Build/Intermediates.noindex")
             case "scanning-cached":
                 service.supportsScanIndex = true
@@ -339,6 +342,9 @@ struct SweepSnapshotTests {
                 await Task.yield()
             }
             #expect(model.scanProgress != nil)
+            if name == "scanning-browse", let root = model.scanRoot {
+                drillToLibrary(model, root: root)
+            }
             if name == "cancelled" {
                 model.cancelScan()
                 service.finishScan()
@@ -346,6 +352,12 @@ struct SweepSnapshotTests {
                 return RenderFixture(model: model, service: service)
             }
             return RenderFixture(model: model, service: service, scanTask: task, fakeService: service)
+        case "results-suggestions":
+            let result = Self.suggestionsResult()
+            service.root = result.root
+            service.scanEvents = [.finished(result)]
+            await model.start(.folder(try #require(result.root.url)), service: service).value
+            return RenderFixture(model: model, service: service)
         case "failed":
             service.scanEvents = [.progress(SweepFixtures.progress)]
             service.scanFailure = SweepFailure.invalidScope
@@ -521,6 +533,65 @@ struct SweepSnapshotTests {
             Issue.record("未知目录展开快照状态：\(name)")
             return RenderFixture(model: model, service: service)
         }
+    }
+
+    /// The fixture as a scan in progress publishes it: folders still being measured report a lower bound.
+    private static func scanningTree(_ node: SweepNode) -> SweepNode {
+        guard node.kind == .folder else { return node }
+        let children = node.children.map(scanningTree)
+        let measuring = node.name.count.isMultiple(of: 2) || children.contains { !$0.isComplete }
+        return SweepNode(
+            id: node.id, name: node.name, kind: node.kind, usage: node.usage,
+            isComplete: node.isComplete && !measuring, itemCount: node.itemCount, children: children,
+            owner: node.owner, category: node.category, safety: node.safety,
+            isTrashOnly: node.isTrashOnly, protectionReason: node.protectionReason)
+    }
+
+    /// Cleanup suggestions match paths below the signed-in user's home, so this tree lives there.
+    private static func suggestionsResult() -> SweepScanResult {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        func leaf(_ path: String, _ gigabytes: Double, kind: SweepNode.Kind = .folder) -> SweepNode {
+            let bytes = Int64(gigabytes * 1_000_000_000)
+            return SweepNode(
+                id: .item(home.appendingPathComponent(path, isDirectory: kind == .folder)),
+                name: (path as NSString).lastPathComponent, kind: kind,
+                usage: SweepUsage(allocated: bytes, logical: bytes), itemCount: 1_000, safety: .safe)
+        }
+        func folder(_ path: String, _ children: [SweepNode]) -> SweepNode {
+            let allocated = children.reduce(Int64(0)) { $0 + ($1.usage?.allocated ?? 0) }
+            let url = path.isEmpty ? home : home.appendingPathComponent(path, isDirectory: true)
+            return SweepNode(
+                id: .item(url), name: path.isEmpty ? home.lastPathComponent : (path as NSString).lastPathComponent,
+                kind: .folder, usage: SweepUsage(allocated: allocated, logical: allocated),
+                itemCount: children.reduce(1) { $0 + $1.itemCount },
+                children: children.sorted { ($0.usage?.allocated ?? 0) > ($1.usage?.allocated ?? 0) },
+                safety: path.isEmpty ? .protectedReadOnly : .safe)
+        }
+        let root = folder("", [
+            folder("Library", [
+                folder("Library/Caches", [
+                    leaf("Library/Caches/com.spotify.client", 2.1),
+                    leaf("Library/Caches/com.apple.Safari", 1.4),
+                    leaf("Library/Caches/Homebrew", 3.2),
+                ]),
+                folder("Library/Logs", [leaf("Library/Logs/DiagnosticReports", 0.4)]),
+                folder("Library/Developer", [
+                    folder("Library/Developer/Xcode", [
+                        leaf("Library/Developer/Xcode/DerivedData", 18.5),
+                        leaf("Library/Developer/Xcode/iOS DeviceSupport", 7.9),
+                    ]),
+                    folder("Library/Developer/CoreSimulator", [
+                        leaf("Library/Developer/CoreSimulator/Caches", 4.3),
+                    ]),
+                ]),
+            ]),
+            folder("Downloads", [
+                leaf("Downloads/Halcyon-assets.zip", 1.1, kind: .file),
+                leaf("Downloads/Halcyon-assets", 1.2),
+            ]),
+            leaf(".npm", 2.4),
+        ])
+        return SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
     }
 
     private static func replacingChildren(in node: SweepNode, at targetURL: URL) -> SweepNode {

@@ -101,6 +101,11 @@ package struct SweepNode: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+package enum SweepScanStage: Equatable, Sendable {
+    case shallow
+    case deep
+}
+
 package struct SweepScanProgress: Equatable, Sendable {
     package let usage: SweepUsage
     package let items: Int
@@ -108,14 +113,16 @@ package struct SweepScanProgress: Equatable, Sendable {
     package let partialRoot: SweepNode?
     package let cachedAt: Date?
     package let currentPath: String?
+    package let stage: SweepScanStage
 
     package init(usage: SweepUsage, items: Int, partialRoot: SweepNode? = nil,
-                 cachedAt: Date? = nil, currentPath: String? = nil) {
+                 cachedAt: Date? = nil, currentPath: String? = nil, stage: SweepScanStage = .deep) {
         self.usage = usage
         self.items = items
         self.partialRoot = partialRoot
         self.cachedAt = cachedAt
         self.currentPath = currentPath
+        self.stage = stage
     }
 }
 

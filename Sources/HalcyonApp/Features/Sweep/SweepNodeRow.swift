@@ -15,14 +15,18 @@ struct SweepNodeRow: View {
     var onRevealRest: (() -> Void)?
     var onHoverChange: ((Bool) -> Void)?
     var isPreview = false
+    var allowsNavigation = true
+    var allowsSelection = true
+    var showsLocationHint = false
     @Environment(\.sweepService) private var service
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovering = false
 
     private var selectionState: SweepViewModel.NodeSelectionState {
-        isPreview ? .unavailable(.preview) : model.selectionState(for: node)
+        allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
     }
+
     var body: some View {
         let selectionState = self.selectionState
         let explanation = SweepSelectionExplanation.reason(for: node, state: selectionState)
@@ -67,6 +71,13 @@ struct SweepNodeRow: View {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
+                        if showsLocationHint, let locationHint = node.locationHint {
+                            Text([node.locationScopeLabel, locationHint].compactMap { $0 }.joined(separator: " · "))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -105,12 +116,13 @@ struct SweepNodeRow: View {
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .frame(width: 10)
                         .opacity(node.isDrillable ? 1 : 0)
+                        .offset(x: isHovering && node.isDrillable && allowsNavigation && !reduceMotion ? 2 : 0)
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isPreview)
+            .disabled(!canActivateRow)
             .accessibilityLabel(node.displayName)
             .accessibilityValue(accessibilityValue)
             .accessibilityHint(Text(rowHint))
@@ -133,29 +145,31 @@ struct SweepNodeRow: View {
         }
         .contextMenu {
             let menuState = self.selectionState
-            if node.isDrillable && !isPreview {
+            if node.isDrillable && allowsNavigation {
                 Button {
                     activateRow()
                 } label: {
                     Label(String(localized: "进入"), systemImage: "folder")
                 }
-                .disabled(model.isBusy)
+                .disabled(!canNavigateNow)
             }
             switch menuState {
             case .selectable, .selected:
                 let isSelected = menuState == .selected
                 Button {
-                    model.setSelected(self.selectionState != .selected, node: node)
+                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                        model.setSelected(self.selectionState != .selected, node: node)
+                    }
                 } label: {
                     Label(
                         isSelected ? String(localized: "移出清理") : String(localized: "加入清理"),
                         systemImage: isSelected ? "checkmark.circle" : "plus.circle")
                 }
-                .disabled(model.isBusy || isPreview)
+                .disabled(model.isBusy || !allowsSelection)
             default:
                 EmptyView()
             }
-            if !isPreview, let url = node.url {
+            if allowsNavigation, let url = node.url {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 } label: {
@@ -174,11 +188,16 @@ struct SweepNodeRow: View {
     ) -> some View {
         switch state {
         case .selectable, .selected:
-            Button { model.setSelected(self.selectionState != .selected, node: node) } label: {
+            Button {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    model.setSelected(self.selectionState != .selected, node: node)
+                }
+            } label: {
                 SweepSelectionMark(isSelected: isSelected)
             }
             .buttonStyle(.plain)
-            .disabled(model.isBusy)
+            .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: isSelected)
+            .disabled(model.isBusy || !allowsSelection)
             .help(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
             .accessibilityLabel(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
         case .coveredByAncestor:
@@ -199,7 +218,7 @@ struct SweepNodeRow: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isBusy)
+                .disabled(!canNavigateNow)
                 .help(explanationText)
                 .accessibilityLabel(isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目"))
                 .accessibilityValue(explanationText)
@@ -271,25 +290,42 @@ struct SweepNodeRow: View {
         explanation: SweepSelectionExplanation?,
         explanationText: String
     ) -> String {
-        if isPreview { return String(localized: "只读预览") }
+        if isPreview, !allowsSelection {
+            return node.isDrillable && allowsNavigation
+                ? String(localized: "扫描中可点按进入文件夹")
+                : String(localized: "扫描完成后才能选择和清理")
+        }
         if let isRestExpanded {
             return isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目")
         }
-        if node.isDrillable { return String(localized: "进入此文件夹") }
+        if node.isDrillable, allowsNavigation { return String(localized: "进入此文件夹") }
         if explanation != nil { return explanationText }
         return isSelected ? String(localized: "取消清理选择") : String(localized: "切换清理选择")
     }
 
+    private var canNavigateNow: Bool {
+        allowsNavigation && (!model.isBusy || isPreview)
+    }
+
+    private var canActivateRow: Bool {
+        if canNavigateNow && (node.isDrillable || onRevealRest != nil) { return true }
+        guard !model.isBusy, allowsSelection else { return false }
+        switch selectionState {
+        case .selectable, .selected: return true
+        default: return false
+        }
+    }
+
     private func activateRow() {
-        guard !model.isBusy, !isPreview else { return }
+        guard canNavigateNow || (!model.isBusy && allowsSelection) else { return }
         let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
-        if let onRevealRest {
+        if canNavigateNow, let onRevealRest {
             withAnimation(animation) { onRevealRest() }
-        } else if node.isDrillable {
+        } else if canNavigateNow, node.isDrillable {
             withAnimation(animation) {
                 _ = model.drill(into: node, using: service)
             }
-        } else {
+        } else if !model.isBusy, allowsSelection {
             withAnimation(animation) {
                 switch selectionState {
                 case .selectable: model.setSelected(true, node: node)
@@ -300,4 +336,3 @@ struct SweepNodeRow: View {
         }
     }
 }
-

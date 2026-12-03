@@ -72,6 +72,7 @@ struct SweepGroupMap: View {
                                 width: max(0.5, rect.width - SweepTileGeometry.gap),
                                 height: max(0.5, rect.height - SweepTileGeometry.gap))
                             .position(x: rect.midX, y: rect.midY)
+                            .transition(SweepMapMotion.tileTransition(reduceMotion: reduceMotion))
                     }
                 } else {
                     BusyIndicator(size: 14)
@@ -79,6 +80,7 @@ struct SweepGroupMap: View {
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            .animation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion), value: rectangles)
             .background {
                 SweepGroupKeyFocus(
                     onFocus: { focused in focusChanged(focused, entries: items) },
@@ -179,7 +181,7 @@ struct SweepGroupMap: View {
 
     private func toggleExpanded(_ entry: Entry) {
         let ids = entry.groupIDs
-        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+        withAnimation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion)) {
             if ids.allSatisfy({ expanded.contains($0) }) {
                 expanded.subtract(ids)
             } else {
@@ -333,6 +335,7 @@ private struct SweepGroupTile: View {
     let onHover: (Bool) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sizeText: String {
         let value = SweepFormat.bytes(group.allocated)
@@ -383,8 +386,11 @@ private struct SweepGroupTile: View {
                 .overlay {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
-                    } else if isExpanded || isHighlighted {
-                        shape.strokeBorder(tint, lineWidth: isExpanded || contrast == .increased ? 2 : 1.5)
+                    } else if isExpanded {
+                        shape.strokeBorder(tint, lineWidth: 2)
+                    } else if isHighlighted {
+                        shape.strokeBorder(tint, lineWidth: contrast == .increased ? 2 : 1.5)
+                            .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
                     }
                 }
                 .contentShape(shape)
@@ -424,6 +430,8 @@ private struct SweepGroupTile: View {
                 }
                 ViewThatFits(in: .horizontal) {
                     Text(sizeText)
+                        .transaction { $0.animation = nil }
+                        .contentTransition(.identity)
                         .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .fixedSize()
@@ -435,6 +443,8 @@ private struct SweepGroupTile: View {
         case .size:
             ViewThatFits(in: .horizontal) {
                 Text(sizeText)
+                    .transaction { $0.animation = nil }
+                    .contentTransition(.identity)
                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize()
@@ -449,6 +459,8 @@ private struct SweepGroupTile: View {
         SweepWrappedTileName(
             name: group.title, fontSize: size, color: DesignTokens.Colors.textPrimary,
             availableWidth: width, availableHeight: height)
+            .transaction { $0.animation = nil }
+            .contentTransition(.identity)
     }
 }
 
@@ -463,6 +475,7 @@ private struct SweepGroupRestTile: View {
     let onActivate: () -> Void
     let onHover: (Bool) -> Void
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String {
         byOwner
@@ -489,12 +502,16 @@ private struct SweepGroupRestTile: View {
                         VStack(alignment: .leading, spacing: 2) {
                             ViewThatFits(in: .horizontal) {
                                 Text(title).fixedSize()
+                                    .transaction { $0.animation = nil }
+                                    .contentTransition(.identity)
                                 Text(String(localized: "其余")).fixedSize()
                             }
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             ViewThatFits(in: .horizontal) {
-                                Text(sizeText).fixedSize()
+                                Text(sizeText)
+                                    .transaction { $0.animation = nil }
+                                    .contentTransition(.identity)
                                 Color.clear.frame(width: 0, height: 0)
                             }
                             .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
@@ -507,8 +524,11 @@ private struct SweepGroupRestTile: View {
                 .overlay {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
-                    } else if isHighlighted || isExpanded {
+                    } else if isExpanded {
                         shape.strokeBorder(DesignTokens.Colors.textSecondary, lineWidth: contrast == .increased ? 2 : 1)
+                    } else if isHighlighted {
+                        shape.strokeBorder(DesignTokens.Colors.textSecondary, lineWidth: contrast == .increased ? 2 : 1)
+                            .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
                     }
                 }
                 .contentShape(shape)

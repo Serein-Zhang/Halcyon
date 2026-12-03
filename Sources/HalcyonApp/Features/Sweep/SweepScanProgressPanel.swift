@@ -1,3 +1,5 @@
+import HalcyonCore
+import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
@@ -7,6 +9,9 @@ struct SweepScanProgressPanel: View {
     let logical: Int64?
     let startedAt: Date?
     let currentPath: String?
+    let stage: SweepScanStage
+    let focusedDirectory: URL?
+    let cachedAt: Date?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -16,13 +21,85 @@ struct SweepScanProgressPanel: View {
         contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary
     }
 
+    private var stageDescription: String {
+        switch stage {
+        case .shallow:
+            String(localized: "正在建立目录轮廓…")
+        case .deep:
+            String(localized: "目录轮廓已就绪，可以浏览；正在补全大小…")
+        }
+    }
+    private var stageIndicatorAccessibilityLabel: String {
+        switch stage {
+        case .shallow:
+            String(localized: "当前阶段：① 目录轮廓")
+        case .deep:
+            String(localized: "当前阶段：② 补全大小")
+        }
+    }
+
+    private var stageIndicator: some View {
+        HStack(spacing: DesignTokens.Spacing.x6) {
+            stageStep(
+                title: String(localized: "① 目录轮廓"),
+                isCurrent: stage == .shallow,
+                isComplete: stage == .deep)
+            stageStep(
+                title: String(localized: "② 补全大小"),
+                isCurrent: stage == .deep,
+                isComplete: false)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(stageIndicatorAccessibilityLabel)
+        .animation(
+            DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+            value: stage)
+    }
+
+    private func stageStep(title: String, isCurrent: Bool, isComplete: Bool) -> some View {
+        let color = isCurrent
+            ? DesignTokens.Colors.textPrimary
+            : isComplete ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary
+        return HStack(spacing: DesignTokens.Spacing.x1) {
+            ZStack {
+                Circle()
+                    .fill(DesignTokens.Colors.textPrimary)
+                    .frame(width: 4, height: 4)
+                    .opacity(isCurrent ? 1 : 0)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .opacity(isComplete ? 1 : 0)
+            }
+            .frame(width: 10, height: 10)
+            .accessibilityHidden(true)
+            Text(title)
+                .foregroundStyle(color)
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     var body: some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "正在扫描"), symbol: "magnifyingglass")
+            CardHeaderRow(String(localized: "正在扫描"), symbol: "magnifyingglass") {
+                if cachedAt != nil {
+                    StatusCapsule(
+                        title: String(localized: "上次结果"),
+                        color: DesignTokens.Colors.textSecondary)
+                }
+            }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
                 SweepIndeterminateProgressBar()
                     .accessibilityLabel(String(localized: "扫描进行中"))
+
+                stageIndicator
+
+                Text(stageDescription)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(metadataColor)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
@@ -37,6 +114,11 @@ struct SweepScanProgressPanel: View {
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                     elapsedTime
+                    if let focusedDirectory {
+                        Text(String(localized: "优先扫描：\(SweepFormat.displayPath(focusedDirectory))"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(metadataColor)
+                    }
                     if let currentPath {
                         Text(currentPath)
                             .font(DesignTokens.TypeSize.metadataFont.monospaced())
@@ -44,6 +126,12 @@ struct SweepScanProgressPanel: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .accessibilityLabel(String(localized: "正在扫描：\(currentPath)"))
+                    }
+                    if let cachedAt {
+                        Text(cachedNote(cachedAt))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(metadataColor)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(String(localized: "完成前不能清理；取消扫描不会保留部分结果。"))
                         .font(DesignTokens.TypeSize.metadataFont)
@@ -61,8 +149,7 @@ struct SweepScanProgressPanel: View {
         metric(title: String(localized: "逻辑大小"), value: logical.map(SweepFormat.bytes))
     }
 
-    /// Figures update in place: a scan reports many times a second, and rolling digits would
-    /// redraw every frame.
+    /// Figures update in place; rolling digits would redraw every frame.
     private func metric(title: String, value: String?) -> some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             Text(title)
@@ -75,6 +162,13 @@ struct SweepScanProgressPanel: View {
                 .fixedSize(horizontal: true, vertical: false)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func cachedNote(_ cachedAt: Date) -> String {
+        let date = cachedAt.formatted(
+            date: Calendar.current.isDateInToday(cachedAt) ? .omitted : .abbreviated,
+            time: .shortened)
+        return String(localized: "上次扫描于 \(date)。这些大小可能已经过时，只供查看；本次扫描完成后才能选择和清理。")
     }
 
     @ViewBuilder

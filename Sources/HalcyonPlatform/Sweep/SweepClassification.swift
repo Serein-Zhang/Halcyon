@@ -134,6 +134,13 @@ struct SweepClassification {
             return Self(category: .application, owner: SweepOwner(
                 identifier: path, name: name.isEmpty ? leaf : name, applicationURL: URL(fileURLWithPath: path)))
         }
+        if starts(with: parts, ["opt", "homebrew"])
+            || (starts(with: parts, ["usr", "local"]) && parts.contains(where: { caseInsensitiveEqual($0, "Cellar") })) {
+            return Self(category: .developerArtifact, owner: owner("homebrew", name: "Homebrew"))
+        }
+        if parts.contains(where: { caseInsensitiveEqual($0, ".docker") }) {
+            return Self(category: .applicationData, owner: owner("com.docker.docker"))
+        }
 
         if let library = parts.firstIndex(where: { caseInsensitiveEqual($0, "Library") }),
            parts.count > library + 1 {
@@ -169,23 +176,12 @@ struct SweepClassification {
                 return Self(category: category, safety: safety, owner: attribution)
             }
         }
-        if starts(with: parts, ["opt", "homebrew"])
-            || (starts(with: parts, ["usr", "local"]) && parts.contains(where: { caseInsensitiveEqual($0, "Cellar") })) {
-            return Self(category: .developerArtifact, owner: owner("homebrew", name: "Homebrew"))
+        if let cache = packageManagerCache(parts) {
+            return Self(category: .cache, safety: .safe, owner: owner(cache.identifier, name: cache.name))
         }
-        if parts.contains(where: { caseInsensitiveEqual($0, ".npm") }) {
-            return Self(category: .cache, safety: .safe, owner: owner("npm"))
-        }
-        if parts.contains(where: { caseInsensitiveEqual($0, ".pnpm-store") }) || windowsContain(parts, "pnpm", "store") {
-            return Self(category: .cache, safety: .safe, owner: owner("pnpm"))
-        }
-        if parts.contains(where: { caseInsensitiveEqual($0, ".yarn") }) || windowsContain(parts, ".cache", "yarn") {
-            let cache = parts.contains(where: { caseInsensitiveEqual($0, "cache") }) || windowsContain(parts, ".cache", "yarn")
-            return Self(category: cache ? .cache : .developerArtifact,
-                        safety: cache ? .safe : .resetsApplicationState, owner: owner("yarn"))
-        }
-        if parts.contains(where: { caseInsensitiveEqual($0, ".docker") }) {
-            return Self(category: .applicationData, owner: owner("com.docker.docker"))
+
+        if parts.contains(where: { caseInsensitiveEqual($0, ".yarn") }) {
+            return Self(category: .developerArtifact, owner: owner("yarn"))
         }
         if parts.contains(where: { caseInsensitiveEqual($0, "Downloads") }) {
             return Self(category: .download)
@@ -225,10 +221,60 @@ struct SweepClassification {
         return zip(parts, expected).allSatisfy { pair in caseInsensitiveEqual(pair.0, pair.1) }
     }
 
-    private static func windowsContain(_ parts: [Substring], _ first: String, _ second: String) -> Bool {
-        zip(parts, parts.dropFirst()).contains { pair in
-            caseInsensitiveEqual(pair.0, first) && caseInsensitiveEqual(pair.1, second)
+    private static func packageManagerCache(_ parts: [Substring]) -> (identifier: String, name: String)? {
+        if isUserHomePath(parts, [".npm"])
+            || isUserHomePath(parts, [".cache", "npm"])
+            || isUserHomePath(parts, ["Library", "Caches", "npm"])
+        {
+            return ("npm", "npm")
         }
+        if isUserHomePath(parts, [".cache", "pip"])
+            || isUserHomePath(parts, ["Library", "Caches", "pip"])
+        {
+            return ("pip", "pip")
+        }
+        if isUserHomePath(parts, [".cache", "yarn"])
+            || isUserHomePath(parts, [".yarn", "cache"])
+            || isUserHomePath(parts, ["Library", "Caches", "yarn"])
+        {
+            return ("yarn", "Yarn")
+        }
+        if isUserHomePath(parts, [".cache", "pnpm"])
+            || isUserHomePath(parts, [".pnpm-store"])
+            || isUserHomePath(parts, ["Library", "Caches", "pnpm"])
+        {
+            return ("pnpm", "pnpm")
+        }
+        if isUserHomePath(parts, [".gradle", "caches"])
+            || isUserHomePath(parts, ["Library", "Caches", "Gradle"])
+        {
+            return ("gradle", "Gradle")
+        }
+        if isUserHomePath(parts, [".cargo", "registry"])
+            || isUserHomePath(parts, [".cargo", "git"])
+            || isUserHomePath(parts, ["Library", "Caches", "Cargo"])
+        {
+            return ("cargo", "Cargo")
+        }
+        if isUserHomePath(parts, [".cache", "go-build"])
+            || isUserHomePath(parts, ["go", "pkg", "mod"])
+            || isUserHomePath(parts, ["Library", "Caches", "Go"])
+            || isUserHomePath(parts, ["Library", "Caches", "go-build"])
+        {
+            return ("go", "Go")
+        }
+        if isUserHomePath(parts, ["Library", "Caches", "Homebrew"]) {
+            return ("homebrew", "Homebrew")
+        }
+        if isUserHomePath(parts, ["Library", "Caches", "CocoaPods"]) {
+            return ("cocoapods", "CocoaPods")
+        }
+        return nil
+    }
+
+    private static func isUserHomePath(_ parts: [Substring], _ expected: [String]) -> Bool {
+        guard parts.count >= expected.count + 2, caseInsensitiveEqual(parts[0], "Users") else { return false }
+        return zip(parts.dropFirst(2), expected).allSatisfy { caseInsensitiveEqual($0.0, $0.1) }
     }
 
     private static func caseInsensitiveEqual(_ value: some StringProtocol, _ expected: String) -> Bool {

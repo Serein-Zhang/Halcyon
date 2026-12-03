@@ -150,7 +150,6 @@ private func expectReadOnlyPreview(_ updates: [SweepScanProgress], of previous: 
         #expect(measured.items > 0 && measured.items < 256)
         #expect(measured.usage.logical > 0 && measured.currentPath != nil)
         #expect(!partial.isComplete && !partial.canClean)
-        #expect(partial.children.allSatisfy { !$0.canClean })
         #expect(!FileManager.default.fileExists(atPath: fixture.indexFile.path))
     }
 

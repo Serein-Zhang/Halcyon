@@ -66,7 +66,7 @@ struct SweepSelectionExplanation: Equatable {
         case .removed: String(localized: "已移除")
         case .limitReached: String(localized: "已达选择上限")
         case .coveredByAncestor: String(localized: "已包含在上级选择中")
-        case .scanPreview: String(localized: "预览 · 扫描完成后可选")
+        case .scanPreview: String(localized: "扫描完成后才能选择和清理")
         }
     }
 

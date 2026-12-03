@@ -88,7 +88,8 @@ struct ModuleServicesTests {
         #expect(actual.id == result.id)
         #expect(actual.root == result.root)
         #expect(actual.coverage == coverage)
-        #expect(model.scanProgress == progress)
+        // The finished result replaces the progress snapshot and its partial tree.
+        #expect(model.scanProgress == nil)
         #expect(!model.isScanning)
     }
 

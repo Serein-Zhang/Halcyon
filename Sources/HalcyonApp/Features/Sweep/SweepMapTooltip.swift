@@ -32,6 +32,26 @@ struct SweepMapTooltip: View {
                     .truncationMode(node.nameTruncation)
             }
 
+            if let url = node.url {
+                Text(SweepFormat.displayPath(url))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let locationHint = node.locationHint {
+                HStack(spacing: DesignTokens.Spacing.x1) {
+                    if let scope = node.locationScopeLabel {
+                        Text(scope)
+                    }
+                    Text(String(localized: "上级目录"))
+                    Text(locationHint)
+                }
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: DesignTokens.Spacing.x1) {
                     sizeText

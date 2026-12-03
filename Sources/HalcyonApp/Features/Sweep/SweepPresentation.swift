@@ -18,13 +18,16 @@ enum SweepFormat {
         formatter.allowsNonnumericFormatting = false
         return formatter.string(fromByteCount: max(0, value))
     }
-    /// Paths as Finder shows them: the startup volume's data half is reached through firmlinks, so
-    /// `/System/Volumes/Data/Users/…` reads as `/Users/…`.
+    /// Paths as Finder shows them: normalize the startup volume's data firmlink and abbreviate
+    /// the current user's home directory.
     static func displayPath(_ url: URL) -> String {
-        let path = url.path
         let data = "/System/Volumes/Data"
-        guard path.hasPrefix(data + "/") else { return path }
-        return String(path.dropFirst(data.count))
+        let rawPath = url.standardizedFileURL.path
+        let path = rawPath.hasPrefix(data + "/") ? String(rawPath.dropFirst(data.count)) : rawPath
+        let rawHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let home = rawHome.hasPrefix(data + "/") ? String(rawHome.dropFirst(data.count)) : rawHome
+        guard path == home || path.hasPrefix(home + "/") else { return path }
+        return "~" + String(path.dropFirst(home.count))
     }
     static func size(_ usage: SweepUsage?, isComplete: Bool) -> SweepSizeLabel {
         guard let usage else {
@@ -142,6 +145,25 @@ extension SweepNode {
                 : String(localized: "其余 \(itemCount) 项", locale: SweepFormat.pluralLocale())
         }
         return name.isEmpty ? String(localized: "未命名项目") : name
+    }
+    /// The parent directory is the shortest useful clue when a group contains duplicate names.
+    var locationHint: String? {
+        guard case .item = id, let url else { return nil }
+        return SweepFormat.displayPath(url.deletingLastPathComponent())
+    }
+    /// Names the ownership scope for locations that commonly collide in grouped views.
+    var locationScopeLabel: String? {
+        guard let url else { return nil }
+        let path = SweepFormat.displayPath(url)
+        if path == "~" || path.hasPrefix("~/") { return String(localized: "用户级") }
+        if path.hasPrefix("/Users/"), path.split(separator: "/").count > 2 {
+            return String(localized: "用户级")
+        }
+        if path == "/Library" || path.hasPrefix("/Library/") {
+            return String(localized: "所有用户")
+        }
+        if path == "/System" || path.hasPrefix("/System/") { return String(localized: "系统") }
+        return nil
     }
     var kindSymbol: String {
         switch kind {

@@ -84,8 +84,7 @@ struct SweepInteractionPerformanceTests {
         }
 
         for _ in 0..<sampleCount {
-            let instant = ContinuousClock.now
-            let model = SweepViewModel(now: { instant })
+            let model = SweepViewModel()
             let service = SweepInteractionProgressService()
             let surface = SweepInteractionProbeSurface(model: model, service: service)
             defer { surface.close() }
@@ -119,16 +118,14 @@ struct SweepInteractionPerformanceTests {
                 surface.layout()
                 surface.layout()
                 record(
-                    index == 1 ? "progress_first_tree_refresh_sync_layout" : "progress_throttled_tree_sync_layout",
+                    index == 1 ? "progress_first_tree_refresh_sync_layout" : "progress_next_tree_sync_layout",
                     layoutStart.duration(to: .now))
                 let elapsed = started.duration(to: .now)
                 #expect(received == index)
                 #expect(model.scanProgress?.items == index)
-                let preview = try #require(model.scanPreview)
-                #expect(preview.root.id == fixture.root.id)
-                #expect(preview.generation == 1)
+                #expect(model.scanRoot?.id == fixture.root.id)
                 record(
-                    index == 1 ? "progress_first_tree_refresh_host_layout" : "progress_throttled_tree_host_layout",
+                    index == 1 ? "progress_first_tree_refresh_host_layout" : "progress_next_tree_host_layout",
                     elapsed)
             }
             let progressElapsed = batchStart.duration(to: .now)
@@ -250,7 +247,8 @@ struct SweepInteractionPerformanceTests {
             let point = SweepMapPointer(node: first.id, source: .pointer)
             let renderStart = ContinuousClock.now
             let renderer = ImageRenderer(content: SweepTreemapView(
-                root: scanResult.root, model: interactionModel, pointer: .constant(point), snapshot: snapshot)
+                root: scanResult.root, model: interactionModel, pointer: .constant(point), snapshot: snapshot,
+                allowsNavigation: true, allowsSelection: true)
                 .frame(width: spaceSize.width, height: spaceSize.height))
             let bitmap = try #require(renderer.nsImage)
             record("space_treemap_offscreen_raster", renderStart.duration(to: .now))
