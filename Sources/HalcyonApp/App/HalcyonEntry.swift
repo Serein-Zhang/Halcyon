@@ -16,6 +16,9 @@ enum HalcyonEntry {
             printDiagnostics()
         case ["--smc-diagnostics"]:
             print(SMCDiagnostics.report())
+        case [ThermalRecoverySession.watchdogArgument]:
+            guard Bundle.main.bundleIdentifier == FanHelper.appBundleIdentifier else { exit(EX_USAGE) }
+            ThermalRecoverySession.watchdogMain()
         case [], ["--background"]:
             if Bundle.main.bundleIdentifier == FanHelper.appBundleIdentifier {
                 let app = NSApplication.shared

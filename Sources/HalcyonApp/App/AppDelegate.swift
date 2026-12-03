@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         IntentBridgeRegistry.bridge = self
+        ThermalAssistController.shared.start(samples: state.snapshotUpdates, modules: model.$enabledModules)
         themeManager.applyCurrent()
         _ = hotkeys
         let actions = makeAppActions()
