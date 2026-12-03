@@ -70,8 +70,8 @@ struct SweepPerformanceProbeTests {
             let progress = model.$scanProgress.sink { sample in
                 if let sample { timeline.advance(items: sample.items) }
             }
-            let preview = model.$scanPreview.sink { value in
-                if let value { timeline.preview(isCached: value.cachedAt != nil) }
+            let preview = model.$scanProgress.sink { value in
+                if let value, value.partialRoot != nil { timeline.preview(isCached: value.cachedAt != nil) }
             }
             await model.start(scope, service: service).value
             if env["HALCYON_SWEEP_PROBE_RESCAN"] == "1", let store {

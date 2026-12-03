@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import HalcyonCore
@@ -20,6 +21,51 @@ import Testing
         #expect(groups.allSatisfy { $0.category != .other })
         #expect(groups.first { $0.category == .developerArtifact }?.allocated == 18_400_000_000)
         #expect(groups.contains { $0.unknownCount > 0 && $0.isLowerBound })
+    }
+
+    @Test func locationHintsAndGroupingDeduplicateByURLWithoutCollapsingNames() throws {
+        let systemURL = URL(fileURLWithPath: "/Library/Application Support", isDirectory: true)
+        let userURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        let owner = SweepOwner(identifier: "com.example.app", name: "Example")
+        func support(_ url: URL, allocated: Int64) -> SweepNode {
+            SweepNode(
+                id: .item(url), name: "Application Support", kind: .folder,
+                usage: SweepUsage(allocated: allocated, logical: allocated),
+                owner: owner, category: .applicationData, safety: .safe)
+        }
+        let system = support(systemURL, allocated: 20)
+        let user = support(userURL, allocated: 10)
+        let duplicateUserURL = support(userURL, allocated: 5)
+        let rootURL = URL(fileURLWithPath: "/fixture", isDirectory: true)
+        let root = SweepNode(
+            id: .item(rootURL), name: "fixture", kind: .folder, usage: nil,
+            children: [system, user, duplicateUserURL])
+
+        #expect(system.locationHint == "/Library")
+        #expect(user.locationHint == "~/Library")
+        #expect(system.locationScopeLabel == "所有用户")
+        #expect(user.locationScopeLabel == "用户级")
+        let systemLibrary = support(URL(fileURLWithPath: "/System/Library", isDirectory: true), allocated: 1)
+        #expect(systemLibrary.locationHint == "/System")
+        #expect(systemLibrary.locationScopeLabel == "系统")
+        let firmlink = support(
+            URL(fileURLWithPath: "/System/Volumes/Data/Library/Application Support", isDirectory: true),
+            allocated: 1)
+        #expect(firmlink.locationHint == "/Library")
+        let aggregate = SweepNode(
+            id: .aggregate(parent: systemURL), name: "", kind: .aggregate, usage: nil)
+        #expect(aggregate.locationHint == nil)
+
+
+        let expectedURLs: Set<URL> = [systemURL.standardizedFileURL, userURL.standardizedFileURL]
+        let category = try #require(SweepGrouping.byCategory(root).first { $0.category == .applicationData })
+        #expect(category.nodes.count == 2)
+        #expect(Set(category.nodes.compactMap(\.url).map(\.standardizedFileURL)) == expectedURLs)
+
+        let application = try #require(SweepGrouping.byOwner(root).first { $0.owner?.identifier == owner.identifier })
+        #expect(application.nodes.count == 2)
+        #expect(Set(application.nodes.compactMap(\.url).map(\.standardizedFileURL)) == expectedURLs)
     }
 
     @Test func categoryBreakdownCountsOnlyImmediateChildren() throws {

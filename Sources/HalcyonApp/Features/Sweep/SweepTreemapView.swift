@@ -13,10 +13,17 @@ struct SweepTreemapView: View {
     var snapshot: SweepMapSnapshot? = nil
     var isPreview = false
     var usesDeferredSnapshot = false
+    var allowsNavigation: Bool
+    var allowsSelection: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sweepService) private var service
     @FocusState private var mapFocused: Bool
+    private enum NavigationDirection { case none, entering, returning }
+
     @State private var shownPath: [SweepNode.ID] = []
+    @State private var navigationOriginPath: [SweepNode.ID] = []
+    @State private var navigationDirection: NavigationDirection = .none
+    @State private var displayedSnapshotLevel: SweepNode?
     @State private var pointerLocation = SweepMapPointerLocation()
     @State private var explanation: SweepSelectionExplanation?
     @State private var explanationPointer: SweepMapPointer?
@@ -24,50 +31,33 @@ struct SweepTreemapView: View {
     @State private var explanationGeneration = 0
     @State private var navigationSnapshots: [SweepNode.ID: SweepMapNavigationSnapshot] = [:]
     @State private var pendingKeyboardItem: SweepNode.ID?
+    @State private var hasRevealedInitialMap = false
 
-    private var node: SweepNode { isPreview ? root : model.currentNode ?? root }
+    private var node: SweepNode { model.currentNode ?? root }
 
     var body: some View {
-        let level = node
+        let currentLevel = node
         GeometryReader { geometry in
+            let level = displayLevel(for: snapshot, in: geometry.size, current: currentLevel)
             let bounds = CGRect(origin: .zero, size: geometry.size)
             let renderedSnapshot = snapshotForRendering(in: geometry.size, level: level)
+            let isPreviewSnapshot = renderedSnapshot.map(Self.isPreviewSource) ?? false
+            let showsPendingFolderContents = isPreview
+                && level.kind == .folder
+                && level.children.isEmpty
+                && level.itemCount > 1
             ZStack(alignment: .topLeading) {
-                if let renderedSnapshot, renderedSnapshot.tiles.isEmpty {
-                    Text(String(localized: "没有可计量大小的项目；未知大小仍保留在下方列表。"))
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(
-                            DesignTokens.Colors.hoverFill,
-                            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
-                        .accessibilityLabel(String(localized: "当前层没有可计量大小的项目"))
+                if showsPendingFolderContents {
+                    mapMessage(
+                        String(localized: "这个文件夹的内容会在扫描完成后展开。"),
+                        label: String(localized: "这个文件夹的内容会在扫描完成后展开。"))
+                } else if let renderedSnapshot, renderedSnapshot.tiles.isEmpty {
+                    mapMessage(
+                        String(localized: "没有可计量大小的项目；未知大小仍保留在下方列表。"),
+                        label: String(localized: "当前层没有可计量大小的项目"))
                 } else if let renderedSnapshot {
-                    SweepTreemapLevel(
-                        tiles: renderedSnapshot.tiles, hues: renderedSnapshot.hues,
-                        previews: renderedSnapshot.previews, level: level, size: geometry.size,
-                        model: model, pointer: pointer, keyboardFocused: mapFocused,
-                        isPreview: isPreview, activate: activate)
-                        .id(level.id)
-                        .transition(transition(in: bounds))
-                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-                        .clipped()
-                        .overlay(alignment: .topLeading) {
-                            if let pointer, suppressedPointer != pointer,
-                               let target = tooltipTarget(for: pointer, snapshot: renderedSnapshot) {
-                                SweepMapFloatingTooltip(
-                                    location: pointerLocation, pointer: pointer, node: target.node,
-                                    color: target.color, targetFrame: target.frame, bounds: bounds,
-                                    referenceAllocated: level.allocated,
-                                    selectionState: isPreview ? .unavailable(.preview) : model.selectionState(for: target.node),
-                                    explanation: explanationPointer == pointer ? explanation : nil,
-                                    isPreview: target.isPreview)
-                                    .id(target.node.id)
-                                    .transition(.opacity)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
+                    renderedLevel(
+                        renderedSnapshot, level: level, bounds: bounds, isPreviewSnapshot: isPreviewSnapshot)
                 } else {
                     Text(String(localized: "正在准备空间分布…"))
                         .font(DesignTokens.TypeSize.metadataFont)
@@ -121,17 +111,33 @@ struct SweepTreemapView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(String(localized: "空间分布图"))
-            .accessibilityValue(String(localized: "\(level.displayName)，\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
+            .accessibilityValue(mapAccessibilityValue(level: level, pending: showsPendingFolderContents))
             .modifier(SweepMapKeyboardHandling { key in
                 perform(key, snapshot: renderedSnapshot)
             })
+            .onAppear {
+                if renderedSnapshot != nil { revealInitialMapIfNeeded() }
+            }
+            .onChange(of: renderedSnapshot?.key) { _ in
+                if renderedSnapshot != nil { revealInitialMapIfNeeded() }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            shownPath = model.path.map(\.id)
+            let path = model.path.map(\.id)
+            shownPath = path
+            navigationOriginPath = path
             remember(snapshot)
         }
         .onChange(of: model.path.map(\.id)) { path in
+            navigationOriginPath = shownPath
+            if path.count > shownPath.count {
+                navigationDirection = .entering
+            } else if path.count < shownPath.count {
+                navigationDirection = .returning
+            } else {
+                navigationDirection = .none
+            }
             shownPath = path
             if pointer?.source != .keyboard {
                 pointer = nil
@@ -142,6 +148,10 @@ struct SweepTreemapView: View {
         .onChange(of: snapshot?.key) { _ in
             remember(snapshot)
             normalizeKeyboardPointer()
+            if let snapshot, matchesCurrentSnapshot(snapshot) {
+                navigationOriginPath = model.path.map(\.id)
+                navigationDirection = .none
+            }
         }
         .task(id: explanationGeneration) {
             guard explanationPointer != nil else { return }
@@ -154,23 +164,26 @@ struct SweepTreemapView: View {
     }
 
     private func activate(_ node: SweepNode) {
-        guard !isPreview, !model.isBusy else { return }
+        guard allowsNavigation || allowsSelection else { return }
         if node.kind == .aggregate {
             if node.children.isEmpty {
                 explainFromClick(node)
-            } else {
-                onRevealRest()
+            } else if allowsNavigation {
+                withAnimation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion)) {
+                    onRevealRest()
+                }
             }
         } else if node.isDrillable {
-            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+            guard allowsNavigation else { return }
+            withAnimation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion)) {
                 if pointer?.source != .keyboard { pointer = nil }
                 _ = model.drill(into: node, using: service)
             }
         } else {
-            switch model.selectionState(for: node) {
-            case .selectable, .selected:
+            switch selectionState(for: node) {
+            case .selectable where !model.isBusy, .selected where !model.isBusy:
                 withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                    model.setSelected(model.selectionState(for: node) == .selectable, node: node)
+                    model.setSelected(selectionState(for: node) == .selectable, node: node)
                 }
             default:
                 explainFromClick(node)
@@ -179,10 +192,14 @@ struct SweepTreemapView: View {
     }
 
     private func explainFromClick(_ node: SweepNode) {
-        guard let reason = SweepSelectionExplanation.reason(for: node, state: model.selectionState(for: node)) else { return }
+        guard let reason = SweepSelectionExplanation.reason(for: node, state: selectionState(for: node)) else { return }
         pointerLocation.value = nil
         pointer = SweepMapPointer(node: node.id, source: .pointer)
         showExplanation(reason)
+    }
+
+    private func selectionState(for node: SweepNode) -> SweepViewModel.NodeSelectionState {
+        allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
     }
 
     private func showExplanation(_ reason: SweepSelectionExplanation) {
@@ -192,13 +209,15 @@ struct SweepTreemapView: View {
         explanationGeneration += 1
     }
 
+    private static func isPreviewSource(_ snapshot: SweepMapSnapshot) -> Bool {
+        if case .preview = snapshot.key.source { return true }
+        return false
+    }
+
     private func perform(_ key: SweepMapKey, snapshot: SweepMapSnapshot?) {
-        guard !isPreview else { return }
         let isBack = key == .back
-        guard isBack
-            ? (model.canNavigate || model.isExpandingDirectory)
-            : (!model.isBusy && snapshot != nil)
-        else { return }
+        let canGoBack = allowsNavigation && (!model.path.isEmpty || model.isExpandingDirectory)
+        guard isBack ? canGoBack : (snapshot != nil && (allowsNavigation || allowsSelection)) else { return }
         suppressedPointer = nil
         explanation = nil
         explanationPointer = nil
@@ -209,8 +228,8 @@ struct SweepTreemapView: View {
         let tiles = snapshot?.tiles ?? []
         let command = SweepMapKeyboard.command(
             for: key, pointer: pointer, tiles: tiles,
-            canGoBack: model.canNavigate || model.isExpandingDirectory,
-            state: model.selectionState(for:))
+            canGoBack: canGoBack,
+            state: { selectionState(for: $0) })
         switch command {
         case .point(let id):
             pendingKeyboardItem = nil
@@ -218,24 +237,31 @@ struct SweepTreemapView: View {
                 pointer = SweepMapPointer(node: id, source: .keyboard)
             }
         case .drill(let target, let then):
+            guard allowsNavigation else { return }
             pendingKeyboardItem = pointer?.source == .keyboard ? then : nil
-            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+            withAnimation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion)) {
                 _ = model.drill(into: target, using: service)
             }
         case .select(let target):
+            guard allowsSelection, !model.isBusy else { return }
             withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
                 model.setSelected(true, node: target)
             }
         case .deselect(let target):
+            guard allowsSelection, !model.isBusy else { return }
             withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
                 model.setSelected(false, node: target)
             }
         case .explain(let reason):
             showExplanation(reason)
         case .revealRest:
-            onRevealRest()
+            guard allowsNavigation else { return }
+            withAnimation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion)) {
+                onRevealRest()
+            }
         case .back:
-            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+            guard allowsNavigation else { return }
+            withAnimation(SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion)) {
                 if let left = model.goBack() {
                     pendingKeyboardItem = left
                     pointer = SweepMapPointer(node: left, source: .keyboard)
@@ -270,30 +296,121 @@ struct SweepTreemapView: View {
         return (tile.node, frame, color, false)
     }
 
-    /// Body runs before `shownPath` catches up, so the difference says which way the user moved.
     private func transition(in bounds: CGRect) -> AnyTransition {
         guard !reduceMotion, bounds.width > 0, bounds.height > 0 else { return .opacity }
-        let depth = model.path.count
-        if depth > shownPath.count, let current = model.path.last {
+        switch navigationDirection {
+        case .entering:
+            guard let current = model.path.last else { return .opacity }
             let parent = model.path.dropLast().last ?? root
-            guard let tile = navigationSnapshot(for: parent.id)?.rect(for: current.id) else { return .opacity }
-            let scale = min(max(max(tile.width / bounds.width, tile.height / bounds.height), 0.3), 0.92)
+            guard let cell = navigationSnapshot(for: parent.id)?.rect(for: current.id) else { return .opacity }
+            let tile = SweepTileGeometry.visualFrame(of: cell)
             let anchor = anchor(of: tile, in: bounds)
             return .asymmetric(
-                insertion: .scale(scale: scale, anchor: anchor).combined(with: .opacity),
-                removal: .opacity.animation(DesignTokens.Motion.quick))
-        }
-        if depth < shownPath.count {
-            let cameFrom = shownPath[depth]
-            guard let tile = navigationSnapshot(for: node.id)?.rect(for: cameFrom) else { return .opacity }
-            let expanded = min(max(min(bounds.width / max(tile.width, 1), bounds.height / max(tile.height, 1)), 1.08), 2.4)
-            let collapsed = min(max(max(tile.width / bounds.width, tile.height / bounds.height), 0.3), 0.92)
+                insertion: levelScaleTransition(
+                    x: max(0.01, min(1, tile.width / bounds.width)),
+                    y: max(0.01, min(1, tile.height / bounds.height)), anchor: anchor)
+                    .combined(with: .opacity),
+                removal: levelScaleTransition(
+                    x: bounds.width / max(tile.width, 1),
+                    y: bounds.height / max(tile.height, 1), anchor: anchor)
+                    .combined(with: .opacity))
+        case .returning:
+            let depth = model.path.count
+            guard navigationOriginPath.indices.contains(depth) else { return .opacity }
+            let cameFrom = navigationOriginPath[depth]
+            guard let cell = navigationSnapshot(for: node.id)?.rect(for: cameFrom) else { return .opacity }
+            let tile = SweepTileGeometry.visualFrame(of: cell)
             let anchor = anchor(of: tile, in: bounds)
             return .asymmetric(
-                insertion: .scale(scale: expanded, anchor: anchor).combined(with: .opacity),
-                removal: .scale(scale: collapsed, anchor: anchor).combined(with: .opacity))
+                insertion: levelScaleTransition(
+                    x: bounds.width / max(tile.width, 1),
+                    y: bounds.height / max(tile.height, 1), anchor: anchor)
+                    .combined(with: .opacity),
+                removal: levelScaleTransition(
+                    x: max(0.01, min(1, tile.width / bounds.width)),
+                    y: max(0.01, min(1, tile.height / bounds.height)), anchor: anchor)
+                    .combined(with: .opacity))
+        case .none:
+            return .opacity
         }
-        return .opacity
+    }
+
+    private func levelScaleTransition(x: CGFloat, y: CGFloat, anchor: UnitPoint) -> AnyTransition {
+        .modifier(
+            active: SweepMapScaleTransition(scaleX: x, scaleY: y, anchor: anchor),
+            identity: SweepMapScaleTransition(scaleX: 1, scaleY: 1, anchor: anchor))
+    }
+
+    private func displayLevel(
+        for snapshot: SweepMapSnapshot?, in size: CGSize, current: SweepNode
+    ) -> SweepNode {
+        guard let snapshot, !matchesCurrentSnapshot(snapshot, in: size),
+              snapshot.key.rootID == root.id, snapshot.key.size == size,
+              let displayedSnapshotLevel, displayedSnapshotLevel.id == snapshot.key.levelID
+        else { return current }
+        return displayedSnapshotLevel
+    }
+
+    private func renderedLevel(
+        _ renderedSnapshot: SweepMapSnapshot, level: SweepNode, bounds: CGRect, isPreviewSnapshot: Bool
+    ) -> some View {
+        let initialScale: CGFloat = reduceMotion || isPreviewSnapshot || hasRevealedInitialMap ? 1 : 0.97
+        return SweepTreemapLevel(
+            tiles: renderedSnapshot.tiles, hues: renderedSnapshot.hues,
+            previews: renderedSnapshot.previews, level: level, size: bounds.size,
+            model: model, pointer: pointer, keyboardFocused: mapFocused,
+            isPreview: isPreview, isPreviewSnapshot: isPreviewSnapshot,
+            allowsNavigation: allowsNavigation, allowsSelection: allowsSelection, activate: activate)
+            .id(level.id)
+            .transition(transition(in: bounds))
+            .scaleEffect(initialScale, anchor: .center)
+            .opacity(hasRevealedInitialMap ? 1 : 0)
+            .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                if let pointer, suppressedPointer != pointer,
+                   let target = tooltipTarget(for: pointer, snapshot: renderedSnapshot) {
+                    SweepMapFloatingTooltip(
+                        location: pointerLocation, pointer: pointer, node: target.node,
+                        color: target.color, targetFrame: target.frame, bounds: bounds,
+                        referenceAllocated: level.allocated,
+                        selectionState: selectionState(for: target.node),
+                        explanation: explanationPointer == pointer ? explanation : nil,
+                        isPreview: target.isPreview)
+                        .id(target.node.id)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    private func mapAccessibilityValue(level: SweepNode, pending: Bool) -> String {
+        if pending { return String(localized: "这个文件夹的内容会在扫描完成后展开。") }
+        let name = level.displayName
+        let count = level.children.count
+        return String(localized: "\(name)，\(count) 项", locale: SweepFormat.pluralLocale())
+    }
+
+    private func matchesCurrentSnapshot(_ snapshot: SweepMapSnapshot, in size: CGSize? = nil) -> Bool {
+        let expectedSource: SweepMapSnapshot.Source = isPreview
+            ? .preview(model.resultTreeRevision)
+            : .result(model.resultTreeRevision)
+        return snapshot.key.rootID == root.id
+            && snapshot.key.levelID == node.id
+            && snapshot.key.path == model.path.map(\.id)
+            && (size == nil || snapshot.key.size == size)
+            && (snapshot.key.source == expectedSource || snapshot.key.source == .standalone)
+    }
+    private func mapMessage(_ text: String, label: String) -> some View {
+        Text(text)
+            .font(DesignTokens.TypeSize.bodyFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                DesignTokens.Colors.hoverFill,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+            .accessibilityLabel(label)
     }
 
     private func snapshotForRendering(in size: CGSize, level: SweepNode) -> SweepMapSnapshot? {
@@ -301,7 +418,7 @@ struct SweepTreemapView: View {
             return snapshot
         }
         guard !usesDeferredSnapshot else { return nil }
-        let path = isPreview ? [] : model.path
+        let path = model.path
         return SweepMapSnapshot.make(
             root: root, level: level, size: size, path: path, source: .standalone)
     }
@@ -309,8 +426,17 @@ struct SweepTreemapView: View {
     private func remember(_ snapshot: SweepMapSnapshot?) {
         guard let snapshot else { return }
         navigationSnapshots[snapshot.key.levelID] = snapshot.navigation
+        if snapshot.key.levelID == node.id {
+            displayedSnapshotLevel = node
+        }
     }
 
+    private func revealInitialMapIfNeeded() {
+        guard !hasRevealedInitialMap else { return }
+        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+            hasRevealedInitialMap = true
+        }
+    }
     private func navigationSnapshot(for levelID: SweepNode.ID) -> SweepMapNavigationSnapshot? {
         guard let source = snapshot?.key.source,
               let navigation = navigationSnapshots[levelID],
@@ -356,6 +482,17 @@ struct SweepTreemapView: View {
 
     private func anchor(of rect: CGRect, in bounds: CGRect) -> UnitPoint {
         UnitPoint(x: rect.midX / bounds.width, y: rect.midY / bounds.height)
+    }
+}
+
+/// `scaleEffect` is itself animatable, so the transition interpolates without extra conformance.
+private struct SweepMapScaleTransition: ViewModifier {
+    let scaleX: CGFloat
+    let scaleY: CGFloat
+    let anchor: UnitPoint
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(x: scaleX, y: scaleY, anchor: anchor)
     }
 }
 
@@ -479,21 +616,58 @@ private struct SweepTreemapLevel: View {
     let pointer: SweepMapPointer?
     let keyboardFocused: Bool
     let isPreview: Bool
+    let isPreviewSnapshot: Bool
+    let allowsNavigation: Bool
+    let allowsSelection: Bool
     let activate: (SweepNode) -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(tiles) { tile in
-                let frame = SweepTileGeometry.visualFrame(of: tile.rect)
-                SweepTreemapTile(
-                    node: tile.node, hue: hues[tile.id], referenceAllocated: level.allocated,
+                SweepTreemapAnimatedTile(
+                    tile: tile, hue: hues[tile.id], referenceAllocated: level.allocated,
                     preview: previews[tile.id], model: model, pointer: pointer,
-                    keyboardFocused: keyboardFocused, isPreview: isPreview, activate: activate)
-                    .frame(width: frame.width, height: frame.height)
-                    .position(x: frame.midX, y: frame.midY)
+                    keyboardFocused: keyboardFocused, isPreview: isPreview,
+                    isPreviewSnapshot: isPreviewSnapshot,
+                    allowsNavigation: allowsNavigation, allowsSelection: allowsSelection,
+                    activate: activate)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+}
+
+private struct SweepTreemapAnimatedTile: View {
+    let tile: SweepMapTile
+    let hue: Int?
+    let referenceAllocated: Int64?
+    let preview: SweepMapSnapshot.Preview?
+    @ObservedObject var model: SweepViewModel
+    let pointer: SweepMapPointer?
+    let keyboardFocused: Bool
+    let isPreview: Bool
+    let isPreviewSnapshot: Bool
+    let allowsNavigation: Bool
+    let allowsSelection: Bool
+    let activate: (SweepNode) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let frame = SweepTileGeometry.visualFrame(of: tile.rect)
+        SweepTreemapTile(
+            node: tile.node, hue: hue, referenceAllocated: referenceAllocated,
+            preview: preview, model: model, pointer: pointer,
+            keyboardFocused: keyboardFocused, isPreview: isPreview,
+            allowsNavigation: allowsNavigation, allowsSelection: allowsSelection,
+            activate: activate)
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .animation(
+                isPreviewSnapshot ? nil : SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion),
+                value: tile.rect)
+            .transition(isPreviewSnapshot
+                ? .opacity.animation(DesignTokens.Motion.animation(for: .quick, reduceMotion: reduceMotion))
+                : SweepMapMotion.tileTransition(reduceMotion: reduceMotion))
     }
 }
 
@@ -506,13 +680,15 @@ private struct SweepTreemapTile: View {
     let pointer: SweepMapPointer?
     let keyboardFocused: Bool
     let isPreview: Bool
+    let allowsNavigation: Bool
+    let allowsSelection: Bool
     let activate: (SweepNode) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selectionState: SweepViewModel.NodeSelectionState {
-        isPreview ? .unavailable(.preview) : model.selectionState(for: node)
+        allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
     }
     private var sizeLabel: SweepSizeLabel { SweepFormat.size(node.usage, isComplete: node.isComplete) }
     private var isPointed: Bool { pointer?.highlights(node.id) == true }
@@ -531,11 +707,13 @@ private struct SweepTreemapTile: View {
                     tileFace(size: size, preview: previewRect, previewTiles: preview?.tiles ?? [], label: label)
                 }
                 .buttonStyle(.plain)
-                .disabled(isPreview)
+                .disabled(!allowsNavigation && !allowsSelection)
                 .focusable(false)
                 .modifier(SweepTileAccessibility(
                     node: node, state: selectionState, referenceAllocated: referenceAllocated,
-                    isPreview: isPreview, activate: { activate(node) }, toggle: { setSelected(!isSelected) }))
+                    isPreview: isPreview, allowsNavigation: allowsNavigation,
+                    allowsSelection: allowsSelection,
+                    activate: { activate(node) }, toggle: { setSelected(!isSelected) }))
 
                 if showsBadge {
                     indicator(
@@ -562,7 +740,8 @@ private struct SweepTreemapTile: View {
             if let preview, let hue {
                 SweepTreemapPreview(
                     node: node, hue: SweepMapPalette.hue(hue), pointedChild: pointedChild,
-                    size: preview.size, tiles: previewTiles, model: model, isPreview: isPreview)
+                    size: preview.size, tiles: previewTiles, model: model,
+                    allowsSelection: allowsSelection)
                     .offset(x: preview.minX, y: preview.minY)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -583,6 +762,8 @@ private struct SweepTreemapTile: View {
                 .padding(.trailing, trailingReserve)
                 .padding(.top, label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .transaction { $0.animation = nil }
+                .contentTransition(.identity)
 
             if isRemoved, size.width >= 56, size.height >= 44 {
                 Text(String(localized: "已移除"))
@@ -606,10 +787,13 @@ private struct SweepTreemapTile: View {
         .overlay {
             if isPointed, pointer?.source == .keyboard, keyboardFocused {
                 shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
+                    .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
             } else if isSelected {
                 shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
+                    .transition(SweepMapMotion.selectionMarkTransition(reduceMotion: reduceMotion))
             } else if isPointed, pointedChild == nil || node.kind == .aggregate {
                 shape.strokeBorder(strokeColor, lineWidth: 1.5)
+                    .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
             }
         }
         .contentShape(shape)
@@ -683,11 +867,12 @@ private struct SweepTreemapTile: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .disabled(model.isBusy || isPreview)
+        .disabled(model.isBusy || !allowsSelection)
+        .transition(SweepMapMotion.selectionMarkTransition(reduceMotion: reduceMotion))
     }
 
     private func setSelected(_ selected: Bool) {
-        guard !isPreview, !model.isBusy else { return }
+        guard allowsSelection, !model.isBusy else { return }
         withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
             model.setSelected(selected, node: node)
         }
@@ -702,6 +887,8 @@ private struct SweepTileAccessibility: ViewModifier {
     let state: SweepViewModel.NodeSelectionState
     let referenceAllocated: Int64?
     let isPreview: Bool
+    let allowsNavigation: Bool
+    let allowsSelection: Bool
     let activate: () -> Void
     let toggle: () -> Void
 
@@ -712,7 +899,7 @@ private struct SweepTileAccessibility: ViewModifier {
             .accessibilityLabel(node.displayName)
             .accessibilityValue(value)
             .accessibilityHint(hint)
-        if !isPreview && (state == .selectable || state == .selected) {
+        if allowsSelection && (state == .selectable || state == .selected) {
             navigation(base.accessibilityAction(
                 named: Text(state == .selected ? String(localized: "移出清理") : String(localized: "加入清理")),
                 toggle))
@@ -723,11 +910,9 @@ private struct SweepTileAccessibility: ViewModifier {
 
     @ViewBuilder
     private func navigation<Content: View>(_ content: Content) -> some View {
-        if isPreview {
-            content
-        } else if node.isDrillable {
+        if allowsNavigation, node.isDrillable {
             finder(content.accessibilityAction(named: Text(String(localized: "进入")), activate))
-        } else if node.kind == .aggregate, !node.children.isEmpty {
+        } else if allowsNavigation, node.kind == .aggregate, !node.children.isEmpty {
             finder(content.accessibilityAction(named: Text(String(localized: "在列表中展开")), activate))
         } else {
             finder(content)
@@ -749,6 +934,7 @@ private struct SweepTileAccessibility: ViewModifier {
         let size = SweepFormat.size(node.usage, isComplete: node.isComplete).accessibilityText
         let share = SweepFormat.share(node.allocated, of: referenceAllocated) ?? "—"
         var parts = [size, String(localized: "占本层 \(share)")]
+        if let locationHint = node.locationHint { parts.append(locationHint) }
         if let reason = SweepSelectionExplanation.reason(for: node, state: state) {
             parts.append(reason.title)
             parts.append(reason.detail)
@@ -759,9 +945,13 @@ private struct SweepTileAccessibility: ViewModifier {
     }
 
     private var hint: String {
-        if isPreview { return String(localized: "只读预览") }
-        if node.kind == .aggregate, !node.children.isEmpty { return String(localized: "在列表中展开") }
-        if node.isDrillable { return String(localized: "按下进入文件夹") }
+        if allowsNavigation, node.kind == .aggregate, !node.children.isEmpty {
+            return String(localized: "在列表中展开")
+        }
+        if allowsNavigation, node.isDrillable { return String(localized: "按下进入文件夹") }
+        if !allowsSelection && (isPreview || state == .unavailable(.preview)) {
+            return String(localized: "只读预览")
+        }
         switch state {
         case .selectable: return String(localized: "按下加入清理")
         case .selected: return String(localized: "按下移出清理")
@@ -847,10 +1037,20 @@ private struct SweepTileLabels: View {
     }
 }
 
+@MainActor
 private struct SweepMapOwnerIcon: View {
     let owner: SweepOwner
     let fallbackSymbol: String
     @State private var icon: NSImage?
+
+    private static var iconCache: [String: NSImage?] = [:]
+
+    private static func cachedIcon(for owner: SweepOwner) -> NSImage? {
+        if let cached = iconCache[owner.identifier] { return cached }
+        let icon = SweepApplications.icon(for: owner)
+        iconCache[owner.identifier] = .some(icon)
+        return icon
+    }
 
     var body: some View {
         Group {
@@ -867,7 +1067,7 @@ private struct SweepMapOwnerIcon: View {
         }
         .frame(width: 14, height: 14)
         .padding(.trailing, 5)
-        .onAppear { icon = SweepApplications.icon(for: owner) }
+        .onAppear { icon = Self.cachedIcon(for: owner) }
         .accessibilityHidden(true)
     }
 }
@@ -881,10 +1081,10 @@ private struct SweepTreemapPreview: View {
     let size: CGSize
     let tiles: [SweepMapTile]
     @ObservedObject var model: SweepViewModel
-    let isPreview: Bool
+    let allowsSelection: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(tiles.enumerated()), id: \.element.id) { entry in
@@ -914,6 +1114,7 @@ private struct SweepTreemapPreview: View {
                             .foregroundStyle(DesignTokens.Colors.primaryButtonForeground, DesignTokens.Colors.accentFill)
                             .padding(3)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            .transition(SweepMapMotion.selectionMarkTransition(reduceMotion: reduceMotion))
                     }
                 }
                 .clipShape(shape)
@@ -931,7 +1132,6 @@ private struct SweepTreemapPreview: View {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 1.5)
                     } else if covered {
                         shape.strokeBorder(DesignTokens.Colors.accentFill.opacity(0.65), lineWidth: 1)
-                    } else if pointedChild == tile.id {
                     }
                 }
                 .frame(width: tileSize.width, height: tileSize.height)
@@ -941,7 +1141,7 @@ private struct SweepTreemapPreview: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
     private func selectionState(for node: SweepNode) -> SweepViewModel.NodeSelectionState {
-        isPreview ? .unavailable(.preview) : model.selectionState(for: node)
+        allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
     }
 
 

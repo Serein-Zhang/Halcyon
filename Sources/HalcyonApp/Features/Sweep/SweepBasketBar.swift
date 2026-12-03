@@ -146,11 +146,11 @@ struct SweepBasketBar: View {
         let size = totals.size
         let sizeLabel = totals.allocated == nil
             ? String(localized: "共 —") : String(localized: "共 \(size.text)")
-        let countReadout = animatedText(
-            String(localized: "已选 \(totals.count) 项", locale: SweepFormat.pluralLocale()), value: Double(totals.count))
+        let countReadout = readoutText(
+            String(localized: "已选 \(totals.count) 项", locale: SweepFormat.pluralLocale()))
             .font(DesignTokens.TypeSize.cardTitleFont.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
-        let sizeReadout = animatedText(sizeLabel, value: totals.allocated.map(Double.init))
+        let sizeReadout = readoutText(sizeLabel)
             .font(.system(size: 17, weight: .semibold).monospacedDigit())
             .foregroundStyle(size.isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
@@ -174,9 +174,8 @@ struct SweepBasketBar: View {
 
             if resetsStateCount > 0 {
                 Label {
-                    animatedText(
-                        String(localized: "其中 \(resetsStateCount) 项会重置应用状态", locale: SweepFormat.pluralLocale()),
-                        value: Double(resetsStateCount))
+                    readoutText(
+                        String(localized: "其中 \(resetsStateCount) 项会重置应用状态", locale: SweepFormat.pluralLocale()))
                 } icon: {
                     Image(systemName: "exclamationmark.circle.fill")
                         .accessibilityHidden(true)
@@ -238,15 +237,10 @@ struct SweepBasketBar: View {
         .disabled(!model.canCleanSelection)
     }
 
-    private func animatedText(_ label: String, value: Double?) -> some View {
-        Group {
-            if #available(macOS 14.0, *), let value, !reduceMotion {
-                Text(verbatim: label).contentTransition(.numericText(value: value))
-            } else {
-                Text(verbatim: label).contentTransition(.opacity)
-            }
-        }
-        .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: label)
+    private func readoutText(_ label: String) -> some View {
+        Text(verbatim: label)
+            .contentTransition(.identity)
+            .transaction { $0.animation = nil }
     }
 
     private func selectionAnnouncement(for totals: SelectionTotals, size: SweepSizeLabel) -> String {

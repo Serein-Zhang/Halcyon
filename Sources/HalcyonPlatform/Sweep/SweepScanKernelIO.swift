@@ -177,16 +177,21 @@ extension SweepScanKernel {
         let policy = parent.policy.child(name, parent: parent.path, isDirectory: directory, running: applications)
         let actual = directory && SweepClassification.isPackage(name) ? .package : kind
         return Outline(parent: parent, name: name, path: path, kind: actual, policy: policy,
-                       showChildren: actual == .folder && (depth < Self.visibleDepth || policy.listsOwners || policy.inspectChildren))
+                       showChildren: actual == .folder
+                           && (depth < Self.visibleDepth || visibleDepthPolicy.remainingDepth(at: path) > 0
+                               || policy.listsOwners || policy.inspectChildren))
     }
 
-    func scan(_ job: Job, scheduler: Scheduler, buffer: UnsafeMutableRawPointer, lane: inout Lane, local: inout [Job]) {
+    func scan(_ job: Job, scheduler: Scheduler, buffer: UnsafeMutableRawPointer, lane: inout Lane,
+              localShallow: inout [Job], localDeep: inout [Job],
+              focusedLocalShallow: inout [Job], focusedLocalDeep: inout [Job]) -> Bool {
         var direct = Summary(items: 1)
         var openedIdentity: SweepIdentity?
         var leaves: SweepTreeDigest.Leaves? = job.digest ? .init() : nil
         var hit: SweepIndexHit?
         var progressItems = 0
         var progressUsage = SweepUsage.zero
+        var previewDirect = Summary()
         var top: Outline?
         if scheduler.reportsProgress {
             var node = job.bucket
@@ -194,12 +199,25 @@ extension SweepScanKernel {
             top = node
         }
         var retained: [(Outline, Summary, SweepIdentity?)] = []
+        var unrankedLeaves: [PartialLeaf] = []
         var omitted = Summary()
-        func collectRootLeaves() {
-            guard job.route.depth == 0, !retained.isEmpty else { return }
-            lane.pending.rootLeaves = retained.map { child, summary, _ in
-                SweepPreviewSnapshot.Row(name: child.name, kind: child.kind,
-                                         usage: summary.hasSize ? summary.usage : nil, complete: false, items: 1)
+        func addPreview(_ snapshot: inout Snapshot, finished: Bool) {
+            snapshot.current = job.bucket.path
+            if let outline = job.outline {
+                snapshot.partial[outline] = PartialDirectory(
+                    direct: direct,
+                    leaves: retained.map { PartialLeaf(outline: $0.0, summary: $0.1) },
+                    unrankedLeaves: unrankedLeaves,
+                    omitted: omitted,
+                    finished: finished,
+                    unavailable: lane.unavailable.contains(outline))
+            } else {
+                let delta = direct.delta(since: previewDirect)
+                if delta.items > 0 || delta.usage.allocated > 0 || delta.usage.logical > 0 || delta.hasSize
+                    || delta.protected || delta.running || delta.trashOnly || delta.incomplete || delta.uncacheable {
+                    snapshot.hidden[job.bucket, default: .init()].merge(delta)
+                }
+                previewDirect = direct
             }
         }
         defer {
@@ -237,12 +255,16 @@ extension SweepScanKernel {
                 let first = lane.pendingItems >= 128 && scheduler.claimFirstProgress()
                 if first || lane.pendingItems >= 4_096 || lane.pendingDirectories >= 16
                     || (job.route.depth == 0 && !retained.isEmpty) {
-                    lane.pending.current = job.bucket.path
-                    collectRootLeaves()
+                    addPreview(&lane.pending, finished: false)
                     scheduler.publish(&lane.pending, first: first)
                     lane.pendingItems = 0
                     lane.pendingDirectories = 0
                 }
+            }
+            if scheduler.reportsProgress {
+                var finalProgress = Snapshot()
+                addPreview(&finalProgress, finished: true)
+                scheduler.publish(&finalProgress)
             }
         }
         let fd: Int32
@@ -275,7 +297,7 @@ extension SweepScanKernel {
                 }
             }
             if let outline = job.outline, !direct.hasSize { lane.unavailable.insert(outline) }
-            return
+            return direct.incomplete
         }
         var owner: Descriptor?
         defer { if owner == nil { _ = close(fd) }; withExtendedLifetime(owner) {} }
@@ -285,7 +307,7 @@ extension SweepScanKernel {
                 lane.mounts += 1
                 direct.incomplete = true; direct.protected = true; direct.uncacheable = true
                 if let outline = job.outline { lane.unavailable.insert(outline) }
-                return
+                return direct.incomplete
             }
         } else {
             var physical = statfs()
@@ -293,13 +315,13 @@ extension SweepScanKernel {
                 lane.error(errno, job.route.path(from: rootPath))
                 direct.incomplete = true; direct.protected = true; direct.uncacheable = true
                 if let outline = job.outline { lane.unavailable.insert(outline) }
-                return
+                return direct.incomplete
             }
             guard SweepTraversalVolume(physical) == volume else {
                 lane.mounts += 1
                 direct.incomplete = true; direct.protected = true; direct.uncacheable = true
                 if let outline = job.outline { lane.unavailable.insert(outline) }
-                return
+                return direct.incomplete
             }
         }
         let needIdentity = attrs == nil || attrs?.allocated != 0 || job.outline != nil || job.digest
@@ -311,7 +333,7 @@ extension SweepScanKernel {
                 lane.error(errno, job.route.path(from: rootPath))
                 direct.incomplete = true; direct.protected = true; direct.uncacheable = true
                 if let outline = job.outline { lane.unavailable.insert(outline) }
-                return
+                return direct.incomplete
             }
             openedIdentity = SweepIdentity(initial)
         }
@@ -324,7 +346,7 @@ extension SweepScanKernel {
             lane.error(ESTALE, job.route.path(from: rootPath))
             direct.incomplete = true; direct.protected = true; direct.uncacheable = true
             if let outline = job.outline { lane.unavailable.insert(outline) }
-            return
+            return direct.incomplete
         }
         if let outline = job.outline, let openedIdentity { lane.identities[outline] = openedIdentity }
         direct.hasSize = true
@@ -342,7 +364,7 @@ extension SweepScanKernel {
             lane.error(ELOOP, job.route.path(from: rootPath))
             direct.incomplete = true
             direct.uncacheable = true
-            return
+            return direct.incomplete
         }
         if let directoryOpened { directoryOpened(job.route.path(from: rootPath)) }
         if job.trace?.cache == true, !direct.protected, let reader = indexReader, let openedIdentity {
@@ -354,7 +376,7 @@ extension SweepScanKernel {
                 direct.usage = cached.usage
                 hit = cached
                 leaves = nil
-                return
+                return direct.incomplete
             }
         }
 
@@ -366,7 +388,8 @@ extension SweepScanKernel {
         func record(_ row: Row, _ summary: Summary, identity: SweepIdentity?, kind: SweepNode.Kind,
                     preserveForLinks: Bool = false) -> Outline {
             if let child = childOutline(row, in: job.outline, kind: kind, depth: job.route.depth + 1) {
-                if !preserveForLinks, job.outline?.policy.listsOwners != true {
+                let listsOwners = job.outline?.policy.listsOwners == true
+                if !preserveForLinks, !listsOwners {
                     // Even with pending folders or hard links, an ordinary leaf below
                     // the top 20 ordinary leaves cannot appear in the final top 20.
                     func before(_ other: (Outline, Summary, SweepIdentity?)) -> Bool {
@@ -391,6 +414,9 @@ extension SweepScanKernel {
                 lane.buckets[child] = summary
                 if let identity { lane.identities[child] = identity }
                 if let top { lane.addProgress(summary, top: top.parent == nil ? child : top) }
+                var previewSummary = summary
+                if preserveForLinks { previewSummary.incomplete = true }
+                unrankedLeaves.append(PartialLeaf(outline: child, summary: previewSummary))
                 // A trace needs all immediate contributions for the shard, even when displayed.
                 if job.trace?.cache == true { direct.uncacheable = true }
                 return child
@@ -467,7 +493,11 @@ extension SweepScanKernel {
                                     hint: row.hint, ancestorBlocked: descendantsBlocked, ancestorProtected: subtreePolicy,
                                     inheritedTrashOnly: trashOnly, inheritedRunning: childRunning, digest: digest))
                 lane.enqueuedDirectories += 1
-                if job.route.depth == 0 || children.count == 32 { scheduler.offer(&children, local: &local) }
+                if job.route.depth == 0 || children.count == 32 {
+                    scheduler.offer(&children, localShallow: &localShallow, localDeep: &localDeep,
+                                    focusedLocalShallow: &focusedLocalShallow,
+                                    focusedLocalDeep: &focusedLocalDeep)
+                }
                 return
             }
             guard let identity else { return }
@@ -509,8 +539,7 @@ extension SweepScanKernel {
                                                        logical: direct.usage.logical - progressUsage.logical)), top: top)
             progressItems = direct.items
             progressUsage = direct.usage
-            lane.pending.current = job.bucket.path
-            collectRootLeaves()
+            addPreview(&lane.pending, finished: false)
             scheduler.publish(&lane.pending, first: first)
             lane.pendingItems = 0
             lane.pendingDirectories = 0
@@ -558,7 +587,9 @@ extension SweepScanKernel {
                     step(row)
                     if order == 128 { publishBatch() }
                 }
-                scheduler.offer(&children, local: &local)
+                scheduler.offer(&children, localShallow: &localShallow, localDeep: &localDeep,
+                                focusedLocalShallow: &focusedLocalShallow,
+                                focusedLocalDeep: &focusedLocalDeep)
                 publishBatch()
             }
         }
@@ -578,7 +609,8 @@ extension SweepScanKernel {
             catch SweepFailure.fileSystem(let code) { failure(code) }
             catch { failure(EIO) }
         }
-        scheduler.offer(&children, local: &local)
+        scheduler.offer(&children, localShallow: &localShallow, localDeep: &localDeep,
+                        focusedLocalShallow: &focusedLocalShallow, focusedLocalDeep: &focusedLocalDeep)
         if !scheduler.stopped.withLock({ $0 }) {
             var current = stat()
             if fstat(fd, &current) != 0 { failure(errno) }
@@ -586,5 +618,6 @@ extension SweepScanKernel {
                 if SweepIdentity(current) != openedIdentity { failure(ESTALE) }
             } else if attrs?.matches(current) != true { failure(ESTALE) }
         }
+        return direct.incomplete
     }
 }

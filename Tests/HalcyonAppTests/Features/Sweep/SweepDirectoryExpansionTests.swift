@@ -259,20 +259,20 @@ struct SweepDirectoryExpansionTests {
         let oldSession = app.sweepModel
         let (previewEvents, previewSignal) = AsyncStream<Void>.makeStream()
         var previewCalls = previewEvents.makeAsyncIterator()
-        let observation = oldSession.$scanPreview.sink { preview in
+        let observation = oldSession.$scanRoot.sink { preview in
             if preview != nil { _ = previewSignal.yield(()) }
         }
         defer { observation.cancel() }
         let scan = oldSession.start(.startupVolume, service: service)
         _ = await previewCalls.next()
-        #expect(oldSession.scanPreview?.root == initial.root)
+        #expect(oldSession.scanRoot == initial.root)
         #expect(oldSession.isScanning)
 
         app.mainWindowIsOpen = false
         #expect(app.sweepModel !== oldSession)
         #expect(!oldSession.isScanning)
         #expect(oldSession.scanResult == nil)
-        #expect(oldSession.scanPreview == nil)
+        #expect(oldSession.scanRoot == nil)
         #expect(oldSession.scanProgress == nil)
         service.finishScan()
         await scan.value
@@ -303,7 +303,7 @@ struct SweepDirectoryExpansionTests {
         #expect(oldSession.scanResult == nil)
         #expect(oldSession.path.isEmpty)
         #expect(oldSession.selectedPaths.isEmpty)
-        #expect(oldSession.scanPreview == nil)
+        #expect(oldSession.scanRoot == nil)
         #expect(oldSession.scanProgress == nil)
     }
 }

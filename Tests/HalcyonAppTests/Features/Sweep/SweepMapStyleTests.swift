@@ -29,29 +29,51 @@ import Testing
         #expect(short.content == .none || short.clearance != .none)
     }
 
-    @Test func huesFollowSizeRankAndSkipItemsWithoutASize() {
-        let small = node("small", 10)
+    @Test func huesFollowStableNameOrderAndSkipItemsWithoutASize() {
+        let small = node("a-small", 10)
         let unknown = node("unknown", nil)
-        let large = node("large", 1_000)
+        let large = node("z-large", 1_000)
         let aggregate = SweepNode(
             id: .aggregate(parent: URL(fileURLWithPath: "/tmp")), name: "", kind: .aggregate,
             usage: SweepUsage(allocated: 500, logical: 500), isComplete: false)
-        let hues = SweepMapPalette.hueIndices(for: [small, unknown, large, aggregate], startingAt: 3)
-        #expect(hues[large.id] == 3)
-        #expect(hues[small.id] == 4)
+        let hues = SweepMapPalette.hueIndices(for: [large, unknown, small, aggregate], startingAt: 3)
+        #expect(hues[small.id] == 3)
+        #expect(hues[large.id] == 4)
         #expect(hues[unknown.id] == nil)
         #expect(hues[aggregate.id] == nil)
     }
 
+    @Test func changingSizesDoesNotChangeNodeHues() {
+        let first = node("alpha", 10)
+        let second = node("beta", 1_000)
+        let initial = SweepMapPalette.hueIndices(for: [first, second], startingAt: 2)
+        let rescanned = SweepMapPalette.hueIndices(
+            for: [node("beta", 5), node("alpha", 2_000)], startingAt: 2)
+        #expect(rescanned == initial)
+    }
+
     /// Drilling into a tile keeps its colour on the largest item inside, so the zoom reads as one place.
-    @Test func drilledLevelStartsAtTheHueItsFolderWore() {
+    @Test func drilledLevelStartsAtTheHueItsFolderWore() throws {
         let inner = node("inner", 50)
-        let second = node("second", 400, children: [inner])
-        let first = node("first", 900)
+        let second = node("a-second", 400, children: [inner])
+        let first = node("z-first", 900)
         let root = node("root", 1_300, children: [first, second])
         let rootHues = SweepMapPalette.hueIndices(for: root.children, startingAt: 0)
-        #expect(SweepMapPalette.offset(root: root, path: [second]) == rootHues[second.id])
-        #expect(SweepMapPalette.hueIndices(for: second.children, startingAt: 1)[inner.id] == 1)
+        let secondHue = try #require(rootHues[second.id])
+        #expect(SweepMapPalette.offset(root: root, path: [second]) == secondHue)
+        #expect(SweepMapPalette.hueIndices(for: second.children, startingAt: secondHue)[inner.id] == secondHue)
+    }
+
+    @Test func previewsAndResultsUseTheSameStartingHue() {
+        let folder = node("z-folder", 100, children: [node("inner", 50)])
+        let sibling = node("a-sibling", 200)
+        let root = node("root", 300, children: [folder, sibling])
+        let size = CGSize(width: 300, height: 200)
+        let preview = SweepMapSnapshot.make(
+            root: root, level: folder, size: size, path: [folder], source: .preview(1))
+        let result = SweepMapSnapshot.make(
+            root: root, level: folder, size: size, path: [folder], source: .result(1))
+        #expect(preview.hues == result.hues)
     }
 
     @Test func folderNamesTruncateAtTheEndAndFileNamesInTheMiddle() {

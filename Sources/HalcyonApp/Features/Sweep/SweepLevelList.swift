@@ -14,6 +14,9 @@ struct SweepLevelList: View {
     let revealRestRequest: Int
     let isCompact: Bool
     var isPreview = false
+    var allowsNavigation: Bool
+    var allowsSelection: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expandedRestLevel: SweepNode.ID?
     @Namespace private var listViewport
     @State private var contentFrame = CGRect.zero
@@ -33,9 +36,7 @@ struct SweepLevelList: View {
                 if isCompact {
                     compactList
                 } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        rows
-                    }
+                    rows
                 }
             }
             .onChange(of: pointer) { target in
@@ -70,9 +71,7 @@ struct SweepLevelList: View {
     private var compactList: some View {
         GeometryReader { viewport in
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    rows
-                }
+                rows
                 .background {
                     GeometryReader { content in
                         Color.clear.preference(
@@ -96,8 +95,28 @@ struct SweepLevelList: View {
         }
     }
 
-    @ViewBuilder
     private var rows: some View {
+        Group {
+            if isCompact {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    rowContents
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    rowContents
+                }
+            }
+        }
+        .animation(
+            isPreview ? nil : SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion),
+            value: layout.rowMotionKey)
+        .animation(
+            isPreview ? nil : SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion),
+            value: restExpanded)
+    }
+
+    @ViewBuilder
+    private var rowContents: some View {
         if layout.mapItems.isEmpty && layout.undrawn.isEmpty {
             Text(String(localized: "当前层没有项目"))
                 .font(DesignTokens.TypeSize.bodyFont)
@@ -105,25 +124,29 @@ struct SweepLevelList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DesignTokens.Spacing.x2)
         }
-        ForEach(layout.mapItems) { node in
+        ForEach(SweepLevelRows(layout: layout), id: \.id) { node in
             row(node)
+                .transition(rowTransition)
                 .id(RowID.item(node.id))
                 .background { pageAnchor(for: .item(node.id)) }
-            if node.kind == .aggregate && restExpanded {
+            if node.id == layout.rest?.id && restExpanded {
                 ForEach(node.children) { child in
                     row(child, foldedInto: node.id)
+                        .transition(rowTransition)
                         .padding(.leading, DesignTokens.Spacing.x3)
                         .id(RowID.folded(child.id))
                         .background { pageAnchor(for: .folded(child.id)) }
                 }
             }
         }
-        ForEach(layout.undrawn) { node in
-            row(node)
-                .id(RowID.item(node.id))
-                .background { pageAnchor(for: .item(node.id)) }
-        }
     }
+
+    private var rowTransition: AnyTransition {
+        isPreview
+            ? .opacity.animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion))
+            : SweepMapMotion.tileTransition(reduceMotion: reduceMotion)
+    }
+
 
     @ViewBuilder
     private func pageAnchor(for id: RowID) -> some View {
@@ -158,17 +181,37 @@ struct SweepLevelList: View {
             isHighlighted: highlighted, isCompact: isCompact,
             isRestExpanded: expandable ? restExpanded : nil, onRevealRest: reveal,
             onHoverChange: { hovering in
-                if hovering {
-                    pointer = target
-                } else if pointer?.source == .list, pointer?.node == target.node, pointer?.child == target.child {
-                    pointer = nil
+                withAnimation(DesignTokens.Motion.animation(
+                    for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
+                    if hovering {
+                        pointer = target
+                    } else if pointer?.source == .list, pointer?.node == target.node,
+                              pointer?.child == target.child {
+                        pointer = nil
+                    }
                 }
             },
-            isPreview: isPreview)
+            isPreview: isPreview, allowsNavigation: allowsNavigation, allowsSelection: allowsSelection)
     }
 
     private func toggleRest() {
         expandedRestLevel = restExpanded ? nil : level.id
+    }
+}
+
+private struct SweepLevelRows: RandomAccessCollection {
+    typealias Index = Int
+
+    let layout: SweepLevelLayout
+
+    var startIndex: Index { 0 }
+    var endIndex: Index { layout.mapItems.count + layout.undrawn.count }
+
+    subscript(position: Index) -> SweepNode {
+        if position < layout.mapItems.count {
+            return layout.mapItems[position]
+        }
+        return layout.undrawn[position - layout.mapItems.count]
     }
 }
 

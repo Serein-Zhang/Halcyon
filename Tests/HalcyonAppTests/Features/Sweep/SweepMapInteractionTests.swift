@@ -1,3 +1,4 @@
+import Combine
 import CoreGraphics
 import Foundation
 import Testing
@@ -127,12 +128,13 @@ import Testing
         let document = file("preview-document", usage: 300)
         let level = folder(at: parentURL, usage: 300, children: [document])
         let tiles = SweepTileGeometry.levelTiles(for: level, in: mapSize)
-        let (clockEvents, clockSignal) = AsyncStream<Void>.makeStream()
-        var clockCalls = clockEvents.makeAsyncIterator()
-        let model = SweepViewModel(now: {
-            _ = clockSignal.yield(())
-            return ContinuousClock.now
-        })
+        let model = SweepViewModel()
+        let (rootEvents, rootSignal) = AsyncStream<Void>.makeStream()
+        var rootCalls = rootEvents.makeAsyncIterator()
+        let observation = model.$scanRoot.sink { root in
+            if root != nil { _ = rootSignal.yield(()) }
+        }
+        defer { observation.cancel() }
         let service = FakeSweepService()
         service.scanEvents = [
             .progress(SweepScanProgress(
@@ -140,9 +142,9 @@ import Testing
         ]
         service.holdsScanOpen = true
         let scan = model.start(.startupVolume, service: service)
-        _ = await clockCalls.next()
+        _ = await rootCalls.next()
 
-        #expect(model.scanPreview?.root == level)
+        #expect(model.scanRoot == level)
         #expect(model.selectionState(for: document) == .unavailable(.preview))
         let pointer = SweepMapPointer(node: document.id, source: .keyboard)
         #expect(SweepMapKeyboard.command(for: .toggle, pointer: pointer, tiles: tiles,

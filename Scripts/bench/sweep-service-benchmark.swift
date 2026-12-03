@@ -27,6 +27,20 @@ struct SweepServiceBenchmark {
               let mainBusyMilliseconds = Int(args[5]), [4, 16, 32].contains(mainBusyMilliseconds) else {
             throw POSIXError(.EINVAL)
         }
+        let environment = ProcessInfo.processInfo.environment
+        let requestedFocusPath = environment["SWEEP_BENCH_FOCUS_PATH"]
+        let focusDelayMilliseconds: Int?
+        if let rawDelay = environment["SWEEP_BENCH_FOCUS_DELAY_MS"] {
+            guard let delay = Int(rawDelay), delay >= 0 else {
+                throw Failure("SWEEP_BENCH_FOCUS_DELAY_MS must be a nonnegative integer")
+            }
+            focusDelayMilliseconds = delay
+        } else {
+            focusDelayMilliseconds = nil
+        }
+        guard focusDelayMilliseconds == nil || requestedFocusPath != nil else {
+            throw Failure("SWEEP_BENCH_FOCUS_DELAY_MS requires SWEEP_BENCH_FOCUS_PATH")
+        }
         let data = try Volume.startup(dataPath, disk: args[6], readOnly: false)
         let work = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         try requirePrivateDirectory(work, on: data)
@@ -63,6 +77,20 @@ struct SweepServiceBenchmark {
         default:
             throw POSIXError(.EINVAL)
         }
+        let focusTarget: URL?
+        if let requestedFocusPath {
+            let requested = URL(fileURLWithPath: requestedFocusPath, isDirectory: true).standardizedFileURL
+            if scopeName == "--startup-volume",
+               requested.path.hasPrefix("/"),
+               !requested.path.hasPrefix(dataPath + "/") {
+                focusTarget = URL(fileURLWithPath: dataPath + requested.path, isDirectory: true).standardizedFileURL
+            } else {
+                focusTarget = requested
+            }
+        } else {
+            focusTarget = nil
+        }
+
 
         let indexed = mode != "plain"
         let indexRoot = work.appendingPathComponent("service-index-\(scopeName)", isDirectory: true)
@@ -138,7 +166,9 @@ struct SweepServiceBenchmark {
         var overallComplete = true
         for component in components {
             let report = try await measure(component, indexStore: stores[component.name],
-                                           busyMilliseconds: mainBusyMilliseconds)
+                                           busyMilliseconds: mainBusyMilliseconds,
+                                           focusTarget: focusTarget,
+                                           focusDelayMilliseconds: focusDelayMilliseconds)
             overallScanNanoseconds += report.finishedAt - report.startedAt
             overallItems += UInt64(report.items)
             overallComplete = overallComplete && report.complete
@@ -201,12 +231,32 @@ struct SweepServiceBenchmark {
     }
 
     @MainActor private static func measure(
-        _ component: Component, indexStore: SweepScanIndexStore?, busyMilliseconds: Int
+        _ component: Component, indexStore: SweepScanIndexStore?, busyMilliseconds: Int,
+        focusTarget: URL?, focusDelayMilliseconds: Int?
     ) async throws -> ScanReport {
         guard pthread_main_np() != 0 else { throw Failure("event consumer is not running on the main thread") }
         let timings = TimingCollector()
         let service = LiveSweepService(indexStore: indexStore, timings: { timings.append($0) })
         let start = DispatchTime.now().uptimeNanoseconds
+#if SWEEP_BENCH_HAS_SCAN_STAGE
+        let focusTask: Task<UInt64?, Never>?
+        if let focusTarget, let focusDelayMilliseconds {
+            focusTask = Task { @MainActor in
+                do {
+                    try await ContinuousClock().sleep(for: .milliseconds(Int64(focusDelayMilliseconds)))
+                } catch {
+                    return nil
+                }
+                let requestedAt = DispatchTime.now().uptimeNanoseconds
+                service.focusScan(on: focusTarget)
+                return requestedAt - start
+            }
+        } else {
+            focusTask = nil
+        }
+#else
+        let focusTask: Task<UInt64?, Never>? = nil
+#endif
         var progress = ProgressStats()
         var finishedResult: SweepScanResult?
         var finishedAt: UInt64?
@@ -215,7 +265,7 @@ struct SweepServiceBenchmark {
             switch event {
             case .progress(let value):
                 let receivedAt = DispatchTime.now().uptimeNanoseconds
-                progress.record(value, elapsed: receivedAt - start)
+                progress.record(value, elapsed: receivedAt - start, focusTarget: focusTarget)
                 progress.sampleRSS(elapsed: receivedAt - start, items: value.items)
                 progress.mainBusyNanoseconds += try occupyMainThread(milliseconds: busyMilliseconds)
             case .finished(let result):
@@ -225,6 +275,13 @@ struct SweepServiceBenchmark {
             }
         }
         let streamEndedAt = DispatchTime.now().uptimeNanoseconds
+        focusTask?.cancel()
+        let focusRequestedAt: UInt64?
+        if let focusTask {
+            focusRequestedAt = await focusTask.value
+        } else {
+            focusRequestedAt = nil
+        }
         guard let result = finishedResult, let finishedAt else {
             throw Failure("scan stream ended without a finished event")
         }
@@ -240,7 +297,8 @@ struct SweepServiceBenchmark {
             skippedMounts: result.coverage.skippedMounts,
             reusedSubtrees: verify.map { String($0.reusedSubtrees) } ?? "unavailable",
             reusedItems: verify.map { String($0.reusedItems) } ?? "unavailable",
-            timings: stageValues, progress: progress, peakRSSBytes: maxRSS)
+            timings: stageValues, progress: progress, peakRSSBytes: maxRSS,
+            focusTarget: focusTarget, focusRequestedAt: focusRequestedAt)
     }
 
     @MainActor private static func occupyMainThread(milliseconds: Int) throws -> UInt64 {
@@ -314,6 +372,11 @@ struct SweepServiceBenchmark {
         var rootCount = 0
         var first: (time: UInt64, items: Int)?
         var last: (time: UInt64, items: Int)?
+        var firstPartialRoot: (time: UInt64, children: Int)?
+        var firstScreen: UInt64?
+        var firstDeepStage: UInt64?
+        var focusTargetComplete: UInt64?
+        var focusTargetSeen: UInt64?
         var shallowChildren = 0
         var shallowNameBytes = 0
         var rssReads = 0
@@ -322,16 +385,63 @@ struct SweepServiceBenchmark {
         var rssSamplesCapped = false
         var mainBusyNanoseconds: UInt64 = 0
 
-        mutating func record(_ event: SweepScanProgress, elapsed: UInt64) {
+        mutating func record(_ event: SweepScanProgress, elapsed: UInt64, focusTarget: URL?) {
             let point = (time: elapsed, items: event.items)
             if first == nil { first = point }
             last = point
             count += 1
+            #if SWEEP_BENCH_HAS_SCAN_STAGE
+            if firstDeepStage == nil, event.stage == .deep { firstDeepStage = elapsed }
+            #endif
             guard let root = event.partialRoot else { return }
             rootCount += 1
+            if firstPartialRoot == nil {
+                firstPartialRoot = (time: elapsed, children: root.children.count)
+            }
+            if firstScreen == nil, root.children.count >= 5 { firstScreen = elapsed }
+            if let focusTarget, let targetNode = Self.node(at: focusTarget, in: root) {
+                if focusTargetSeen == nil { focusTargetSeen = elapsed }
+                if targetNode.isComplete, focusTargetComplete == nil { focusTargetComplete = elapsed }
+            }
             shallowChildren = root.children.count
             shallowNameBytes = root.name.utf8.count
             for child in root.children.prefix(8) { shallowNameBytes &+= child.name.utf8.count }
+        }
+        private static func node(at target: URL, in root: SweepNode) -> SweepNode? {
+            let targetPath = target.standardizedFileURL.path
+            if let node = node(atPath: targetPath, in: root) { return node }
+            let dataPrefix = SweepServiceBenchmark.dataPath + "/"
+            if targetPath.hasPrefix(dataPrefix) {
+                return node(atPath: String(targetPath.dropFirst(SweepServiceBenchmark.dataPath.count)), in: root)
+            }
+            if targetPath.hasPrefix("/") {
+                return node(atPath: SweepServiceBenchmark.dataPath + targetPath, in: root)
+            }
+            return nil
+        }
+
+        private static func node(atPath targetPath: String, in root: SweepNode) -> SweepNode? {
+            let rootPath = path(of: root)
+            if rootPath == targetPath { return root }
+            let prefix = rootPath == "/" ? "/" : rootPath + "/"
+            guard targetPath.hasPrefix(prefix) else { return nil }
+            var node = root
+            var path = rootPath
+            for component in targetPath.dropFirst(prefix.count).split(separator: "/") {
+                path = path == "/" ? "/\(component)" : "\(path)/\(component)"
+                guard let child = node.children.first(where: { Self.path(of: $0) == path }) else {
+                    return nil
+                }
+                node = child
+            }
+            return node
+        }
+
+        private static func path(of node: SweepNode) -> String {
+            switch node.id {
+            case .item(let url): return url.standardizedFileURL.path
+            case .aggregate(let parent): return parent.standardizedFileURL.path
+            }
         }
 
         mutating func sampleRSS(elapsed: UInt64, items: Int) {
@@ -369,13 +479,30 @@ struct SweepServiceBenchmark {
         let timings: [SweepScanTiming]
         let progress: ProgressStats
         let peakRSSBytes: UInt64?
+        let focusTarget: URL?
+        let focusRequestedAt: UInt64?
 
         func emit(for component: Component, round: String, busyMilliseconds: Int) {
             let duration = finishedAt - startedAt
             let firstProgress = progress.first.map { SweepServiceBenchmark.milliseconds($0.time) } ?? "none"
             let lastProgress = progress.last.map { SweepServiceBenchmark.milliseconds($0.time) } ?? "none"
+            let firstPartialRoot = progress.firstPartialRoot.map { SweepServiceBenchmark.milliseconds($0.time) } ?? "none"
+            let firstPartialRootChildren = progress.firstPartialRoot.map { String($0.children) } ?? "none"
+            let firstScreen = progress.firstScreen.map(SweepServiceBenchmark.milliseconds) ?? "none"
+            #if SWEEP_BENCH_HAS_SCAN_STAGE
+            let firstDeepStageFallback = "none"
+            #else
+            let firstDeepStageFallback = "unavailable"
+            #endif
+            let firstDeepStage = progress.firstDeepStage.map(SweepServiceBenchmark.milliseconds)
+                ?? firstDeepStageFallback
+            let focusTargetPath = focusTarget?.path.debugDescription ?? "none"
+            let focusRequested = focusRequestedAt.map(SweepServiceBenchmark.milliseconds) ?? "none"
+            let focusComplete = progress.focusTargetComplete.map(SweepServiceBenchmark.milliseconds) ?? "none"
+            let focusSeen = progress.focusTargetSeen.map(SweepServiceBenchmark.milliseconds) ?? "none"
             Swift.print("service_finished round=\(round) \(component.description) event=finished "
-                + "end_to_end_ms=\(SweepServiceBenchmark.milliseconds(duration)) stream_eof_ms=\(SweepServiceBenchmark.milliseconds(streamEndedAt - startedAt)) "
+                + "end_to_end_ms=\(SweepServiceBenchmark.milliseconds(duration)) finished_ms=\(SweepServiceBenchmark.milliseconds(duration)) "
+                + "stream_eof_ms=\(SweepServiceBenchmark.milliseconds(streamEndedAt - startedAt)) "
                 + "items=\(items) allocated=\(allocatedBytes.map { String($0) } ?? "none") "
                 + "logical=\(logicalBytes.map { String($0) } ?? "none") complete=\(complete) "
                 + "permission_denied=\(permissionDenied) other_unreadable=\(otherUnreadable) skipped_mounts=\(skippedMounts) "
@@ -383,6 +510,11 @@ struct SweepServiceBenchmark {
             Swift.print("service_progress round=\(round) component=\(component.name) events=\(progress.count) "
                 + "partial_root_events=\(progress.rootCount) "
                 + "first_progress_ms=\(firstProgress) first_progress_items=\(progress.first.map { String($0.items) } ?? "none") "
+                + "first_partial_root_ms=\(firstPartialRoot) first_partial_root_children=\(firstPartialRootChildren) "
+                + "first_screen_ms=\(firstScreen) first_deep_stage_ms=\(firstDeepStage) "
+                + "finished_ms=\(SweepServiceBenchmark.milliseconds(duration)) "
+                + "focus_target=\(focusTargetPath) focus_requested_ms=\(focusRequested) "
+                + "focus_target_seen_ms=\(focusSeen) focus_target_complete_ms=\(focusComplete) "
                 + "last_progress_ms=\(lastProgress) last_progress_items=\(progress.last.map { String($0.items) } ?? "none") "
                 + "partial_root_shallow_children=\(progress.shallowChildren) shallow_name_bytes=\(progress.shallowNameBytes) "
                 + "consumer=MainActor main_thread=true busy_requested_ms=\(busyMilliseconds) "

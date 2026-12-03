@@ -17,8 +17,41 @@ struct SweepPreviewSnapshot: Sendable {
     let items: Int
     let rows: [Row]
     let currentPath: String?
+    let stage: SweepScanStage
+    private let tree: (@Sendable () -> SweepNode)?
+
+    init(rootPath: String, rootName: String, rootKind: SweepNode.Kind, usage: SweepUsage, items: Int,
+         rows: [Row], currentPath: String?) {
+        self.rootPath = rootPath
+        self.rootName = rootName
+        self.rootKind = rootKind
+        self.usage = usage
+        self.items = items
+        self.rows = rows
+        self.currentPath = currentPath
+        stage = .deep
+        tree = nil
+    }
+
+    /// Kernel snapshots defer node construction to the presentation queue.
+    init(stage: SweepScanStage, currentPath: String?, tree: @escaping @Sendable () -> SweepNode) {
+        rootPath = ""
+        rootName = ""
+        rootKind = .folder
+        usage = .zero
+        items = 0
+        rows = []
+        self.currentPath = currentPath
+        self.stage = stage
+        self.tree = tree
+    }
 
     func event() -> SweepScanProgress {
+        if let tree {
+            let root = tree()
+            return SweepScanProgress(usage: root.usage ?? .zero, items: root.itemCount, partialRoot: root,
+                                     currentPath: currentPath, stage: stage)
+        }
         let url = URL(fileURLWithPath: rootPath, isDirectory: true)
         let nodes = rows.map { row in
             let child = url.appendingPathComponent(row.name, isDirectory: row.kind == .folder || row.kind == .package)
@@ -27,7 +60,67 @@ struct SweepPreviewSnapshot: Sendable {
         }
         let root = SweepNode(id: .item(url), name: rootName, kind: rootKind, usage: usage,
                              isComplete: false, itemCount: items, children: nodes)
-        return SweepScanProgress(usage: usage, items: items, partialRoot: root, currentPath: currentPath)
+        return SweepScanProgress(usage: usage, items: items, partialRoot: root,
+                                 currentPath: currentPath, stage: stage)
+    }
+}
+
+extension SweepScanKernel {
+    /// Mirrors `reduce`'s materialization so preview node IDs, names, ranking and aggregates
+    /// match the finished tree. Unfinished branches report a measured lower bound.
+    func makePreviewTree(_ snapshot: Snapshot, root: Outline) -> SweepNode {
+        func leaf(_ leaf: PartialLeaf) -> Entry {
+            let summary = leaf.summary
+            return Entry(name: leaf.outline.name, kind: leaf.outline.kind, identity: nil,
+                         usage: summary.hasSize ? summary.usage : nil, complete: !summary.incomplete,
+                         protected: summary.protected, reason: summary.running ? .runningApplication : nil,
+                         trashOnly: summary.trashOnly, items: summary.items, cacheable: false)
+        }
+        func directory(_ node: Outline) -> Entry {
+            let partial = snapshot.partial[node]
+            var summary = partial?.direct ?? Summary(items: 1)
+            if let hidden = snapshot.hidden[node] { summary.merge(hidden) }
+            let settled = partial?.finished == true && snapshot.outstanding[node] == 0
+                && !snapshot.failures.contains(node)
+            var entry = Entry(name: node.name, kind: partial?.unavailable == true ? .unavailable : node.kind,
+                              identity: nil, usage: summary.hasSize ? summary.usage : .zero,
+                              complete: settled && !summary.incomplete, protected: summary.protected,
+                              reason: summary.running ? .runningApplication : nil, trashOnly: summary.trashOnly,
+                              listsOwners: node.showChildren && node.policy.listsOwners, items: summary.items,
+                              cacheable: false)
+            var hasKnownChildSize = false
+            if let dropped = partial?.omitted, dropped.items > 0 {
+                entry.includeUsage(dropped.hasSize ? dropped.usage : nil, items: dropped.items,
+                                   complete: !dropped.incomplete, protected: dropped.protected,
+                                   reason: dropped.running ? .runningApplication : nil, trashOnly: dropped.trashOnly)
+                entry.otherUsage = dropped.usage
+                entry.otherItems = dropped.items
+                entry.otherIncomplete = dropped.incomplete
+                entry.otherHasSize = dropped.hasSize
+                hasKnownChildSize = dropped.hasSize
+            }
+            for item in partial?.leaves ?? [] {
+                entry.include(leaf(item), visible: true)
+                hasKnownChildSize = hasKnownChildSize || item.summary.hasSize
+            }
+            for item in partial?.unrankedLeaves ?? [] {
+                entry.include(leaf(item), visible: true)
+                hasKnownChildSize = hasKnownChildSize || item.summary.hasSize
+            }
+            for child in node.directoryChildren {
+                let childEntry = directory(child)
+                hasKnownChildSize = hasKnownChildSize || childEntry.usage != nil
+                entry.include(childEntry, visible: true)
+            }
+            if !summary.hasSize {
+                if hasKnownChildSize { entry.complete = false }
+                else { entry.usage = nil }
+            }
+            if entry.listsOwners { entry.children.sort(by: Entry.larger) }
+            return entry
+        }
+        var scratch: [URL: SweepCandidate] = [:]
+        return directory(root).makeNode(path: rootPath, isScopeRoot: true, index: &scratch)
     }
 }
 
@@ -66,7 +159,9 @@ final class SweepPreviewPublisher: Sendable {
             state.pending = nil
             return pending
         }) {
-            deliver(snapshot.event())
+            let progress = snapshot.event()
+            guard state.withLock({ !$0.stopped }) else { continue }
+            deliver(progress)
         }
     }
 

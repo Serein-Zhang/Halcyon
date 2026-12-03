@@ -41,12 +41,7 @@ struct SweepMapSnapshot: Equatable, Sendable {
         let levelLayout = SweepMapCompaction.layout(for: level, in: size)
         let tiles = SweepTileGeometry.layout(
             ordered: levelLayout.mapItems, in: CGRect(origin: .zero, size: size))
-        let startingHue: Int
-        if case .preview = source {
-            startingHue = 0
-        } else {
-            startingHue = SweepMapPalette.offset(root: root, path: path)
-        }
+        let startingHue = SweepMapPalette.offset(root: root, path: path)
         let hues = SweepMapPalette.hueIndices(for: level.children, startingAt: startingHue)
         var previews: [SweepNode.ID: Preview] = [:]
         for tile in tiles where tile.node.isDrillable {
@@ -90,21 +85,5 @@ struct SweepMapNavigationSnapshot: Equatable, Sendable {
         if rects[id] != nil { return SweepMapPointer(node: id, source: pointerSource) }
         guard restChildIDs.contains(id), let restID else { return nil }
         return SweepMapPointer(node: restID, child: id, source: pointerSource)
-    }
-}
-@MainActor
-final class SweepMapPreviewSnapshotCache {
-    private var key: SweepMapSnapshot.Key?
-    private var value: SweepMapSnapshot?
-
-    func snapshot(
-        for key: SweepMapSnapshot.Key,
-        build: () -> SweepMapSnapshot
-    ) -> SweepMapSnapshot {
-        if self.key == key, let value { return value }
-        let value = build()
-        self.key = key
-        self.value = value
-        return value
     }
 }

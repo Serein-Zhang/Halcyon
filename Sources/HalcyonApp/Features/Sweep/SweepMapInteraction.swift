@@ -226,6 +226,19 @@ struct SweepLevelLayout: Equatable, Sendable {
     let folded: [SweepNode]
     /// Items with no readable or no positive size: listed after everything else, never drawn.
     let undrawn: [SweepNode]
+    /// Stable row identity/order, computed with the background layout for animated list diffs.
+    let rowMotionKey: [SweepNode.ID]
+
+    init(mapItems: [SweepNode], folded: [SweepNode], undrawn: [SweepNode]) {
+        self.mapItems = mapItems
+        self.folded = folded
+        self.undrawn = undrawn
+        var rowIDs: [SweepNode.ID] = []
+        rowIDs.reserveCapacity(mapItems.count + undrawn.count)
+        rowIDs.append(contentsOf: mapItems.lazy.map(\.id))
+        rowIDs.append(contentsOf: undrawn.lazy.map(\.id))
+        rowMotionKey = rowIDs
+    }
 
     /// The 「其余」 tile, when the map draws one. It holds the folded items and the scanner's own
     /// aggregate as children, has no path and is never selectable.

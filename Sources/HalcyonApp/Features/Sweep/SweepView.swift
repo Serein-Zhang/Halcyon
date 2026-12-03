@@ -126,7 +126,7 @@ struct SweepView: View {
                 ],
                 selection: $target)
                 .frame(height: 30)
-                .disabled(model.isBusy)
+                .disabled(model.isBusy || model.isScanning)
 
             if target == .folder {
                 Button {
@@ -144,7 +144,7 @@ struct SweepView: View {
                     .frame(height: 24)
                 }
                 .buttonStyle(QuietButtonStyle())
-                .disabled(model.isBusy)
+                .disabled(model.isBusy || model.isScanning)
                 .help(folder?.path ?? String(localized: "选择要扫描的文件夹"))
             }
 
@@ -172,7 +172,7 @@ struct SweepView: View {
             if service.supportsScanIndex {
                 Menu {
                     Button(String(localized: "清除本地索引…")) { confirmingIndexClear = true }
-                        .disabled(model.isBusy || isClearingIndex)
+                        .disabled(model.isBusy || model.isScanning || isClearingIndex)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .semibold))
@@ -210,11 +210,10 @@ struct SweepView: View {
                 allocated: model.scanProgress?.usage.allocated,
                 logical: model.scanProgress?.usage.logical,
                 startedAt: model.scanStartedAt,
-                currentPath: model.scanProgress?.currentPath)
-            if let preview = model.scanPreview {
-                SweepScanPreviewCard(preview: preview)
-                    .equatable()
-            }
+                currentPath: model.scanProgress?.currentPath,
+                stage: model.scanProgress?.stage ?? .shallow,
+                focusedDirectory: model.scanFocusURL,
+                cachedAt: model.scanRootCachedAt)
         case .cancelled:
             SweepCancelledCard(canRetry: canBeginScan, onRetry: startScan)
         case .failed(let message):
@@ -227,15 +226,29 @@ struct SweepView: View {
                 selection: model.selectionSummary,
                 resultDate: model.resultDate,
                 showsPermissionGuide: !result.root.children.isEmpty)
+            SweepSuggestionsCard(model: model)
             if result.root.children.isEmpty {
                 SweepEmptyResultCard(
                     coverage: result.coverage,
                     isRootComplete: result.root.isComplete,
                     canRetry: canBeginScan,
                     onRetry: startScan)
-            } else {
-                SweepExplorer(model: model, root: result.root)
             }
+        }
+        // One explorer below the phase cards, so the map keeps its state when the scan finishes.
+        if let root = explorerRoot {
+            SweepExplorer(model: model, root: root)
+        }
+    }
+
+    private var explorerRoot: SweepNode? {
+        switch model.phase {
+        case .scanning:
+            model.scanRoot
+        case .finished(let result):
+            result.root.children.isEmpty ? nil : result.root
+        case .idle, .cancelled, .failed:
+            nil
         }
     }
 

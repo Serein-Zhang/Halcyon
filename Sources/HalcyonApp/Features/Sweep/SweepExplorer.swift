@@ -7,6 +7,8 @@ import SwiftUI
 struct SweepExplorer: View {
     @ObservedObject var model: SweepViewModel
     @ObservedObject private var selection: SweepViewModel.ExplorerSelection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     let root: SweepNode
     private var displayedRoot: SweepNode { model.scanResult?.root ?? root }
 
@@ -17,79 +19,45 @@ struct SweepExplorer: View {
     }
 
     var body: some View {
+        let scanning = model.isScanning
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "浏览"), symbol: "square.grid.2x2") {
-                SweepExplorerModeControl(mode: $selection.mode)
-            }
-        } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                switch selection.mode {
-                case .space:
-                    SweepSpaceExplorer(root: displayedRoot, model: model)
-                case .owner:
-                    SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: true)
-                case .category:
-                    SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: false)
+                if scanning {
+                    StatusCapsule(
+                        title: model.scanRootCachedAt == nil
+                            ? String(localized: "扫描中 · 只读") : String(localized: "上次结果 · 只读"),
+                        color: DesignTokens.Colors.textSecondary)
+                } else {
+                    SweepExplorerModeControl(mode: $selection.mode)
                 }
             }
-        }
-    }
-}
-
-/// What the scan has measured so far, or what an earlier scan measured. Read-only: the map shows
-/// sizes and explains items, but nothing can be selected until the scan finishes.
-/// A preview is deliberately backed by its own quiet model so scan counters never invalidate its
-/// read-only subtree. Its generation changes only when the preview root is replaced.
-struct SweepScanPreviewCard: View, Equatable {
-    let preview: SweepViewModel.ScanPreview
-    @StateObject private var previewModel: SweepViewModel
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    init(preview: SweepViewModel.ScanPreview) {
-        self.preview = preview
-        _previewModel = StateObject(wrappedValue: SweepViewModel())
-    }
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.preview.generation == rhs.preview.generation
-            && lhs.preview.root.id == rhs.preview.root.id
-            && lhs.preview.cachedAt == rhs.preview.cachedAt
-    }
-
-    var body: some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(title, symbol: "square.grid.2x2") {
-                StatusCapsule(
-                    title: String(localized: "只读预览"),
-                    color: DesignTokens.Colors.textSecondary)
-            }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                Text(note)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(contrast == .increased
-                        ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                SweepSpaceExplorer(
-                    root: preview.root, model: previewModel, isPreview: true,
-                    previewGeneration: preview.generation)
+                if scanning {
+                    Text(String(localized: "带「≥」的大小是目前已计量的下限，会随扫描增长。进入文件夹会优先扫描它；扫描完成后才能选择和清理。"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(contrast == .increased
+                            ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Group {
+                    switch selection.mode {
+                    case .space:
+                        SweepSpaceExplorer(root: displayedRoot, model: model)
+                    case .owner:
+                        SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: true)
+                    case .category:
+                        SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: false)
+                    }
+                }
+                .id(selection.mode)
+                .transition(.opacity)
             }
+            .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: selection.mode)
         }
-    }
-
-    private var title: String {
-        preview.cachedAt == nil ? String(localized: "已扫描的部分") : String(localized: "上次扫描的结果")
-    }
-
-    private var note: String {
-        guard let cachedAt = preview.cachedAt else {
-            return String(localized: "随扫描进行更新，只供查看；扫描完成后才能选择和清理。")
-        }
-        let date = cachedAt.formatted(
-            date: Calendar.current.isDateInToday(cachedAt) ? .omitted : .abbreviated, time: .shortened)
-        return String(localized: "上次扫描于 \(date)。这些大小可能已经过时，只供查看；本次扫描完成后才能选择和清理。")
     }
 }
+
 
 private struct SweepExplorerModeControl: View {
     @Binding var mode: SweepViewModel.ExplorerMode
@@ -114,39 +82,49 @@ private struct SweepBreadcrumbs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: DesignTokens.Spacing.x2) {
-            Button(action: navigateBack) {
-                Label(String(localized: "返回"), systemImage: "chevron.left")
-                    .font(DesignTokens.TypeSize.metadataFont)
-            }
-            .buttonStyle(QuietButtonStyle())
-            .disabled(!model.canNavigate)
-            .help(String(localized: "返回上一级（esc）"))
-            .accessibilityLabel(String(localized: "返回上一级"))
+        ScrollViewReader { proxy in
+            HStack(spacing: DesignTokens.Spacing.x2) {
+                // The scan root has nowhere to go back to, so the button only exists below it.
+                if model.canGoBack {
+                    Button(action: navigateBack) {
+                        Label(String(localized: "返回"), systemImage: "chevron.left")
+                            .font(DesignTokens.TypeSize.metadataFont)
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(!model.canNavigate)
+                    .help(String(localized: "返回上一级（esc）"))
+                    .accessibilityLabel(String(localized: "返回上一级"))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .leading)))
+                }
 
-            ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DesignTokens.Spacing.x1) {
                         breadcrumbButton(root.displayName, depth: -1, isCurrent: model.path.isEmpty)
                         ForEach(Array(model.path.enumerated()), id: \.offset) { entry in
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                .accessibilityHidden(true)
-                            breadcrumbButton(
-                                entry.element.displayName, depth: entry.offset,
-                                isCurrent: entry.offset == model.path.count - 1)
+                            HStack(spacing: DesignTokens.Spacing.x1) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .accessibilityHidden(true)
+                                breadcrumbButton(
+                                    entry.element.displayName, depth: entry.offset,
+                                    isCurrent: entry.offset == model.path.count - 1)
+                            }
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: -6)))
                         }
                         Color.clear.frame(width: 1, height: 1).id("breadcrumbEnd")
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .onAppear { proxy.scrollTo("breadcrumbEnd", anchor: .trailing) }
                 .onChange(of: model.path.map(\.id)) { _ in
                     proxy.scrollTo("breadcrumbEnd", anchor: .trailing)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(
+                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                value: model.path.map(\.id))
         }
     }
 
@@ -194,54 +172,63 @@ private struct SweepBreadcrumbs: View {
 private struct SweepSpaceExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
-    var isPreview = false
-    var previewGeneration: Int? = nil
+    /// A scan in progress streams a read-only tree: folders open, nothing can be selected.
+    private var isPreview: Bool { model.isScanning }
     @Environment(\.sweepService) private var service
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var mapSize: CGSize = .zero
     @State private var pointer: SweepMapPointer?
     @State private var revealRestRequest = 0
     @State private var mapSnapshot: SweepMapSnapshot?
-    @State private var previewSnapshotCache = SweepMapPreviewSnapshotCache()
 
-    private var node: SweepNode { isPreview ? root : model.currentNode ?? root }
+    private var node: SweepNode { model.currentNode ?? root }
     private var isWide: Bool { width >= 720 }
     private var mapHeight: CGFloat { isWide ? 400 : 300 }
     private var listWidth: CGFloat { min(340, max(300, width * 0.34)) }
     private var showsContents: Bool {
-        isPreview || (!model.isExpandingDirectory && model.expansionError == nil)
+        !model.isExpandingDirectory && model.expansionError == nil
+    }
+    private var showsPendingFolderContents: Bool {
+        isPreview && node.kind == .folder && node.children.isEmpty && node.itemCount > 1
     }
     private var snapshotSource: SweepMapSnapshot.Source {
-        isPreview ? .preview(previewGeneration ?? 0) : .result(model.resultTreeRevision)
+        isPreview ? .preview(model.resultTreeRevision) : .result(model.resultTreeRevision)
     }
     private var snapshotKey: SweepMapSnapshot.Key? {
         guard mapSize.width > 0, mapSize.height > 0 else { return nil }
-        let path = isPreview ? [] : model.path
         return SweepMapSnapshot.Key(
-            rootID: root.id, levelID: node.id, path: path.map(\.id),
+            rootID: root.id, levelID: node.id, path: model.path.map(\.id),
             size: mapSize, source: snapshotSource)
     }
     private var preparedSnapshot: SweepMapSnapshot? {
-        guard let snapshotKey else { return nil }
-        if isPreview {
-            return previewSnapshotCache.snapshot(for: snapshotKey) {
-                SweepMapSnapshot.make(
-                    root: root, level: node, size: snapshotKey.size, source: snapshotKey.source)
-            }
-        }
-        guard let mapSnapshot, mapSnapshot.key == snapshotKey else { return nil }
+        guard let snapshotKey, let mapSnapshot else { return nil }
+        if mapSnapshot.key == snapshotKey { return mapSnapshot }
+        // Retain the last layout while its replacement is prepared, but never cross scan/result sources.
+        guard mapSnapshot.key.rootID == snapshotKey.rootID,
+              mapSnapshot.key.size == snapshotKey.size,
+              hasSameSourceKind(mapSnapshot.key.source, snapshotKey.source) else { return nil }
         return mapSnapshot
+    }
+    private func hasSameSourceKind(
+        _ lhs: SweepMapSnapshot.Source, _ rhs: SweepMapSnapshot.Source
+    ) -> Bool {
+        switch (lhs, rhs) {
+        case (.preview, .preview), (.result, .result), (.standalone, .standalone):
+            true
+        default:
+            false
+        }
     }
 
     var body: some View {
         let level = node
         let snapshot = preparedSnapshot
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            if !isPreview {
-                SweepBreadcrumbs(root: root, model: model, pointer: $pointer)
-            }
+            SweepBreadcrumbs(root: root, model: model, pointer: $pointer)
             SweepLevelSummary(
-                level: level, showsKeyboardHelp: isWide, isPreview: isPreview, showsItems: showsContents)
+                level: level, showsKeyboardHelp: isWide, isPreview: isPreview,
+                showsItems: showsContents, showsPendingFolderContents: showsPendingFolderContents)
             if !showsContents {
                 expansionStatus
             }
@@ -271,10 +258,10 @@ private struct SweepSpaceExplorer: View {
             }
         }
         .task(id: snapshotKey) {
-            guard !isPreview, showsContents, let key = snapshotKey else { return }
+            guard showsContents, let key = snapshotKey else { return }
             let root = self.root
             let level = self.node
-            let path = isPreview ? [] : model.path
+            let path = model.path
             let worker = Task<SweepMapSnapshot?, Never>.detached(priority: .userInitiated) {
                 guard !Task.isCancelled else { return nil }
                 let value = SweepMapSnapshot.make(
@@ -287,17 +274,19 @@ private struct SweepSpaceExplorer: View {
                 worker.cancel()
             }
             guard !Task.isCancelled, value?.key == key else { return }
-            mapSnapshot = value
+            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                mapSnapshot = value
+            }
         }
     }
 
     @ViewBuilder
     private func list(level: SweepNode, snapshot: SweepMapSnapshot?, isCompact: Bool) -> some View {
-        if let snapshot {
+        if let snapshot, snapshot.key.levelID == level.id, snapshot.key.path == model.path.map(\.id) {
             SweepLevelList(
                 level: level, layout: snapshot.levelLayout, model: model, hues: snapshot.hues,
                 pointer: $pointer, revealRestRequest: revealRestRequest, isCompact: isCompact,
-                isPreview: isPreview)
+                isPreview: isPreview, allowsNavigation: true, allowsSelection: !isPreview)
         } else {
             SweepMapLayoutPlaceholder()
                 .frame(height: isCompact ? mapHeight : 36)
@@ -347,7 +336,8 @@ private struct SweepSpaceExplorer: View {
         SweepTreemapView(
             root: root, model: model, pointer: $pointer,
             onRevealRest: { revealRestRequest += 1 },
-            snapshot: snapshot, isPreview: isPreview, usesDeferredSnapshot: true)
+            snapshot: snapshot, isPreview: isPreview, usesDeferredSnapshot: true,
+            allowsNavigation: true, allowsSelection: !isPreview)
             .frame(maxWidth: .infinity)
             // Keep the map responder in place so Escape and the keyboard pointer survive
             // directory expansion, without drawing a second (misleading) loading state.
@@ -383,20 +373,28 @@ private struct SweepLevelSummary: View {
     let showsKeyboardHelp: Bool
     var isPreview = false
     var showsItems = true
+    var showsPendingFolderContents = false
 
     var body: some View {
         let size = SweepFormat.size(level.usage, isComplete: level.isComplete)
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
-                summary(size)
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: DesignTokens.Spacing.x2)
-                help
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                summary(size)
-                help
+        Group {
+            if showsPendingFolderContents {
+                Text(String(localized: "这个文件夹的内容会在扫描完成后展开。"))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
+                        summary(size)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: DesignTokens.Spacing.x2)
+                        help
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                        summary(size)
+                        help
+                    }
+                }
             }
         }
         .font(DesignTokens.TypeSize.metadataFont)
@@ -426,7 +424,9 @@ private struct SweepLevelSummary: View {
     private var help: some View {
         if showsItems {
             Text(isPreview
-                ? String(localized: "悬停或用方向键查看各项大小")
+                ? (showsKeyboardHelp
+                    ? String(localized: "点按文件夹进入并优先扫描 · 方向键移动 · ↩ 进入 · esc 返回")
+                    : String(localized: "点按文件夹进入并优先扫描"))
                 : showsKeyboardHelp
                 ? String(localized: "点按文件夹进入 · 点按圆标加入清理 · 方向键移动 · ↩ 进入 · 空格 选择 · esc 返回")
                 : String(localized: "点按文件夹进入 · 点按圆标加入清理"))

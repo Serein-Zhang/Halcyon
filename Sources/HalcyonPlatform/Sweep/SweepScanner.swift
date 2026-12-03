@@ -150,7 +150,8 @@ package struct SweepScanner: Sendable {
             readOnly: ancestorRestricted || volume.f_flags & UInt32(MNT_RDONLY) != 0
                 || Self.insidePackage(path) || rootIsPackage,
             indexReader: session?.reader, collectShards: session?.cachesSubtrees == true,
-            digestRoot: target != nil, directoryOpened: directoryOpened, hardLinkLimit: hardLinkLimit)
+            digestRoot: target != nil, directoryOpened: directoryOpened,
+            control: target == nil ? SweepScanControl.current : nil, hardLinkLimit: hardLinkLimit)
         var kernelStart = timings == nil ? nil : DispatchTime.now().uptimeNanoseconds
         let walked = try kernel.walk(name: rootName, ancestorRestricted: ancestorRestricted,
                                      checking: { try Task.checkCancellation() }, report: { snapshot in

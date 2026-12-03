@@ -57,6 +57,7 @@ import Testing
         }
         let previewReason = SweepSelectionExplanation.reason(for: download, state: .unavailable(.preview))
         #expect(previewReason?.isProtection == false)
+        #expect(previewReason?.title == "扫描完成后才能选择和清理")
     }
 
     @Test @MainActor func runningApplicationProtectionIsExplained() async throws {

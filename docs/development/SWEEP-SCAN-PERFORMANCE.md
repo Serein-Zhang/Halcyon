@@ -314,3 +314,57 @@ sh Scripts/bench/sweep-scan-alternating-benchmark.sh --scope group --groups 2
 | 其他位置 | Keychains、Mail、Messages、云同步等敏感树、系统保护目录、只读卷、保护标记、未完整扫描、跨卷和包内路径原限制不变。分类根不可清理**不等于**所有后代都不可选；反之，选择祖先也不能绕过受保护子项。 |
 
 `SweepScanEvent` 仍只有 `.progress` / `.finished`。界面读取 `progress.partialRoot`；`cachedAt != nil` 明示“上次扫描”，`currentPath` 是本次所查范围或分支，只有 `.finished` 才安装可清理候选。`node.isTrashOnly` 禁用混合选区的直接删除；`node.protectionReason == .runningApplication` 表示正在使用。`supportsScanIndex` 为真时可调用 `try await service.clearScanIndex()`；不支持的实现默认隐藏入口。
+## 整卷快速路径调研（2026-12）
+
+**结论：**四条整卷快速路径（`searchfs`、Spotlight、卷级空间读数、`getattrlistbulk` 的 xattr 放宽）本轮均**不接入**产品扫描；WizTree 式整卷文件表读取在 APFS 上没有可用的公开途径。产品仍走现有遍历，首屏与感知速度的改善来自渐进扫描与焦点优先（见第 6 节）。
+
+本轮使用普通权限、只读的独立 Swift 探针，以 `swiftc -O` 编译，产物在 `/tmp`；未改产品扫描器。探针已在调研后删除，复现步骤：用 `getattrlist` 读取 `ATTR_VOL_SPACEUSED` 与卷能力位并与 `statfs` 对照；用 `searchfs(2)` 按 `ATTR_CMN_FILEID` 分批枚举；用 `/usr/bin/mdfind -count` 运行 `kMDItemFSSize` 谓词；用 `getattrlistbulk` 与 `lstat` 逐样本比较分配字节与逻辑长度。主机正在运行其他工作负载，调用过程中曾出现进程级中断；按主进程要求停止后续高负载测试。未观测的项目明确标为未测，不推定为通过。
+
+### 1. `searchfs(2)`
+
+- **能力与耗时：**启动 Data 卷 `VOL_CAP_INT_SEARCHFS` 位为真且对应 valid 位有效；密封 System 卷同样支持。Data 卷全域 `ATTR_CMN_FILEID` 范围试跑返回 **4,990,116 条**（4,383,155 普通文件、606,961 目录），208 次批量调用，墙钟 **33.922 s**、进程 CPU **27.472 s**、约 **147,104 条/s**；System 卷用空名精确匹配再取反的全匹配条件返回 **525,418 条**，墙钟 **2.343 s**、CPU **1.681 s**。Data 这轮的确切 FILEID 条件未验证成功：单值边界对照没有收敛到预期单项；因此其全域计数和时间是初步观察，不能当作已证明无漏项的验收数字。
+- **字段与覆盖：**System 卷试跑实际读回 `NAME/OBJTYPE/OBJID/PAROBJID/FILE_ALLOCSIZE`，记录无解析错误；100,000 个父 ID 样本中 **99,992** 个能在返回目录 ID 中找到。Data 预试的父 ID 样本为 **99,987/100,000**。这表明目录项与父 ID 足以在不逐个打开目录的情况下组树，但仅对同卷、已返回的目录有效；Firmlink/挂载卷边界需要分卷处理。`searchfs(2)` 文档明确只返回从卷根沿途具有目录执行权限的对象，普通权限下成功结束不代表覆盖受拒访目录。
+- **计量语义与结论：**未启用 `SRCHFS_SKIPLINKS`（该选项要求 root，且不能同时返回 NAME/PAROBJID），硬链接按各路径项返回，应用必须区分「项数」与 inode 去重后的字节；克隆具有各自对象 ID，逐文件 ALLOCSIZE 求和不等于 APFS 去重后的物理占用；稀疏文件要区分逻辑长度与分配长度。克隆/稀疏样本的逐项数值本轮未验证。**不建议接入启动 Data 卷的首屏或替代现有遍历**：初步 Data 时间约为现有 16–18 s 基线的 **1.9–2.1 倍**，且过滤准确性、拒访覆盖和克隆口径未验收。若后续接入，只能按卷能力位门控、每卷独立运行、用有界批次续接 EAGAIN，并在筛选条件和权限覆盖验证通过后将 ID/父 ID/名字流交给现有树汇总；否则回退当前扫描器。
+
+### 2. Spotlight（`mdfind` / `NSMetadataQuery`）
+
+本轮**未运行**整卷或大文件查询；`~/Library`、隐藏目录、`/System/Library` 与 `/private` 的索引覆盖及 `kMDItemFSSize` 新鲜度/逻辑大小语义都没有实测数字。**结论：暂不建议用于首屏结果或进度分母。**后续可用 `mdfind -count` 与 `NSMetadataQuery` 的 `kMDItemFSSize` 大文件谓词做只读候选预览，再逐项核验索引命中与实时文件属性；在测完索引范围和陈旧率前，不得把索引无结果解释成目录为空或扫描完整。
+
+### 3. 卷级空间与确定式进度
+
+- Data 卷 `ATTR_VOL_SPACEUSED` 一次读数为 **869,000,466,432 B（869.0 GB）**，System 卷为 **13,812,158,464 B（13.8 GB）**；两者 `statfs` 均报同一约 **994.61 GB** 总量及约 **897.98 GB** 已用，说明该 `statfs` 数值不是 Data 单卷文件树的已用量。紧邻的 `diskutil apfs list` 读数为容器已用 **909,993,365,504 B（910.0 GB）**、Data 卷 **867,052,552,192 B（867.1 GB）**；数值会随活卷写入变化，且并非同一原子快照。
+- **结论：**扫描开始即可读到单卷 `ATTR_VOL_SPACEUSED`，可作为「卷级已用空间」的上下文读数；**不能**直接用作「已计量/总量」的确定进度分母。容器中的其他卷、快照、APFS 克隆共享块、元数据、Firmlink 与未读/拒访目录都会令逐项扫描合计与卷级占用不同，扫描期间卷占用也会变化。接入方式应是单独展示卷级容量、保留扫描器自己的计量口径，不把两种口径相除。
+
+### 4. xattr 与 `getattrlistbulk` 回退
+
+本轮**未完成**用户目录 xattr 抽样，也未拿真实 `com.apple.provenance` / `com.apple.quarantine` 文件将 bulk 的 `ALLOCSIZE/DATALENGTH` 与 `lstat.st_blocks/st_size` 对照；占比、轻量 xattr 子集占比及误差均未知。**结论：不建议放宽 `SweepBulkDirectory.exactIdentity` 的 `EF_NO_XATTRS` 条件**，当前维持 fstatat 回退。若后续样本证明仅非资源叉 xattr 的属性值一致，再考虑允许扩展标志里只有 `EF_NO_XATTRS` 缺失的记录，同时仍拒绝资源叉、硬链接、压缩/稀疏及共享块标记；在获得逐项 bulk/lstat 对照之前不应实施该优化。
+
+### 5. WizTree 式整卷读取（不可行）
+
+WizTree 读取 NTFS 的主文件表（MFT），一次顺序扫描即得全卷文件列表。APFS 没有等价的扁平文件表：元数据分散在对象映射、文件系统树、extent 树三棵写时复制（COW）B 树中，枚举前必须解析这些 B 树（参见 [apfs-fastindex](https://github.com/NicoNekoru/apfs-fastindex) 的说明）。该项目「永久受 macOS 策略阻止」一节记录：即使以 root 并授予完全磁盘访问，对 `/dev/disk*` 的原始读仍返回 `EPERM`；快照内容遍历也被 SIP 阻止。本轮未在本机独立复现原始块设备读取，此结论依据上述记录与系统返回的拒绝。原始 B 树读取还要求特权与原始磁盘访问，与本产品只用普通权限运行的约束冲突。**结论：不接入。**
+
+### 6. 本轮采用的方案：渐进扫描与焦点优先
+
+- **浅层先行：**内核先枚举浅层（`shallowDepth` 为 4），再逐步进入深层；进度阶段由 `SweepScanProgress.stage` 的 `.shallow` 与 `.deep` 标示。
+- **中途出图：**约每 750 ms 发布一次部分树，其结构与最终结果同形（`SweepPreview.makePreviewTree` 复用 `Entry.makeNode`）；扫描中界面可以浏览但只读、不可选择，只有 `.finished` 才安装可清理候选。
+- **焦点优先：**用户在扫描中下钻或返回文件夹时，`SweepViewModel` 调用 `LiveSweepService.focusScan(on:)`，经 `SweepScanControl` 交给内核，使该子树的浅层与深层优先于其他目录就绪。
+- **进度不用卷容量作分母：**进度只报告已计量的项数，不用 `ATTR_VOL_SPACEUSED` 或 `statfs` 的已用量作总量；理由见第 3 节（口径不同，且扫描期间卷占用会变化）。
+
+### 7. 渐进扫描实测
+
+2026-12-02，同一台机器、启动卷 Data（约 869 GB 已用、约 500 万项），`Scripts/bench/sweep-scan-benchmark.sh service … plain`，每种代码 3 轮串行，`nice -n 10`。「首屏出图」指首个顶层子项 ≥ 5 的部分树；「浅层完整」指首个 `stage == .deep` 的进度事件，基线没有该字段。时间单位毫秒。
+
+| 版本 | 首个部分树 | 首屏出图 | 浅层完整 | 总时长 | 事件数 |
+|---|---:|---:|---:|---:|---:|
+| 渐进扫描 第 1 轮 | 99（顶层 1 项） | 115 | 314 | 16,573 | 23 |
+| 渐进扫描 第 2 轮（2 s 时聚焦） | 162（4 项） | 179 | 452 | 24,931 | 27 |
+| 渐进扫描 第 3 轮 | 205（5 项） | 205 | 443 | 19,321 | 26 |
+| **渐进扫描 中位数** | **162** | **179** | **443** | **19,321** | **26** |
+| HEAD 基线 第 1 轮 | 211（8 项） | 211 | — | 18,176 | 48 |
+| HEAD 基线 第 2 轮 | 205（14 项） | 205 | — | 18,685 | 50 |
+| HEAD 基线 第 3 轮 | 230（15 项） | 230 | — | 18,349 | 49 |
+| **HEAD 基线 中位数** | **211** | **211** | — | **18,349** | **49** |
+
+- 读法：基线的首帧只有根目录一层、且约 1 s 才刷新一次地图；渐进扫描约 0.44 s 时整张浅层（4 层）地图已可浏览，此后每 750 ms 一帧同形部分树。总时长没有可测的变化：三轮里第 2 轮夹了聚焦且 1 分钟负载 12，基线三轮负载更高（26–49），两组负载不同，不能据此比较整卷总时长。
+- 聚焦：本轮测量时内核把焦点路径与物理根路径（`/private/var` 与 `/var`）直接比较，焦点没有生效；测后已修正（`SweepScanFocusTests` 覆盖），修正后的聚焦效果尚未在整卷上复测。
+- 原始日志：`/tmp/sweep-bench-results-20261202/`（本机临时目录，不入库）。
