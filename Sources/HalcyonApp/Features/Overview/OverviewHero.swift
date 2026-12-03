@@ -32,7 +32,7 @@ struct OverviewHero: View {
         }
         .padding(DesignTokens.Spacing.x2)
         .background(alignment: .center) {
-            AmbientGlow(color: color, state: assessment?.title ?? "waiting", height: 220)
+            OverviewHeroGlow(snapshotUpdates: snapshotUpdates, fallback: color)
                 .offset(y: -12)
         }
     }
@@ -45,6 +45,21 @@ struct OverviewHero: View {
         case .critical: DesignTokens.Colors.statusCritical
         case nil: DesignTokens.Colors.textTertiary
         }
+    }
+}
+
+private struct OverviewHeroGlow: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+
+    let fallback: Color
+
+    var body: some View {
+        let snapshot = snapshotUpdates.value
+        // 主温度取值点
+        let temperature = snapshot?.temperature.flatMap {
+            $0.celsius.isFinite ? $0.celsius : nil
+        }
+        AmbientGlow(temperature: temperature, fallback: fallback, height: 220)
     }
 }
 
@@ -84,17 +99,20 @@ private struct OverviewHeroTemperatureStatistics: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private func sessionStatistic(_ title: String, _ celsius: Double?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+        let value = DisplayFormat.temperature(celsius, unit: unit)
+        let color =
+            celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+            ?? DesignTokens.Colors.textTertiary
+        let rollingNumber = RollingNumberText(
+            value, numericValue: celsius, size: DesignTokens.TypeSize.body,
+            weight: .regular, color: color)
+        return HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
             Text(title)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
-            Text(DisplayFormat.temperature(celsius, unit: unit))
-                .font(DesignTokens.TypeSize.bodyFont)
-                .monospacedDigit()
-                .foregroundStyle(
-                    celsius.flatMap {
-                        TemperatureRamp.color(at: $0, scheme: colorScheme)
-                    } ?? DesignTokens.Colors.textTertiary)
+            rollingNumber
+                .alignmentGuide(.firstTextBaseline) { _ in rollingNumber.firstTextBaseline }
+                .accessibilityLabel(Text(verbatim: value))
         }
         .accessibilityElement(children: .combine)
     }
@@ -107,6 +125,7 @@ private struct OverviewHeroGauge: View {
 
     var body: some View {
         let snapshot = snapshotUpdates.value
+        // 主温度取值点
         let temperature = snapshot?.temperature.flatMap {
             $0.celsius.isFinite ? $0.celsius : nil
         }

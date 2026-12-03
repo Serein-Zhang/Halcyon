@@ -6,22 +6,29 @@ import SwiftUI
 struct OverviewMetricTiles: View {
     let metrics: [OverviewMetricKind]
     let snapshotUpdates: SampledValue<HardwareSnapshot?>
-    let historyUpdates: SampledValue<TelemetryHistory>
+    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
     let unit: TemperatureUnit
     let actionFor: (OverviewMetricKind) -> (() -> Void)?
 
     var body: some View {
+        let history = OverviewMetricHistoryProjection(
+            history: historyUpdates.value, unit: unit)
         OverviewReadoutGrid {
             ForEach(metrics) { kind in
                 OverviewMetricSurface(
                     kind: kind, snapshotUpdates: snapshotUpdates,
-                    historyUpdates: historyUpdates, unit: unit, action: actionFor(kind))
+                    history: history, unit: unit, action: actionFor(kind))
             }
         }
     }
 }
 
-private struct OverviewMetricPresentation {
+private struct OverviewMetricContentKey: Hashable {
+    let unitRawValue: String
+    let actionAvailable: Bool
+}
+
+private struct OverviewMetricPresentation: Equatable {
     let title: String
     let value: String?
     let numericValue: Double?
@@ -31,12 +38,19 @@ private struct OverviewMetricPresentation {
     let readoutColor: Color?
     let scale: LiveChartScale
     let help: String?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title && lhs.value == rhs.value && lhs.unit == rhs.unit
+            && lhs.subtitle == rhs.subtitle && lhs.tint == rhs.tint
+            && lhs.readoutColor == rhs.readoutColor && lhs.scale == rhs.scale
+            && lhs.help == rhs.help
+    }
 }
 
 private struct OverviewMetricSurface: View {
     let kind: OverviewMetricKind
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
-    let historyUpdates: SampledValue<TelemetryHistory>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let history: OverviewMetricHistoryProjection
     let unit: TemperatureUnit
     let action: (() -> Void)?
     @EnvironmentObject private var state: PanelState
@@ -44,63 +58,55 @@ private struct OverviewMetricSurface: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        let presentation = makePresentation(snapshot: snapshot)
-        DesignCard(tint: presentation.tint, action: action) {
-            OverviewMetricHeader(
-                title: presentation.title, subtitle: presentation.subtitle,
-                action: action != nil)
-        } content: {
-            VStack(alignment: .leading, spacing: 0) {
-                OverviewMetricReadout(presentation: presentation)
-                Spacer(minLength: DesignTokens.Spacing.x3)
-                metricSparkline(presentation: presentation)
-                    .frame(height: 32)
+        SampledProjection(
+            source: snapshotUpdates,
+            key: OverviewMetricContentKey(
+                unitRawValue: unit.rawValue, actionAvailable: action != nil),
+            project: { snapshot in
+                OverviewMetricSurfaceProjection(
+                    presentation: makePresentation(snapshot: snapshot),
+                    points: history.points(for: kind, snapshot: snapshot),
+                    domain: history.domain)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        ) { projection in
+            let presentation = projection.presentation
+            DesignCard(tint: presentation.tint, action: action) {
+                OverviewMetricHeader(
+                    title: presentation.title, subtitle: presentation.subtitle,
+                    action: action != nil)
+            } content: {
+                VStack(alignment: .leading, spacing: 0) {
+                    OverviewMetricReadout(presentation: presentation)
+                        .equatable()
+                    Spacer(minLength: DesignTokens.Spacing.x3)
+                    metricSparkline(presentation: presentation, projection: projection)
+                        .frame(height: 32)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .help(presentation.help ?? "")
+            .accessibilityHint(accessibilityHint)
         }
-        .help(presentation.help ?? "")
-        .accessibilityHint(accessibilityHint)
     }
 
     @ViewBuilder
-    private func metricSparkline(presentation: OverviewMetricPresentation) -> some View {
-        switch kind {
-        case .peakTemperature:
-            OverviewMetricSnapshotHistorySparkline(
-                metric: .peakTemperature, snapshotUpdates: snapshotUpdates,
-                historyUpdates: historyUpdates, unit: unit,
-                tint: presentation.tint, scale: presentation.scale)
-        case .batteryOrPower:
-            OverviewMetricSnapshotHistorySparkline(
-                metric: .batteryOrPower, snapshotUpdates: snapshotUpdates,
-                historyUpdates: historyUpdates, unit: unit,
-                tint: presentation.tint, scale: presentation.scale)
-        case .cpu:
-            OverviewMetricHistorySparkline(
-                metric: .cpu, historyUpdates: historyUpdates,
-                tint: presentation.tint, scale: presentation.scale)
-        case .memory:
-            OverviewMetricHistorySparkline(
-                metric: .memory, historyUpdates: historyUpdates,
-                tint: presentation.tint, scale: presentation.scale)
-        case .fanRPM:
-            OverviewMetricHistorySparkline(
-                metric: .fanRPM, historyUpdates: historyUpdates,
-                tint: presentation.tint, scale: presentation.scale)
-        case .gpu:
-            OverviewMetricHistorySparkline(
-                metric: .gpu, historyUpdates: historyUpdates,
-                tint: presentation.tint, scale: presentation.scale)
-        case .systemPower:
-            OverviewMetricHistorySparkline(
-                metric: .systemPower, historyUpdates: historyUpdates,
-                tint: presentation.tint, scale: presentation.scale)
-        case .network:
-            OverviewMetricHistorySparkline(
-                metric: .network, historyUpdates: historyUpdates,
+    private func metricSparkline(
+        presentation: OverviewMetricPresentation, projection: OverviewMetricSurfaceProjection
+    ) -> some View {
+        if case .peakTemperature = kind {
+            Sparkline(
+                points: projection.points, domain: projection.domain,
+                tint: presentation.tint, scale: presentation.scale,
+                coloring: .temperature(threshold: temperatureThreshold))
+        } else {
+            Sparkline(
+                points: projection.points, domain: projection.domain,
                 tint: presentation.tint, scale: presentation.scale)
         }
+    }
+
+    private var temperatureThreshold: Double {
+        unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold)
     }
 
     private var accessibilityHint: String {
@@ -220,21 +226,13 @@ private struct OverviewMetricSurface: View {
                 case (nil, nil): return nil
                 }
             }()
-            var value: String?
-            var unit: String?
-            if let total, total < Double(Int64.max) {
-                let formatter = ByteCountFormatter()
-                formatter.countStyle = .file
-                formatter.allowsNonnumericFormatting = false
-                formatter.includesUnit = false
-                value = formatter.string(fromByteCount: Int64(total))
-                formatter.includesCount = false
-                formatter.includesUnit = true
-                unit = "\(formatter.string(fromByteCount: Int64(total)))/s"
+            let parts = total.flatMap { total in
+                total < Double(Int64.max)
+                    ? SystemValue.byteParts(UInt64(total), style: .file) : nil
             }
             return OverviewMetricPresentation(
-                title: kind.title, value: value, numericValue: total,
-                unit: unit, subtitle: system?.networkInterfaceName,
+                title: kind.title, value: parts?.value, numericValue: total,
+                unit: parts.map { "\($0.unit)/s" }, subtitle: system?.networkInterfaceName,
                 tint: DesignTokens.Colors.networkDownload, readoutColor: nil,
                 scale: .automatic(minimumSpan: 1_024, floor: 0), help: nil)
         }
@@ -260,14 +258,14 @@ private struct OverviewMetricSurface: View {
     private func fanCaption(_ snapshot: HardwareSnapshot?) -> String {
         switch snapshot?.fans {
         case .available(let fans) where !fans.isEmpty:
-            String(
+            return String(
                 localized:
                     "\(state.status.title(presets: draft.presets, curves: state.curves)) · \(fans.count) 台风扇"
             )
-        case .fanless: String(localized: "此机型没有风扇")
-        case .unsupported: String(localized: "不支持风扇监测")
-        case .available, .unavailable, .notSampled: String(localized: "风扇读数不可用")
-        case nil: String(localized: "正在读取风扇")
+        case .fanless: return String(localized: "此机型没有风扇")
+        case .unsupported: return String(localized: "不支持风扇监测")
+        case .available, .unavailable, .notSampled: return String(localized: "风扇读数不可用")
+        case nil: return String(localized: "正在读取风扇")
         }
     }
 }
@@ -310,8 +308,12 @@ private struct OverviewMetricHeader: View {
     }
 }
 
-private struct OverviewMetricReadout: View {
+private struct OverviewMetricReadout: View, @preconcurrency Equatable {
     let presentation: OverviewMetricPresentation
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.presentation == rhs.presentation
+    }
 
     var body: some View {
         DesignReadout(
@@ -321,79 +323,77 @@ private struct OverviewMetricReadout: View {
     }
 }
 
-private enum OverviewMetricHistoryKind {
+private enum OverviewMetricHistoryKind: Hashable {
     case cpu, memory, fanRPM, gpu, systemPower, network
 }
 
-private enum OverviewMetricSnapshotHistoryKind {
-    case peakTemperature, batteryOrPower
-}
+private struct OverviewMetricHistoryProjection {
+    let domain: ClosedRange<Date>
+    let points: [OverviewMetricHistoryKind: [SeriesPoint]]
+    let peakTemperaturePoints: [SeriesPoint]
+    let batteryPercentPoints: [SeriesPoint]
 
-private struct OverviewMetricHistorySparkline: View {
-    let metric: OverviewMetricHistoryKind
-    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
-    let tint: Color
-    let scale: LiveChartScale
-
-    var body: some View {
-        let history = historyUpdates.value
+    init(history: TelemetryHistory, unit: TemperatureUnit) {
         let end = history.latest?.date ?? Date()
-        let domain = end.addingTimeInterval(-60)...end
+        let start = end.addingTimeInterval(-60)
+        domain = start...end
         let maximumGap = max(history.intervalSeconds * 2, 4)
-        let samples = history.samples(since: domain.lowerBound)
-        let points: [SeriesPoint]
-        switch metric {
-        case .cpu:
-            points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+        let samples = history.samples(since: start)
+        points = [
+            .cpu: TelemetryHistory.series(samples, maximumGap: maximumGap) {
                 $0.cpuUsage.map { $0 * 100 }
-            }
-        case .memory:
-            points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            },
+            .memory: TelemetryHistory.series(samples, maximumGap: maximumGap) {
                 $0.memoryUsedFraction.map { $0 * 100 }
-            }
-        case .fanRPM:
-            points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            },
+            .fanRPM: TelemetryHistory.series(samples, maximumGap: maximumGap) {
                 $0.fanRPM.values.max()
-            }
-        case .gpu:
-            points = TelemetryHistory.series(samples, maximumGap: maximumGap) { $0.gpuPercent }
-        case .systemPower:
-            points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            },
+            .gpu: TelemetryHistory.series(samples, maximumGap: maximumGap) { $0.gpuPercent },
+            .systemPower: TelemetryHistory.series(samples, maximumGap: maximumGap) {
                 $0.systemWatts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-            }
-        case .network:
-            points = OverviewNetworkMetric(
-                system: nil, samples: samples, maximumGap: maximumGap).points
+            },
+            .network: TelemetryHistory.series(samples, maximumGap: maximumGap) { sample in
+                let download = sample.networkDownloadBytesPerSecond.flatMap {
+                    $0.isFinite && $0 >= 0 ? $0 : nil
+                }
+                let upload = sample.networkUploadBytesPerSecond.flatMap {
+                    $0.isFinite && $0 >= 0 ? $0 : nil
+                }
+                switch (download, upload) {
+                case (let download?, let upload?): return download + upload
+                case (let download?, nil): return download
+                case (nil, let upload?): return upload
+                case (nil, nil): return nil
+                }
+            },
+        ]
+        peakTemperaturePoints = OverviewPeakTemperatureMetric(
+            snapshot: nil, history: history, samples: samples,
+            maximumGap: maximumGap, unit: unit).points
+        batteryPercentPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
+            BatteryPresentation.validPercent($0.batteryPercent)
         }
-        return Sparkline(points: points, domain: domain, tint: tint, scale: scale)
+    }
+
+    func points(for metric: OverviewMetricKind, snapshot: HardwareSnapshot?) -> [SeriesPoint] {
+        switch metric {
+        case .cpu: return points[.cpu] ?? []
+        case .memory: return points[.memory] ?? []
+        case .peakTemperature: return peakTemperaturePoints
+        case .fanRPM: return points[.fanRPM] ?? []
+        case .batteryOrPower:
+            return BatteryPresentation(snapshot?.power.battery).fraction == nil
+                ? points[.systemPower] ?? [] : batteryPercentPoints
+        case .gpu: return points[.gpu] ?? []
+        case .systemPower: return points[.systemPower] ?? []
+        case .network: return points[.network] ?? []
+        }
     }
 }
 
-private struct OverviewMetricSnapshotHistorySparkline: View {
-    let metric: OverviewMetricSnapshotHistoryKind
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
-    @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
-    let unit: TemperatureUnit
-    let tint: Color
-    let scale: LiveChartScale
-
-    var body: some View {
-        let history = historyUpdates.value
-        let snapshot = snapshotUpdates.value
-        let end = history.latest?.date ?? Date()
-        let domain = end.addingTimeInterval(-60)...end
-        let maximumGap = max(history.intervalSeconds * 2, 4)
-        let samples = history.samples(since: domain.lowerBound)
-        let points: [SeriesPoint]
-        switch metric {
-        case .peakTemperature:
-            points = OverviewPeakTemperatureMetric(
-                snapshot: snapshot, history: history, samples: samples,
-                maximumGap: maximumGap, unit: unit).points
-        case .batteryOrPower:
-            points = OverviewPowerMetric(
-                power: snapshot?.power, samples: samples, maximumGap: maximumGap).points
-        }
-        return Sparkline(points: points, domain: domain, tint: tint, scale: scale)
-    }
+private struct OverviewMetricSurfaceProjection: Equatable {
+    let presentation: OverviewMetricPresentation
+    let points: [SeriesPoint]
+    let domain: ClosedRange<Date>
 }

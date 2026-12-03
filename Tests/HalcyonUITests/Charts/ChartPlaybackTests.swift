@@ -72,7 +72,8 @@ import Testing
         }
         let previous = geometry.segments
         geometry.update(Array(input.dropFirst(12)))
-        let surviving = previous.filter { $0.curve.end >= input[12].time }
+        // Eight samples before the new first input stay as pre-roll so the left edge never jumps.
+        let surviving = previous.filter { $0.curve.end >= input[4].time }
         #expect(coefficientBits(surviving[...]) == coefficientBits(geometry.segments[...]))
         #expect(geometry.reshaped == nil)
     }

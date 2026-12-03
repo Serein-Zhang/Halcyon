@@ -110,20 +110,21 @@ private struct OverviewDashboardPage: View {
 }
 
 private struct OverviewPageSubtitle: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        Text(
+        SampledProjection(source: snapshotUpdates, project: { snapshot in
             snapshot.map {
                 String(
                     localized:
                         "\($0.model) · 更新于 \($0.sampledAt.formatted(date: .omitted, time: .standard))")
             } ?? String(localized: "正在读取传感器…")
-        )
-        .font(DesignTokens.TypeSize.bodyFont)
-        .foregroundStyle(DesignTokens.Colors.textSecondary)
-        .fixedSize(horizontal: false, vertical: true)
+        }) { subtitle in
+            Text(subtitle)
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

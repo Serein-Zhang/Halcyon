@@ -22,6 +22,21 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .about: String(localized: "关于")
         }
     }
+
+    var symbol: String? {
+        switch self {
+        case .general: "gearshape"
+        case .appearance: "circle.lefthalf.filled"
+        case .modules: "square.grid.2x2"
+        case .menuBar: "menubar.rectangle"
+        case .notifications: "bell"
+        case .permissions: "lock.shield"
+        case .hotkeys: "command"
+        case .fanControl: "fanblades"
+        case .about: "info.circle"
+        default: nil
+        }
+    }
 }
 
 struct SettingsView: View {
@@ -77,12 +92,16 @@ struct SettingsView: View {
                 title: String(localized: "设置"),
                 subtitle: String(localized: "为这台 Mac 调整清晏的工作方式")
             ) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.sectionGap) {
+                VStack(alignment: .leading, spacing: 20) {
                     CategoryTabs(
                         String(localized: "设置分类"),
-                        options: SettingsCategory.allCases.map { .init($0.title, value: $0) },
+                        iconOptions: SettingsCategory.allCases.map { category in
+                            CategoryTabs<SettingsCategory>.Option(
+                                category.title, value: category, symbol: category.symbol)
+                        },
                         selection: categorySelection
                     )
+                    .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 28) {
                         switch category {
                         case .general:

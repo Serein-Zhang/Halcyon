@@ -1,12 +1,14 @@
+import AppKit
 import HalcyonCore
 import HalcyonUI
 import SwiftUI
 
 /// One labelled reading in an overview summary card.
-struct SummaryReading: Identifiable {
+struct SummaryReading: Identifiable, Equatable {
     let id: String
     let label: String
     let value: String
+    var numericValue: Double? = nil
     /// Semantic color for a known value (the temperature ramp); nil reads as primary text.
     var color: Color? = nil
     var help: String? = nil
@@ -45,14 +47,14 @@ struct SummaryReadings: View {
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: DesignTokens.Spacing.x2)
-                        value(reading)
+                        value(reading, size: DesignTokens.TypeSize.body, weight: .regular)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                         Text(reading.label)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .fixedSize(horizontal: true, vertical: false)
-                        value(reading)
+                        value(reading, size: DesignTokens.TypeSize.body, weight: .regular)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -73,7 +75,7 @@ struct SummaryReadings: View {
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .lineLimit(1)
-                    value(reading)
+                    value(reading, size: 17, weight: .semibold)
                         .font(.app(.title3))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -86,13 +88,26 @@ struct SummaryReadings: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func value(_ reading: SummaryReading) -> some View {
-        Text(verbatim: reading.value)
-            .monospacedDigit()
-            .foregroundStyle(
-                reading.isUnknown
-                    ? DesignTokens.Colors.textTertiary
-                    : reading.color ?? DesignTokens.Colors.textPrimary)
+    @ViewBuilder
+    private func value(
+        _ reading: SummaryReading, size: CGFloat, weight: NSFont.Weight
+    ) -> some View {
+        let color =
+            reading.isUnknown
+            ? DesignTokens.Colors.textTertiary
+            : reading.color ?? DesignTokens.Colors.textPrimary
+        if let numericValue = reading.numericValue, !reading.isUnknown {
+            let rollingNumber = RollingNumberText(
+                reading.value, numericValue: numericValue, size: size, weight: weight,
+                color: color)
+            rollingNumber
+                .alignmentGuide(.firstTextBaseline) { _ in rollingNumber.firstTextBaseline }
+                .accessibilityLabel(Text(verbatim: reading.value))
+        } else {
+            Text(verbatim: reading.value)
+                .monospacedDigit()
+                .foregroundStyle(color)
+        }
     }
 }
 

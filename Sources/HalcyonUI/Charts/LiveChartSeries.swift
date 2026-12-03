@@ -7,12 +7,17 @@ package struct LiveChartSeries: Identifiable, Equatable {
     package let color: Color
     package let points: [SeriesPoint]
     package let dashed: Bool
+    package let coloring: ChartThresholdColoring?
 
-    package init(id: String, name: String, color: Color, points: [SeriesPoint], dashed: Bool = false) {
+    package init(
+        id: String, name: String, color: Color, points: [SeriesPoint], dashed: Bool = false,
+        coloring: ChartThresholdColoring? = nil
+    ) {
         self.id = id
         self.name = name
         self.color = color
         self.points = points
         self.dashed = dashed
+        self.coloring = coloring
     }
 }

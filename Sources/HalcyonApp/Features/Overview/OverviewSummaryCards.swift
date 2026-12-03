@@ -54,41 +54,80 @@ struct OverviewSummaryCards: View {
 }
 
 private struct OverviewSensorSummaryCard: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
     @EnvironmentObject private var preferences: SensorPreferences
+    @Environment(\.colorScheme) private var colorScheme
 
     let unit: TemperatureUnit
     let onSelect: () -> Void
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
         let history = historyUpdates.value
         let favoriteIDs = preferences.favoriteSensorIDs
-        let items = Array(
-            KeySensorSelection.items(
-                sensors: snapshot?.sensors ?? [], favoriteIDs: favoriteIDs,
-                catalog: history.sensorCatalog
-            ).prefix(3))
-        OverviewModuleCard(
-            page: .sensors, title: String(localized: "重点传感器"), onSelect: onSelect)
-        {
-            OverviewKeySensorRows(
-                items: items, unit: unit, waiting: snapshot == nil,
+        SampledProjection(source: snapshotUpdates, key: unit.rawValue, project: { snapshot in
+            let items = Array(
+                KeySensorSelection.items(
+                    sensors: snapshot?.sensors ?? [], favoriteIDs: favoriteIDs,
+                    catalog: history.sensorCatalog
+                ).prefix(3))
+            return OverviewSensorSummaryProjection(
+                readings: items.map { reading($0, favorites: !favoriteIDs.isEmpty) },
+                waiting: snapshot == nil,
                 favorites: !favoriteIDs.isEmpty)
+        }) { projection in
+            OverviewModuleCard(
+                page: .sensors, title: String(localized: "重点传感器"), onSelect: onSelect)
+            {
+                if projection.readings.isEmpty {
+                    Text(
+                        projection.waiting
+                            ? String(localized: "正在读取传感器…")
+                            : String(localized: "没有可用的温度传感器"))
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                } else {
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                        SummaryReadings(readings: projection.readings)
+                        Text(
+                            projection.favorites
+                                ? String(localized: "收藏的传感器")
+                                : String(localized: "各组最热的传感器"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    }
+                }
+            }
         }
+    }
+
+    private func reading(_ item: KeySensorItem, favorites: Bool) -> SummaryReading {
+        let celsius = item.sensor.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+        let value = DisplayFormat.temperature(celsius, unit: unit)
+        return SummaryReading(
+            id: item.id,
+            label: favorites ? item.name : (item.sensor?.group.title ?? item.name),
+            value: value,
+            numericValue: celsius,
+            color: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) },
+            help: item.detail,
+            accessibilityLabel: "\(item.detail) \(value)")
     }
 }
 
-private struct OverviewPerformanceSummaryCard: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+private struct OverviewSensorSummaryProjection: Equatable {
+    let readings: [SummaryReading]
+    let waiting: Bool
+    let favorites: Bool
+}
 
+private struct OverviewPerformanceSummaryCard: View {
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let onSelect: () -> Void
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        OverviewModuleCard(page: .performance, onSelect: onSelect) {
-            SummaryReadings(readings: [
+        SampledProjection(source: snapshotUpdates, project: { snapshot in
+            [
                 SummaryReading(id: "cpu", label: "CPU", value: cpuCaption(snapshot)),
                 SummaryReading(
                     id: "memory", label: String(localized: "内存"),
@@ -98,8 +137,13 @@ private struct OverviewPerformanceSummaryCard: View {
                     value: snapshot?.system?.gpuUsagePercent.flatMap {
                         $0.isFinite && (0...100).contains($0)
                             ? "\(DisplayFormat.number($0, fractionDigits: 0))%" : nil
-                    } ?? DisplayFormat.unavailable),
-            ])
+                    } ?? DisplayFormat.unavailable,
+                    numericValue: snapshot?.system?.gpuUsagePercent),
+            ]
+        }) { readings in
+            OverviewModuleCard(page: .performance, onSelect: onSelect) {
+                SummaryReadings(readings: readings)
+            }
         }
     }
 
@@ -125,33 +169,37 @@ private struct OverviewPerformanceSummaryCard: View {
 }
 
 private struct OverviewFanControlSummaryCard: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
 
     let onSelect: () -> Void
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        let fans = snapshot?.fanList.sorted { $0.id < $1.id } ?? []
-        let mode = SummaryReading(
-            id: "mode", label: String(localized: "当前模式"),
-            value: state.status.title(presets: draft.presets, curves: state.curves))
-        let fanReadings =
-            fans.isEmpty
-            ? [
-                SummaryReading(
-                    id: "fans", label: String(localized: "风扇状态"), value: fanCaption(snapshot))
-            ]
-            : fans.prefix(2).map { fan in
-                SummaryReading(
-                    id: "fan\(fan.id)", label: String(localized: "风扇 \(fan.id + 1)"),
-                    value: DisplayFormat.rpm(fan.rpm))
+        SampledProjection(source: snapshotUpdates, project: { snapshot in
+            let fans = snapshot?.fanList.sorted { $0.id < $1.id } ?? []
+            let mode = SummaryReading(
+                id: "mode", label: String(localized: "当前模式"),
+                value: state.status.title(presets: draft.presets, curves: state.curves))
+            let fanReadings =
+                fans.isEmpty
+                ? [
+                    SummaryReading(
+                        id: "fans", label: String(localized: "风扇状态"),
+                        value: fanCaption(snapshot))
+                ]
+                : fans.prefix(2).map { fan in
+                    SummaryReading(
+                        id: "fan\(fan.id)", label: String(localized: "风扇 \(fan.id + 1)"),
+                        value: DisplayFormat.rpm(fan.rpm), numericValue: fan.rpm)
+                }
+            return [mode] + fanReadings
+        }) { readings in
+            OverviewModuleCard(page: .fanControl, onSelect: onSelect) {
+                SummaryReadings(readings: readings)
             }
-        OverviewModuleCard(page: .fanControl, onSelect: onSelect) {
-            SummaryReadings(readings: [mode] + fanReadings)
+            .help(String(localized: "主数字为转速最高的风扇的实际转速。"))
         }
-        .help(String(localized: "主数字为转速最高的风扇的实际转速。"))
     }
 
     private func fanCaption(_ snapshot: HardwareSnapshot?) -> String {
@@ -170,24 +218,28 @@ private struct OverviewFanControlSummaryCard: View {
 }
 
 private struct OverviewBatteryPowerSummaryCard: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
-
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let onSelect: () -> Void
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        OverviewModuleCard(page: .batteryPower, onSelect: onSelect) {
-            SummaryReadings(readings: [
+        SampledProjection(source: snapshotUpdates, project: { snapshot in
+            [
                 SummaryReading(
                     id: "system", label: String(localized: "整机功耗"),
-                    value: DisplayFormat.watts(snapshot?.power.systemWatts)),
+                    value: DisplayFormat.watts(snapshot?.power.systemWatts),
+                    numericValue: snapshot?.power.systemWatts),
                 SummaryReading(
                     id: "adapter", label: String(localized: "适配器输入"),
-                    value: DisplayFormat.watts(snapshot?.power.adapterInputWatts)),
+                    value: DisplayFormat.watts(snapshot?.power.adapterInputWatts),
+                    numericValue: snapshot?.power.adapterInputWatts),
                 SummaryReading(
                     id: "battery", label: String(localized: "电池"),
                     value: batterySummary(snapshot?.power.battery)),
-            ])
+            ]
+        }) { readings in
+            OverviewModuleCard(page: .batteryPower, onSelect: onSelect) {
+                SummaryReadings(readings: readings)
+            }
         }
     }
 

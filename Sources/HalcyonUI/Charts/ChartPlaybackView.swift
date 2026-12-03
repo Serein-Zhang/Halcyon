@@ -2,11 +2,11 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// NotificationCenter's registration is thread-safe to remove and must not outlive its view.
+/// Notification observers are thread-safe to remove and must not outlive their view.
 private final class ChartWindowVisibilityObservation: @unchecked Sendable {
-    let token: NSObjectProtocol
-    init(_ token: NSObjectProtocol) { self.token = token }
-    deinit { NotificationCenter.default.removeObserver(token) }
+    let tokens: [NSObjectProtocol]
+    init(_ tokens: [NSObjectProtocol]) { self.tokens = tokens }
+    deinit { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
 }
 
 @MainActor
@@ -17,6 +17,8 @@ final class ChartPlaybackView: NSView {
         let root = CALayer()
         let gradient = CAGradientLayer()
         let mask = CAShapeLayer()
+        let colorGradient = CAGradientLayer()
+        let colorMask = CAShapeLayer()
         let history = CAShapeLayer()
         let settling = CAShapeLayer()
         let reveal = CAShapeLayer()
@@ -25,11 +27,26 @@ final class ChartPlaybackView: NSView {
         let dot = CAShapeLayer()
         var geometry = ChartPlaybackGeometry()
         var input: [ChartPlaybackSample] = []
+        var drawnRange: ClosedRange<Double>?
+        var drawnSize: CGSize?
+        var drawnEpoch: Double?
+        var drawnScale: Double?
+        var drawnTailStart: Double?
+        var hasColorMask = false
+        var retirementWork: DispatchWorkItem?
 
         init() {
             gradient.startPoint = CGPoint(x: 0.5, y: 0)
             gradient.endPoint = CGPoint(x: 0.5, y: 1)
             gradient.mask = mask
+            colorGradient.startPoint = CGPoint(x: 0.5, y: 0)
+            colorGradient.endPoint = CGPoint(x: 0.5, y: 1)
+            colorGradient.mask = colorMask
+            colorGradient.isHidden = true
+            colorMask.fillColor = nil
+            colorMask.strokeColor = NSColor.white.cgColor
+            colorMask.lineCap = .round
+            colorMask.lineJoin = .round
             root.addSublayer(gradient)
             for stroke in [history, settling, reveal] {
                 stroke.fillColor = nil
@@ -37,6 +54,7 @@ final class ChartPlaybackView: NSView {
                 stroke.lineJoin = .round
                 root.addSublayer(stroke)
             }
+            root.addSublayer(colorGradient)
             endpoint.addSublayer(halo)
             endpoint.addSublayer(dot)
             halo.path = CGPath(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10), transform: nil)
@@ -73,8 +91,8 @@ final class ChartPlaybackView: NSView {
     var hoverX: CGFloat?
     var hoverHandler: ((CGFloat?, Date?) -> Void)?
     var notifyingHover = false
-    var pendingRetirement: DispatchWorkItem?
     private var visibilityObserver: ChartWindowVisibilityObservation?
+    var previouslyVisible = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -96,8 +114,8 @@ final class ChartPlaybackView: NSView {
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
     var isSurfaceVisible: Bool {
-        active && !isHiddenOrHasHiddenAncestor && window?.isVisible == true
-            && window?.occlusionState.contains(.visible) == true
+        active && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+            && window?.isVisible == true && window?.occlusionState.contains(.visible) == true
     }
 
     var mayAnimate: Bool { isSurfaceVisible && !reduceMotion && !finalSample }
@@ -130,6 +148,7 @@ final class ChartPlaybackView: NSView {
         let changedGeometry = self.lines.count != lines.count
             || !zip(self.lines, lines).allSatisfy { pair in
                 pair.0.id == pair.1.id && pair.0.samples == pair.1.samples
+                    && pair.0.dashed == pair.1.dashed && pair.0.coloring == pair.1.coloring
             }
         let changedDomain = self.domain != domain
         let changedAxis = self.range != range
@@ -141,6 +160,7 @@ final class ChartPlaybackView: NSView {
         self.range = range
         self.interval = interval
         self.active = active
+        if !isSurfaceVisible { previouslyVisible = false }
         self.reduceMotion = reduceMotion
         self.finalSample = finalSample
         self.fitsDataSpan = fitsDataSpan
@@ -173,33 +193,69 @@ final class ChartPlaybackView: NSView {
         super.layout()
         guard bounds.size != lastLayout else { return }
         guard active || traces.isEmpty else { return }
-        guard !wasPresented || isSurfaceVisible else { stop(); return }
+        guard !wasPresented || isSurfaceVisible else {
+            previouslyVisible = false
+            stop()
+            return
+        }
         lastLayout = bounds.size
         rebuild(animate: mayAnimate, reanchor: false)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        visibilityObserver = nil
-        if let window {
-            let token = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if self.isSurfaceVisible { self.rebuild(animate: self.mayAnimate, reanchor: true) }
-                    else { self.stop() }
-                }
-            }
-            visibilityObserver = ChartWindowVisibilityObservation(token)
-        }
-        if isSurfaceVisible { rebuild(animate: mayAnimate, reanchor: true) } else { stop() }
+        previouslyVisible = false
+        observeVisibilityChanges()
+        reevaluateSurfaceVisibility()
     }
 
-    override func viewDidHide() { super.viewDidHide(); stop() }
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        observeVisibilityChanges()
+        reevaluateSurfaceVisibility()
+    }
+
+    private func observeVisibilityChanges() {
+        visibilityObserver = nil
+        var tokens: [NSObjectProtocol] = []
+        if let window {
+            tokens.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reevaluateSurfaceVisibility() }
+            })
+        }
+        if let contentView = enclosingScrollView?.contentView {
+            contentView.postsBoundsChangedNotifications = true
+            tokens.append(NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: contentView, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reevaluateSurfaceVisibility() }
+            })
+        }
+        if !tokens.isEmpty { visibilityObserver = ChartWindowVisibilityObservation(tokens) }
+    }
+
+    private func reevaluateSurfaceVisibility() {
+        let visible = isSurfaceVisible
+        let becameVisible = visible && !previouslyVisible
+        previouslyVisible = visible
+        if becameVisible {
+            rebuild(animate: mayAnimate, reanchor: true)
+        } else if !visible {
+            stop()
+        }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        previouslyVisible = false
+        stop()
+    }
+
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        if isSurfaceVisible { rebuild(animate: mayAnimate, reanchor: true) }
+        reevaluateSurfaceVisibility()
     }
 
     override func updateTrackingAreas() {
@@ -226,15 +282,18 @@ final class ChartPlaybackView: NSView {
     }
 
     func stop() {
-        pendingRetirement?.cancel()
-        pendingRetirement = nil
         func clear(_ node: CALayer) {
             node.removeAllAnimations()
             node.sublayers?.forEach(clear)
             if let mask = node.mask { clear(mask) }
         }
         if let layer { clear(layer) }
-        for trace in retiring { trace.root.removeFromSuperlayer(); trace.endpoint.removeFromSuperlayer() }
+        for trace in retiring {
+            trace.retirementWork?.cancel()
+            trace.retirementWork = nil
+            trace.root.removeFromSuperlayer()
+            trace.endpoint.removeFromSuperlayer()
+        }
         retiring = []
         scheduler.suspend()
     }

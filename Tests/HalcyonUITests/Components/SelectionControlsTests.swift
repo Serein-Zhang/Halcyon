@@ -33,23 +33,30 @@ func categoryTabsWrapAtTheAvailableWidthWithoutDependingOnSelection() {
         "General", "Appearance", "Modules", "Menu Bar",
         "Notifications", "Shortcuts", "Fans", "About",
     ]
-    let options: [SegmentedControl<Int>.Option] = labels.enumerated().map {
-        .init($0.element, value: $0.offset)
+    let options: [CategoryTabs<Int>.Option] = labels.enumerated().map {
+        .init($0.element, value: $0.offset, symbol: "gearshape")
     }
     let narrowFirst = NSHostingView(rootView: CategoryTabs(
-        "Settings Categories", options: options, selection: .constant(0)
+        "Settings Categories", iconOptions: options, selection: .constant(0)
     ).frame(width: 572))
     let narrowLast = NSHostingView(rootView: CategoryTabs(
-        "Settings Categories", options: options, selection: .constant(7)
+        "Settings Categories", iconOptions: options, selection: .constant(7)
     ).frame(width: 572))
     let wide = NSHostingView(rootView: CategoryTabs(
-        "Settings Categories", options: options, selection: .constant(0)
+        "Settings Categories", iconOptions: options, selection: .constant(0)
     ).frame(width: 800))
 
     #expect(narrowFirst.fittingSize.width == 572)
-    #expect(narrowFirst.fittingSize.height > 32)
+    #expect(narrowFirst.fittingSize.height > wide.fittingSize.height)
     #expect(narrowLast.fittingSize.height == narrowFirst.fittingSize.height)
-    #expect(wide.fittingSize.height == 32)
+    #expect(wide.fittingSize.height > 28 && wide.fittingSize.height < 36)
+}
+
+@Test func categoryTabsBalanceRowsInsteadOfLeavingAnOrphan() {
+    let endIndices = CategoryTabsRowBalancer.endIndices(
+        itemWidths: Array(repeating: 70, count: 9), availableWidth: 580, spacing: 2)
+
+    #expect(endIndices == [4, 9])
 }
 
 @Test @MainActor

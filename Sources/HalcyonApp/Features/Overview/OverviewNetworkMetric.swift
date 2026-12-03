@@ -21,17 +21,11 @@ struct OverviewNetworkMetric {
             }
         }()
         numericValue = total
-        if let total, total < Double(Int64.max) {
-            let formatter = ByteCountFormatter()
-            formatter.countStyle = .file
-            formatter.allowsNonnumericFormatting = false
-            formatter.includesUnit = false
-            let count = formatter.string(fromByteCount: Int64(total))
-            formatter.includesCount = false
-            formatter.includesUnit = true
-            let byteUnit = formatter.string(fromByteCount: Int64(total))
-            value = count
-            unit = "\(byteUnit)/s"
+        if let total, total < Double(Int64.max),
+            let parts = SystemValue.byteParts(UInt64(total), style: .file)
+        {
+            value = parts.value
+            unit = "\(parts.unit)/s"
         } else {
             value = nil
             unit = nil
