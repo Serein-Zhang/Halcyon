@@ -30,7 +30,8 @@ extension AppDelegate {
                     .union(
                         fanControl
                             ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []),
-                    primaryTemperatureSource: settings.primaryTemperatureSource)
+                    primaryTemperatureSource: settings.primaryTemperatureSource,
+                    includeSystemDetails: model.mainWindowVisible)
                 guard !Task.isCancelled else { return }
                 state.snapshot = snapshot
                 model.record(snapshot, includedRawSMC: includingRawSMC)
@@ -66,7 +67,11 @@ extension AppDelegate {
                     statusWord: model.statusAssessment?.word)
                 updateStatusItem()
                 if model.longHistoryEnabled { await model.archiveLatestTelemetry() }
-                try? await Task.sleep(for: .seconds(settings.samplingInterval.seconds))
+                let interval = settings.samplingInterval.seconds
+                let idle = !model.mainWindowVisible && !model.popoverVisible
+                    && !state.status.isHalcyonControlling
+                try? await Task.sleep(for: .seconds(interval),
+                                      tolerance: idle ? .seconds(interval / 20) : nil)
             }
         }
     }
@@ -116,9 +121,11 @@ extension AppDelegate {
                 : String(localized: "清晏 · Halcyon")
         }
         guard renderedStatusPresentation != presentation else { return }
-        button.image = StatusItemsRenderer.image(presentation, brandImage: Self.statusImage)
-        button.imagePosition = .imageOnly
-        button.title = ""
+        if renderedStatusPresentation?.hasSameImageContent(as: presentation) != true {
+            button.image = StatusItemsRenderer.image(presentation, brandImage: Self.statusImage)
+            button.imagePosition = .imageOnly
+            button.title = ""
+        }
         renderedStatusPresentation = presentation
         let spoken = presentation.accessibilityText
         if renderedStatusAccessibilityText != spoken {

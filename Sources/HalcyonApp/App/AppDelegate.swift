@@ -11,11 +11,12 @@ actor Sampler {
 
     func read(
         groups: SamplingGroups, includeSMCSensors: Bool, smcSensorKeys: Set<String>,
-        primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum
+        primaryTemperatureSource: PrimaryTemperatureSource,
+        includeSystemDetails: Bool
     ) -> HardwareSnapshot {
         monitor.snapshot(
             groups: groups, includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys,
-            primaryTemperatureSource: primaryTemperatureSource)
+            primaryTemperatureSource: primaryTemperatureSource, includeSystemDetails: includeSystemDetails)
     }
 }
 
@@ -152,14 +153,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 MainActor.assumeIsolated { self?.settingsDidChange() }
             }
             .store(in: &observers)
-        // Showing the sensors page should not wait a whole interval for raw SMC keys.
+        // The visible window should not wait a whole interval for detail-only metrics or raw SMC.
         model.$selection.combineLatest(model.$mainWindowVisible)
-            .map { $0 == .sensors && $1 }
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] wanted in
+            .map { page, visible in (visible: visible, raw: visible && page == .sensors) }
+            .scan((visible: false, raw: false, refresh: false)) { previous, current in
+                (current.visible, current.raw,
+                 (current.visible && !previous.visible) || (current.raw && !previous.raw))
+            }
+            .sink { [weak self] demand in
                 MainActor.assumeIsolated {
-                    if wanted { self?.restartSampling() }
+                    if demand.refresh { self?.restartSampling() }
                 }
             }
             .store(in: &observers)

@@ -228,17 +228,65 @@ struct WidgetBridgeWriteTests {
     func quittingMarksTheSnapshotAsStoppedAndRecordsTheUnit() throws {
         let harness = try Harness()
         harness.defaults.set("fahrenheit", forKey: "halcyon.settings.temperatureUnit")
-        let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
+        var reloads = 0
+        let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) { reloads += 1 }
         let sample = reading(0)
         bridge.record(sample, now: sample.sampledAt)
         #expect(harness.written?.temperatureUnit == .fahrenheit)
         #expect(harness.written?.stoppedAt == nil)
+        #expect(reloads == 1)
 
         let quit = sample.sampledAt.addingTimeInterval(12)
         bridge.markStopped(at: quit)
         let written = try #require(harness.written)
         #expect(written.stoppedAt == quit)
         #expect(WidgetReadings(written, at: quit).freshness == .stopped(at: quit))
+        bridge.markStopped(at: quit)
+        #expect(reloads == 2)
+    }
+
+    @Test
+    func failedWritesWaitForTheNormalCadenceBeforeRetrying() throws {
+        let harness = try Harness()
+        let missingURL = harness.url
+            .appendingPathComponent("unavailable", isDirectory: true)
+            .appendingPathComponent(WidgetSharedStorage.filename, isDirectory: false)
+        var reloads = 0
+        let bridge = WidgetBridge(storageURL: missingURL, defaults: harness.defaults) { reloads += 1 }
+        let start = reading(0).sampledAt
+
+        bridge.record(reading(0), now: start)
+        #expect(WidgetSharedStorage.load(from: missingURL) == nil)
+        try FileManager.default.createDirectory(
+            at: missingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        bridge.record(reading(1), now: start.addingTimeInterval(1))
+        #expect(WidgetSharedStorage.load(from: missingURL) == nil)
+        #expect(reloads == 0)
+
+        bridge.record(reading(60), now: start.addingTimeInterval(60))
+        #expect(WidgetSharedStorage.load(from: missingURL)?.sampledAt == start.addingTimeInterval(60))
+        #expect(reloads == 1)
+    }
+
+    @Test
+    func fanModeChangeIsPublishedAtTheFiveSecondFloor() throws {
+        let harness = try Harness()
+        var reloads = 0
+        let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) { reloads += 1 }
+        let start = reading(0).sampledAt
+        bridge.record(reading(0), now: start)
+
+        var changed = reading(4)
+        changed.mode = "强劲"
+        bridge.record(changed, now: start.addingTimeInterval(4))
+        #expect(reloads == 1)
+
+        changed = reading(5)
+        changed.mode = "强劲"
+        bridge.record(changed, now: start.addingTimeInterval(5))
+        #expect(reloads == 2)
+        #expect(harness.written?.mode == "强劲")
     }
 
     @Test

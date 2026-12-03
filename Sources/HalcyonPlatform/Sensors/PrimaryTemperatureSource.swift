@@ -31,7 +31,8 @@ package enum PrimaryTemperatureSource: String, Codable, CaseIterable, Identifiab
     ) -> TemperatureReading? {
         switch self {
         case .chipMaximum:
-            return Self.chipReading(chip: chip, sensors: sensors)
+            let summary = Self.summarize(.soc, sensors: sensors)
+            return Self.chipReading(chip: chip, summary: summary)
         case .cpuAverage:
             let summary = Self.summarize(.cpu, sensors: sensors)
             guard let average = summary.average else { return nil }
@@ -39,9 +40,10 @@ package enum PrimaryTemperatureSource: String, Codable, CaseIterable, Identifiab
         case .cpuMaximum:
             return Self.summarize(.cpu, sensors: sensors).maximum.map(Self.reading)
         case .allMaximum:
-            var winner = Self.chipReading(chip: chip, sensors: sensors)
+            let summaries = Self.summarizeAll(sensors)
+            var winner = Self.chipReading(chip: chip, summary: summaries.soc)
             for group in Self.otherComponentGroups {
-                guard let sensor = Self.summarize(group, sensors: sensors).maximum,
+                guard let sensor = summaries.summary(for: group)?.maximum,
                     sensor.celsius > (winner?.celsius ?? -.infinity)
                 else { continue }
                 winner = Self.reading(sensor)
@@ -51,12 +53,11 @@ package enum PrimaryTemperatureSource: String, Codable, CaseIterable, Identifiab
     }
 
     private static func chipReading(
-        chip: TemperatureReading?, sensors: [TemperatureSensor]
+        chip: TemperatureReading?, summary: Summary
     ) -> TemperatureReading? {
         // When die sensors are present, use their filtered observations; the fixed chip reading may
         // already aggregate the same outlier. Fixtures without SoC sensors retain the given label,
         // including Intel's CPU-adjacent temperature label rather than inventing a CPU-core label.
-        let summary = summarize(.soc, sensors: sensors)
         if let peak = summary.maximum { return reading(peak) }
         guard let chip,
             TemperatureSensorCatalog.isValidHIDCelsius(chip.celsius) || (-20..<0).contains(chip.celsius)
@@ -85,6 +86,50 @@ package enum PrimaryTemperatureSource: String, Codable, CaseIterable, Identifiab
             summary.add(sensor)
         }
         return summary
+    }
+
+    private static func summarizeAll(_ sensors: [TemperatureSensor]) -> GroupSummaries {
+        var summaries = GroupSummaries()
+        for sensor in sensors { summaries.add(sensor) }
+        return summaries
+    }
+
+    private struct GroupSummaries {
+        private var cpu = Summary()
+        private var gpu = Summary()
+        private(set) var soc = Summary()
+        private var storage = Summary()
+        private var battery = Summary()
+        private var other = Summary()
+
+        mutating func add(_ sensor: TemperatureSensor) {
+            let isSMC = sensor.id.hasPrefix("smc:")
+            guard sensor.group != .smcRaw, sensor.group != .other || isSMC else { return }
+            guard TemperatureSensorCatalog.isValidHIDCelsius(sensor.celsius)
+                || (isSMC && (-20..<0).contains(sensor.celsius))
+            else { return }
+            switch sensor.group {
+            case .cpu: cpu.add(sensor)
+            case .gpu: gpu.add(sensor)
+            case .soc: soc.add(sensor)
+            case .storage: storage.add(sensor)
+            case .battery: battery.add(sensor)
+            case .other: other.add(sensor)
+            case .smcRaw: break
+            }
+        }
+
+        func summary(for group: TemperatureSensorGroup) -> Summary? {
+            switch group {
+            case .cpu: return cpu
+            case .gpu: return gpu
+            case .soc: return soc
+            case .storage: return storage
+            case .battery: return battery
+            case .other: return other
+            case .smcRaw: return nil
+            }
+        }
     }
 
     private struct Summary {

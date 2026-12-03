@@ -1,0 +1,37 @@
+--- Sources/HalcyonApp/App/AppDelegate.swift
++++ Sources/HalcyonApp/App/AppDelegate.swift
+@@ -47 +47,4 @@
+-    let widgetBridge = WidgetBridge()
++    let widgetBridge = WidgetBridge(
++        storageURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["HALCYON_IDLE_FIXTURE_DATA"]!)
++            .appendingPathComponent("widget.json"),
++        reloadTimelines: {})
+@@ -77,3 +80 @@
+-        state = PanelState(
+-            client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults,
+-            controlAllowed: { ProAccess.shared.fanControlRefusal() })
++        state = PanelState(defaults: defaults, controlAllowed: { "Benchmark has no fan control" })
+@@ -95 +95,0 @@
+-        ThermalAssistController.shared.start(samples: state.snapshotUpdates, modules: model.$enabledModules)
+--- Sources/HalcyonCore/Licensing/LicenseAccess.swift
++++ Sources/HalcyonCore/Licensing/LicenseAccess.swift
+@@ -5,0 +6,6 @@
++private struct BenchmarkLicenseStorage: LicenseStorage {
++    func read(_ account: String) throws -> Data? { nil }
++    func write(_ data: Data, account: String) throws { throw CocoaError(.fileWriteNoPermission) }
++    func delete(_ account: String) throws { throw CocoaError(.fileWriteNoPermission) }
++}
++
+@@ -57 +63 @@
+-        let access = ProAccess(storage: KeychainLicenseStorage(), publicKey: publicKey, now: Date.init)
++        let access = ProAccess(storage: BenchmarkLicenseStorage(), publicKey: publicKey, now: Date.init)
+--- Sources/HalcyonCore/Telemetry/TelemetryArchive.swift
++++ Sources/HalcyonCore/Telemetry/TelemetryArchive.swift
+@@ -17,4 +17,3 @@
+-    package static let directory: URL? = FileManager.default.urls(
+-        for: .applicationSupportDirectory, in: .userDomainMask
+-    ).first?.appendingPathComponent("Halcyon", isDirectory: true)
+-        .appendingPathComponent("TelemetryArchive", isDirectory: true)
++    package static let directory: URL? = URL(
++        fileURLWithPath: ProcessInfo.processInfo.environment["HALCYON_IDLE_FIXTURE_DATA"]!, isDirectory: true
++    ).appendingPathComponent("TelemetryArchive", isDirectory: true)

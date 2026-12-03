@@ -22,9 +22,14 @@ package final class HardwareMonitor {
         }
     }
 
+    private struct SMCTemperatureSample {
+        let celsius: Double?
+    }
+
     /// The raw inventory is enumerated only when the thermals page requests all keys.
     private var smcTemperatureKeys: [CachedTemperatureKey]?
     private var selectedTemperatureKeys: (requested: Set<String>, keys: [CachedTemperatureKey])?
+    private var temperatureKeysByName: [String: CachedTemperatureKey] = [:]
     private lazy var annotations = SMCTemperatureAnnotations(
         chipBrand: Self.systemString("machdep.cpu.brand_string") ?? "")
     private lazy var labeledTemperatureKeys = Set(annotations.keys)
@@ -58,20 +63,22 @@ package final class HardwareMonitor {
     package func snapshot(
         groups: SamplingGroups = .all, includeSMCSensors: Bool = false,
         smcSensorKeys: Set<String> = [],
-        primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum
+        primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum,
+        includeSystemDetails: Bool = true
     ) -> HardwareSnapshot {
         let pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
         let fans = groups.contains(.fans) ? fanReadings() : .notSampled
-        let (chipReading, hidSensors) = hidTemperatures(
+        let (chipReading, hidSensors, primarySMCTemperature) = hidTemperatures(
             includeAuxiliary: groups.contains(.auxiliarySensors)
                 || primaryTemperatureSource == .allMaximum)
         let smcSensors = smcTemperatureSensors(
-            includeAll: includeSMCSensors, selected: smcSensorKeys, source: primaryTemperatureSource)
+            includeAll: includeSMCSensors, selected: smcSensorKeys, source: primaryTemperatureSource,
+            primarySMCTemperature: primarySMCTemperature)
         let sampleSystemMetrics = groups.contains(.systemMetrics)
         let system: SystemMetrics?
         if sampleSystemMetrics {
             if !systemMetricsSampled { systemMetrics.resetBaselines() }
-            system = systemMetrics.sample()
+            system = systemMetrics.sample(includeDetails: includeSystemDetails)
         } else {
             system = nil
         }
@@ -88,19 +95,24 @@ package final class HardwareMonitor {
     /// The primary reading plus every validated HID sensor, from one pass over the services.
     /// PMU die services are read every time, so the primary keeps HIDTemperatureRead's semantics.
     private func hidTemperatures(includeAuxiliary: Bool) -> (
-        TemperatureReading?, [TemperatureSensor]
+        primary: TemperatureReading?, sensors: [TemperatureSensor],
+        primarySMCTemperature: SMCTemperatureSample?
     ) {
         #if arch(arm64)
-            guard let temperatureReader else { return (nil, []) }
+            guard let temperatureReader else { return (nil, [], nil) }
             let sample = hidCatalog.sample(includeAuxiliary: includeAuxiliary) {
                 HIDTemperatureReadService(temperatureReader, $0)
             }
             let primary = sample.hottestDie.map {
                 TemperatureReading(label: Self.dieLabel, celsius: $0)
             }
-            return (primary, sample.sensors)
+            return (primary, sample.sensors, nil)
         #else
-            return (temperature(), [])
+            let sample = smcProximityTemperature()
+            let primary = sample?.celsius.map {
+                TemperatureReading(label: String(localized: "CPU 邻近温度"), celsius: $0)
+            }
+            return (primary, [], sample)
         #endif
     }
 
@@ -110,7 +122,8 @@ package final class HardwareMonitor {
     }
 
     private func smcTemperatureSensors(
-        includeAll: Bool, selected: Set<String>, source: PrimaryTemperatureSource
+        includeAll: Bool, selected: Set<String>, source: PrimaryTemperatureSource,
+        primarySMCTemperature: SMCTemperatureSample?
     ) -> [TemperatureSensor] {
         let requested: Set<String>
         if includeAll {
@@ -118,8 +131,12 @@ package final class HardwareMonitor {
         } else {
             switch source {
             case .chipMaximum: requested = selected
-            case .cpuAverage, .cpuMaximum: requested = selected.union(cpuTemperatureKeys)
-            case .allMaximum: requested = selected.union(labeledTemperatureKeys)
+            case .cpuAverage, .cpuMaximum:
+                requested = selected.isSubset(of: cpuTemperatureKeys)
+                    ? cpuTemperatureKeys : selected.union(cpuTemperatureKeys)
+            case .allMaximum:
+                requested = selected.isSubset(of: labeledTemperatureKeys)
+                    ? labeledTemperatureKeys : selected.union(labeledTemperatureKeys)
             }
         }
         guard includeAll || !requested.isEmpty, let smc = openConnection() else { return [] }
@@ -127,7 +144,9 @@ package final class HardwareMonitor {
         let keys: [CachedTemperatureKey]
         if includeAll {
             if smcTemperatureKeys == nil, let inventory = try? Self.temperatureKeys(smc) {
-                smcTemperatureKeys = inventory.map { CachedTemperatureKey(info: $0, label: annotations[$0.key]) }
+                smcTemperatureKeys = inventory.map {
+                    CachedTemperatureKey(info: $0, label: annotations[$0.key])
+                }
             }
             keys = smcTemperatureKeys ?? []
         } else if let cached = selectedTemperatureKeys, cached.requested == requested {
@@ -138,12 +157,19 @@ package final class HardwareMonitor {
         } else {
             // A saved favorite or aggregate requests exact keys; no full inventory scan is needed.
             var retryDiscovery = false
-            keys = requested.sorted(by: TemperatureSensorCatalog.naturallyPrecedes).compactMap { key in
+            keys = requested.sorted(by: TemperatureSensorCatalog.naturallyPrecedes).compactMap {
+                key in
                 guard key.hasPrefix("T") else { return nil }
+                if let cached = temperatureKeysByName[key] { return cached }
                 do {
                     let info = try smc.keyInfo(key)
-                    guard Self.isTemperatureKey(info) else { return nil }
-                    return CachedTemperatureKey(info: info, label: annotations[key])
+                    guard Self.isTemperatureKey(info) else {
+                        return nil
+                    }
+                    let temperatureKey = CachedTemperatureKey(
+                        info: info, label: annotations[key])
+                    temperatureKeysByName[key] = temperatureKey
+                    return temperatureKey
                 } catch SMCError.missingKey, SMCError.invalidKey, SMCError.invalidValue {
                     return nil
                 } catch {
@@ -155,11 +181,22 @@ package final class HardwareMonitor {
         }
 
         return keys.compactMap { key in
-            guard let celsius = smc.readTemperature(key.info) else { return nil }
+            let celsius: Double?
+            if key.info.key == "TC0P", let primarySMCTemperature {
+                celsius = primarySMCTemperature.celsius
+            } else {
+                celsius = smc.readTemperature(key.info)
+            }
+            guard let celsius else { return nil }
             return TemperatureSensor(
                 id: key.sensorID, name: key.name, source: key.info.key, group: key.group,
                 celsius: celsius)
         }
+    }
+    private func smcProximityTemperature() -> SMCTemperatureSample? {
+        guard let smc = openConnection() else { return nil }
+        let celsius = (try? smc.read("TC0P"))?.temperature
+        return SMCTemperatureSample(celsius: celsius)
     }
 
     /// Every `T***` key whose declared type is `flt ` (4 bytes) or `sp78` (2 bytes). Read-only.
@@ -261,10 +298,7 @@ package final class HardwareMonitor {
             return TemperatureReading(label: Self.dieLabel, celsius: celsius)
         #else
             // A proximity sensor is not a CPU junction or whole-system temperature.
-            guard let value = try? openConnection()?.read("TC0P"), let celsius = value.temperature
-            else {
-                return nil
-            }
+            guard let celsius = smcProximityTemperature()?.celsius else { return nil }
             return TemperatureReading(label: String(localized: "CPU 邻近温度"), celsius: celsius)
         #endif
     }

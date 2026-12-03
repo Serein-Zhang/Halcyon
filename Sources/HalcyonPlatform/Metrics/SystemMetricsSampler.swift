@@ -80,6 +80,9 @@ struct NetworkInterfaceIdentity: Hashable {
 /// remain nil. All delta measurements use monotonic uptime and need a previous successful read.
 final class SystemMetricsSampler {
     private var cpu = CPUUsageSampler()
+    private let hostPort = mach_host_self()
+    private let pageSize = getpagesize()
+    private var physicalMemoryBytes: UInt64?
     private let levels = SystemMetricsSampler.performanceLevels()
     private lazy var coreCounts = Self.classifyCoreCounts(levels)
     private var previousDisk: CounterSnapshot<UInt64>?
@@ -89,11 +92,11 @@ final class SystemMetricsSampler {
     private var gpuServices: [io_object_t]?
     private var physicalInterfaces: Set<String>?
     private var registryRefreshTime: TimeInterval?
-    private var volumeRefreshTime: TimeInterval?
     private var volumeTotal: UInt64?
     private var volumeAvailable: UInt64?
 
     deinit {
+        mach_port_deallocate(mach_task_self_, hostPort)
         diskServices?.forEach { IOObjectRelease($0) }
         gpuServices?.forEach { IOObjectRelease($0) }
     }
@@ -135,33 +138,33 @@ final class SystemMetricsSampler {
         }
     }
 
-    func sample() -> SystemMetrics {
+    func sample(includeDetails: Bool) -> SystemMetrics {
         let now = ProcessInfo.processInfo.systemUptime
         // Registry traversal and filesystem capacity queries are relatively expensive. Discovery
         // and capacity are cached for 30 s; CPU, VM, device counters and GPU usage remain live.
         if registryRefreshTime.map({ now - $0 >= 30 }) ?? true {
             refreshRegistry()
-            registryRefreshTime = now
-        }
-        if volumeRefreshTime.map({ now - $0 >= 30 }) ?? true {
             readVolume()
-            volumeRefreshTime = now
+            registryRefreshTime = now
         }
 
         var result = SystemMetrics()
-        let usage = cpu.sample()
+        let usage = cpu.sample(includeCores: includeDetails)
         result.cpuUsage = usage.total
         result.cpuCoreUsage = usage.cores
         result.cpuPerformanceLevels = levels
         result.performanceCoreCount = coreCounts?.performance
         result.efficiencyCoreCount = coreCounts?.efficiency
-        var load = [Double](repeating: 0, count: 3)
-        let loaded = getloadavg(&load, Int32(load.count))
-        if loaded >= 1 { result.loadAverage1 = load[0] }
-        if loaded >= 2 { result.loadAverage5 = load[1] }
-        if loaded >= 3 { result.loadAverage15 = load[2] }
+        if includeDetails {
+            withUnsafeTemporaryAllocation(of: Double.self, capacity: 3) { load in
+                let loaded = getloadavg(load.baseAddress!, Int32(load.count))
+                if loaded >= 1 { result.loadAverage1 = load[0] }
+                if loaded >= 2 { result.loadAverage5 = load[1] }
+                if loaded >= 3 { result.loadAverage15 = load[2] }
+            }
+        }
 
-        readMemory(into: &result)
+        readMemory(into: &result, includeSwap: includeDetails)
         result.diskTotalBytes = volumeTotal
         result.diskAvailableBytes = volumeAvailable
         let disk = readDiskCounters()
@@ -181,7 +184,11 @@ final class SystemMetricsSampler {
             result.networkUploadBytesPerSecond = rates.written
         }
         previousNetwork = network.map { CounterSnapshot(time: now, counters: $0) }
-        result.networkInterfaceName = primaryInterface().flatMap { physicalInterfaces?.contains($0) == true ? $0 : nil }
+        if includeDetails, let physicalInterfaces, !physicalInterfaces.isEmpty {
+            result.networkInterfaceName = primaryInterface().flatMap {
+                physicalInterfaces.contains($0) ? $0 : nil
+            }
+        }
         result.gpuUsagePercent = readGPUUsage()
         return result
     }
@@ -210,20 +217,23 @@ final class SystemMetricsSampler {
         return levels.contains { $0.name != nil || $0.logicalCPUCount != nil } ? levels : nil
     }
 
-    private func readMemory(into metrics: inout SystemMetrics) {
-        var total: UInt64 = 0
-        var size = MemoryLayout<UInt64>.size
-        if sysctlbyname("hw.memsize", &total, &size, nil, 0) == 0, size == MemoryLayout<UInt64>.size, total > 0 {
-            metrics.memoryTotalBytes = total
+    private func readMemory(into metrics: inout SystemMetrics, includeSwap: Bool) {
+        if physicalMemoryBytes == nil {
+            var total: UInt64 = 0
+            var size = MemoryLayout<UInt64>.size
+            if sysctlbyname("hw.memsize", &total, &size, nil, 0) == 0,
+               size == MemoryLayout<UInt64>.size, total > 0 {
+                physicalMemoryBytes = total
+            }
         }
+        metrics.memoryTotalBytes = physicalMemoryBytes
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let status = withUnsafeMutablePointer(to: &stats) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+                host_statistics64(hostPort, HOST_VM_INFO64, $0, &count)
             }
         }
-        let pageSize = getpagesize()
         if status == KERN_SUCCESS, pageSize > 0,
            let lastOffset = MemoryLayout<vm_statistics64>.offset(of: \.internal_page_count),
            Int(count) * MemoryLayout<integer_t>.size >= lastOffset + MemoryLayout<natural_t>.size {
@@ -242,11 +252,13 @@ final class SystemMetricsSampler {
             metrics.memoryCachedBytes = MemoryCalculations.cachedBytes(
                 externalPages: UInt64(stats.external_page_count), purgeablePages: purgeable, pageSize: page)
         }
-        var swap = xsw_usage()
-        size = MemoryLayout<xsw_usage>.size
-        if sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0, size == MemoryLayout<xsw_usage>.size {
-            metrics.swapUsedBytes = swap.xsu_used
-            metrics.swapTotalBytes = swap.xsu_total
+        if includeSwap {
+            var swap = xsw_usage()
+            var size = MemoryLayout<xsw_usage>.size
+            if sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0, size == MemoryLayout<xsw_usage>.size {
+                metrics.swapUsedBytes = swap.xsu_used
+                metrics.swapTotalBytes = swap.xsu_total
+            }
         }
         metrics.memoryPressure = Self.memoryPressure(Self.intSysctl("kern.memorystatus_vm_pressure_level"))
     }
@@ -308,9 +320,9 @@ final class SystemMetricsSampler {
               let diskRegistryIDs, diskRegistryIDs.count == diskServices.count else { return nil }
         var counters: [UInt64: ByteCounters] = [:]
         for (service, id) in zip(diskServices, diskRegistryIDs) {
-            guard let stats = IORegistryEntryCreateCFProperty(service, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
-                  let read = stats["Bytes (Read)"] as? NSNumber,
-                  let written = stats["Bytes (Write)"] as? NSNumber else { return nil }
+            guard let stats = IORegistryEntryCreateCFProperty(service, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSDictionary,
+                  let read = stats.object(forKey: "Bytes (Read)") as? NSNumber,
+                  let written = stats.object(forKey: "Bytes (Write)") as? NSNumber else { return nil }
             counters[id] = ByteCounters(read: read.uint64Value, written: written.uint64Value)
         }
         return counters
@@ -359,8 +371,8 @@ final class SystemMetricsSampler {
 
     private func primaryInterface() -> String? {
         for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
-            if let state = SCDynamicStoreCopyValue(nil, key as CFString) as? [String: Any],
-               let name = state["PrimaryInterface"] as? String { return name }
+            if let state = SCDynamicStoreCopyValue(nil, key as CFString) as? NSDictionary,
+               let name = state.object(forKey: "PrimaryInterface") as? String { return name }
         }
         return nil
     }
@@ -368,8 +380,8 @@ final class SystemMetricsSampler {
     private func readGPUUsage() -> Double? {
         guard let gpuServices else { return nil }
         for service in gpuServices {
-            guard let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
-                  let number = stats["Device Utilization %"] as? NSNumber else { continue }
+            guard let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSDictionary,
+                  let number = stats.object(forKey: "Device Utilization %") as? NSNumber else { continue }
             let value = number.doubleValue
             if value.isFinite, (0...100).contains(value) { return value }
         }
