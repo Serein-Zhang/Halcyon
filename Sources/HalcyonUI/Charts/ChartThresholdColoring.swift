@@ -22,14 +22,7 @@ package struct ChartThresholdColoring: Equatable {
     }
 
     func resolvedColors(appearance: NSAppearance) -> (below: NSColor, above: NSColor) {
-        func resolve(_ color: Color) -> NSColor {
-            var resolved = NSColor(color)
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = resolved.usingColorSpace(.sRGB) ?? resolved
-            }
-            return resolved
-        }
-        return (resolve(below), resolve(above))
+        ChartThresholdColorResolutionCache.shared.colors(for: self, appearance: appearance)
     }
 
     func resolvedColor(at value: Double, appearance: NSAppearance) -> NSColor {
@@ -47,5 +40,91 @@ package struct ChartThresholdColoring: Equatable {
             fraction = min(1, max(0, (value - (threshold - width)) / (2 * width)))
         }
         return OKLabColor.interpolate(from: lower, to: upper, fraction: fraction) ?? lower
+    }
+}
+struct ChartAppearanceCacheKey: Equatable {
+    let appearanceName: String
+    let paletteAppearanceName: String
+    let themeID: String
+
+    init(_ appearance: NSAppearance) {
+        appearanceName = appearance.name.rawValue
+        paletteAppearanceName =
+            appearance.bestMatch(from: Self.paletteAppearances)?.rawValue ?? appearance.name.rawValue
+        themeID = ThemeRegistry.activeThemeID.rawValue
+    }
+
+    private static let paletteAppearances: [NSAppearance.Name] = [
+        .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ]
+}
+
+private final class ChartThresholdColorResolutionCache: @unchecked Sendable {
+    static let shared = ChartThresholdColorResolutionCache()
+
+    private struct Entry {
+        let coloring: ChartThresholdColoring
+        let appearance: ChartAppearanceCacheKey
+        let below: NSColor
+        let above: NSColor
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func colors(
+        for coloring: ChartThresholdColoring, appearance: NSAppearance
+    ) -> (below: NSColor, above: NSColor) {
+        let appearanceKey = ChartAppearanceCacheKey(appearance)
+        if let cached = cachedEntry(for: coloring, appearance: appearanceKey) {
+            return (cached.below, cached.above)
+        }
+
+        let colors = (
+            below: resolve(coloring.below, appearance: appearance),
+            above: resolve(coloring.above, appearance: appearance)
+        )
+        store(
+            Entry(
+                coloring: coloring, appearance: appearanceKey,
+                below: colors.below, above: colors.above))
+        return colors
+    }
+
+    private func resolve(_ color: Color, appearance: NSAppearance) -> NSColor {
+        var resolved = NSColor(color)
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = resolved.usingColorSpace(.sRGB) ?? resolved
+        }
+        return resolved
+    }
+
+    private func cachedEntry(
+        for coloring: ChartThresholdColoring, appearance: ChartAppearanceCacheKey
+    ) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = entries.firstIndex(where: {
+            $0.coloring == coloring && $0.appearance == appearance
+        }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: 0)
+        return entry
+    }
+
+    private func store(_ entry: Entry) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let index = entries.firstIndex(where: {
+            $0.coloring == entry.coloring && $0.appearance == entry.appearance
+        }) {
+            let existing = entries.remove(at: index)
+            entries.insert(existing, at: 0)
+            return
+        }
+        entries.insert(entry, at: 0)
+        if entries.count > 12 {
+            entries.removeLast()
+        }
     }
 }

@@ -51,7 +51,7 @@ package struct RollingNumberText: NSViewRepresentable {
 
     /// Baseline from the top of the measured line box, matching NSFont's glyph metrics.
     package var firstTextBaseline: CGFloat {
-        NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight).ascender
+        RollingNumberTextView.firstTextBaseline(size: size, weight: weight)
     }
 }
 
@@ -64,6 +64,15 @@ package final class RollingNumberTextView: NSView {
         var height: CGFloat = 0
         var tracking: CGFloat = 0
     }
+    private struct FontMetrics {
+        var firstTextBaseline: CGFloat
+        var lineHeight: CGFloat
+    }
+
+    private struct FontRecord {
+        var font: CTFont
+        var metrics: FontMetrics
+    }
     private struct FontKey: Hashable {
         var size: CGFloat
         var weight: CGFloat
@@ -75,12 +84,18 @@ package final class RollingNumberTextView: NSView {
         var font: FontKey
     }
 
+    private enum TextWidthKind: Hashable {
+        case glyphs
+        case typographic
+    }
+
     private struct TextWidthKey: Hashable {
         var text: String
         var font: FontKey
+        var kind: TextWidthKind
     }
 
-    private static var fontCache: [FontKey: CTFont] = [:]
+    private static var fontCache: [FontKey: FontRecord] = [:]
     private static var glyphWidthCache: [GlyphWidthKey: CGFloat] = [:]
     private static var textWidthCache: [TextWidthKey: CGFloat] = [:]
 
@@ -189,11 +204,28 @@ package final class RollingNumberTextView: NSView {
         let overlapCount = min(characters.count, nextCharacters.count)
         let removedCount = characters.count - overlapCount
         let addedCount = nextCharacters.count - overlapCount
-        let nextMetrics = fontChanged || textChanged
-            ? Self.metrics(for: text, size: size, weight: weight) : metrics
-        let resolvedColor = resolve(color)
-        let colorChanged = currentColor.map { $0 != resolvedColor } ?? true
         let nextDirectionValue = Self.numericValue(in: text, preferred: numericValue)
+
+        if isConfigured && !textChanged && !fontChanged && configuredColor == color {
+            let shouldCancelExisting =
+                !surfaceIsActive || !isWindowVisible || (reduceMotion && !self.reduceMotion)
+            self.surfaceIsActive = surfaceIsActive
+            self.reduceMotion = reduceMotion
+            directionValue = nextDirectionValue
+            if shouldCancelExisting { cancelTransitions() }
+            return
+        }
+
+        let nextMetrics = fontChanged || textChanged
+            ? Self.metrics(for: nextCharacters, size: size, weight: weight) : metrics
+        let colorUnchanged = isConfigured && configuredColor == color
+        let resolvedColor: CGColor
+        if colorUnchanged, let cachedColor = currentColor {
+            resolvedColor = cachedColor
+        } else {
+            resolvedColor = resolve(color)
+        }
+        let colorChanged = currentColor.map { $0 != resolvedColor } ?? true
         let direction = Self.direction(from: directionValue, to: nextDirectionValue)
         let mayRoll =
             isConfigured && textChanged && !fontChanged
@@ -334,17 +366,30 @@ package final class RollingNumberTextView: NSView {
     }
 
 
-    static func measureWidth(text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+    static func firstTextBaseline(size: CGFloat, weight: NSFont.Weight) -> CGFloat {
         let key = FontKey(size: size, weight: weight.rawValue, monospacedDigits: true)
-        let font = systemFont(for: key)
+        return fontMetrics(for: key).firstTextBaseline
+    }
+
+    static func measureWidth(text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+        let fontKey = FontKey(size: size, weight: weight.rawValue, monospacedDigits: true)
+        let cacheKey = TextWidthKey(text: text, font: fontKey, kind: .glyphs)
+        if let width = textWidthCache[cacheKey] { return width }
+
+        let font = systemFont(for: fontKey)
         let tracking: CGFloat = size >= 40 ? -0.5 : 0
         var width: CGFloat = 0
         var count = 0
         for character in text {
-            width += glyphWidth(for: character, font: font, key: key)
+            width += glyphWidth(for: character, font: font, key: fontKey)
             count += 1
         }
-        return count == 0 ? 0 : width + tracking * CGFloat(count - 1)
+        let measuredWidth = count == 0 ? 0 : width + tracking * CGFloat(count - 1)
+        if textWidthCache.count >= 64 {
+            textWidthCache.removeAll(keepingCapacity: true)
+        }
+        textWidthCache[cacheKey] = measuredWidth
+        return measuredWidth
     }
 
     static func measureTextWidth(
@@ -352,7 +397,7 @@ package final class RollingNumberTextView: NSView {
     ) -> CGFloat {
         let fontKey = FontKey(
             size: size, weight: weight.rawValue, monospacedDigits: monospacedDigits)
-        let key = TextWidthKey(text: text, font: fontKey)
+        let key = TextWidthKey(text: text, font: fontKey, kind: .typographic)
         if let width = textWidthCache[key] { return width }
         let width = typographicWidth(of: text, font: systemFont(for: fontKey))
         if textWidthCache.count >= 64 {
@@ -363,9 +408,8 @@ package final class RollingNumberTextView: NSView {
     }
 
     static func lineHeight(size: CGFloat, weight: NSFont.Weight) -> CGFloat {
-        let font = systemFont(
-            for: FontKey(size: size, weight: weight.rawValue, monospacedDigits: true))
-        return CTFontGetAscent(font) + CTFontGetDescent(font)
+        let key = FontKey(size: size, weight: weight.rawValue, monospacedDigits: true)
+        return fontMetrics(for: key).lineHeight
     }
 
     private var contentsScale: CGFloat {
@@ -378,10 +422,11 @@ package final class RollingNumberTextView: NSView {
             && window?.occlusionState.contains(.visible) == true
     }
 
-    private static func metrics(for text: String, size: CGFloat, weight: NSFont.Weight) -> Metrics {
+    private static func metrics(for characters: [Character], size: CGFloat, weight: NSFont.Weight)
+        -> Metrics
+    {
         let key = FontKey(size: size, weight: weight.rawValue, monospacedDigits: true)
         let font = systemFont(for: key)
-        let characters = Array(text)
         var result = Metrics()
         result.tracking = size >= 40 ? -0.5 : 0
         result.widths.reserveCapacity(characters.count)
@@ -394,21 +439,34 @@ package final class RollingNumberTextView: NSView {
             cursor += width + result.tracking
         }
         result.width = characters.isEmpty ? 0 : cursor - result.tracking
-        result.height = CTFontGetAscent(font) + CTFontGetDescent(font)
+        result.height = fontMetrics(for: key).lineHeight
         return result
     }
 
-    private static func systemFont(for key: FontKey) -> CTFont {
-        if let font = fontCache[key] { return font }
+    private static func fontRecord(for key: FontKey) -> FontRecord {
+        if let record = fontCache[key] { return record }
         let font: NSFont = key.monospacedDigits
             ? .monospacedDigitSystemFont(ofSize: key.size, weight: NSFont.Weight(rawValue: key.weight))
             : .systemFont(ofSize: key.size, weight: NSFont.Weight(rawValue: key.weight))
         let coreTextFont = font as CTFont
+        let record = FontRecord(
+            font: coreTextFont,
+            metrics: FontMetrics(
+                firstTextBaseline: font.ascender,
+                lineHeight: CTFontGetAscent(coreTextFont) + CTFontGetDescent(coreTextFont)))
         if fontCache.count >= 32 {
             fontCache.removeAll(keepingCapacity: true)
         }
-        fontCache[key] = coreTextFont
-        return coreTextFont
+        fontCache[key] = record
+        return record
+    }
+
+    private static func fontMetrics(for key: FontKey) -> FontMetrics {
+        fontRecord(for: key).metrics
+    }
+
+    private static func systemFont(for key: FontKey) -> CTFont {
+        fontRecord(for: key).font
     }
 
     private static func glyphWidth(for character: Character, font: CTFont, key: FontKey) -> CGFloat {

@@ -178,7 +178,8 @@ extension ChartPlaybackView {
             }
             let duration = endsAt - now
             let fps = ChartPlaybackPlan.frameRate(
-                pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)))
+                pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)),
+                isKeyWindow: window?.isKeyWindow == true)
             let motion = CAKeyframeAnimation(keyPath: "transform")
             motion.values = uniqueWallTimes.enumerated().map { index, wall in
                 let value = index == 0 && !plan.reanchors

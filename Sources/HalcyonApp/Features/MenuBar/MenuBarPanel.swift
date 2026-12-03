@@ -52,29 +52,24 @@ struct MenuBarPanel: View {
     static func temperaturePoints(in history: TelemetryHistory, unit: TemperatureUnit)
         -> [SeriesPoint]
     {
-        guard let end = history.latest?.date else { return [] }
-        let source = TelemetryHistory.series(
-            history.samples(since: end.addingTimeInterval(-30 * 60)),
+        guard let latest = history.latest else { return [] }
+        let cutoff = latest.date.addingTimeInterval(-30 * 60)
+        let source = latest.temperatureSource
+        let series = TelemetryHistory.series(
+            history.samples(since: cutoff),
             maximumGap: max(history.intervalSeconds * 2, 4)
-        ) { $0.temperature.map(unit.value(fromCelsius:)) }
-        var points = TelemetryHistory.downsample(source, maximumCount: 160)
-        if let first = source.first, !points.isEmpty {
+        ) { sample in
+            guard sample.temperatureSource == source else { return nil }
+            return sample.temperature.map(unit.value(fromCelsius:))
+        }
+        var points = TelemetryHistory.downsample(series, maximumCount: 160)
+        if let first = series.first, !points.isEmpty {
             points[0] = first
         }
-        if let latest = source.last, !points.isEmpty {
+        if let latest = series.last, !points.isEmpty {
             points[points.count - 1] = latest
         }
         return points
-    }
-
-    static func highestTemperature(in snapshot: HardwareSnapshot?) -> TemperatureReading? {
-        var highest = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0 : nil }
-        for sensor in snapshot?.sensors ?? [] where sensor.celsius.isFinite {
-            if sensor.celsius > (highest?.celsius ?? -.infinity) {
-                highest = TemperatureReading(label: sensor.name, celsius: sensor.celsius)
-            }
-        }
-        return highest
     }
 
     static func durationLabel(for seconds: TimeInterval) -> String {
@@ -234,10 +229,7 @@ struct PanelStatusGlow: View {
 
     var body: some View {
         let assessment = statusAssessmentUpdates.value
-        // 主温度取值点
-        let temperature = snapshotUpdates.value?.temperature.flatMap {
-            $0.celsius.isFinite ? $0.celsius : nil
-        }
+        let temperature = PrimaryTemperatureDisplay.celsius(snapshotUpdates.value)
         AmbientGlow(
             temperature: temperature,
             fallback: PanelStatusAppearance.color(for: assessment),
@@ -272,7 +264,7 @@ private struct PanelHeader: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.tail)
-                .help(reason)
+                .help(String(localized: "状态词与高温判断按固定芯片温度。\(reason)"))
         }
     }
 }
@@ -314,8 +306,8 @@ private struct PanelReadoutStrip: View {
 
     var body: some View {
         let snapshot = snapshotUpdates.value
-        let reading = MenuBarPanel.highestTemperature(in: snapshot)
-        let celsius = reading?.celsius
+        let temperatureTitle = PrimaryTemperatureDisplay.title(snapshot)
+        let celsius = PrimaryTemperatureDisplay.celsius(snapshot)
         let cpu = snapshot?.cpuUsage.flatMap { $0.isFinite && (0...1).contains($0) ? $0 : nil }
         let rpm = snapshot?.fanList.compactMap {
             $0.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
@@ -323,7 +315,7 @@ private struct PanelReadoutStrip: View {
         let fanDetails = fanDescription(snapshot)
         return HStack(alignment: .center, spacing: 0) {
             PanelReading(
-                label: String(localized: "温度"), title: String(localized: "最高温度"),
+                label: temperatureTitle, title: String(localized: "主温度"),
                 value: celsius.map {
                     DisplayFormat.temperatureValue($0, unit: unit, fractionDigits: 0)
                 },
@@ -332,7 +324,7 @@ private struct PanelReadoutStrip: View {
                     ?? DesignTokens.Colors.textTertiary,
                 page: .sensors
             )
-            .help(reading?.label ?? String(localized: "不可用"))
+            .help(temperatureTitle)
             HairlineDivider(.vertical).frame(height: 36)
             PanelReading(
                 label: String(localized: "CPU 占用"), title: "CPU",
@@ -374,15 +366,19 @@ private struct PanelTemperatureTrend: View {
     @State private var seriesCache = PanelTemperatureSeriesCache()
 
     var body: some View {
-        let latestDate = historyUpdates.value.latest?.date
-        let caption = captionValue
+        let history = historyUpdates.value
+        let latestDate = history.latest?.date
+        let source = history.latest?.temperatureSource
+        let sourceTitle = source?.title ?? DisplayFormat.unavailable
+        let caption = captionValue(history: history)
         GeometryReader { geometry in
             let maximumPointCount = max(
                 2, Int((geometry.size.width * displayScale).rounded(.down)))
             Group {
                 if isPanelVisible {
                     trend(
-                        history: historyUpdates.value,
+                        history: history,
+                        source: source,
                         points: seriesCache.points,
                         caption: caption)
                 } else {
@@ -391,6 +387,9 @@ private struct PanelTemperatureTrend: View {
             }
             .onAppear { refresh(maximumPointCount: maximumPointCount) }
             .onChange(of: latestDate) { _ in
+                refresh(maximumPointCount: maximumPointCount)
+            }
+            .onChange(of: source) { _ in
                 refresh(maximumPointCount: maximumPointCount)
             }
             .onChange(of: isPanelVisible) { visible in
@@ -404,28 +403,36 @@ private struct PanelTemperatureTrend: View {
             }
         }
         .frame(height: 63)
-        .help(String(localized: "主温度在已采样时段内的变化，最长显示 30 分钟。"))
+        .help(
+            String(
+                localized:
+                    "主温度（\(sourceTitle)）在已采样时段内的变化，最长显示 30 分钟。"
+            ))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("主温度变化")
+        .accessibilityLabel(String(localized: "主温度变化（\(sourceTitle)）"))
         .accessibilityValue(caption)
     }
 
-    private var captionValue: String {
+    private func captionValue(history: TelemetryHistory) -> String {
+        let latest = history.latest
+        let sourceTitle = latest?.temperatureSource.title ?? DisplayFormat.unavailable
         guard isPanelVisible, seriesCache.pointCount > 0 else {
-            return String(localized: "暂无数据")
+            return String(localized: "主温度（\(sourceTitle)） · 暂无数据")
         }
-        let history = historyUpdates.value
-        let end = history.latest?.date ?? Date()
+        let end = latest?.date ?? Date()
         let start = end.addingTimeInterval(-30 * 60)
-        let celsius = history.latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
+        let celsius = latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
         let span = end.timeIntervalSince(max(start, seriesCache.firstPointDate ?? end))
         let duration = MenuBarPanel.durationLabel(for: span)
         return String(
-            localized: "主温度 \(DisplayFormat.temperature(celsius, unit: unit)) · 近 \(duration)")
+            localized:
+                "主温度（\(sourceTitle)） \(DisplayFormat.temperature(celsius, unit: unit)) · 近 \(duration)"
+        )
     }
 
     private func trend(
-        history: TelemetryHistory, points: [SeriesPoint], caption: String
+        history: TelemetryHistory, source: PrimaryTemperatureSource?, points: [SeriesPoint],
+        caption: String
     ) -> some View {
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-30 * 60)
@@ -437,8 +444,9 @@ private struct PanelTemperatureTrend: View {
                     ?? DesignTokens.Colors.textTertiary,
                 minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75, fitsDataSpan: true,
                 coloring: .temperature(threshold: unit.value(
-                    fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold))
+                    fromCelsius: TemperatureChartThreshold.celsius))
             )
+            .id(source)
             .frame(height: 48)
             .environment(\.surfaceIsActive, isPanelVisible)
             HStack {
@@ -727,6 +735,7 @@ private struct PanelFavoriteSensorRow: View, @preconcurrency Equatable {
 private struct PanelTemperatureSeriesCache {
     private var buffer = PanelTrendPointBuffer(capacity: 2)
     private var configuredUnit: String?
+    private var configuredSource: PrimaryTemperatureSource?
     private var configuredInterval: TimeInterval?
     private var bucketSize = 1
     private var bucketCount = 0
@@ -795,31 +804,33 @@ private struct PanelTemperatureSeriesCache {
         let maximumPointCount = max(2, maximumPointCount)
         guard let latest = history.latest else {
             reset(
-                maximumPointCount: maximumPointCount, unit: unit,
+                maximumPointCount: maximumPointCount, unit: unit, source: nil,
                 interval: history.intervalSeconds)
             return
         }
+        let source = latest.temperatureSource
         let cutoff = latest.date.addingTimeInterval(-30 * 60)
         let mustRebuild = !isConfigured
             || configuredUnit != unit.rawValue
+            || configuredSource != source
             || configuredInterval != history.intervalSeconds
             || buffer.capacity != maximumPointCount
             || latestSourceDate.map { $0 > latest.date || $0 < cutoff } == true
 
         if mustRebuild {
             reset(
-                maximumPointCount: maximumPointCount, unit: unit,
+                maximumPointCount: maximumPointCount, unit: unit, source: source,
                 interval: history.intervalSeconds)
             append(
-                history.samples(since: cutoff), unit: unit,
+                history.samples(since: cutoff), source: source, unit: unit,
                 interval: history.intervalSeconds)
         } else if let latestSourceDate {
             append(
                 history.samples(since: max(cutoff, latestSourceDate)),
-                unit: unit, interval: history.intervalSeconds)
+                source: source, unit: unit, interval: history.intervalSeconds)
         } else {
             append(
-                history.samples(since: cutoff), unit: unit,
+                history.samples(since: cutoff), source: source, unit: unit,
                 interval: history.intervalSeconds)
         }
         buffer.removePoints(before: cutoff)
@@ -830,10 +841,12 @@ private struct PanelTemperatureSeriesCache {
     }
 
     private mutating func reset(
-        maximumPointCount: Int, unit: TemperatureUnit, interval: TimeInterval
+        maximumPointCount: Int, unit: TemperatureUnit, source: PrimaryTemperatureSource?,
+        interval: TimeInterval
     ) {
         buffer = PanelTrendPointBuffer(capacity: maximumPointCount)
         configuredUnit = unit.rawValue
+        configuredSource = source
         configuredInterval = interval
         let safeInterval = interval.isFinite && interval > 0 ? interval : 1
         let estimatedCount = min(30 * 60 / safeInterval + 1, 1_000_000)
@@ -851,21 +864,25 @@ private struct PanelTemperatureSeriesCache {
     }
 
     private mutating func append(
-        _ samples: [TelemetrySample], unit: TemperatureUnit, interval: TimeInterval
+        _ samples: [TelemetrySample], source: PrimaryTemperatureSource, unit: TemperatureUnit,
+        interval: TimeInterval
     ) {
         for sample in samples where latestSourceDate.map({ sample.date > $0 }) ?? true {
-            append(sample, unit: unit, interval: interval)
+            append(sample, source: source, unit: unit, interval: interval)
         }
     }
 
     private mutating func append(
-        _ sample: TelemetrySample, unit: TemperatureUnit, interval: TimeInterval
+        _ sample: TelemetrySample, source: PrimaryTemperatureSource, unit: TemperatureUnit,
+        interval: TimeInterval
     ) {
         let maximumGap = max(interval * 2, 4)
         let gap = latestSourceDate.map {
             sample.date.timeIntervalSince($0) > maximumGap
         } ?? false
-        guard let celsius = sample.temperature, celsius.isFinite else {
+        guard sample.temperatureSource == source,
+            let celsius = sample.temperature, celsius.isFinite
+        else {
             finishBucket(preservingLatest: true)
             latestPoint = nil
             latestSourceDate = sample.date

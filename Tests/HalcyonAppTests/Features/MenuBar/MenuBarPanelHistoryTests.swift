@@ -57,6 +57,28 @@ struct MenuBarPanelHistoryTests {
             in: TelemetryHistory(historyMinutes: 30, intervalSeconds: 2), unit: .celsius).isEmpty)
     }
 
+    @Test func samplesFromOtherTemperatureSourcesBreakTheCurrentSeries() {
+        var history = TelemetryHistory(historyMinutes: 30, intervalSeconds: 2)
+        let sources: [PrimaryTemperatureSource] = [
+            .chipMaximum, .chipMaximum, .allMaximum, .allMaximum, .chipMaximum, .chipMaximum,
+        ]
+        for (index, source) in sources.enumerated() {
+            let celsius = 50 + Double(index)
+            history.record(HardwareSnapshot(
+                model: "Mac", pressure: .nominal,
+                temperature: TemperatureReading(label: "Chip", celsius: celsius),
+                fans: .fanless,
+                sensors: [TemperatureSensor(
+                    id: "soc", name: "SoC", source: "PMU tdie", group: .soc, celsius: celsius)],
+                primaryTemperatureSource: source,
+                sampledAt: Date(timeIntervalSinceReferenceDate: Double(index) * 2)))
+        }
+
+        let points = MenuBarPanel.temperaturePoints(in: history, unit: .celsius)
+        #expect(points.map(\.value) == [50, 51, 54, 55])
+        #expect(points.map(\.segment) == [0, 0, 1, 1])
+    }
+
     @Test func durationLabelUsesLocalizedMinuteAndHourFormatting() {
         #expect(MenuBarPanel.durationLabel(for: 30) == String(localized: "1 分钟"))
         #expect(MenuBarPanel.durationLabel(for: 15 * 60) == String(localized: "15 分钟"))

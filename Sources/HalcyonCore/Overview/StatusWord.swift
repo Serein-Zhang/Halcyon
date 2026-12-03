@@ -155,7 +155,7 @@ package enum StatusWordCalculator {
             current: temperature, threshold: sustainedCriticalTemperatureThreshold, inclusive: true,
             value: { $0.fixedTemperature })
         {
-            return .elevated(reason: String(localized: "温度持续达到 95 °C，请立即检查负载与散热。"))
+            return .elevated(reason: String(localized: "固定芯片温度持续达到 95 °C，请立即检查负载与散热。"))
         }
 
         if let fanWord {
@@ -181,7 +181,7 @@ package enum StatusWordCalculator {
             in: history, endingAt: now, duration: sustainedTemperatureInterval,
             current: temperature, threshold: sustainedTemperatureThreshold, value: { $0.fixedTemperature })
         {
-            return .attention(reason: String(localized: "温度持续偏高，请检查当前负载与散热。"))
+            return .attention(reason: String(localized: "固定芯片温度持续偏高，请检查当前负载与散热。"))
         }
 
         let pressureUnknown = snapshot.pressure == .unknown

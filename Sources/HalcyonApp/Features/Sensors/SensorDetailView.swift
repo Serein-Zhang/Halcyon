@@ -235,7 +235,8 @@ private struct SensorDetailHistoryCard: View {
                     date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
             }
         let statistics = history.sensorStatistics[sensor.id]
-        let effectiveThreshold = thresholdCelsius ?? 75
+        let effectiveThreshold = thresholdCelsius ?? TemperatureChartThreshold.celsius
+        let displayThreshold = unit.value(fromCelsius: effectiveThreshold)
         let current = values.last.flatMap {
             $0.date == history.latest?.date ? $0.celsius : nil
         }
@@ -278,12 +279,12 @@ private struct SensorDetailHistoryCard: View {
                     id: sensor.id, name: String(localized: "当前"),
                     color: current.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                         ?? DesignTokens.Colors.textTertiary,
-                    points: points)],
+                    points: points, coloring: .temperature(threshold: displayThreshold))],
                 domain: window.domain,
                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
                 axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-                threshold: unit.value(fromCelsius: effectiveThreshold),
+                threshold: displayThreshold,
                 height: 200, startLabel: window.startLabel)
         } footer: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
@@ -291,7 +292,7 @@ private struct SensorDetailHistoryCard: View {
                     Text("虚线为该传感器的提醒阈值 \(DisplayFormat.temperature(effectiveThreshold, unit: unit, fractionDigits: 0))，曲线接近时显示。")
                         .monitoringFootnote()
                 } else {
-                    Text("虚线为注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，与提醒无关，曲线接近时显示。")
+                    Text(String(localized: "虚线为统一注意阈值 \(DisplayFormat.temperature(effectiveThreshold, unit: unit, fractionDigits: 0))，与提醒无关，曲线接近时显示。"))
                         .monitoringFootnote()
                 }
                 Text(String(localized: "单传感器原始读数只保存在内存中；长历史归档不保存这些明细。", defaultValue: "Per-sensor raw readings are kept only in memory and are not included in the long-history archive."))

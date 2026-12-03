@@ -126,7 +126,9 @@ extension ChartPlaybackView {
         animation.keyTimes = times
         animation.duration = duration
         animation.calculationMode = .linear
-        let fps = ChartPlaybackPlan.frameRate(pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)))
+        let fps = ChartPlaybackPlan.frameRate(
+            pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)),
+            isKeyWindow: window?.isKeyWindow == true)
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 12, maximum: fps, preferred: fps)
         layer.add(animation, forKey: "revealPlayback")
     }
@@ -276,7 +278,8 @@ extension ChartPlaybackView {
             }
         }
         let fps = ChartPlaybackPlan.frameRate(
-            pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)))
+            pixelsPerSecond: pixelsPerSecond(at: plan.time(at: now)),
+            isKeyWindow: window?.isKeyWindow == true)
         let animation = CAKeyframeAnimation(keyPath: "position")
         animation.values = positions
         animation.keyTimes = keyTimes
@@ -310,14 +313,15 @@ extension ChartPlaybackView {
         for line in lines {
             guard let trace = traces[line.id] else { continue }
             let color = resolved(line.color)
-            trace.history.strokeColor = color.cgColor
-            trace.settling.strokeColor = color.cgColor
-            trace.reveal.strokeColor = color.cgColor
+            let cgColor = color.cgColor
+            setStrokeColor(trace.history, to: cgColor)
+            setStrokeColor(trace.settling, to: cgColor)
+            setStrokeColor(trace.reveal, to: cgColor)
             if let coloring = line.coloring {
-                trace.history.isHidden = true
-                trace.settling.isHidden = true
-                trace.reveal.isHidden = true
-                trace.colorGradient.isHidden = false
+                setHidden(trace.history, true)
+                setHidden(trace.settling, true)
+                setHidden(trace.reveal, true)
+                setHidden(trace.colorGradient, false)
                 let lineStops = gradientStops(for: coloring, area: false)
                 setGradient(
                     trace.colorGradient, stops: lineStops, morphFrom: oldRange, animating: animating)
@@ -335,21 +339,28 @@ extension ChartPlaybackView {
                     coloring.resolvedColor(at: $0, appearance: effectiveAppearance)
                 } ?? color
                 if trace.dot.animation(forKey: "endpointColorPlayback") == nil {
-                    trace.halo.fillColor = current.withAlphaComponent(current.alphaComponent * 0.30).cgColor
-                    trace.dot.fillColor = current.cgColor
+                    let haloColor = current.withAlphaComponent(current.alphaComponent * 0.30).cgColor
+                    setFillColor(trace.halo, to: haloColor)
+                    setFillColor(trace.dot, to: current.cgColor)
                 }
             } else {
-                trace.history.isHidden = false
-                trace.settling.isHidden = false
-                trace.reveal.isHidden = false
-                trace.colorGradient.isHidden = true
-                trace.gradient.colors = [
-                    color.withAlphaComponent(0.22).cgColor, color.withAlphaComponent(0).cgColor,
-                ]
-                trace.gradient.locations = nil
+                setHidden(trace.history, false)
+                setHidden(trace.settling, false)
+                setHidden(trace.reveal, false)
+                setHidden(trace.colorGradient, true)
+                setGradientColors(
+                    trace.gradient,
+                    to: [
+                        color.withAlphaComponent(0.22).cgColor,
+                        color.withAlphaComponent(0).cgColor,
+                    ])
+                if trace.gradient.locations != nil {
+                    trace.gradient.locations = nil
+                }
                 if trace.dot.animation(forKey: "endpointColorPlayback") == nil {
-                    trace.halo.fillColor = color.withAlphaComponent(color.alphaComponent * 0.30).cgColor
-                    trace.dot.fillColor = color.cgColor
+                    let haloColor = color.withAlphaComponent(color.alphaComponent * 0.30).cgColor
+                    setFillColor(trace.halo, to: haloColor)
+                    setFillColor(trace.dot, to: cgColor)
                 }
             }
         }
@@ -357,52 +368,60 @@ extension ChartPlaybackView {
     }
 
     private func resolved(_ color: NSColor) -> NSColor {
-        var result = color
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            result = result.usingColorSpace(.sRGB) ?? result
-        }
-        return result
+        ChartPlaybackResolvedColorCache.shared.resolved(color, appearance: effectiveAppearance)
     }
 
     private func gradientStops(
         for coloring: ChartThresholdColoring, area: Bool
     ) -> (colors: [CGColor], locations: [NSNumber]) {
+        let currentRange = range
         let height = max(1, bounds.height)
-        let plotHeight = max(1, bounds.height - 12)
-        let span = max(1e-12, range.upperBound - range.lowerBound)
-        let threshold = coloring.threshold.isFinite ? coloring.threshold : range.lowerBound
-        let transition = coloring.transition.isFinite ? max(0, coloring.transition) : 0
-        let halfWidth = transition > 0 ? transition : span / Double(plotHeight)
+        let appearance = effectiveAppearance
+        let key = ChartGradientStopsKey(
+            coloring: coloring,
+            range: currentRange,
+            height: height,
+            area: area,
+            appearance: ChartAppearanceCacheKey(appearance))
 
-        func value(at y: CGFloat) -> Double {
-            let plotY = min(max(y - 6, 0), plotHeight)
-            return range.upperBound - Double(plotY / plotHeight) * span
+        return ChartGradientStopsCache.shared.stops(for: key) {
+            let plotHeight = max(1, height - 12)
+            let span = max(1e-12, currentRange.upperBound - currentRange.lowerBound)
+            let threshold = coloring.threshold.isFinite ? coloring.threshold : currentRange.lowerBound
+            let transition = coloring.transition.isFinite ? max(0, coloring.transition) : 0
+            let halfWidth = transition > 0 ? transition : span / Double(plotHeight)
+
+            func value(at y: CGFloat) -> Double {
+                let plotY = min(max(y - 6, 0), plotHeight)
+                return currentRange.upperBound - Double(plotY / plotHeight) * span
+            }
+
+            var colors: [CGColor] = []
+            var locations: [NSNumber] = []
+            colors.reserveCapacity(34)
+            locations.reserveCapacity(34)
+
+            func appendStop(at y: CGFloat) {
+                let boundedY = min(max(y, 0), height)
+                let color = coloring.resolvedColor(
+                    at: value(at: boundedY), appearance: appearance)
+                let opacity = area
+                    ? 0.22 * max(0, 1 - max(0, boundedY - 6) / plotHeight)
+                    : color.alphaComponent
+                colors.append(color.withAlphaComponent(opacity).cgColor)
+                locations.append(NSNumber(value: Double(boundedY / height)))
+            }
+
+            appendStop(at: 0)
+            for index in 0...31 {
+                let fraction = Double(index) / 31
+                let sample = threshold + halfWidth - 2 * halfWidth * fraction
+                let y = 6 + CGFloat((currentRange.upperBound - sample) / span) * plotHeight
+                appendStop(at: y)
+            }
+            appendStop(at: height)
+            return (colors, locations)
         }
-
-        var colors: [CGColor] = []
-        var locations: [NSNumber] = []
-        colors.reserveCapacity(34)
-        locations.reserveCapacity(34)
-
-        func appendStop(at y: CGFloat) {
-            let boundedY = min(max(y, 0), height)
-            let color = coloring.resolvedColor(at: value(at: boundedY), appearance: effectiveAppearance)
-            let opacity = area
-                ? 0.22 * max(0, 1 - max(0, boundedY - 6) / plotHeight)
-                : color.alphaComponent
-            colors.append(color.withAlphaComponent(opacity).cgColor)
-            locations.append(NSNumber(value: Double(boundedY / height)))
-        }
-
-        appendStop(at: 0)
-        for index in 0...31 {
-            let fraction = Double(index) / 31
-            let sample = threshold + halfWidth - 2 * halfWidth * fraction
-            let y = 6 + CGFloat((range.upperBound - sample) / span) * plotHeight
-            appendStop(at: y)
-        }
-        appendStop(at: height)
-        return (colors, locations)
     }
 
     private func setGradient(
@@ -413,8 +432,12 @@ extension ChartPlaybackView {
     ) {
         let previous = layer.presentation()?.locations ?? layer.locations
         layer.removeAnimation(forKey: "thresholdLocationMorph")
-        layer.colors = stops.colors
-        layer.locations = stops.locations
+        if !gradientColorsEqual(layer.colors, to: stops.colors) {
+            layer.colors = stops.colors
+        }
+        if layer.locations != stops.locations {
+            layer.locations = stops.locations
+        }
         guard animating, oldRange != nil, let previous, previous.count == stops.locations.count else { return }
         let animation = CABasicAnimation(keyPath: "locations")
         animation.fromValue = previous
@@ -452,6 +475,149 @@ extension ChartPlaybackView {
             self.notifyingHover = false
             guard self.active else { return }
             hoverHandler(x, date)
+        }
+    }
+}
+private func setStrokeColor(_ layer: CAShapeLayer, to color: CGColor) {
+    guard let current = layer.strokeColor, current == color else {
+        layer.strokeColor = color
+        return
+    }
+}
+
+private func setFillColor(_ layer: CAShapeLayer, to color: CGColor) {
+    guard let current = layer.fillColor, current == color else {
+        layer.fillColor = color
+        return
+    }
+}
+
+private func setHidden(_ layer: CALayer, _ hidden: Bool) {
+    if layer.isHidden != hidden {
+        layer.isHidden = hidden
+    }
+}
+
+private func gradientColorsEqual(_ current: [Any]?, to expected: [CGColor]) -> Bool {
+    guard let current, current.count == expected.count else { return false }
+    for (candidate, color) in zip(current, expected) {
+        guard CFGetTypeID(candidate as CFTypeRef) == CGColor.typeID, (candidate as! CGColor) == color else { return false }
+    }
+    return true
+}
+
+private func setGradientColors(_ layer: CAGradientLayer, to colors: [CGColor]) {
+    if !gradientColorsEqual(layer.colors, to: colors) {
+        layer.colors = colors
+    }
+}
+
+private typealias ChartGradientStops = (colors: [CGColor], locations: [NSNumber])
+
+private struct ChartGradientStopsKey: Equatable {
+    let coloring: ChartThresholdColoring
+    let range: ClosedRange<Double>
+    let height: CGFloat
+    let area: Bool
+    let appearance: ChartAppearanceCacheKey
+}
+
+private final class ChartGradientStopsCache: @unchecked Sendable {
+    static let shared = ChartGradientStopsCache()
+
+    private struct Entry {
+        let key: ChartGradientStopsKey
+        let stops: ChartGradientStops
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func stops(for key: ChartGradientStopsKey, build: () -> ChartGradientStops) -> ChartGradientStops {
+        if let cached = cachedEntry(for: key) {
+            return cached.stops
+        }
+        let stops = build()
+        store(Entry(key: key, stops: stops))
+        return stops
+    }
+
+    private func cachedEntry(for key: ChartGradientStopsKey) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: 0)
+        return entry
+    }
+
+    private func store(_ entry: Entry) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let index = entries.firstIndex(where: { $0.key == entry.key }) {
+            let existing = entries.remove(at: index)
+            entries.insert(existing, at: 0)
+            return
+        }
+        entries.insert(entry, at: 0)
+        if entries.count > 12 {
+            entries.removeLast()
+        }
+    }
+}
+
+private final class ChartPlaybackResolvedColorCache: @unchecked Sendable {
+    static let shared = ChartPlaybackResolvedColorCache()
+
+    private struct Entry {
+        let source: NSColor
+        let appearance: ChartAppearanceCacheKey
+        let resolved: NSColor
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func resolved(_ color: NSColor, appearance: NSAppearance) -> NSColor {
+        let appearanceKey = ChartAppearanceCacheKey(appearance)
+        if let cached = cachedEntry(for: color, appearance: appearanceKey) {
+            return cached.resolved
+        }
+
+        var resolved = color
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = resolved.usingColorSpace(.sRGB) ?? resolved
+        }
+        store(Entry(source: color, appearance: appearanceKey, resolved: resolved))
+        return resolved
+    }
+
+    private func cachedEntry(
+        for color: NSColor, appearance: ChartAppearanceCacheKey
+    ) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = entries.firstIndex(where: {
+            $0.source === color && $0.appearance == appearance
+        }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: 0)
+        return entry
+    }
+
+    private func store(_ entry: Entry) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let index = entries.firstIndex(where: {
+            $0.source === entry.source && $0.appearance == entry.appearance
+        }) {
+            let existing = entries.remove(at: index)
+            entries.insert(existing, at: 0)
+            return
+        }
+        entries.insert(entry, at: 0)
+        if entries.count > 16 {
+            entries.removeLast()
         }
     }
 }

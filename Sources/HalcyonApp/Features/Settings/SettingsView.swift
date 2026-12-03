@@ -265,7 +265,7 @@ struct SettingsView: View {
         ) {
             SettingsRow(
                 String(localized: "高温提醒"),
-                detail: String(localized: "主温度达到阈值时通知，10 分钟内最多一次。")
+                detail: String(localized: "固定芯片温度达到阈值时通知；与界面显示的主温度可能不同。10 分钟内最多一次。")
             ) {
                 Toggle(
                     "高温提醒",
@@ -284,7 +284,7 @@ struct SettingsView: View {
             }
             SettingsDivider()
             SettingsRow(
-                String(localized: "提醒阈值"),
+                String(localized: "固定芯片温度阈值"),
                 detail: alertEnabled ? nil : String(localized: "先打开高温提醒。")
             ) {
                 HStack(spacing: 8) {
@@ -294,7 +294,7 @@ struct SettingsView: View {
                             alertEnabled
                                 ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textTertiary)
                     Stepper(
-                        "提醒阈值", value: $threshold, in: TemperatureAlertPolicy.thresholdRange,
+                        "固定芯片温度阈值", value: $threshold, in: TemperatureAlertPolicy.thresholdRange,
                         step: 1
                     )
                     .labelsHidden()

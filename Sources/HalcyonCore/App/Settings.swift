@@ -184,8 +184,8 @@ package struct AppSettings: Equatable, Sendable {
     }
 
     /// Hardware the alerts watch whichever modules are on. The high-temperature alert uses the
-    /// primary temperature, which every sample reads; raw SMC sensors come from
-    /// `referencedSMCKeys`.
+    /// fixed chip temperature (`HardwareSnapshot.temperature`), which every sample reads; raw SMC
+    /// sensors come from `referencedSMCKeys`.
     var alertSamplingGroups: SamplingGroups {
         var groups: SamplingGroups = []
         if fanAnomalyEnabled { groups.insert(.fans) }

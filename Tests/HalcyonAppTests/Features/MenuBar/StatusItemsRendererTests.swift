@@ -182,16 +182,3 @@ func networkDirectionIsShownAsEitherAnIconOrATextArrow() {
     #expect(StatusItemsRenderer.labelText(for: uploadPart, iconVisible: true).isEmpty)
     #expect(StatusItemsRenderer.labelText(for: uploadPart, iconVisible: false) == "↑")
 }
-
-@Test @MainActor func panelHighestTemperatureUsesAllAvailableSensorsWithoutInventingZero() {
-    let sensor = TemperatureSensor(
-        id: "hid:die", name: "Die", source: "PMU tdie", group: .soc, celsius: 84)
-    let invalid = TemperatureSensor(
-        id: "invalid", name: "Invalid", source: "invalid", group: .other, celsius: .nan)
-    let snapshot = statusSnapshot(temperature: 62, sensors: [sensor, invalid])
-    let highest = MenuBarPanel.highestTemperature(in: snapshot)
-    #expect(highest?.celsius == 84 && highest?.label == "Die")
-    #expect(MenuBarPanel.highestTemperature(in: statusSnapshot(temperature: 90, sensors: [sensor]))?.celsius == 90)
-    #expect(MenuBarPanel.highestTemperature(in: statusSnapshot(temperature: .nan, sensors: [invalid])) == nil)
-    #expect(MenuBarPanel.highestTemperature(in: nil) == nil)
-}

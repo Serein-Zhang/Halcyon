@@ -105,30 +105,39 @@ private func overviewPowerSnapshot(_ power: PowerReadings, at time: TimeInterval
     #expect(zero.unit == "W")
 }
 
-@Test func overviewPeakTemperatureMatchesItsSensorAndHistory() {
+@Test func overviewPrimaryTemperatureMatchesItsSelectedSourceAndHistory() {
     var history = TelemetryHistory(historyMinutes: 1, intervalSeconds: 2)
+    let readings: [(TimeInterval, PrimaryTemperatureSource, Double, Double?)] = [
+        (0, .cpuMaximum, 50, 70), (2, .cpuMaximum, 55, 72),
+        (4, .chipMaximum, 64, nil), (6, .cpuMaximum, 60, 76),
+    ]
     var latest: HardwareSnapshot?
-    for (time, primary, peak) in [(0.0, 50.0, 70.0), (2.0, 55.0, 65.0)] {
+    for (time, source, fixed, cpu) in readings {
         let snapshot = HardwareSnapshot(
             model: "Mac", pressure: .nominal,
-            temperature: TemperatureReading(label: "PMU tdie", celsius: primary),
+            temperature: TemperatureReading(label: "PMU tdie", celsius: fixed),
             fans: .fanless,
-            sensors: [
-                TemperatureSensor(id: "soc", name: "SoC die", source: "IOHID", group: .soc, celsius: peak),
-                TemperatureSensor(id: "unknown", name: "Unknown", source: "IOHID", group: .soc, celsius: .nan),
-            ],
+            sensors: cpu.map {
+                [TemperatureSensor(
+                    id: "cpu", name: "CPU core", source: "IOHID", group: .cpu, celsius: $0)]
+            } ?? [],
+            primaryTemperatureSource: source,
             sampledAt: Date(timeIntervalSinceReferenceDate: time))
         history.record(snapshot)
         latest = snapshot
     }
-    let metric = OverviewPeakTemperatureMetric(
-        snapshot: latest, history: history, samples: Array(history.samples), maximumGap: 6, unit: .celsius)
-    #expect(metric.celsius == 65)
-    #expect(metric.source == "SoC die")
-    #expect(metric.points.map(\.value) == [70, 65])
-    let fahrenheit = OverviewPeakTemperatureMetric(
-        snapshot: latest, history: history, samples: Array(history.samples), maximumGap: 6, unit: .fahrenheit)
-    #expect(fahrenheit.points.map(\.value) == [158, 149])
+
+    #expect(PrimaryTemperatureDisplay.celsius(latest) == 76)
+    #expect(latest?.temperature?.celsius == 60)
+    #expect(PrimaryTemperatureDisplay.sourceDetail(latest)
+        == PrimaryTemperatureSource.cpuMaximum.title + " · CPU core")
+    let window = history.chartWindow(range: TelemetryRange(seconds: 60))
+    let points = history.primaryTemperatureSeries(
+        in: window, source: latest?.primaryTemperatureSource ?? .chipMaximum)
+    #expect(points.map(\.value) == [70, 72, 76])
+    #expect(points.map(\.segment) == [0, 0, 1])
+    #expect(points.map { TemperatureUnit.fahrenheit.value(fromCelsius: $0.value) }
+        == [158, 161.6, 168.8])
 }
 
 @Test func missingAndInvalidBatterySamplesBreakThePercentageTrend() throws {

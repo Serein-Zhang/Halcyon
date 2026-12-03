@@ -55,8 +55,9 @@ private struct HistoryCardContent: View {
             switch metric {
             case .temperature:
                 HistoryTemperatureChart(
-                    historyUpdates: historyUpdates, colorScheme: colorScheme,
-                    unit: unit, historyLength: historyLength, range: range)
+                    historyUpdates: historyUpdates, snapshotUpdates: snapshotUpdates,
+                    colorScheme: colorScheme, unit: unit,
+                    historyLength: historyLength, range: range)
             case .fanSpeed:
                 HistoryFanSpeedCharts(
                     historyUpdates: historyUpdates, snapshotUpdates: snapshotUpdates,
@@ -68,6 +69,7 @@ private struct HistoryCardContent: View {
 
 private struct HistoryTemperatureChart: View {
     @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
 
     let colorScheme: ColorScheme
     let unit: TemperatureUnit
@@ -76,21 +78,26 @@ private struct HistoryTemperatureChart: View {
 
     var body: some View {
         let history = historyUpdates.value
+        let snapshot = snapshotUpdates.value
+        let source = snapshot?.primaryTemperatureSource
+            ?? history.latest?.temperatureSource ?? .chipMaximum
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-range.seconds(limitedBy: historyLength))
         let gap = max(history.intervalSeconds * 2, 4)
         let samples = history.samples(since: start)
         let points = TelemetryHistory.downsample(
             TelemetryHistory.series(samples, maximumGap: gap) {
-                $0.temperature.map(unit.value(fromCelsius:))
+                $0.temperatureSource == source
+                    ? $0.temperature.map(unit.value(fromCelsius:))
+                    : nil
             },
             maximumCount: 240)
-        let threshold = unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold)
+        let threshold = unit.value(fromCelsius: TemperatureChartThreshold.celsius)
         LiveChart(
             title: String(localized: "温度"),
             series: [.init(
                 id: "temperature", name: String(localized: "主温度"),
-                color: history.latest?.temperature.flatMap {
+                color: PrimaryTemperatureDisplay.celsius(snapshot).flatMap {
                     TemperatureRamp.color(at: $0, scheme: colorScheme)
                 } ?? DesignTokens.Colors.textTertiary,
                 points: points, coloring: .temperature(threshold: threshold))],
@@ -99,6 +106,7 @@ private struct HistoryTemperatureChart: View {
             scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
             threshold: threshold,
             height: 120)
+            .id(source)
     }
 }
 

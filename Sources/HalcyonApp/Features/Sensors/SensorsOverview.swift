@@ -163,32 +163,13 @@ struct TemperatureOverview: View {
 }
 
 struct ThermalHistoryCard: View {
-    private struct ArchiveDataKey: Equatable {
-        let rangeSeconds: Int
-        let requested: Bool
-        let revision: UInt64
-    }
-
-    private struct ArchiveTaskKey: Equatable {
-        let data: ArchiveDataKey
-        let isActive: Bool
-
-        var fetchesArchive: Bool { data.requested }
-    }
-
-    @EnvironmentObject private var model: AppModel
     @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
     @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
-    @Environment(\.surfaceIsActive) private var surfaceIsActive
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
     @AppStorage(SettingsKey.chartRange) private var legacyRange = ChartRange.fifteenMinutes
     @AppStorage(TelemetryRangeControl.storageKey) private var storedRangeSeconds = 0
-    @State private var archivedPoints: [TelemetryArchivePoint] = []
-    @State private var archiveError: String?
-    @State private var archiveLoadingKey: ArchiveTaskKey?
-    @State private var archivedDataKey: ArchiveDataKey?
 
     private var range: TelemetryRange {
         TelemetryRange(
@@ -201,154 +182,68 @@ struct ThermalHistoryCard: View {
             set: { storedRangeSeconds = $0.seconds })
     }
 
-    private var archiveTaskKey: ArchiveTaskKey {
-        ArchiveTaskKey(
-            data: ArchiveDataKey(
-                rangeSeconds: range.seconds,
-                requested: shouldReadArchive,
-                revision: model.historyArchiveRevision),
-            isActive: surfaceIsActive)
-    }
-
-    private var shouldReadArchive: Bool {
-        range.seconds > historyUpdates.value.historyMinutes * 60
-    }
-
     var body: some View {
-        let history = historyUpdates.value
-        let snapshot = snapshotUpdates.value
-        let source = snapshot?.primaryTemperatureSource ?? history.latest?.temperatureSource ?? .chipMaximum
-        let statistics = history.temperatureStatistics
-        let request = archiveTaskKey
-        let window = history.chartWindow(
-            range: range, includesArchive: request.fetchesArchive, now: Date())
-        let availableArchive = archivedDataKey == request.data ? archivedPoints : []
-        let celsiusPoints = history.primaryTemperatureSeries(
-            in: window, archived: availableArchive, source: source, maximumCount: 240)
-        let points = unit == .celsius
-            ? celsiusPoints
-            : celsiusPoints.map {
-                SeriesPoint(
-                    date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
-            }
-        let current = snapshot.map { $0.primaryTemperature?.celsius } ?? history.latest?.temperature
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "主温度"), symbol: "chart.xyaxis.line") {
-                TelemetryRangeControl(
-                    selection: rangeSelection, title: String(localized: "时间范围"))
-            }
-        } content: {
-            if window.limitedByHistory {
-                HistoryLimitNote(historyLength: historyLength)
-                Text(String(localized: "超出内存保留范围的时段不在图表中显示。"))
-                    .monitoringFootnote()
-            }
-            if request.fetchesArchive, window.archiveEnd.map({ $0 > window.start }) == true {
-                if let archiveError {
-                    Text(String(localized: "无法读取长历史归档：\(archiveError)。当前仍显示内存样本。"))
-                        .monitoringFootnote()
-                } else if archiveLoadingKey == request {
-                    Text(String(localized: "正在读取长历史归档；归档以分钟或小时聚合，空档保持断线。"))
-                        .monitoringFootnote()
-                } else if availableArchive.isEmpty {
-                    Text(String(localized: "所选范围内没有可用归档样本；图线只显示内存样本。"))
-                        .monitoringFootnote()
-                } else {
-                    Text(String(localized: "长历史归档可用，按分钟或小时聚合；采样空档保持断线，不跨空档连线。"))
-                        .monitoringFootnote()
-                    if let archiveEnd = window.archiveEnd {
-                        Text(String(localized: "归档与内存交界（内存样本从此处开始）：\(archiveEnd.formatted(date: .abbreviated, time: .shortened))。"))
-                            .monitoringFootnote()
-                    }
+        TelemetryRangeReader(historyUpdates: historyUpdates, range: range) { context in
+            let history = context.history
+            let snapshot = snapshotUpdates.value
+            let source = snapshot?.primaryTemperatureSource ?? history.latest?.temperatureSource ?? .chipMaximum
+            let statistics = history.temperatureStatistics
+            let window = context.window
+            let celsiusPoints = history.primaryTemperatureSeries(
+                in: window, archived: context.archived, source: source, maximumCount: 240)
+            let points = unit == .celsius
+                ? celsiusPoints
+                : celsiusPoints.map {
+                    SeriesPoint(
+                        date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
                 }
-            }
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3),
-                alignment: .leading, spacing: 12
-            ) {
-                SensorTemperatureReadout(
-                    celsius: statistics?.minimum, unit: unit,
-                    label: String(localized: "启动以来最低"), size: 18,
-                    color: DesignTokens.Colors.textPrimary)
-                SensorTemperatureReadout(
-                    celsius: statistics?.maximum, unit: unit,
-                    label: String(localized: "启动以来最高"), size: 18,
-                    color: DesignTokens.Colors.textPrimary)
-                trendReadout(in: history)
-            }
-            HairlineDivider()
-            LiveChart(
-                title: String(localized: "主温度历史"),
-                series: [.init(
-                    id: "temperature", name: source.title,
-                    color: current.flatMap {
-                        TemperatureRamp.color(at: $0, scheme: colorScheme)
-                    } ?? DesignTokens.Colors.textTertiary, points: points)],
-                domain: window.domain,
-                format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
-                axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
-                scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-                threshold: unit.value(fromCelsius: 75), height: 120,
-                startLabel: window.startLabel)
-        } footer: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text(String(localized: "曲线对应当前选择的温度来源；实时读数来自所选来源，未知读数显示「—」。"))
-                    .monitoringFootnote()
-                Text("注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，曲线接近时以虚线标出。")
-                    .monitoringFootnote()
-            }
-        }
-        .task(id: request) {
-            await refreshArchive(for: request)
-        }
-    }
-
-    private func refreshArchive(for key: ArchiveTaskKey) async {
-        guard key.fetchesArchive else {
-            guard !Task.isCancelled else { return }
-            archivedPoints = []
-            archiveError = nil
-            archiveLoadingKey = nil
-            archivedDataKey = key.data
-            return
-        }
-        guard key.isActive else {
-            archiveLoadingKey = nil
-            return
-        }
-        if archivedDataKey != key.data {
-            archivedPoints = []
-            archiveError = nil
-            archivedDataKey = key.data
-        }
-
-        while !Task.isCancelled {
-            let history = historyUpdates.value
-            let window = history.chartWindow(
-                range: range, includesArchive: true, now: Date())
-            if let archiveEnd = window.archiveEnd, archiveEnd > window.start {
-                archiveLoadingKey = key
-                do {
-                    let points = try await model.archivedTelemetry(
-                        since: window.start, before: archiveEnd)
-                    guard !Task.isCancelled else { return }
-                    archivedPoints = points
-                    archiveError = nil
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    archivedPoints = []
-                    archiveError = error.localizedDescription
+            let current = snapshot.map { PrimaryTemperatureDisplay.celsius($0) }
+                ?? history.latest?.temperature
+            let threshold = unit.value(fromCelsius: TemperatureChartThreshold.celsius)
+            DesignCard(hoverable: false) {
+                CardHeaderRow(String(localized: "主温度"), symbol: "chart.xyaxis.line") {
+                    TelemetryRangeControl(
+                        selection: rangeSelection, title: String(localized: "时间范围"))
                 }
-                if archiveLoadingKey == key { archiveLoadingKey = nil }
-            } else {
-                archivedPoints = []
-                archiveError = nil
-                archiveLoadingKey = nil
-            }
-            do {
-                try await Task.sleep(for: .seconds(60))
-            } catch {
-                return
+            } content: {
+                TelemetryRangeNotes(context: context, historyLength: historyLength)
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3),
+                    alignment: .leading, spacing: 12
+                ) {
+                    SensorTemperatureReadout(
+                        celsius: statistics?.minimum, unit: unit,
+                        label: String(localized: "启动以来最低"), size: 18,
+                        color: DesignTokens.Colors.textPrimary)
+                    SensorTemperatureReadout(
+                        celsius: statistics?.maximum, unit: unit,
+                        label: String(localized: "启动以来最高"), size: 18,
+                        color: DesignTokens.Colors.textPrimary)
+                    trendReadout(in: history)
+                }
+                HairlineDivider()
+                LiveChart(
+                    title: String(localized: "主温度历史"),
+                    series: [.init(
+                        id: "temperature", name: source.title,
+                        color: current.flatMap {
+                            TemperatureRamp.color(at: $0, scheme: colorScheme)
+                        } ?? DesignTokens.Colors.textTertiary,
+                        points: points, coloring: .temperature(threshold: threshold))],
+                    domain: window.domain,
+                    format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
+                    axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
+                    scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
+                    threshold: threshold, height: 120,
+                    startLabel: window.startLabel)
+                    .id(source)
+            } footer: {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    Text(String(localized: "曲线对应当前选择的温度来源；实时读数来自所选来源，未知读数显示「—」。"))
+                        .monitoringFootnote()
+                    Text(String(localized: "注意阈值 \(DisplayFormat.temperature(TemperatureChartThreshold.celsius, unit: unit, fractionDigits: 0))，曲线接近时以虚线标出。"))
+                        .monitoringFootnote()
+                }
             }
         }
     }

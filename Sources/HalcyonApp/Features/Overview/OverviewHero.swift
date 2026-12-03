@@ -55,10 +55,7 @@ private struct OverviewHeroGlow: View {
 
     var body: some View {
         let snapshot = snapshotUpdates.value
-        // 主温度取值点
-        let temperature = snapshot?.temperature.flatMap {
-            $0.celsius.isFinite ? $0.celsius : nil
-        }
+        let temperature = PrimaryTemperatureDisplay.celsius(snapshot)
         AmbientGlow(temperature: temperature, fallback: fallback, height: 220)
     }
 }
@@ -91,8 +88,8 @@ private struct OverviewHeroTemperatureStatistics: View {
     var body: some View {
         let statistics = historyUpdates.value.temperatureStatistics
         HStack(spacing: DesignTokens.Spacing.x6) {
-            sessionStatistic(String(localized: "会话最低"), statistics?.minimum)
-            sessionStatistic(String(localized: "会话最高"), statistics?.maximum)
+            sessionStatistic(String(localized: "主温度会话最低"), statistics?.minimum)
+            sessionStatistic(String(localized: "主温度会话最高"), statistics?.maximum)
         }
     }
 
@@ -125,19 +122,21 @@ private struct OverviewHeroGauge: View {
 
     var body: some View {
         let snapshot = snapshotUpdates.value
-        // 主温度取值点
-        let temperature = snapshot?.temperature.flatMap {
-            $0.celsius.isFinite ? $0.celsius : nil
-        }
+        let temperature = PrimaryTemperatureDisplay.celsius(snapshot)
+        let title = PrimaryTemperatureDisplay.title(snapshot)
         VStack(spacing: DesignTokens.Spacing.x1) {
             TemperatureGauge(celsius: temperature, unit: unit, fractionDigits: 1)
                 .frame(width: 120, height: 120)
-            Text(
-                String(localized: "主温度") + " · "
-                    + (snapshot?.temperature?.label ?? DisplayFormat.unavailable)
-            )
-            .font(DesignTokens.TypeSize.metadataFont)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: title))
+                .accessibilityValue(Text(verbatim: DisplayFormat.temperature(temperature, unit: unit)))
+            Text(verbatim: title)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .frame(width: 180)
+                .help(Text(verbatim: title))
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)

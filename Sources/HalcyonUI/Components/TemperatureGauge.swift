@@ -77,14 +77,20 @@ private struct TemperatureGaugeSurface: NSViewRepresentable {
 }
 
 private final class GaugeWindowVisibilityObservation: @unchecked Sendable {
-    let token: NSObjectProtocol
-    init(_ token: NSObjectProtocol) { self.token = token }
-    deinit { NotificationCenter.default.removeObserver(token) }
+    let tokens: [NSObjectProtocol]
+    init(_ tokens: [NSObjectProtocol]) { self.tokens = tokens }
+    deinit {
+        tokens.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 }
 
 @MainActor
 private final class TemperatureGaugeLayerView: NSView {
     private static let arcAnimationKey = "temperature-gauge-stroke"
+    private static let foregroundFrameRateRange = CAFrameRateRange(
+        minimum: 8, maximum: 20, preferred: 15)
+    private static let backgroundFrameRateRange = CAFrameRateRange(
+        minimum: 4, maximum: 8, preferred: 6)
 
     /// Arc and conic angles are written y-down; this container flips them so the opening sits at
     /// the bottom inside AppKit's y-up backing layer.
@@ -101,6 +107,10 @@ private final class TemperatureGaugeLayerView: NSView {
     private var hasConfigured = false
     private var lastLayoutSize = CGSize.zero
     private var visibilityObserver: GaugeWindowVisibilityObservation?
+    private var arcAnimationStartTime: CFTimeInterval?
+    private var arcAnimationFromFraction: CGFloat?
+    private var arcAnimationToFraction: CGFloat?
+    private var arcAnimationIsForKeyWindow: Bool?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -138,11 +148,16 @@ private final class TemperatureGaugeLayerView: NSView {
     ) {
         let nextRange = range
         let nextLineWidth = max(0, lineWidth)
-        let nextFraction = celsius.flatMap { TemperatureRamp.fraction($0, in: nextRange) } ?? 0
+        let nextCelsius = celsius.flatMap { $0.isFinite ? $0 : nil }
+        let nextFraction = nextCelsius.flatMap { TemperatureRamp.fraction($0, in: nextRange) } ?? 0
         let paletteChanged = !hasPalette || self.range != nextRange
             || self.colorScheme != colorScheme
         let geometryChanged = self.lineWidth != nextLineWidth
         let valueChanged = nextFraction != fillMask.strokeEnd
+        let configurationChanged = !hasConfigured || paletteChanged || geometryChanged || valueChanged
+            || self.active != active || self.reduceMotion != reduceMotion
+        guard configurationChanged else { return }
+
         let presentationFraction = (fillMask.presentation() as? CAShapeLayer)?.strokeEnd
             ?? fillMask.strokeEnd
 
@@ -151,7 +166,9 @@ private final class TemperatureGaugeLayerView: NSView {
         self.colorScheme = colorScheme
         self.active = active
         self.reduceMotion = reduceMotion
-        let shouldAnimate = hasConfigured && valueChanged && celsius != nil && mayAnimate
+        let shouldAnimate = hasConfigured && valueChanged && nextCelsius != nil && mayAnimate
+            && arcLengthInPixels(
+                from: presentationFraction, to: nextFraction, lineWidth: nextLineWidth) >= 1
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -161,18 +178,25 @@ private final class TemperatureGaugeLayerView: NSView {
         if paletteChanged { updatePalette() }
         if valueChanged || !mayAnimate || !hasConfigured {
             fillMask.removeAnimation(forKey: Self.arcAnimationKey)
+            arcAnimationStartTime = nil
+            arcAnimationFromFraction = nil
+            arcAnimationToFraction = nil
+            arcAnimationIsForKeyWindow = nil
             fillMask.strokeEnd = nextFraction
         }
         CATransaction.commit()
         hasConfigured = true
 
         guard shouldAnimate else { return }
-        let animation = CABasicAnimation(keyPath: "strokeEnd")
-        animation.fromValue = presentationFraction
-        animation.toValue = nextFraction
-        animation.duration = 0.6
-        animation.timingFunction = CAMediaTimingFunction(
-            controlPoints: 0.22, 1, 0.36, 1)
+        let beginTime = fillMask.convertTime(CACurrentMediaTime(), from: nil)
+        let isWindowKey = window?.isKeyWindow == true
+        let animation = makeArcAnimation(
+            from: presentationFraction, to: nextFraction, beginTime: beginTime,
+            isWindowKey: isWindowKey)
+        arcAnimationStartTime = beginTime
+        arcAnimationFromFraction = presentationFraction
+        arcAnimationToFraction = nextFraction
+        arcAnimationIsForKeyWindow = isWindowKey
         fillMask.add(animation, forKey: Self.arcAnimationKey)
     }
 
@@ -201,18 +225,26 @@ private final class TemperatureGaugeLayerView: NSView {
         super.viewDidMoveToWindow()
         visibilityObserver = nil
         if let window {
-            let token = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, !self.isSurfaceVisible else { return }
-                    self.stop()
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didBecomeKeyNotification,
+                NSWindow.didResignKeyNotification,
+            ]
+            let tokens = names.map { name in
+                NotificationCenter.default.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if self.isSurfaceVisible { self.refreshAnimationFrameRate() }
+                        else { self.stop() }
+                    }
                 }
             }
-            visibilityObserver = GaugeWindowVisibilityObservation(token)
+            visibilityObserver = GaugeWindowVisibilityObservation(tokens)
         }
         if !isSurfaceVisible { stop() }
+        else { refreshAnimationFrameRate() }
         refreshAppearance()
     }
 
@@ -233,6 +265,10 @@ private final class TemperatureGaugeLayerView: NSView {
 
     func stop() {
         fillMask.removeAnimation(forKey: Self.arcAnimationKey)
+        arcAnimationStartTime = nil
+        arcAnimationFromFraction = nil
+        arcAnimationToFraction = nil
+        arcAnimationIsForKeyWindow = nil
     }
 
     private func refreshAppearance() {
@@ -245,6 +281,44 @@ private final class TemperatureGaugeLayerView: NSView {
         colorScheme = appearanceScheme
         hasPalette = false
         updatePalette()
+    }
+    private func refreshAnimationFrameRate() {
+        guard fillMask.animation(forKey: Self.arcAnimationKey) != nil,
+            let beginTime = arcAnimationStartTime,
+            let from = arcAnimationFromFraction,
+            let to = arcAnimationToFraction
+        else { return }
+        let isWindowKey = window?.isKeyWindow == true
+        guard arcAnimationIsForKeyWindow != isWindowKey else { return }
+        let animation = makeArcAnimation(
+            from: from, to: to, beginTime: beginTime, isWindowKey: isWindowKey)
+        fillMask.removeAnimation(forKey: Self.arcAnimationKey)
+        fillMask.add(animation, forKey: Self.arcAnimationKey)
+        arcAnimationIsForKeyWindow = isWindowKey
+    }
+
+    private func makeArcAnimation(
+        from: CGFloat, to: CGFloat, beginTime: CFTimeInterval, isWindowKey: Bool
+    ) -> CABasicAnimation {
+        let animation = CABasicAnimation(keyPath: "strokeEnd")
+        animation.fromValue = from
+        animation.toValue = to
+        animation.beginTime = beginTime
+        animation.duration = 0.6
+        animation.timingFunction = CAMediaTimingFunction(
+            controlPoints: 0.22, 1, 0.36, 1)
+        animation.preferredFrameRateRange = isWindowKey
+            ? Self.foregroundFrameRateRange
+            : Self.backgroundFrameRateRange
+        return animation
+    }
+
+    private func arcLengthInPixels(
+        from startFraction: CGFloat, to endFraction: CGFloat, lineWidth: CGFloat
+    ) -> CGFloat {
+        let radius = max(0, min(bounds.width, bounds.height) / 2 - lineWidth / 2)
+        return abs(endFraction - startFraction) * radius * (CGFloat.pi * 1.5)
+            * (window?.backingScaleFactor ?? 1)
     }
 
     private func updatePalette() {
