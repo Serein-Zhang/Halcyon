@@ -49,10 +49,10 @@ struct ThermalAssistCard: View {
 
     @ViewBuilder
     private var readings: some View {
-        let celsius = primaryTemperature
+        let celsius = fixedTemperature
         let pressure = knownPressure
         let temperatureReadout = DesignReadout(
-            label: String(localized: "主温度"),
+            label: String(localized: "固定芯片温度"),
             value: celsius.map { DisplayFormat.temperatureValue($0, unit: unit) },
             numericValue: celsius,
             unit: celsius == nil ? nil : unit.symbol,
@@ -111,6 +111,10 @@ struct ThermalAssistCard: View {
                         .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Text(String(localized: "将所选应用调为后台优先级，不暂停应用，也不设硬性功耗上限。"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(String(localized: "降载期间该应用新开的子进程会继承后台优先级，清晏恢复时不一定能一并恢复，退出并重新打开该应用即可完全恢复。"))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -221,9 +225,9 @@ struct ThermalAssistCard: View {
     }
 
     private func applicationRow(_ application: ThermalAssistController.Application) -> some View {
-        let isSelected = controller.selected.contains(application.id)
+        let isSelected = controller.isSelected(application)
         return Button {
-            controller.setSelected(application.id, !isSelected)
+            controller.setSelected(application, !isSelected)
         } label: {
             HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -280,7 +284,7 @@ struct ThermalAssistCard: View {
         }
         guard controller.displayAvailable else {
             return ThermalAssistStatus(
-                text: String(localized: "内置屏不可用；此项已禁用"),
+                text: String(localized: "无法调节内置屏亮度；此项已停用"),
                 symbol: "nosign", color: DesignTokens.Colors.textTertiary)
         }
         guard controller.displayEnabled else {
@@ -299,7 +303,7 @@ struct ThermalAssistCard: View {
         showsApplications ? String(localized: "已展开") : String(localized: "已收起")
     }
 
-    private var primaryTemperature: Double? {
+    private var fixedTemperature: Double? {
         guard let value = snapshot?.temperature?.celsius, value.isFinite else { return nil }
         return value
     }

@@ -308,3 +308,84 @@ func configuringHistoryNotifiesBeforeShrinkAndPreservesSnapshots() throws {
     #expect(retained.sensorStatistics == retainedStatistics)
     #expect(retained.sensorCatalog == retainedCatalog)
 }
+@Test @MainActor
+func disabledArchivePreferenceSkipsDiskAccessDuringSampling() async throws {
+    let archivePath = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "HalcyonArchiveOptOut-\(UUID().uuidString)")
+    try Data([0x01]).write(to: archivePath)
+    defer { try? FileManager.default.removeItem(at: archivePath) }
+    let model = AppModel(settings: AppSettings(), telemetryArchiveDirectory: archivePath)
+    let minuteStart = floor((Date().timeIntervalSince1970 - 3_600) / 60) * 60
+
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 10), celsius: 40))
+    await model.archiveLatestTelemetry()
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 60), celsius: 41))
+    await model.archiveLatestTelemetry()
+
+    #expect(!model.longHistorySaveFailed)
+    #expect(try Data(contentsOf: archivePath) == Data([0x01]))
+}
+
+@Test @MainActor
+func archiveWriteFailureIsVisibleAndStopsWritesUntilReenabled() async throws {
+    let archivePath = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "HalcyonArchiveWriteFailure-\(UUID().uuidString)")
+    try Data([0x01]).write(to: archivePath)
+    defer { try? FileManager.default.removeItem(at: archivePath) }
+    var settings = AppSettings()
+    settings.longHistoryEnabled = true
+    let model = AppModel(settings: settings, telemetryArchiveDirectory: archivePath)
+    let minuteStart = floor((Date().timeIntervalSince1970 - 3_600) / 60) * 60
+
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 10), celsius: 40))
+    await model.archiveLatestTelemetry()
+    #expect(!model.longHistorySaveFailed)
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 60), celsius: 41))
+    await model.archiveLatestTelemetry()
+    #expect(model.longHistorySaveFailed)
+
+    try FileManager.default.removeItem(at: archivePath)
+    try FileManager.default.createDirectory(at: archivePath, withIntermediateDirectories: true)
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 120), celsius: 42))
+    await model.archiveLatestTelemetry()
+    let files = try FileManager.default.contentsOfDirectory(at: archivePath, includingPropertiesForKeys: nil)
+    #expect(files.isEmpty)
+    #expect(model.longHistorySaveFailed)
+
+    settings.longHistoryEnabled = false
+    model.configureHistory(settings)
+    settings.longHistoryEnabled = true
+    model.configureHistory(settings)
+    #expect(!model.longHistorySaveFailed)
+}
+
+@Test @MainActor
+func disabledSavingStillAllowsReadingPreviouslyArchivedTelemetry() async throws {
+    let archivePath = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "HalcyonArchiveReadAfterDisable-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: archivePath) }
+    var settings = AppSettings()
+    settings.longHistoryEnabled = true
+    let model = AppModel(settings: settings, telemetryArchiveDirectory: archivePath)
+    let minuteStart = floor((Date().timeIntervalSince1970 - 3_600) / 60) * 60
+
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 10), celsius: 50))
+    await model.archiveLatestTelemetry()
+    model.record(archiveHistorySnapshot(at: Date(timeIntervalSince1970: minuteStart + 60), celsius: 70))
+    await model.archiveLatestTelemetry()
+
+    settings.longHistoryEnabled = false
+    model.configureHistory(settings)
+    let points = try await model.archivedTelemetry(
+        since: Date(timeIntervalSince1970: minuteStart),
+        before: Date(timeIntervalSince1970: minuteStart + 60))
+    #expect(points.count == 1)
+    #expect(points[0].sample.temperature == 50)
+}
+
+private func archiveHistorySnapshot(at date: Date, celsius: Double) -> HardwareSnapshot {
+    HardwareSnapshot(
+        model: "Mac", pressure: .nominal,
+        temperature: TemperatureReading(label: "sensor", celsius: celsius),
+        fans: .unavailable, sampledAt: date)
+}

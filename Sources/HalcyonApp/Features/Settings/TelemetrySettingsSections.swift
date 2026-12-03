@@ -42,7 +42,7 @@ struct TelemetrySettingsSections: View {
             symbol: "thermometer.medium",
             note: String(localized: "选择清晏用于主温度读数的统计口径。"),
             details: String(
-                localized: "Apple 未公开 macOS 自动调速所依据的具体传感器或规则。此设置只更改清晏显示的主温度读数，不会影响 macOS 系统调速，也不会更改应用风扇曲线。"
+                localized: "Apple 未公开 macOS 自动调速所依据的传感器或规则。此设置只改变主温度显示和历史记录；状态词、高温提醒、风扇曲线与规则的默认温度输入，以及高温辅助仍用固定芯片温度，不影响 macOS 调速。"
             )
         ) {
             SettingsRow(String(localized: "主温度来源")) {
@@ -67,7 +67,7 @@ struct TelemetrySettingsSections: View {
                         String(localized: "只保存汇总的温度、风扇、CPU、RAM、GPU、磁盘、网络、电池和功耗数字；不保存各个原始传感器读数、网络地址等明细。")
                     )
                     Text(
-                        String(localized: "最近 24 小时通常每分钟保存一次，之后每小时保存一次，最多保留 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，总占用上限为 16 MiB。")
+                        String(localized: "最近 24 小时通常每分钟保存一次，之后每小时保存一次，最长可查 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，归档文件内容总量上限为 16 MiB（按逻辑文件大小计，不含文件系统额外占用）。")
                     )
                     Text(
                         String(localized: "关闭开关只停止新增记录，不会删除已保存数据；可在下方单独将其移入废纸篓。")
@@ -83,7 +83,9 @@ struct TelemetrySettingsSections: View {
                 SettingsRow(
                     String(localized: "保存长期历史"),
                     detail: longHistoryEnabled
-                        ? String(localized: "已开启；会继续保存汇总记录。")
+                        ? (model.longHistorySaveFailed
+                            ? String(localized: "保存出错，已停止新增记录。关闭后重新开启可重试，或先清除长期历史。")
+                            : String(localized: "已开启；会继续保存汇总记录。"))
                         : String(localized: "已关闭；停止新增记录，已保存数据仍保留。")
                 ) {
                     Toggle("保存长期历史", isOn: $longHistoryEnabled)
@@ -115,11 +117,16 @@ struct TelemetrySettingsSections: View {
 
                 if let clearFeedback {
                     switch clearFeedback {
-                    case .success:
+                    case .movedToTrash:
                         SettingsMessage(
-                            successMessage,
+                            movedToTrashMessage,
                             tint: DesignTokens.Colors.statusNormal,
                             symbol: "checkmark.circle.fill")
+                    case .noData:
+                        SettingsMessage(
+                            noDataMessage,
+                            tint: DesignTokens.Colors.textSecondary,
+                            symbol: "info.circle")
                     case .failure(let message):
                         SettingsMessage(message)
                     }
@@ -128,10 +135,16 @@ struct TelemetrySettingsSections: View {
         }
     }
 
-    private var successMessage: String {
+    private var movedToTrashMessage: String {
         longHistoryEnabled
             ? String(localized: "长期历史清理完成；已保存文件已移入废纸篓，之后会继续记录。")
             : String(localized: "长期历史清理完成；已保存文件已移入废纸篓，保存已关闭，不会新增记录。")
+    }
+
+    private var noDataMessage: String {
+        longHistoryEnabled
+            ? String(localized: "没有可移除的长期历史；之后会继续记录。")
+            : String(localized: "没有可移除的长期历史；保存已关闭，不会新增记录。")
     }
 
     @MainActor
@@ -141,8 +154,8 @@ struct TelemetrySettingsSections: View {
         defer { isClearingHistory = false }
 
         do {
-            try await model.clearArchivedTelemetry()
-            clearFeedback = .success
+            let result = try await model.clearArchivedTelemetry()
+            clearFeedback = result == .movedToTrash ? .movedToTrash : .noData
         } catch {
             clearFeedback = .failure(
                 String(localized: "无法清除长期历史：\(error.localizedDescription)"))
@@ -150,7 +163,8 @@ struct TelemetrySettingsSections: View {
     }
 
     private enum ClearFeedback {
-        case success
+        case movedToTrash
+        case noData
         case failure(String)
     }
 }

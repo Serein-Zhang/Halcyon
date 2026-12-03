@@ -57,10 +57,21 @@ package enum DailyToolAction: String, CaseIterable, Hashable, Sendable {
     /// Put back what the last clipboard action replaced. Only `.ready` while that backup exists
     /// and nothing else has written the pasteboard since.
     case undoClipboardChange
-    /// Ask every regular app except Halcyon and the Finder to quit normally; apps may still
-    /// ask to save or refuse. Never force-quits.
+    /// Ask only confirmed regular apps to quit normally. Apps may ask to save or refuse.
+    /// Never force-quits.
     case quitApplications
     case ejectExternalDisks
+}
+
+/// Separates an action's UI/progress key from the actual scope the user confirmed.
+package struct DailyToolActionRequest: Equatable, Sendable {
+    package let action: DailyToolAction
+    package let confirmedApplications: [DailyQuittableApplication]
+
+    package init(_ action: DailyToolAction, confirmedApplications: [DailyQuittableApplication] = []) {
+        self.action = action
+        self.confirmedApplications = confirmedApplications
+    }
 }
 
 package enum DailyToolActionAvailability: Equatable, Sendable {
@@ -99,11 +110,13 @@ package struct DailyQuittableApplication: Equatable, Identifiable, Sendable {
     package let id: Int32
     package let name: String
     package let bundleIdentifier: String?
+    package let launchDate: Date
 
-    package init(id: Int32, name: String, bundleIdentifier: String?) {
+    package init(id: Int32, name: String, bundleIdentifier: String?, launchDate: Date) {
         self.id = id
         self.name = name
         self.bundleIdentifier = bundleIdentifier
+        self.launchDate = launchDate
     }
 }
 
@@ -140,5 +153,5 @@ package enum DailyToolActionResult: Equatable, Sendable {
 @MainActor
 package protocol DailyToolsActionsSystem: AnyObject {
     func availability(for action: DailyToolAction) -> DailyToolActionAvailability
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult
 }

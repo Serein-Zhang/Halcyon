@@ -48,7 +48,8 @@ package final class SystemDailyToolActions: DailyToolsActionsSystem {
         }
         return .ready
     }
-    package func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+    package func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
+        let action = request.action
         try Task.checkCancellation()
         if case .unavailable(let reason, let permission) = availability(for: action) {
             if let permission { throw DailyToolsPlatformError.permissionDenied(reason, permission) }
@@ -81,7 +82,8 @@ package final class SystemDailyToolActions: DailyToolsActionsSystem {
         case .undoClipboardChange:
             return try clipboardTools.undoClipboardChange()
         case .quitApplications:
-            return .quitApplications(try await ApplicationQuitter.quitApplications())
+            return .quitApplications(
+                try await ApplicationQuitter.quitApplications(request.confirmedApplications))
         case .ejectExternalDisks:
             return .ejectedExternalDisks(try await ExternalDiskEjector.eject())
         }

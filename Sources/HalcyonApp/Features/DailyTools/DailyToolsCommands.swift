@@ -1,5 +1,6 @@
 import Foundation
 import HalcyonCore
+import HalcyonPlatform
 import SwiftUI
 
 /// One application-owned gate for the page, compact controls, shortcuts, and module shutdown.
@@ -41,11 +42,11 @@ final class DailyToolsCommands: DailyToolsService {
         return service.actionAvailability(action)
     }
 
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
         try checkEnabled()
         guard !changingEffects else { throw DailyToolsCommandError.busy }
         // One-off requests already submitted to the service don't own a restorable effect.
-        return try await service.perform(action)
+        return try await service.perform(request)
     }
 
     func startKeepAwake(_ mode: KeepAwakeMode, minutes: Int?) async throws {

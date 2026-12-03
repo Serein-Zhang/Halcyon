@@ -1,4 +1,5 @@
 import HalcyonCore
+import HalcyonPlatform
 import SwiftUI
 
 @MainActor
@@ -90,7 +91,8 @@ final class DailyToolsViewModel: ObservableObject {
         return work
     }
 
-    func perform(_ action: DailyToolAction, service: any DailyToolsService) {
+    func perform(_ request: DailyToolActionRequest, service: any DailyToolsService) {
+        let action = request.action
         guard pendingAction == nil, service.actionAvailability(action) == .ready else { return }
         submittedAction = action
         pendingAction = action
@@ -99,7 +101,7 @@ final class DailyToolsViewModel: ObservableObject {
         // Once requested, the service owns the operation and its result, even if this page closes.
         Task { [weak self] in
             do {
-                let result = try await service.perform(action)
+                let result = try await service.perform(request)
                 if let self {
                     switch result {
                     case .clipboard(_):

@@ -328,8 +328,8 @@ struct HelpContent: Sendable {
     private static func makeReadings() -> [HelpReading] {
         [
             HelpReading(
-                id: "temperature", symbol: "thermometer.medium", title: String(localized: "温度"),
-                detail: String(localized: "原生 Apple 芯片构建使用最高的有效 PMU tdie 读数，不是 CPU 核心温度；Intel 构建使用 TC0P（CPU 邻近温度）。")),
+                id: "temperature", symbol: "thermometer.medium", title: String(localized: "主温度"),
+                detail: String(localized: "清晏用于监测的温度读数，可在「设置 › 温度与历史」更改来源。它与系统热压力、风扇转速是不同的量。")),
             HelpReading(
                 id: "pressure", symbol: "gauge.with.dots.needle.33percent",
                 title: String(localized: "系统热压力"),
@@ -360,7 +360,7 @@ struct HelpContent: Sendable {
                 summary: String(localized: "查看电量、充电状态、剩余时间与电池健康（容量保持率、循环次数和温度），以及整机功耗、适配器输入和电池功率。电池功率为负表示正在放电。")),
             HelpModuleGuide(
                 page: .fanControl,
-                summary: String(localized: "在「风扇模式」卡查看后台助手状态，切换系统自动、均衡、强劲、全速或自定义转速。折扇也支持预设、温度曲线和自动规则。")),
+                summary: String(localized: "支持风扇控制的 Mac 可在「风扇模式」卡切换模式，并使用预设、温度曲线和自动规则。没有风扇的 Mac 也可使用「高温辅助」。")),
             HelpModuleGuide(
                 page: .sweep,
                 summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看，也可按应用或类别浏览。选中的项目默认移入废纸篓。")),
@@ -372,8 +372,9 @@ struct HelpContent: Sendable {
 
     /// Sources: `PanelState` and `HelperInstallSheet` (helper), `FanController` and
     /// `HelperDaemon` (hand-back), `FanMode`, `BoostLevel`, `FanCurveGovernor` and
-    /// `AutomationRules` (modes), `ProAccess` (pricing), the Sweep services (clean-up and
-    /// coverage), and PRIVACY.md.
+    /// `AutomationRules` (modes), `ThermalAssistController` (thermal assist),
+    /// `TelemetrySettingsSections` (temperature and history), `ProAccess` (pricing),
+    /// the Sweep services (clean-up and coverage), and PRIVACY.md.
     private static func makeQuestions() -> [HelpQuestion] {
         [
             HelpQuestion(
@@ -382,6 +383,21 @@ struct HelpContent: Sendable {
                 answer: [
                     String(localized: "读不到、不可信或还没采样到的值显示为「—」，不会以 0 代替。"),
                     String(localized: "常见原因：刚启动，首次采样还没完成；这台 Mac 没有对应的硬件，例如没有电池，或部分机型读不到 GPU 占用；传感器暂时不可读。"),
+                ]),
+            HelpQuestion(
+                id: "readings-primary-temperature", topic: .readings,
+                question: String(localized: "怎样更改主温度来源？"),
+                answer: [
+                    String(localized: "在「设置 › 温度与历史 › 主温度来源」中选择。默认是「芯片最高温度」，也可选择 CPU 平均温度、CPU 最高温度或所有部位最高温度。"),
+                    String(localized: "在「散热」页的「散热概况」可查看所选来源、实际读数来源与传感器键（如有）。更改来源不影响 macOS 自动调速或折扇的风扇曲线。状态词、高温提醒和高温辅助仍使用固定芯片读数。"),
+                ]),
+            HelpQuestion(
+                id: "readings-long-history", topic: .readings,
+                question: String(localized: "怎样查看更早的温度历史？"),
+                answer: [
+                    String(localized: "在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 温度与历史」打开「保存长期历史」；默认关闭。"),
+                    String(localized: "长期历史只在本机保存汇总，最多可查看 365 天。单个传感器的原始采样只留在内存，退出后清除。"),
+                    String(localized: "关闭后不再写入或显示归档，但不会删除已有文件。要清除，可在同一设置页将已保存的历史移入废纸篓。"),
                 ]),
             HelpQuestion(
                 id: "readings-memory", topic: .readings,
@@ -429,7 +445,16 @@ struct HelpContent: Sendable {
                 id: "fans-support", topic: .fans,
                 question: String(localized: "哪些 Mac 支持风扇控制？"),
                 answer: [
-                    String(localized: "风扇控制面向一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证，其他符合条件的机型为测试版。Intel Mac、通过 Rosetta 运行、没有风扇或超过四台风扇的机型只提供监测。"),
+                    String(localized: "风扇控制面向一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证，其他符合条件的机型为测试版。Intel Mac、通过 Rosetta 运行、没有风扇或超过四台风扇的机型不能使用折扇的风扇控制。"),
+                ]),
+            HelpQuestion(
+                id: "fans-thermal-assist", topic: .fans,
+                question: String(localized: "没有风扇的 Mac 怎样使用高温辅助？"),
+                answer: [
+                    String(localized: "打开「折扇 › 高温辅助」。可分别打开「高温降载」和「高温调暗」，两项默认关闭，只在本次运行有效；不控制风扇，也不需要风扇后台助手。"),
+                    String(localized: "达到触发温度时，降载将你选中的应用调为后台优先级，不暂停应用，也不设功耗上限。调暗只降低可用的内置屏亮度，目标约为 45%；手动或系统的亮度调整优先。"),
+                    String(localized: "温度降至比触发值低 5 °C 或更低、温度读数不可用或过期，或关闭功能时，清晏会尝试恢复自己的调整。触发使用固定芯片读数，不随设置中的主温度来源改变。"),
+                    String(localized: "降载只恢复选中的进程。降载期间新启动的子进程可能继承后台优先级，不会一并恢复。若仍受影响，请先关闭降载，再完全退出并重新打开相应应用。"),
                 ]),
             HelpQuestion(
                 id: "fans-pricing", topic: .fans,
@@ -464,7 +489,7 @@ struct HelpContent: Sendable {
                 answer: [
                     String(localized: "保持唤醒可选「仅系统」或「系统与显示器」，只防止闲置睡眠，不阻止合盖或手动睡眠，也不会点亮已熄灭的显示器。"),
                     String(localized: "隐藏桌面图标会临时关闭「系统设置 › 桌面与程序坞 › 显示项目 › 在桌面上」，支持动态和视频壁纸；不移动文件，也不重启访达。"),
-                    String(localized: "结束工具、到时或退出清晏时会恢复原设置；若清晏意外退出，下次打开时会自动恢复。"),
+                    String(localized: "结束工具、到时或退出清晏时会尝试恢复原设置；若清晏意外退出，下次打开时会尝试恢复。"),
                     String(localized: "如果你已在系统设置中关闭「在桌面上」，此工具会显示为不可用。"),
                 ]),
             HelpQuestion(
@@ -479,20 +504,20 @@ struct HelpContent: Sendable {
                 ]),
             HelpQuestion(
                 id: "everyday-instant-actions", topic: .everyday,
-                question: String(localized: "屏幕取色、剪贴板和退出应用会怎样操作？"),
+                question: String(localized: "屏幕取色、处理剪贴板、退出应用和推出磁盘会怎样操作？"),
                 answer: [
                     String(localized: "屏幕取色会打开放大镜；选中颜色后，#RRGGBB 会复制到剪贴板，按 Esc 可取消。"),
                     String(localized: "剪贴板转纯文本会移除格式；识别图片文字会在本机识别剪贴板图片或拷贝的图片文件，不上传；也可清空剪贴板。"),
-                    String(localized: "这四项操作改动剪贴板后，2 分钟内可撤销；剪贴板被其他内容替换后不能撤销。"),
-                    String(localized: "「退出全部应用」会先请你确认，再请求除清晏和访达以外的应用正常退出；不会强制退出，有未保存内容的应用会先询问。"),
+                    String(localized: "可在操作结果旁或「快捷工具」中撤销最近一次剪贴板改动。撤销备份只保留在内存中，最多 2 分钟；剪贴板出现新内容后不能撤销。标为隐藏或临时的内容不留备份。"),
+                    String(localized: "「退出全部应用」只会请求确认列表里的普通应用正常退出，不包括清晏、访达或系统目录下的应用。清晏不会强制退出；是否提示保存由各应用决定。"),
+                    String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
                 ]),
             HelpQuestion(
                 id: "everyday-permissions", topic: .everyday,
                 question: String(localized: "日常工具哪些操作需要系统权限？"),
                 answer: [
                     String(localized: "在日常工具页，键盘清洁可选 30 秒、1 分钟、2 分钟、5 分钟，或自定义 10 秒至 10 分钟；菜单栏快捷工具会使用该时长。键盘清洁只屏蔽键盘，鼠标可随时点「停止」，到时自动解除。它需要「辅助功能」和「输入监控」权限；「锁定屏幕」只需要「辅助功能」权限。"),
-                    String(localized: "屏幕取色、剪贴板处理和退出应用不需要系统权限。可从日常工具页的权限提示或「设置 › 权限」打开相应系统设置；清晏不会自行请求权限，日常工具也不使用风扇后台助手。"),
-                    String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
+                    String(localized: "可从日常工具页的权限提示或「设置 › 权限」打开相应系统设置；清晏不会自行请求这些权限。其余工具不需要辅助功能或输入监控权限；所有日常工具都不使用风扇后台助手。"),
                 ]),
             HelpQuestion(
                 id: "everyday-close", topic: .everyday,
@@ -519,7 +544,8 @@ struct HelpContent: Sendable {
                 question: String(localized: "清晏什么时候会请求系统权限？"),
                 answer: [
                     String(localized: "清晏不会在启动、登录或打开窗口时请求权限。完全磁盘访问、辅助功能和输入监控都是可选的，可在首次引导的「可选权限」一步或「设置 › 权限」中查看状态。只有你点按钮才会打开系统设置，由你决定是否允许；拂尘和日常工具页的权限提示也是如此。"),
-                    String(localized: "通知权限只在你打开提醒时请求。安装风扇后台助手需要的管理员授权与这些权限无关，只在首次切换到非自动风扇模式时出现。"),
+                    String(localized: "列表会显示「已允许」「未允许」或「无法判断」。「无法判断」表示没能确认权限状态，不等于未允许。"),
+                    String(localized: "通知权限只在你打开提醒时请求。管理风扇后台助手可能需要单独的管理员授权，与这些可选权限无关。"),
                 ]),
             HelpQuestion(
                 id: "privacy-network", topic: .privacy,

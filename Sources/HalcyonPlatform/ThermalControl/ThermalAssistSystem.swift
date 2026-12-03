@@ -75,6 +75,46 @@ package enum ThermalProcessRecovery {
     }
 }
 
+package enum ThermalDisplayWriteResult: Equatable {
+    case written
+    case userTookOver
+    case targetUnavailable
+    case failed
+    case disabled
+    case alreadyAtCap
+}
+
+/// Owns the per-process fail-closed latch for private display writes. Reads never clear it.
+package final class ThermalDisplayWriteGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failed = false
+
+    package var canWrite: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !failed
+    }
+
+    package func write(
+        _ brightness: Float, replacing expected: ThermalBuiltInDisplay.Reading,
+        current: ThermalBuiltInDisplay.Reading?, forRecovery: Bool = false,
+        invoke: () -> Int32
+    ) -> ThermalDisplayWriteResult {
+        lock.lock()
+        defer { lock.unlock() }
+        guard forRecovery || !failed else { return .disabled }
+        guard (0...1).contains(brightness), let current, current.uuid == expected.uuid else {
+            return .targetUnavailable
+        }
+        guard abs(current.brightness - expected.brightness) <= 0.01 else { return .userTookOver }
+        guard invoke() == 0 else {
+            if !forRecovery { failed = true }
+            return .failed
+        }
+        return .written
+    }
+}
+
 /// No public brightness write API for the built-in display on Apple silicon. Resolving these
 /// symbols at runtime keeps the feature unavailable if the private interface changes or is absent.
 package struct ThermalBuiltInDisplay {
@@ -110,6 +150,9 @@ package struct ThermalBuiltInDisplay {
     }
 
     private static let services = DisplayServices()
+    private static let writeGate = ThermalDisplayWriteGate()
+
+    package static var canWrite: Bool { services != nil && writeGate.canWrite }
 
     package static func read() -> Reading? {
         guard let services, let id = displayID(), let uuid = identity(of: id) else { return nil }
@@ -120,15 +163,19 @@ package struct ThermalBuiltInDisplay {
 
     /// Require the screen and its current brightness to still match the prior read. If macOS or
     /// the user has changed the brightness since that read, do not overwrite their adjustment.
-    package static func set(_ brightness: Float, replacing reading: Reading) -> Bool {
-        guard let services, let id = displayID(), identity(of: id) == reading.uuid,
+    package static func set(
+        _ brightness: Float, replacing reading: Reading, forRecovery: Bool = false
+    ) -> ThermalDisplayWriteResult {
+        guard forRecovery || writeGate.canWrite else { return .disabled }
+        guard let services, let id = displayID(), let uuid = identity(of: id), uuid == reading.uuid,
             (0...1).contains(brightness)
-        else { return false }
-        var current: Float = -1
-        guard services.get(id, &current) == 0, (0...1).contains(current),
-            abs(current - reading.brightness) <= 0.01
-        else { return false }
-        return services.set(id, brightness) == 0
+        else { return .targetUnavailable }
+        var value: Float = -1
+        guard services.get(id, &value) == 0, (0...1).contains(value) else { return .targetUnavailable }
+        let current = Reading(uuid: uuid, brightness: value)
+        return writeGate.write(
+            brightness, replacing: reading, current: current, forRecovery: forRecovery
+        ) { services.set(id, brightness) }
     }
 
     private static func identity(of id: CGDirectDisplayID) -> UUID? {

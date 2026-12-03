@@ -56,7 +56,7 @@ extension DailyToolAction {
         case .clearClipboard: String(localized: "清除剪贴板内容，例如拷贝过密码之后。")
         case .undoClipboardChange: String(localized: "恢复上一次剪贴板操作之前的内容。")
         case .quitApplications:
-            String(localized: "请求除清晏和访达以外的应用正常退出；有未保存内容的应用会先询问你，不会强制退出。")
+            String(localized: "请求确认列表中的应用正常退出；是否提示保存未保存内容取决于应用，不会强制退出。")
         case .ejectExternalDisks: String(localized: "正常推出外置物理磁盘，不强制推出。")
         }
     }

@@ -3,6 +3,8 @@ import Testing
 
 @testable import HalcyonCore
 import enum HalcyonPlatform.DailyToolsPlatformError
+import struct HalcyonPlatform.DailyQuittableApplication
+import struct HalcyonPlatform.DailyToolActionRequest
 import protocol HalcyonPlatform.DailyToolsActionsSystem
 import protocol HalcyonPlatform.DailyTemporaryEffectSystem
 import protocol HalcyonPlatform.KeepAwakeSystem
@@ -183,15 +185,66 @@ struct LiveDailyToolsServiceTests {
             ])
         }
         fixture.actions.outcome = outcome
-        #expect(try await fixture.service.perform(action) == outcome)
+        let request = DailyToolActionRequest(action)
+        #expect(try await fixture.service.perform(request) == outcome)
         #expect(fixture.service.actionProgress.results[action] == outcome)
         #expect(fixture.service.actionProgress.pending == nil)
 
         let error = DailyToolsPlatformError.operationFailed("System refused the operation")
         fixture.actions.failure = error
-        await #expect(throws: error) { try await fixture.service.perform(action) }
+        await #expect(throws: error) { try await fixture.service.perform(request) }
         #expect(fixture.service.actionProgress.results[action] == nil)
         #expect(fixture.service.actionProgress.errors[action] == "System refused the operation")
+    }
+
+    @Test
+    func quitActionPassesTheConfirmedApplicationSnapshotUnchanged() async throws {
+        let fixture = DailyToolsFixture()
+        let application = DailyQuittableApplication(
+            id: 42, name: "Editor", bundleIdentifier: "com.example.editor",
+            launchDate: Date(timeIntervalSince1970: 1_800_000_000))
+        let request = DailyToolActionRequest(
+            .quitApplications, confirmedApplications: [application])
+        let result = DailyToolActionResult.quitApplications([])
+        fixture.actions.outcome = result
+
+        #expect(try await fixture.service.perform(request) == result)
+        #expect(fixture.actions.invocations == [request])
+        #expect(fixture.service.actionProgress.results[.quitApplications] == result)
+        #expect(fixture.service.actionProgress.pending == nil)
+    }
+
+    @Test
+    func keyboardCleaningAndScreenPickingAreMutuallyExclusive() async throws {
+        let fixture = DailyToolsFixture()
+        try await fixture.service.activate(.cleanKeyboard, until: nil)
+        #expect(fixture.service.actionAvailability(.pickColor) != .ready)
+        await #expect(throws: DailyToolsPlatformError.self) {
+            try await fixture.service.perform(DailyToolActionRequest(.pickColor))
+        }
+        #expect(fixture.actions.invocations.isEmpty)
+        try await fixture.service.deactivate(.cleanKeyboard)
+
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        fixture.actions.beforePerform = { _ in
+            entered.continuation.yield(())
+            var iterator = release.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let pickColor = Task {
+            try await fixture.service.perform(DailyToolActionRequest(.pickColor))
+        }
+        var entry = entered.stream.makeAsyncIterator()
+        #expect(await entry.next() != nil)
+        #expect(fixture.service.actionProgress.pending == .pickColor)
+        await #expect(throws: DailyToolsPlatformError.self) {
+            try await fixture.service.activate(.cleanKeyboard, until: nil)
+        }
+        release.continuation.finish()
+        entered.continuation.finish()
+        #expect(try await pickColor.value == .completed)
+        #expect(fixture.actions.invocations == [DailyToolActionRequest(.pickColor)])
     }
 
     @Test
@@ -199,14 +252,16 @@ struct LiveDailyToolsServiceTests {
         let fixture = DailyToolsFixture()
         fixture.actions.capability = .unavailable(reason: "Authorization required", permission: .accessibility)
         await #expect(throws: DailyToolsPlatformError.permissionDenied("Authorization required", .accessibility)) {
-            try await fixture.service.perform(.lockScreen)
+            try await fixture.service.perform(DailyToolActionRequest(.lockScreen))
         }
         fixture.actions.capability = .ready
         try await fixture.service.activate(.cleanKeyboard, until: nil)
-        await #expect(throws: DailyToolsPlatformError.self) { try await fixture.service.perform(.lockScreen) }
+        await #expect(throws: DailyToolsPlatformError.self) {
+            try await fixture.service.perform(DailyToolActionRequest(.lockScreen))
+        }
         #expect(fixture.actions.invocations.isEmpty)
         try await fixture.service.deactivate(.cleanKeyboard)
-        #expect(try await fixture.service.perform(.lockScreen) == .completed)
+        #expect(try await fixture.service.perform(DailyToolActionRequest(.lockScreen)) == .completed)
     }
 }
 
@@ -315,11 +370,13 @@ private final class TestDailyToolsActions: DailyToolsActionsSystem {
     var capability: DailyToolActionAvailability = .ready
     var outcome: DailyToolActionResult = .completed
     var failure: DailyToolsPlatformError?
-    var invocations: [DailyToolAction] = []
+    var beforePerform: (@MainActor (DailyToolActionRequest) async -> Void)?
+    var invocations: [DailyToolActionRequest] = []
 
     func availability(for action: DailyToolAction) -> DailyToolActionAvailability { capability }
-    func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
-        invocations.append(action)
+    func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
+        invocations.append(request)
+        await beforePerform?(request)
         if let failure { throw failure }
         return outcome
     }

@@ -135,6 +135,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var settingsCategory: SettingsCategory = .general
     let historyUpdates: SampledValue<TelemetryHistory>
     @Published private(set) var longHistoryEnabled: Bool
+    @Published private(set) var longHistorySaveFailed = false
     @Published private(set) var historyArchiveRevision: UInt64 = 0
     let statusAssessmentUpdates = SampledValue<StatusWordAssessment?>(nil)
     let rawSMCReadUpdates = SampledValue<RawSMCReadState>(.notRequested)
@@ -160,14 +161,17 @@ final class AppModel: ObservableObject {
     private var latestSnapshot: HardwareSnapshot?
     private var fanControlStatus: ControlStatus = .automatic
     private var fanControlObservation: AnyCancellable?
-    private lazy var telemetryArchive = TelemetryArchive.directory.map { TelemetryArchive(directory: $0) }
+    private let telemetryArchiveDirectory: URL?
+    private var telemetryArchive: TelemetryArchive?
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, telemetryArchiveDirectory: URL? = TelemetryArchive.directory) {
         historyUpdates = SampledValue(TelemetryHistory(
             historyMinutes: settings.historyLength.rawValue,
             intervalSeconds: settings.samplingInterval.seconds))
         longHistoryEnabled = settings.longHistoryEnabled
         enabledModules = settings.enabledModules
+        self.telemetryArchiveDirectory = telemetryArchiveDirectory
+        telemetryArchive = telemetryArchiveDirectory.map { TelemetryArchive(directory: $0) }
     }
 
     func selectSettingsCategory(_ category: SettingsCategory) {
@@ -268,35 +272,45 @@ final class AppModel: ObservableObject {
         if longHistoryEnabled != settings.longHistoryEnabled {
             longHistoryEnabled = settings.longHistoryEnabled
             historyArchiveRevision &+= 1
+            if settings.longHistoryEnabled {
+                telemetryArchive = telemetryArchiveDirectory.map { TelemetryArchive(directory: $0) }
+                longHistorySaveFailed = false
+            }
         }
         guard history.historyMinutes != minutes || history.intervalSeconds != interval else { return }
         notifyLegacyObservers()
         historyUpdates.modify { $0.configure(historyMinutes: minutes, intervalSeconds: interval) }
     }
 
-    /// Called by the sampler loop after publishing the live sample. Opt-out takes the fast path:
-    /// no directory lookup, actor hop or local write.
+    /// Records only while opted in. A storage failure stops future writes until the user
+    /// re-enables saving or clears the archive.
     func archiveLatestTelemetry() async {
-        guard longHistoryEnabled, let sample = history.latest else { return }
-        await telemetryArchive?.record(sample)
+        guard longHistoryEnabled, !longHistorySaveFailed, let sample = history.latest,
+            let telemetryArchive
+        else { return }
+        if await telemetryArchive.record(sample) == .failed, !longHistorySaveFailed {
+            longHistorySaveFailed = true
+        }
     }
 
     func archivedTelemetry(since start: Date, before end: Date) async throws -> [TelemetryArchivePoint] {
-        guard longHistoryEnabled else { return [] }
         guard let telemetryArchive else { throw CocoaError(.fileNoSuchFile) }
         let revision = historyArchiveRevision
         let samples = try await telemetryArchive.samples(since: start, before: end)
         return historyArchiveRevision == revision ? samples : []
     }
 
-    func clearArchivedTelemetry() async throws {
-        guard let directory = TelemetryArchive.directory, let telemetryArchive else {
+    @discardableResult
+    func clearArchivedTelemetry() async throws -> TelemetryArchiveClearResult {
+        guard let directory = telemetryArchiveDirectory, let telemetryArchive else {
             throw CocoaError(.fileNoSuchFile)
         }
-        try await telemetryArchive.moveToTrash()
-        guard self.telemetryArchive === telemetryArchive else { return }
+        let result = try await telemetryArchive.moveToTrash()
+        guard self.telemetryArchive === telemetryArchive else { return result }
         self.telemetryArchive = TelemetryArchive(directory: directory)
+        longHistorySaveFailed = false
         historyArchiveRevision &+= 1
+        return result
     }
 
     private func updateStatusAssessment(acceptingSample: Bool = false) {

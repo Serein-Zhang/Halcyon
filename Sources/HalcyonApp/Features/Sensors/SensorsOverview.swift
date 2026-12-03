@@ -165,7 +165,7 @@ struct TemperatureOverview: View {
 struct ThermalHistoryCard: View {
     private struct ArchiveDataKey: Equatable {
         let rangeSeconds: Int
-        let enabled: Bool
+        let requested: Bool
         let revision: UInt64
     }
 
@@ -173,7 +173,7 @@ struct ThermalHistoryCard: View {
         let data: ArchiveDataKey
         let isActive: Bool
 
-        var fetchesArchive: Bool { data.enabled }
+        var fetchesArchive: Bool { data.requested }
     }
 
     @EnvironmentObject private var model: AppModel
@@ -205,9 +205,13 @@ struct ThermalHistoryCard: View {
         ArchiveTaskKey(
             data: ArchiveDataKey(
                 rangeSeconds: range.seconds,
-                enabled: model.longHistoryEnabled,
+                requested: shouldReadArchive,
                 revision: model.historyArchiveRevision),
             isActive: surfaceIsActive)
+    }
+
+    private var shouldReadArchive: Bool {
+        range.seconds > historyUpdates.value.historyMinutes * 60
     }
 
     var body: some View {
@@ -215,9 +219,9 @@ struct ThermalHistoryCard: View {
         let snapshot = snapshotUpdates.value
         let source = snapshot?.primaryTemperatureSource ?? history.latest?.temperatureSource ?? .chipMaximum
         let statistics = history.temperatureStatistics
-        let window = history.chartWindow(
-            range: range, includesArchive: model.longHistoryEnabled, now: Date())
         let request = archiveTaskKey
+        let window = history.chartWindow(
+            range: range, includesArchive: request.fetchesArchive, now: Date())
         let availableArchive = archivedDataKey == request.data ? archivedPoints : []
         let celsiusPoints = history.primaryTemperatureSeries(
             in: window, archived: availableArchive, source: source, maximumCount: 240)
@@ -247,7 +251,7 @@ struct ThermalHistoryCard: View {
                     Text(String(localized: "正在读取长历史归档；归档以分钟或小时聚合，空档保持断线。"))
                         .monitoringFootnote()
                 } else if availableArchive.isEmpty {
-                    Text(String(localized: "已启用长历史，但所选范围内没有可用归档样本；图线只显示内存样本。"))
+                    Text(String(localized: "所选范围内没有可用归档样本；图线只显示内存样本。"))
                         .monitoringFootnote()
                 } else {
                     Text(String(localized: "长历史归档可用，按分钟或小时聚合；采样空档保持断线，不跨空档连线。"))

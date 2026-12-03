@@ -1,5 +1,6 @@
 import Foundation
 import HalcyonCore
+import HalcyonPlatform
 import Testing
 
 @testable import HalcyonApp
@@ -35,7 +36,7 @@ struct DailyToolsCommandsTests {
             try await serviceClient.deactivate(.keepAwake)
         }
         await #expect(throws: DailyToolsCommandError.moduleDisabled) {
-            _ = try await serviceClient.perform(.sleepDisplay)
+            try await serviceClient.perform(DailyToolActionRequest(.sleepDisplay))
         }
         #expect(service.requests.count == 3)
     }
