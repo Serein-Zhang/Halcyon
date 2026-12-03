@@ -111,7 +111,7 @@ private struct SensorsContent: View {
                         TemperatureOverview(snapshotUpdates: snapshotUpdates, unit: unit)
                         ThermalHistoryCard(
                             historyUpdates: historyUpdates,
-                            primaryLabel: snapshot?.temperature?.label)
+                            snapshotUpdates: snapshotUpdates)
                         if snapshot == nil {
                             EmptyStateView(
                                 symbol: "hourglass", title: String(localized: "正在读取传感器"),
@@ -285,6 +285,8 @@ extension TemperatureSensorGroup {
     /// The group's mark on its card and in the sensor detail.
     var iconSymbol: String {
         switch self {
+        case .cpu: "cpu"
+        case .gpu: "gpu"
         case .soc: "cpu"
         case .storage: "internaldrive"
         case .battery: "battery.100percent"

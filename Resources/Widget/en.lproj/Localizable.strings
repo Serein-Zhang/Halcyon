@@ -8,7 +8,7 @@
 "清晏没有按时写出新读数" = "Halcyon has not written new readings on time";
 "清晏未运行" = "Halcyon isn't running";
 "打开清晏后继续更新" = "Open Halcyon to resume updates";
-"芯片温度" = "Chip temperature";
+"主温度" = "Primary Temperature";
 "风扇实际转速" = "Actual Fan Speed";
 "无风扇" = "No fan";
 "系统热压力" = "Thermal Pressure";
@@ -29,5 +29,5 @@
 "暂无数据" = "No data yet";
 "最低 %@ %@，最高 %@ %@" = "Low %@ %@, peak %@ %@";
 "清晏监测" = "Halcyon Monitor";
-"查看状态词、芯片温度、风扇实际转速与系统热压力。" = "Shows the status, chip temperature, actual fan speed and thermal pressure.";
+"查看状态词、主温度、风扇实际转速与系统热压力。" = "Shows the status, primary temperature, actual fan speed and thermal pressure.";
 "不适用" = "Not applicable";

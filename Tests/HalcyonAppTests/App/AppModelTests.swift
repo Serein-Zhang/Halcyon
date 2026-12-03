@@ -103,6 +103,22 @@ struct AppModelTests {
     }
 
     @Test @MainActor
+    func changingOnlyTheTelemetryArchivePreferenceUpdatesHistory() throws {
+        let suite = "halcyon.tests.archive.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(settings: AppSettings(defaults: defaults))
+        #expect(!model.longHistoryEnabled)
+        for enabled in [true, false] {
+            let previousRevision = model.historyArchiveRevision
+            defaults.set(enabled, forKey: SettingsKey.longHistoryEnabled)
+            model.configureHistory(AppSettings(defaults: defaults))
+            #expect(model.longHistoryEnabled == enabled)
+            #expect(model.historyArchiveRevision != previousRevision)
+        }
+    }
+
+    @Test @MainActor
     func settingsRemembersCategoryAcrossPagesButNotAcrossSessions() {
         let settings = AppSettings()
         let model = AppModel(settings: settings)

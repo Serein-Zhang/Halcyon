@@ -11,7 +11,6 @@ package struct RingBuffer<Element>: RandomAccessCollection {
     init(capacity: Int) {
         precondition(capacity > 0, "RingBuffer capacity must be positive")
         self.capacity = capacity
-        storage.reserveCapacity(capacity)
     }
 
     package var startIndex: Int { 0 }
@@ -35,9 +34,7 @@ package struct RingBuffer<Element>: RandomAccessCollection {
     mutating func resize(to newCapacity: Int) {
         precondition(newCapacity > 0, "RingBuffer capacity must be positive")
         guard newCapacity != capacity else { return }
-        var kept = Array(suffix(newCapacity))
-        kept.reserveCapacity(newCapacity)
-        storage = kept
+        storage = Array(suffix(newCapacity))
         head = 0
         capacity = newCapacity
     }
@@ -56,6 +53,8 @@ package struct TelemetrySample: Equatable, Sendable {
     package let date: Date
     /// Primary temperature in °C.
     package let temperature: Double?
+    package let temperatureSource: PrimaryTemperatureSource
+    package let fixedTemperature: Double?
     /// Actual RPM of each readable fan, keyed by fan id.
     package let fanRPM: [Int: Double]
     package let systemWatts: Double?
@@ -78,9 +77,13 @@ package struct TelemetrySample: Equatable, Sendable {
         adapterWatts: Double?, cpuUsage: Double?, batteryWatts: Double? = nil,
         batteryPercent: Double? = nil, memoryUsedFraction: Double? = nil, gpuPercent: Double? = nil,
         networkDownloadBytesPerSecond: Double? = nil, networkUploadBytesPerSecond: Double? = nil,
-        diskReadBytesPerSecond: Double? = nil, diskWriteBytesPerSecond: Double? = nil
+        diskReadBytesPerSecond: Double? = nil, diskWriteBytesPerSecond: Double? = nil,
+        temperatureSource: PrimaryTemperatureSource = .chipMaximum,
+        fixedTemperature: Double? = nil
     ) {
         self.date = date
+        self.temperatureSource = temperatureSource
+        self.fixedTemperature = fixedTemperature
         self.temperature = temperature
         self.fanRPM = fanRPM
         self.systemWatts = systemWatts
@@ -116,7 +119,7 @@ extension TelemetrySample {
         }
         self.init(
             date: snapshot.sampledAt,
-            temperature: snapshot.temperature.flatMap { $0.celsius.isFinite ? $0.celsius : nil },
+            temperature: snapshot.primaryTemperature.flatMap { $0.celsius.isFinite ? $0.celsius : nil },
             fanRPM: fans,
             systemWatts: valid(snapshot.power.systemWatts),
             adapterWatts: valid(snapshot.power.adapterInputWatts),
@@ -128,7 +131,9 @@ extension TelemetrySample {
             networkDownloadBytesPerSecond: valid(system?.networkDownloadBytesPerSecond),
             networkUploadBytesPerSecond: valid(system?.networkUploadBytesPerSecond),
             diskReadBytesPerSecond: valid(system?.diskReadBytesPerSecond),
-            diskWriteBytesPerSecond: valid(system?.diskWriteBytesPerSecond))
+            diskWriteBytesPerSecond: valid(system?.diskWriteBytesPerSecond),
+            temperatureSource: snapshot.primaryTemperatureSource,
+            fixedTemperature: snapshot.temperature.flatMap { $0.celsius.isFinite ? $0.celsius : nil })
     }
 }
 
@@ -189,6 +194,8 @@ package struct TelemetryHistory: Sendable {
     package private(set) var sensorStatistics: [String: SensorStatistics] = [:]
     /// Last discovered sensor metadata; current values must come from the latest snapshot.
     package private(set) var sensorCatalog: [String: TemperatureSensor] = [:]
+    private var temperatureStatisticsBySource: [String: SensorStatistics] = [:]
+    private var lastSensorSeriesPrune: Date?
     package private(set) var temperatureStatistics: SensorStatistics?
 
     package init(historyMinutes: Int, intervalSeconds: Double) {
@@ -225,13 +232,25 @@ package struct TelemetryHistory: Sendable {
     package mutating func record(_ snapshot: HardwareSnapshot) {
         let sample = TelemetrySample(snapshot)
         samples.append(sample)
+        let temperatureSourceKey = sample.temperatureSource.rawValue
         if let temperature = sample.temperature {
-            if temperatureStatistics == nil {
-                temperatureStatistics = SensorStatistics(temperature)
+            if temperatureStatisticsBySource[temperatureSourceKey] == nil {
+                temperatureStatisticsBySource[temperatureSourceKey] = SensorStatistics(temperature)
             } else {
-                temperatureStatistics?.include(temperature)
+                temperatureStatisticsBySource[temperatureSourceKey]?.include(temperature)
             }
         }
+        temperatureStatistics = temperatureStatisticsBySource[temperatureSourceKey]
+        if lastSensorSeriesPrune.map({ snapshot.sampledAt.timeIntervalSince($0) >= 60 }) ?? true {
+            let cutoff = snapshot.sampledAt.addingTimeInterval(-Double(max(0, historyMinutes)) * 60)
+            var expiredIDs: [String] = []
+            for (id, points) in sensorSeries {
+                if let latest = points.last, latest.date < cutoff { expiredIDs.append(id) }
+            }
+            for id in expiredIDs { sensorSeries.removeValue(forKey: id) }
+            lastSensorSeriesPrune = snapshot.sampledAt
+        }
+
         let capacity = Self.capacity(historyMinutes: historyMinutes, intervalSeconds: intervalSeconds)
         for sensor in snapshot.sensors where sensor.celsius.isFinite {
             if sensorCatalog[sensor.id] == nil { sensorCatalog[sensor.id] = sensor }
@@ -254,6 +273,144 @@ package struct TelemetryHistory: Sendable {
             if samples[middle].date < cutoff { low = middle + 1 } else { high = middle }
         }
         return Array(samples[low...])
+    }
+    package func chartWindow(
+        range: TelemetryRange, includesArchive: Bool = false, now: Date = Date()
+    ) -> TelemetryChartWindow {
+        let end = latest?.date ?? now
+        let requestedStart = end.addingTimeInterval(-Double(range.seconds))
+        let retainedDuration = Double(max(0, historyMinutes)) * 60
+        let retainedStart = end.addingTimeInterval(-retainedDuration)
+        let start = includesArchive ? requestedStart : max(requestedStart, retainedStart)
+        let limitedByHistory = !includesArchive && requestedStart < retainedStart
+        let displayedSeconds = max(0, Int(end.timeIntervalSince(start).rounded()))
+        return TelemetryChartWindow(
+            start: start, end: end, limitedByHistory: limitedByHistory,
+            archiveEnd: includesArchive ? (samples.first?.date ?? end) : nil,
+            startLabel: TelemetryRange.startLabel(forSeconds: displayedSeconds))
+    }
+
+    package func chartSeries(
+        in window: TelemetryChartWindow, archived: [TelemetryArchivePoint] = [],
+        maximumCount: Int = 240, value: (TelemetrySample) -> Double?
+    ) -> [SeriesPoint] {
+        guard maximumCount > 0 else { return [] }
+
+        struct Candidate {
+            let sample: TelemetrySample
+            let date: Date
+            let boundsStart: Date
+            let boundsEnd: Date
+            let resolution: TimeInterval
+        }
+
+        let memoryResolution = intervalSeconds.isFinite && intervalSeconds > 0 ? intervalSeconds : 1
+        var archiveIndex = 0
+        if window.archiveEnd != nil {
+            var low = 0
+            var high = archived.count
+            while low < high {
+                let middle = (low + high) / 2
+                if archived[middle].sample.date < window.start { low = middle + 1 } else { high = middle }
+            }
+            archiveIndex = low
+        }
+        func nextArchivedCandidate() -> Candidate? {
+            guard let archiveEnd = window.archiveEnd else { return nil }
+            while archiveIndex < archived.count {
+                let point = archived[archiveIndex]
+                archiveIndex += 1
+                let bucketStart = point.sample.date
+                if bucketStart >= archiveEnd || bucketStart > window.end { return nil }
+                let interval = point.interval
+                guard interval.isFinite, interval >= 0 else { continue }
+                let bucketEnd = bucketStart.addingTimeInterval(interval)
+                guard bucketStart >= window.start, bucketEnd <= archiveEnd,
+                    bucketEnd <= window.end else { continue }
+                return Candidate(
+                    sample: point.sample,
+                    date: interval > 0 ? bucketStart.addingTimeInterval(interval / 2) : bucketStart,
+                    boundsStart: bucketStart, boundsEnd: bucketEnd,
+                    resolution: interval > 0 ? interval : memoryResolution)
+            }
+            return nil
+        }
+
+        let memoryStartDate = max(window.start, window.archiveEnd ?? window.start)
+        var low = 0
+        var high = samples.count
+        while low < high {
+            let middle = (low + high) / 2
+            if samples[middle].date < memoryStartDate { low = middle + 1 } else { high = middle }
+        }
+        let memoryStart = low
+        low = memoryStart
+        high = samples.count
+        while low < high {
+            let middle = (low + high) / 2
+            if samples[middle].date <= window.end { low = middle + 1 } else { high = middle }
+        }
+        let memoryEnd = low
+
+        var points: [SeriesPoint] = []
+        let archiveCapacity = window.archiveEnd == nil ? 0 : archived.count
+        points.reserveCapacity(archiveCapacity + memoryEnd - memoryStart)
+        var segment = 0
+        var previous: Candidate?
+        var previousHadValue = false
+        var lastCoordinate: Date?
+        func consume(_ candidate: Candidate) {
+            guard candidate.date != lastCoordinate else { return }
+            lastCoordinate = candidate.date
+            guard let currentValue = value(candidate.sample), currentValue.isFinite else {
+                previous = candidate
+                previousHadValue = false
+                return
+            }
+            if !points.isEmpty {
+                if !previousHadValue {
+                    segment += 1
+                } else if let previous {
+                    let gap = candidate.boundsStart.timeIntervalSince(previous.boundsEnd)
+                    if gap > max(candidate.resolution, previous.resolution) * 2 {
+                        segment += 1
+                    }
+                }
+            }
+            points.append(SeriesPoint(date: candidate.date, value: currentValue, segment: segment))
+            previous = candidate
+            previousHadValue = true
+        }
+
+        var archiveCandidate = nextArchivedCandidate()
+        var memoryIndex = memoryStart
+        while archiveCandidate != nil || memoryIndex < memoryEnd {
+            if let candidate = archiveCandidate, memoryIndex < memoryEnd,
+                samples[memoryIndex].date > candidate.date
+            {
+                consume(candidate)
+                archiveCandidate = nextArchivedCandidate()
+            } else if memoryIndex < memoryEnd {
+                let sample = samples[memoryIndex]
+                memoryIndex += 1
+                consume(
+                    Candidate(
+                        sample: sample, date: sample.date, boundsStart: sample.date,
+                        boundsEnd: sample.date, resolution: memoryResolution))
+            } else if let candidate = archiveCandidate {
+                consume(candidate)
+                archiveCandidate = nextArchivedCandidate()
+            }
+        }
+        return Self.boundedDownsample(points, maximumCount: maximumCount)
+    }
+    package func primaryTemperatureSeries(
+        in window: TelemetryChartWindow, archived: [TelemetryArchivePoint] = [],
+        source: PrimaryTemperatureSource, maximumCount: Int = 240
+    ) -> [SeriesPoint] {
+        chartSeries(in: window, archived: archived, maximumCount: maximumCount) {
+            $0.temperatureSource == source ? $0.temperature : nil
+        }
     }
 
     /// Retained points within the requested window, relative to the most recent sampling tick.
@@ -338,6 +495,86 @@ package struct TelemetryHistory: Sendable {
                     date: Date(timeIntervalSinceReferenceDate: timeSum / count),
                     value: valueSum / count, segment: segment))
             start = end
+        }
+        return result
+    }
+
+    private static func boundedDownsample(
+        _ points: [SeriesPoint], maximumCount: Int
+    ) -> [SeriesPoint] {
+        guard maximumCount > 0 else { return [] }
+        guard points.count > maximumCount else { return points }
+
+        struct SegmentSpan {
+            let start: Int
+            let end: Int
+            var count: Int { end - start }
+        }
+
+        var spans: [SegmentSpan] = []
+        var start = 0
+        while start < points.count {
+            var end = start + 1
+            while end < points.count, points[end].segment == points[start].segment {
+                end += 1
+            }
+            spans.append(SegmentSpan(start: start, end: end))
+            start = end
+        }
+
+        if spans.count > maximumCount {
+            let selected = spans.enumerated()
+                .sorted { lhs, rhs in
+                    if lhs.element.count != rhs.element.count {
+                        return lhs.element.count > rhs.element.count
+                    }
+                    return lhs.element.start < rhs.element.start
+                }
+                .prefix(maximumCount)
+                .map { $0.element }
+                .sorted { $0.start < $1.start }
+            return selected.map { span in
+                let point = points[span.start]
+                return SeriesPoint(date: point.date, value: point.value, segment: point.segment)
+            }
+        }
+
+        var quotas = Array(repeating: 1, count: spans.count)
+        var remaining = maximumCount - spans.count
+        while remaining > 0 {
+            var bestIndex: Int?
+            var bestPriority = 0.0
+            for index in spans.indices where quotas[index] < spans[index].count {
+                let priority = Double(spans[index].count) / Double(quotas[index] + 1)
+                if priority > bestPriority {
+                    bestIndex = index
+                    bestPriority = priority
+                }
+            }
+            guard let bestIndex else { break }
+            quotas[bestIndex] += 1
+            remaining -= 1
+        }
+
+        var result: [SeriesPoint] = []
+        result.reserveCapacity(maximumCount)
+        for (spanIndex, span) in spans.enumerated() {
+            let bucketCount = quotas[spanIndex]
+            for bucketIndex in 0..<bucketCount {
+                let bucketStart = span.start + bucketIndex * span.count / bucketCount
+                let bucketEnd = span.start + (bucketIndex + 1) * span.count / bucketCount
+                var valueSum = 0.0
+                var timeSum = 0.0
+                for point in points[bucketStart..<bucketEnd] {
+                    valueSum += point.value
+                    timeSum += point.date.timeIntervalSinceReferenceDate
+                }
+                let count = Double(bucketEnd - bucketStart)
+                result.append(
+                    SeriesPoint(
+                        date: Date(timeIntervalSinceReferenceDate: timeSum / count),
+                        value: valueSum / count, segment: points[bucketStart].segment))
+            }
         }
         return result
     }

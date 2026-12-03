@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, modules, menuBar, notifications, permissions, hotkeys, fanControl, about
+    case general, appearance, modules, menuBar, telemetry, notifications, permissions, hotkeys, fanControl, about
 
     var id: Self { self }
     var title: String {
@@ -14,6 +14,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: String(localized: "外观")
         case .modules: String(localized: "模块")
         case .menuBar: String(localized: "菜单栏")
+        case .telemetry: String(localized: "温度与历史")
         case .notifications: String(localized: "通知")
         case .permissions: String(localized: "权限")
         case .hotkeys: String(localized: "快捷键")
@@ -88,6 +89,7 @@ struct SettingsView: View {
                             startup
                             readings
                         case .appearance: AppearanceSection()
+                        case .telemetry: TelemetrySettingsSections()
                         case .modules: modules
                         case .menuBar: MenuBarItemsSection()
                         case .notifications: notifications
@@ -192,7 +194,7 @@ struct SettingsView: View {
             SettingsDivider()
             SettingsRow(
                 String(localized: "历史长度"),
-                detail: String(localized: "图表可回看的时长；只保存在内存中，退出后清除。")
+                detail: String(localized: "原始采样在内存中保留的时长；退出后清除。")
             ) {
                 SegmentedControl(
                     String(localized: "历史长度"),

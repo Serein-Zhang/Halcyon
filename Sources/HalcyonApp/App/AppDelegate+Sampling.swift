@@ -29,7 +29,8 @@ extension AppDelegate {
                     .union(statusItems.referencedSMCKeys)
                     .union(
                         fanControl
-                            ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []))
+                            ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []),
+                    primaryTemperatureSource: settings.primaryTemperatureSource)
                 guard !Task.isCancelled else { return }
                 state.snapshot = snapshot
                 model.record(snapshot, includedRawSMC: includingRawSMC)
@@ -64,6 +65,7 @@ extension AppDelegate {
                     presets: draft.presets, curves: state.curves,
                     statusWord: model.statusAssessment?.word)
                 updateStatusItem()
+                if model.longHistoryEnabled { await model.archiveLatestTelemetry() }
                 try? await Task.sleep(for: .seconds(settings.samplingInterval.seconds))
             }
         }
@@ -84,11 +86,13 @@ extension AppDelegate {
         }
         if updated.historyLength != previous.historyLength
             || updated.samplingInterval != previous.samplingInterval
+            || updated.longHistoryEnabled != previous.longHistoryEnabled
         {
             model.configureHistory(updated)
         }
         if modulesChanged
             || updated.samplingInterval != previous.samplingInterval
+            || updated.primaryTemperatureSource != previous.primaryTemperatureSource
             || updated.referencedSMCKeys(includingFavorites: true)
                 != previous.referencedSMCKeys(includingFavorites: true)
             || updatedItems.referencedSMCKeys != previousItems.referencedSMCKeys

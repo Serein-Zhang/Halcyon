@@ -12,15 +12,23 @@ import Testing
 }
 
 @Test func byteRatesCompareMatchingDevicesAndRebaselineAfterHotplug() {
-    let old = ["en0": ByteCounters(read: UInt64(UInt32.max) - 9, written: 100),
-               "en1": ByteCounters(read: 200, written: 400)]
-    let current = ["en0": ByteCounters(read: 10, written: 110),
-                   "en1": ByteCounters(read: 240, written: 410)]
+    let en0 = NetworkInterfaceIdentity(name: "en0", index: 4, linkState: 3)
+    let en1 = NetworkInterfaceIdentity(name: "en1", index: 5, linkState: 3)
+    let oldEn0 = ByteCounters(read: UInt64(UInt32.max) - 9, written: 100)
+    let oldEn1 = ByteCounters(read: 200, written: 400)
+    let currentEn0 = ByteCounters(read: 10, written: 110)
+    let currentEn1 = ByteCounters(read: 240, written: 410)
+    let old = [en0: oldEn0, en1: oldEn1]
+    let current = [en0: currentEn0, en1: currentEn1]
     let rates = CounterRates.rates(previous: old, current: current, seconds: 2, wraps32Bit: true)
     #expect(rates?.read == 30)
     #expect(rates?.written == 10)
-    #expect(CounterRates.rates(previous: old, current: ["en0": current["en0"]!], seconds: 2, wraps32Bit: true) == nil)
-    #expect(CounterRates.rates(previous: [:] as [String: ByteCounters], current: [:], seconds: 2, wraps32Bit: true) == nil)
+    #expect(CounterRates.rates(previous: old, current: [en0: currentEn0], seconds: 2, wraps32Bit: true) == nil)
+    let changedLinkState = NetworkInterfaceIdentity(name: "en0", index: 4, linkState: 1)
+    #expect(CounterRates.rates(previous: [en0: oldEn0], current: [changedLinkState: currentEn0],
+                               seconds: 2, wraps32Bit: true) == nil)
+    #expect(CounterRates.rates(previous: [:] as [NetworkInterfaceIdentity: ByteCounters], current: [:],
+                               seconds: 2, wraps32Bit: true) == nil)
 }
 
 @Test func memoryAccountingUsesAnonymousLessPurgeablePlusWiredAndCompressor() {

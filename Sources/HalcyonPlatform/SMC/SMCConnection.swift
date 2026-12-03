@@ -152,6 +152,10 @@ final class SMCConnection {
             code: code, key: key, type: type, size: Int(info.size), attributes: info.attributes)
     }
 
+    func keyInfo(_ key: String) throws -> SMCKeyInfo {
+        try keyInfo(code: Self.keyCode(key))
+    }
+
     /// One read call for a key whose type and size were already established.
     func read(_ info: SMCKeyInfo) throws -> SMCValue {
         guard (1...Int(CSMCMaxValueSize)).contains(info.size) else { throw SMCError.invalidValue }
@@ -161,6 +165,38 @@ final class SMCConnection {
         }
         try SMCError.check(status, operation: "read")
         return SMCValue(type: info.type, bytes: bytes, attributes: info.attributes)
+    }
+
+    /// Reads and decodes a previously described temperature key without allocating a value array.
+    func readTemperature(_ info: SMCKeyInfo) -> Double? {
+        let size: Int
+        switch (info.type, info.size) {
+        case ("flt ", 4): size = 4
+        case ("sp78", 2): size = 2
+        default: return nil
+        }
+
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: size) { bytes in
+            guard let baseAddress = bytes.baseAddress else { return nil }
+            let status = CSMCReadSized(connection, info.code, UInt32(size), baseAddress)
+            guard status.code == CSMCStatusOK else { return nil }
+
+            let number: Double
+            switch info.type {
+            case "flt ":
+                let bits = UInt32(bytes[0]) | (UInt32(bytes[1]) << 8)
+                    | (UInt32(bytes[2]) << 16) | (UInt32(bytes[3]) << 24)
+                number = Double(Float(bitPattern: bits))
+            case "sp78":
+                let bits = (UInt16(bytes[0]) << 8) | UInt16(bytes[1])
+                number = Double(Int16(bitPattern: bits)) / 256
+            default:
+                return nil
+            }
+
+            guard number != 0, (-20...125).contains(number) else { return nil }
+            return number
+        }
     }
 
     /// ASCII FourCC text for a code whose first character is in the high byte.

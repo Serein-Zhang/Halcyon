@@ -9,11 +9,13 @@ import SwiftUI
 actor Sampler {
     private let monitor = HardwareMonitor()
 
-    func read(groups: SamplingGroups, includeSMCSensors: Bool, smcSensorKeys: Set<String>)
-        -> HardwareSnapshot
-    {
+    func read(
+        groups: SamplingGroups, includeSMCSensors: Bool, smcSensorKeys: Set<String>,
+        primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum
+    ) -> HardwareSnapshot {
         monitor.snapshot(
-            groups: groups, includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys)
+            groups: groups, includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys,
+            primaryTemperatureSource: primaryTemperatureSource)
     }
 }
 

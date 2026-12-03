@@ -14,11 +14,20 @@ struct SensorDetailView: View {
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard
         .historyLength
-    @AppStorage(SettingsKey.chartRange) private var chartRange = ChartRange.fifteenMinutes
-    @State private var rangeMinutes: Int?
+    @AppStorage(SettingsKey.chartRange) private var legacyChartRange = ChartRange.fifteenMinutes
+    @AppStorage(TelemetryRangeControl.storageKey) private var storedRangeSeconds = 0
     /// Set once the sensor has been added to (or found in) the menu bar from this sheet.
     @State private var shownInMenuBar = false
+    private var historyRange: TelemetryRange {
+        TelemetryRange(
+            seconds: storedRangeSeconds > 0 ? storedRangeSeconds : legacyChartRange.rawValue * 60)
+    }
 
+    private var historyRangeBinding: Binding<TelemetryRange> {
+        Binding(
+            get: { historyRange },
+            set: { storedRangeSeconds = $0.seconds })
+    }
 
     var body: some View {
         ScrollView {
@@ -37,8 +46,7 @@ struct SensorDetailView: View {
                     historyUpdates: model.historyUpdates,
                     unit: unit,
                     historyLength: historyLength,
-                    chartRange: chartRange,
-                    rangeMinutes: $rangeMinutes,
+                    range: historyRangeBinding,
                     thresholdCelsius: preferences.sensorThresholds[sensor.id])
                 DesignCard(hoverable: false) {
                     CardHeaderRow(String(localized: "传感器设置"), symbol: "slider.horizontal.3")
@@ -57,9 +65,6 @@ struct SensorDetailView: View {
         }
         .frame(minWidth: 650, minHeight: 500)
         .background(DesignTokens.Colors.canvas)
-        .onAppear {
-            if rangeMinutes == nil { rangeMinutes = chartRange.rawValue }
-        }
         .onExitCommand { dismiss() }
     }
 
@@ -208,22 +213,21 @@ private struct SensorDetailHistoryCard: View {
     @ObservedObject var historyUpdates: SampledValue<TelemetryHistory>
     let unit: TemperatureUnit
     let historyLength: HistoryLength
-    let chartRange: ChartRange
-    @Binding var rangeMinutes: Int?
+    @Binding var range: TelemetryRange
     let thresholdCelsius: Double?
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let ranges = [5, 15, 30, 60]
-
     var body: some View {
         let history = historyUpdates.value
-        let window = MonitoringChartWindow(
-            history: history, minutes: rangeMinutes ?? chartRange.rawValue,
-            historyLength: historyLength)
-        let values = history.sensorSeries(for: sensor.id, minutes: window.minutes)
-        let celsiusPoints = TelemetryHistory.series(
-            values, since: window.start, maximumGap: max(history.intervalSeconds * 2, 1))
+        let window = history.chartWindow(
+            range: range, includesArchive: false, now: history.latest?.date ?? Date())
+        let requestedMinutes = (range.seconds + 59) / 60
+        let values = history.sensorSeries(for: sensor.id, minutes: requestedMinutes)
+        let celsiusPoints = TelemetryHistory.downsample(
+            TelemetryHistory.series(
+                values, since: window.start, maximumGap: max(history.intervalSeconds * 2, 1)),
+            maximumCount: 240)
         let points = unit == .celsius
             ? celsiusPoints
             : celsiusPoints.map {
@@ -237,21 +241,13 @@ private struct SensorDetailHistoryCard: View {
         }
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "温度"), symbol: "chart.xyaxis.line") {
-                SelectMenu(
-                    String(localized: "时间范围"),
-                    selection: Binding(
-                        get: { window.minutes },
-                        set: { rangeMinutes = $0 }),
-                    options: Self.ranges.filter { $0 <= historyLength.rawValue }.map {
-                        .init(String(localized: "\($0) 分钟"), value: $0)
-                    })
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help("图表受设置中的历史长度限制。")
+                TelemetryRangeControl(selection: $range, title: String(localized: "时间范围"))
             }
         } content: {
             if window.limitedByHistory {
                 HistoryLimitNote(historyLength: historyLength)
+                Text(String(localized: "所选范围超出内存保留期；更早的单传感器原始明细没有归档。", defaultValue: "The selected range exceeds in-memory retention; earlier per-sensor raw details are not archived."))
+                    .monitoringFootnote()
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 18) {
@@ -290,13 +286,15 @@ private struct SensorDetailHistoryCard: View {
                 threshold: unit.value(fromCelsius: effectiveThreshold),
                 height: 200, startLabel: window.startLabel)
         } footer: {
-            // The dashed line is this sensor's alert threshold when one is set, otherwise
-            // the general attention reference; say which, so it is not read as an alert.
-            if thresholdCelsius != nil {
-                Text("虚线为该传感器的提醒阈值 \(DisplayFormat.temperature(effectiveThreshold, unit: unit, fractionDigits: 0))，曲线接近时显示。")
-                    .monitoringFootnote()
-            } else {
-                Text("虚线为注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，与提醒无关，曲线接近时显示。")
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                if thresholdCelsius != nil {
+                    Text("虚线为该传感器的提醒阈值 \(DisplayFormat.temperature(effectiveThreshold, unit: unit, fractionDigits: 0))，曲线接近时显示。")
+                        .monitoringFootnote()
+                } else {
+                    Text("虚线为注意阈值 \(DisplayFormat.temperature(75, unit: unit, fractionDigits: 0))，与提醒无关，曲线接近时显示。")
+                        .monitoringFootnote()
+                }
+                Text(String(localized: "单传感器原始读数只保存在内存中；长历史归档不保存这些明细。", defaultValue: "Per-sensor raw readings are kept only in memory and are not included in the long-history archive."))
                     .monitoringFootnote()
             }
         }

@@ -198,6 +198,8 @@ extension TemperatureSensorGroup {
     package var title: String {
         switch self {
         case .soc: String(localized: "芯片")
+        case .cpu: String(localized: "CPU")
+        case .gpu: String(localized: "GPU")
         case .storage: String(localized: "存储")
         case .battery: String(localized: "电池")
         case .other: String(localized: "其他")

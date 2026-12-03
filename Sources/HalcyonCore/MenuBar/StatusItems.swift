@@ -287,7 +287,7 @@ package enum StatusItemsText {
         switch item.kind {
         case .temperature, .sensor:
             let sensor = snapshot?.sensors.first { $0.id == item.sensorID }
-            let celsius = item.kind == .temperature ? snapshot?.temperature?.celsius : sensor?.celsius
+            let celsius = item.kind == .temperature ? snapshot?.primaryTemperature?.celsius : sensor?.celsius
             let number: String
             if let celsius, celsius.isFinite, unit.value(fromCelsius: celsius).isFinite {
                 number = DisplayFormat.temperatureValue(celsius, unit: unit, fractionDigits: 0, locale: locale)
@@ -302,6 +302,8 @@ package enum StatusItemsText {
             if item.kind == .sensor {
                 if let sensor { name = sensor.name + " · " + sensor.source }
                 else if !item.sensorID.isEmpty { name += " " + item.sensorID }
+            } else if let snapshot {
+                name += " · " + snapshot.primaryTemperatureSource.title
             }
         case .fastestFan, .fan:
             let rpm: Double?

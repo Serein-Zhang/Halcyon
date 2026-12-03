@@ -134,6 +134,8 @@ final class AppModel: ObservableObject {
     @Published var selection: SidebarPage = .overview
     @Published private(set) var settingsCategory: SettingsCategory = .general
     let historyUpdates: SampledValue<TelemetryHistory>
+    @Published private(set) var longHistoryEnabled: Bool
+    @Published private(set) var historyArchiveRevision: UInt64 = 0
     let statusAssessmentUpdates = SampledValue<StatusWordAssessment?>(nil)
     let rawSMCReadUpdates = SampledValue<RawSMCReadState>(.notRequested)
     private(set) var sweepModel = SweepViewModel()
@@ -158,11 +160,13 @@ final class AppModel: ObservableObject {
     private var latestSnapshot: HardwareSnapshot?
     private var fanControlStatus: ControlStatus = .automatic
     private var fanControlObservation: AnyCancellable?
+    private lazy var telemetryArchive = TelemetryArchive.directory.map { TelemetryArchive(directory: $0) }
 
     init(settings: AppSettings) {
         historyUpdates = SampledValue(TelemetryHistory(
             historyMinutes: settings.historyLength.rawValue,
             intervalSeconds: settings.samplingInterval.seconds))
+        longHistoryEnabled = settings.longHistoryEnabled
         enabledModules = settings.enabledModules
     }
 
@@ -261,9 +265,38 @@ final class AppModel: ObservableObject {
     func configureHistory(_ settings: AppSettings) {
         let minutes = settings.historyLength.rawValue
         let interval = settings.samplingInterval.seconds
+        if longHistoryEnabled != settings.longHistoryEnabled {
+            longHistoryEnabled = settings.longHistoryEnabled
+            historyArchiveRevision &+= 1
+        }
         guard history.historyMinutes != minutes || history.intervalSeconds != interval else { return }
         notifyLegacyObservers()
         historyUpdates.modify { $0.configure(historyMinutes: minutes, intervalSeconds: interval) }
+    }
+
+    /// Called by the sampler loop after publishing the live sample. Opt-out takes the fast path:
+    /// no directory lookup, actor hop or local write.
+    func archiveLatestTelemetry() async {
+        guard longHistoryEnabled, let sample = history.latest else { return }
+        await telemetryArchive?.record(sample)
+    }
+
+    func archivedTelemetry(since start: Date, before end: Date) async throws -> [TelemetryArchivePoint] {
+        guard longHistoryEnabled else { return [] }
+        guard let telemetryArchive else { throw CocoaError(.fileNoSuchFile) }
+        let revision = historyArchiveRevision
+        let samples = try await telemetryArchive.samples(since: start, before: end)
+        return historyArchiveRevision == revision ? samples : []
+    }
+
+    func clearArchivedTelemetry() async throws {
+        guard let directory = TelemetryArchive.directory, let telemetryArchive else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try await telemetryArchive.moveToTrash()
+        guard self.telemetryArchive === telemetryArchive else { return }
+        self.telemetryArchive = TelemetryArchive(directory: directory)
+        historyArchiveRevision &+= 1
     }
 
     private func updateStatusAssessment(acceptingSample: Bool = false) {
