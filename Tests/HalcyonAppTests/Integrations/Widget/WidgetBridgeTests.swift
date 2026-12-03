@@ -212,6 +212,27 @@ struct WidgetBridgeWriteTests {
         #expect(readings.temperature == 47)
         #expect(readings.history.map(\.celsius) == [47])
     }
+    @Test
+    func switchingSourcesLeavesPreviousSourceMinutesMissing() throws {
+        let harness = try Harness()
+        let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
+        var chip = reading(0, celsius: 60)
+        chip.temperatureSourceTitle = "Chip peak"
+        bridge.record(chip, now: chip.sampledAt)
+
+        var laterChip = reading(61, celsius: 61)
+        laterChip.temperatureSourceTitle = "Chip peak"
+        bridge.record(laterChip, now: laterChip.sampledAt)
+
+        var cpu = reading(125, celsius: 47)
+        cpu.temperatureSourceTitle = "CPU average"
+        bridge.record(cpu, now: cpu.sampledAt)
+
+        let written = try #require(harness.written)
+        let readings = WidgetReadings(written, at: cpu.sampledAt)
+        #expect(readings.history.map(\.celsius) == [nil, nil, 47])
+    }
+
 
     @Test
     func historyKeepsTheLastHour() throws {

@@ -1,3 +1,4 @@
+import Foundation
 import HalcyonUI
 import SwiftUI
 
@@ -9,18 +10,33 @@ import SwiftUI
 struct OverviewReadoutGrid: Layout {
     private let spacing = DesignTokens.Spacing.cardGap
 
-    /// The narrowest width any tile can take, measured once per subview update rather than in
-    /// every sizing pass.
+    /// Sampled readouts can change their intrinsic widths every second. Re-measure at most every
+    /// five seconds for a stable tile count, but adopt a wider result as soon as it is measured
+    /// so newly wider content is not kept clipped.
+    private static let minimumWidthRefreshInterval: TimeInterval = 5
+
     struct Cache {
         var minimumItemWidth: CGFloat
+        var subviewCount: Int
+        var measuredAt: TimeInterval
     }
 
     func makeCache(subviews: Subviews) -> Cache {
-        Cache(minimumItemWidth: Self.minimumWidth(subviews))
+        let minimumItemWidth = Self.minimumWidth(subviews)
+        return Cache(
+            minimumItemWidth: minimumItemWidth, subviewCount: subviews.count,
+            measuredAt: ProcessInfo.processInfo.systemUptime)
     }
 
     func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard cache.subviewCount != subviews.count
+            || now - cache.measuredAt > Self.minimumWidthRefreshInterval
+        else { return }
+
         cache.minimumItemWidth = Self.minimumWidth(subviews)
+        cache.subviewCount = subviews.count
+        cache.measuredAt = now
     }
 
     /// Items per row, top to bottom. `minimumItemWidth` is the narrowest width any item can

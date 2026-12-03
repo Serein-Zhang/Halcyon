@@ -711,8 +711,6 @@
 "磁盘剩余空间低于 5%，建议尽快整理或移入废纸篓。" = "Less than 5% of disk space remains; review files and move unneeded items to the Trash.";
 "磁盘剩余空间低于 15%，可检查大型文件。" = "Less than 15% of disk space remains; consider reviewing large files.";
 "处理器持续高负载超过 5 分钟，请检查占用较高的进程。" = "Processor load has stayed high for over 5 minutes; check the busiest processes.";
-"温度持续偏高，请检查当前负载与散热。" = "Temperature has remained elevated; check current workloads and cooling.";
-"温度持续达到 95 °C，请立即检查负载与散热。" = "Temperature has remained at or above 95 °C; check workloads and cooling now.";
 "当前没有检测到需要处理的异常。" = "No issues detected.";
 "异常信号已消退，正在确认状态稳定。" = "The alert has cleared; confirming that conditions remain stable.";
 "下界" = "Lower bound";
@@ -839,9 +837,6 @@
 "温度趋势" = "Temperature Trend";
 "负载趋势" = "Load Trend";
 "状态：%@" = "Status: %@";
-"主温度 %@ · 近 %@" = "Primary temperature %@ · Last %@";
-"主温度在已采样时段内的变化，最长显示 30 分钟。" = "Primary temperature over the sampled period, up to 30 minutes.";
-"主温度变化" = "Primary Temperature Trend";
 "打开散热页面" = "Open Thermals";
 "磁盘空间扫描、按大小浏览目录与受保护标记" = "Scan disk usage, browse folders by size, and identify protected locations";
 "保持唤醒、临时隐藏桌面图标与一次性系统动作" = "Keep awake, temporarily hide desktop icons, and one-off system actions";
@@ -1198,7 +1193,6 @@
 "已使用的交换" = "Swap used";
 "主温度即「%@」；上方「当前最高温度」取全部传感器中的最高值，两者可能不同。" = "Primary temperature is “%@”. Peak temperature above is the highest reading across all sensors, so the two can differ.";
 "虚线为该传感器的提醒阈值 %@，曲线接近时显示。" = "The dashed line marks this sensor’s alert threshold (%@) and appears when the curve approaches it.";
-"虚线为注意阈值 %@，与提醒无关，曲线接近时显示。" = "The dashed line marks the attention threshold (%@). It is unrelated to alerts and appears when the curve approaches it.";
 
 /* 折扇与菜单栏打磨 */
 "macOS 根据温度和负载调节风扇" = "macOS adjusts the fans based on temperature and load";
@@ -1269,7 +1263,6 @@
 "关闭的模块会从侧栏、概览、菜单栏面板和「视图」菜单中隐藏；菜单栏项目、提醒、风扇曲线和自动规则仍需要的读数会继续读取。关闭折扇前会先把风扇交回系统自动，之后风扇快捷键和设置风扇模式的快捷指令不再生效。" = "Modules you turn off are hidden from the sidebar, Overview, the menu bar panel, and the View menu; readings still needed by menu bar items, alerts, fan curves, and automation rules continue. Turning off Fans first returns the fans to System Auto; fan shortcuts and the Set Fan Mode shortcut action then stop working.";
 "风扇控制正在执行操作，完成后才能关闭。" = "Fan control is busy. You can turn it off when it finishes.";
 "首次打开任一提醒时，macOS 会询问是否允许清晏发送通知。" = "The first time you turn on an alert, macOS asks whether Halcyon may send notifications.";
-"主温度达到阈值时通知，10 分钟内最多一次。" = "Notifies you when the primary temperature reaches the threshold, at most once every 10 minutes.";
 "先打开高温提醒。" = "Turn on High Temperature Alert first.";
 "风扇转速过低或读不到持续 30 秒时通知。" = "Notifies you when a fan stays too slow or unreadable for 30 seconds.";
 "打开通知设置" = "Open Notification Settings";
@@ -2043,6 +2036,16 @@
 "没有可移除的长期历史；之后会继续记录。" = "There was no long-term history to move to the Trash. Recording will continue.";
 "没有可移除的长期历史；保存已关闭，不会新增记录。" = "There was no long-term history to move to the Trash. Saving is off, so no new records will be written.";
 "上一次的降温控制记录无法读取；原记录已保留，新调整保持关闭。" = "Halcyon could not read the previous thermal assistance recovery record. The original record was kept, and new adjustments remain off.";
+"状态词与高温判断按固定芯片温度。%@" = "Status word and high-temperature checks use the fixed chip temperature. %@";
+"主温度（%@）在已采样时段内的变化，最长显示 30 分钟。" = "Primary temperature (%@) over the sampled period, up to 30 minutes.";
+"主温度变化（%@）" = "Primary Temperature Trend (%@)";
+"主温度（%@） · 暂无数据" = "Primary temperature (%@) · No data yet";
+"主温度（%@） %@ · 近 %@" = "Primary temperature (%@) %@ · Last %@";
+"虚线为统一注意阈值 %@，与提醒无关，曲线接近时显示。" = "The dashed line marks the unified attention threshold (%@). It is unrelated to alerts and appears when the curve approaches it.";
+"固定芯片温度达到阈值时通知；与界面显示的主温度可能不同。10 分钟内最多一次。" = "Notifies you when the fixed chip temperature reaches the threshold; it may differ from the primary temperature shown in the interface. At most once every 10 minutes.";
+"固定芯片温度阈值" = "Fixed Chip Temperature Threshold";
+"固定芯片温度持续达到 95 °C，请立即检查负载与散热。" = "Fixed chip temperature has remained at or above 95 °C; check workloads and cooling now.";
+"固定芯片温度持续偏高，请检查当前负载与散热。" = "Fixed chip temperature has remained elevated; check current workloads and cooling.";
 /* 拂尘渐进扫描与清理建议 */
 "应用缓存" = "Application caches";
 "Xcode DerivedData" = "Xcode DerivedData";

@@ -7,6 +7,8 @@ struct OverviewLayoutTests {
     @Test func standardDefaultsPreserveOriginalFiveMetricsAndKeySensorsSummary() {
         let standard = OverviewLayoutConfiguration.standard
         #expect(standard.metrics == [.cpu, .memory, .peakTemperature, .fanRPM, .batteryOrPower])
+        #expect(OverviewMetricKind.peakTemperature.title == String(localized: "主温度"))
+        #expect(OverviewMetricKind.peakTemperature.rawValue == "peakTemperature")
         #expect(standard.summaries == [.sensors])
     }
 

@@ -150,11 +150,23 @@ final class ChartPlaybackView: NSView {
                 pair.0.id == pair.1.id && pair.0.samples == pair.1.samples
                     && pair.0.dashed == pair.1.dashed && pair.0.coloring == pair.1.coloring
             }
+        let changedLineColor = self.lines.count != lines.count
+            || !zip(self.lines, lines).allSatisfy { pair in
+                pair.0.id == pair.1.id && pair.0.color == pair.1.color
+            }
         let changedDomain = self.domain != domain
         let changedAxis = self.range != range
         let changedInterval = self.interval != interval
+        let changedActivity = self.active != active
         let changedMode = self.reduceMotion != reduceMotion || self.finalSample != finalSample
+        let changedFitsDataSpan = self.fitsDataSpan != fitsDataSpan
+        let changedLineWidth = self.lineWidth != lineWidth
         let resumed = !self.active && active
+        let nextHoverX = active ? scanX : nil
+        let changedScanPosition = hoverX != nextHoverX
+        let changedScanColor = scan.strokeColor.map {
+            $0 != scanColor.cgColor
+        } ?? true
         self.lines = lines
         self.domain = domain
         self.range = range
@@ -166,14 +178,22 @@ final class ChartPlaybackView: NSView {
         self.fitsDataSpan = fitsDataSpan
         self.lineWidth = lineWidth
         hoverHandler = onHover
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        scan.strokeColor = scanColor.cgColor
-        CATransaction.commit()
-        hoverX = scanX
+        if changedScanColor {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            scan.strokeColor = scanColor.cgColor
+            CATransaction.commit()
+        }
+        hoverX = nextHoverX
+        if changedScanPosition { updateScan() }
         if changedMode { stop() }
+        let changedPlayback = changedGeometry || changedDomain || changedAxis || changedInterval
+            || changedActivity || changedMode || changedFitsDataSpan || changedLineWidth
+        guard changedPlayback || changedLineColor else {
+            updatePalette()
+            return
+        }
         if !active {
-            hoverX = nil
             stop()
             // Offscreen/inactive surfaces still render a deterministic model for image capture.
             if traces.isEmpty { rebuild(animate: false, reanchor: true) }
@@ -181,17 +201,18 @@ final class ChartPlaybackView: NSView {
         } else if wasPresented && !isSurfaceVisible {
             stop()
             updatePalette()
-        } else if changedGeometry || changedDomain || changedAxis || changedInterval || resumed || changedMode {
+        } else if changedGeometry || changedDomain || changedAxis || changedInterval || resumed
+                    || changedMode || changedFitsDataSpan || changedLineWidth {
             rebuild(animate: mayAnimate, reanchor: resumed || changedMode || changedInterval, axisChanged: changedAxis)
         } else {
             updatePalette()
         }
-        updateScan()
     }
 
     override func layout() {
         super.layout()
         guard bounds.size != lastLayout else { return }
+        updateScan()
         guard active || traces.isEmpty else { return }
         guard !wasPresented || isSurfaceVisible else {
             previouslyVisible = false

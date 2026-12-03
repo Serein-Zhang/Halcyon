@@ -156,7 +156,9 @@ struct SensorRow: View {
                     .layoutPriority(1)
                     Sparkline(
                         points: points, domain: domain, tint: color,
-                        minimumSpan: 3, lineWidth: 1.75)
+                        minimumSpan: 3, lineWidth: 1.75,
+                        coloring: .temperature(threshold: sensorPreferences.sensorThresholds[sensor.id]
+                            ?? TemperatureChartThreshold.celsius))
                         .frame(width: window.compact ? 56 : 100, height: 32)
                         .accessibilityHidden(true)
                     SensorTemperatureReadout(celsius: sensor.celsius, unit: unit, size: 24)

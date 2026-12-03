@@ -21,7 +21,7 @@ package enum OverviewMetricKind: String, CaseIterable, Codable, Identifiable, Se
         switch self {
         case .cpu: "CPU"
         case .memory: String(localized: "内存")
-        case .peakTemperature: String(localized: "最高温度")
+        case .peakTemperature: String(localized: "主温度")
         case .fanRPM: String(localized: "风扇实际转速")
         case .batteryOrPower: String(localized: "电池电量")
         case .gpu: "GPU"

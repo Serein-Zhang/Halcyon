@@ -11,8 +11,13 @@ struct OverviewMetricTiles: View {
     let actionFor: (OverviewMetricKind) -> (() -> Void)?
 
     var body: some View {
+        let currentHistory = historyUpdates.value
+        let primaryTemperatureSource =
+            snapshotUpdates.value?.primaryTemperatureSource
+            ?? currentHistory.latest?.temperatureSource ?? .chipMaximum
         let history = OverviewMetricHistoryProjection(
-            history: historyUpdates.value, unit: unit)
+            history: currentHistory, unit: unit,
+            primaryTemperatureSource: primaryTemperatureSource)
         OverviewReadoutGrid {
             ForEach(metrics) { kind in
                 OverviewMetricSurface(
@@ -106,7 +111,7 @@ private struct OverviewMetricSurface: View {
     }
 
     private var temperatureThreshold: Double {
-        unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold)
+        unit.value(fromCelsius: TemperatureChartThreshold.celsius)
     }
 
     private var accessibilityHint: String {
@@ -142,16 +147,17 @@ private struct OverviewMetricSurface: View {
                 subtitle: nil, tint: DesignTokens.Colors.memory, readoutColor: nil,
                 scale: .percentage, help: nil)
         case .peakTemperature:
-            let hottest = hottestReading(snapshot)
+            let celsius = PrimaryTemperatureDisplay.celsius(snapshot)
             let tint =
-                (hottest?.celsius).flatMap {
+                celsius.flatMap {
                     TemperatureRamp.color(at: $0, scheme: colorScheme)
                 } ?? DesignTokens.Colors.textTertiary
             return OverviewMetricPresentation(
-                title: kind.title,
-                value: (hottest?.celsius).map { DisplayFormat.temperatureValue($0, unit: unit) },
-                numericValue: (hottest?.celsius).map(unit.value(fromCelsius:)),
-                unit: unit.symbol, subtitle: hottest?.label, tint: tint, readoutColor: tint,
+                title: String(localized: "主温度"),
+                value: celsius.map { DisplayFormat.temperatureValue($0, unit: unit) },
+                numericValue: celsius.map(unit.value(fromCelsius:)),
+                unit: unit.symbol, subtitle: PrimaryTemperatureDisplay.sourceDetail(snapshot),
+                tint: tint, readoutColor: tint,
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10), help: nil)
         case .fanRPM:
             let rpm = snapshot?.fanList.compactMap(\.rpm)
@@ -238,15 +244,6 @@ private struct OverviewMetricSurface: View {
         }
     }
 
-    private func hottestReading(_ snapshot: HardwareSnapshot?) -> TemperatureReading? {
-        var hottest = snapshot?.temperature.flatMap { $0.celsius.isFinite ? $0 : nil }
-        for sensor in snapshot?.sensors ?? [] where sensor.celsius.isFinite {
-            if sensor.celsius > (hottest?.celsius ?? -.infinity) {
-                hottest = TemperatureReading(label: sensor.name, celsius: sensor.celsius)
-            }
-        }
-        return hottest
-    }
 
     private func memoryFraction(_ snapshot: HardwareSnapshot?) -> Double? {
         guard let used = snapshot?.system?.memoryUsedBytes,
@@ -330,10 +327,13 @@ private enum OverviewMetricHistoryKind: Hashable {
 private struct OverviewMetricHistoryProjection {
     let domain: ClosedRange<Date>
     let points: [OverviewMetricHistoryKind: [SeriesPoint]]
-    let peakTemperaturePoints: [SeriesPoint]
+    let primaryTemperaturePoints: [SeriesPoint]
     let batteryPercentPoints: [SeriesPoint]
 
-    init(history: TelemetryHistory, unit: TemperatureUnit) {
+    init(
+        history: TelemetryHistory, unit: TemperatureUnit,
+        primaryTemperatureSource: PrimaryTemperatureSource
+    ) {
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-60)
         domain = start...end
@@ -368,9 +368,16 @@ private struct OverviewMetricHistoryProjection {
                 }
             },
         ]
-        peakTemperaturePoints = OverviewPeakTemperatureMetric(
-            snapshot: nil, history: history, samples: samples,
-            maximumGap: maximumGap, unit: unit).points
+        primaryTemperaturePoints = TelemetryHistory.series(
+            samples, maximumGap: maximumGap
+        ) {
+            $0.temperatureSource == primaryTemperatureSource ? $0.temperature : nil
+        }.map { point in
+            SeriesPoint(
+                date: point.date,
+                value: unit.value(fromCelsius: point.value),
+                segment: point.segment)
+        }
         batteryPercentPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
             BatteryPresentation.validPercent($0.batteryPercent)
         }
@@ -380,7 +387,7 @@ private struct OverviewMetricHistoryProjection {
         switch metric {
         case .cpu: return points[.cpu] ?? []
         case .memory: return points[.memory] ?? []
-        case .peakTemperature: return peakTemperaturePoints
+        case .peakTemperature: return primaryTemperaturePoints
         case .fanRPM: return points[.fanRPM] ?? []
         case .batteryOrPower:
             return BatteryPresentation(snapshot?.power.battery).fraction == nil

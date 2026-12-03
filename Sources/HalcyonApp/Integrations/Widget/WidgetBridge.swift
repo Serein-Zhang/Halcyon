@@ -335,11 +335,20 @@ final class WidgetBridge: NSObject {
             now: Date())
     }
 
-    /// Folds one sample into the history and writes when due. `reading.temperatureHistory` is ignored.
+    /// Folds one sample into history and writes when due. A source change turns prior values into gaps.
+    /// `reading.temperatureHistory` is ignored.
     func record(_ reading: WidgetSnapshot, now: Date) {
         if let latest, latest.temperatureSourceTitle != reading.temperatureSourceTitle {
-            bucket = nil
-            closedHistory.removeAll(keepingCapacity: true)
+            // The payload has no source metadata per point, so retain timestamps but invalidate
+            // values from the previous source to prevent joining the two trends.
+            for index in closedHistory.indices {
+                closedHistory[index] = .init(date: closedHistory[index].date, celsius: nil)
+            }
+            if var current = bucket {
+                current.sum = 0
+                current.count = 0
+                bucket = current
+            }
         }
         accumulate(date: reading.sampledAt, celsius: reading.temperature)
         latest = reading

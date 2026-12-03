@@ -63,9 +63,11 @@ private struct AmbientGlowSurface: NSViewRepresentable {
 }
 
 private final class GlowWindowVisibilityObservation: @unchecked Sendable {
-    let token: NSObjectProtocol
-    init(_ token: NSObjectProtocol) { self.token = token }
-    deinit { NotificationCenter.default.removeObserver(token) }
+    let tokens: [NSObjectProtocol]
+    init(_ tokens: [NSObjectProtocol]) { self.tokens = tokens }
+    deinit {
+        tokens.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 }
 
 @MainActor
@@ -111,6 +113,10 @@ private final class AmbientGlowLayerView: NSView {
     private static let opacityAnimationKey = "ambient-glow-opacity"
     private static let scaleAnimationKey = "ambient-glow-scale"
     private static let colorAnimationKey = "ambient-glow-color"
+    private static let foregroundFrameRateRange = CAFrameRateRange(
+        minimum: 8, maximum: 20, preferred: 15)
+    private static let backgroundFrameRateRange = CAFrameRateRange(
+        minimum: 4, maximum: 8, preferred: 6)
 
     private let motionLayer = CALayer()
     private let gradient = CAGradientLayer()
@@ -121,6 +127,10 @@ private final class AmbientGlowLayerView: NSView {
     private var reduceMotion = false
     private var peakOpacity: Float = 0.10
     private var hasColor = false
+    private var hasConfiguration = false
+    private var motionAnimationStartTime: CFTimeInterval?
+    private var motionAnimationIsForKeyWindow: Bool?
+    private var motionAnimationPeakOpacity: Float?
     private var lastLayoutSize = CGSize.zero
     private var visibilityObserver: GlowWindowVisibilityObservation?
     private var scrollBoundsObserver: NSObjectProtocol?
@@ -152,22 +162,31 @@ private final class AmbientGlowLayerView: NSView {
         color: Color, colorScheme: ColorScheme, active: Bool, reduceMotion: Bool
     ) {
         let appearanceChanged = self.colorScheme != colorScheme
-        let nextColor = resolve(color, colorScheme: colorScheme)
+        let colorInputChanged = self.color != color
+        let activeChanged = self.active != active
+        let reduceMotionChanged = self.reduceMotion != reduceMotion
+        guard !hasConfiguration || colorInputChanged || appearanceChanged || activeChanged
+            || reduceMotionChanged
+        else { return }
+
+        let nextColor = colorInputChanged || appearanceChanged || !hasColor
+            ? resolve(color, colorScheme: colorScheme)
+            : nil
         let colorChanged = nextColor.map { candidate in
             resolvedColor.map { $0.cgColor != candidate.cgColor } ?? true
         } ?? false
-        let motionChanged = self.active != active || self.reduceMotion != reduceMotion
-            || appearanceChanged
+        let motionChanged = activeChanged || reduceMotionChanged || appearanceChanged
 
         self.color = color
         self.colorScheme = colorScheme
         self.active = active
         self.reduceMotion = reduceMotion
         peakOpacity = colorScheme == .dark ? 0.16 : 0.10
+        hasConfiguration = true
 
         if colorChanged, let nextColor {
             setColor(nextColor, animated: mayAnimate)
-        } else if !mayAnimate {
+        } else if !mayAnimate, gradient.animation(forKey: Self.colorAnimationKey) != nil {
             gradient.removeAnimation(forKey: Self.colorAnimationKey)
         }
         if motionChanged || motionLayer.animation(forKey: Self.opacityAnimationKey) == nil {
@@ -198,15 +217,21 @@ private final class AmbientGlowLayerView: NSView {
         visibilityObserver = nil
         updateScrollBoundsObservation()
         if let window {
-            let token = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.refreshMotionForVisibility()
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didBecomeKeyNotification,
+                NSWindow.didResignKeyNotification,
+            ]
+            let tokens = names.map { name in
+                NotificationCenter.default.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.refreshMotionForVisibility()
+                    }
                 }
             }
-            visibilityObserver = GlowWindowVisibilityObservation(token)
+            visibilityObserver = GlowWindowVisibilityObservation(tokens)
         }
         refreshMotionForVisibility()
     }
@@ -264,6 +289,7 @@ private final class AmbientGlowLayerView: NSView {
         guard hasColor else { return }
         let appearanceScheme: ColorScheme =
             effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        guard appearanceScheme != colorScheme else { return }
         colorScheme = appearanceScheme
         peakOpacity = appearanceScheme == .dark ? 0.16 : 0.10
         if let nextColor = resolve(color, colorScheme: appearanceScheme) {
@@ -280,6 +306,8 @@ private final class AmbientGlowLayerView: NSView {
         gradient.removeAnimation(forKey: Self.colorAnimationKey)
         motionLayer.opacity = peakOpacity
         motionLayer.transform = CATransform3DIdentity
+        motionAnimationStartTime = nil
+        motionAnimationIsForKeyWindow = nil
         CATransaction.commit()
     }
 
@@ -327,36 +355,65 @@ private final class AmbientGlowLayerView: NSView {
         CATransaction.setDisableActions(true)
         if mayAnimate {
             motionLayer.opacity = peakOpacity
-            if motionLayer.animation(forKey: Self.opacityAnimationKey) == nil {
-                let opacity = CABasicAnimation(keyPath: "opacity")
-                opacity.fromValue = peakOpacity * 0.62
-                opacity.toValue = peakOpacity
-                opacity.duration = 2.8
-                opacity.autoreverses = true
-                opacity.repeatCount = .infinity
-                opacity.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                opacity.preferredFrameRateRange = CAFrameRateRange(
-                    minimum: 8, maximum: 20, preferred: 15)
-                motionLayer.add(opacity, forKey: Self.opacityAnimationKey)
-
-                let scale = CABasicAnimation(keyPath: "transform.scale")
-                scale.fromValue = 0.97
-                scale.toValue = 1.03
-                scale.duration = 2.8
-                scale.autoreverses = true
-                scale.repeatCount = .infinity
-                scale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                scale.preferredFrameRateRange = CAFrameRateRange(
-                    minimum: 8, maximum: 20, preferred: 15)
-                motionLayer.add(scale, forKey: Self.scaleAnimationKey)
+            let isWindowKey = window?.isKeyWindow == true
+            let hasOpacityAnimation =
+                motionLayer.animation(forKey: Self.opacityAnimationKey) != nil
+            let hasScaleAnimation = motionLayer.animation(forKey: Self.scaleAnimationKey) != nil
+            if !hasOpacityAnimation || !hasScaleAnimation
+                || motionAnimationIsForKeyWindow != isWindowKey
+                || motionAnimationPeakOpacity != peakOpacity
+            {
+                let now = motionLayer.convertTime(CACurrentMediaTime(), from: nil)
+                let beginTime = hasOpacityAnimation && hasScaleAnimation
+                    ? motionAnimationStartTime ?? now
+                    : now
+                installMotionAnimations(beginTime: beginTime, forKeyWindow: isWindowKey)
             }
         } else {
             motionLayer.removeAnimation(forKey: Self.opacityAnimationKey)
             motionLayer.removeAnimation(forKey: Self.scaleAnimationKey)
             motionLayer.opacity = peakOpacity
             motionLayer.transform = CATransform3DIdentity
+            motionAnimationStartTime = nil
+            motionAnimationIsForKeyWindow = nil
+            motionAnimationPeakOpacity = nil
         }
         CATransaction.commit()
+    }
+    private func installMotionAnimations(
+        beginTime: CFTimeInterval, forKeyWindow isWindowKey: Bool
+    ) {
+        let frameRateRange = isWindowKey
+            ? Self.foregroundFrameRateRange
+            : Self.backgroundFrameRateRange
+
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = peakOpacity * 0.62
+        opacity.toValue = peakOpacity
+        opacity.beginTime = beginTime
+        opacity.duration = 2.8
+        opacity.autoreverses = true
+        opacity.repeatCount = .infinity
+        opacity.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        opacity.preferredFrameRateRange = frameRateRange
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.97
+        scale.toValue = 1.03
+        scale.beginTime = beginTime
+        scale.duration = 2.8
+        scale.autoreverses = true
+        scale.repeatCount = .infinity
+        scale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        scale.preferredFrameRateRange = frameRateRange
+
+        motionLayer.removeAnimation(forKey: Self.opacityAnimationKey)
+        motionLayer.removeAnimation(forKey: Self.scaleAnimationKey)
+        motionLayer.add(opacity, forKey: Self.opacityAnimationKey)
+        motionLayer.add(scale, forKey: Self.scaleAnimationKey)
+        motionAnimationStartTime = beginTime
+        motionAnimationIsForKeyWindow = isWindowKey
+        motionAnimationPeakOpacity = peakOpacity
     }
 }
 

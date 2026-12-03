@@ -147,8 +147,10 @@ struct ChartPlaybackPlan: Equatable, Sendable {
         return convergedAt + (stop - atConvergence)
     }
 
-    static func frameRate(pixelsPerSecond: Double) -> Float {
-        Float(min(30, max(12, ceil(pixelsPerSecond * 4))))
+    /// Off-key-window playback is capped at the existing minimum frame rate.
+    static func frameRate(pixelsPerSecond: Double, isKeyWindow: Bool = true) -> Float {
+        let maximum = isKeyWindow ? 30.0 : 12.0
+        return Float(min(maximum, max(12, ceil(pixelsPerSecond * 4))))
     }
 }
 
