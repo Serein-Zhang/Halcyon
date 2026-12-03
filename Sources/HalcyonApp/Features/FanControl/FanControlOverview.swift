@@ -22,9 +22,7 @@ struct FanColumn: View {
                 "exclamationmark.triangle", String(localized: "风扇读数不可用"),
                 String(localized: "风扇接口存在，但没有读到可信的风扇数量。"))
         case .fanless:
-            unavailable(
-                "wind", String(localized: "此机型没有风扇"),
-                String(localized: "无风扇机型依靠被动散热；清晏只显示温度与功耗。"))
+            EmptyView()
         case .unsupported:
             unavailable(
                 "questionmark.circle", String(localized: "不支持风扇监测"),

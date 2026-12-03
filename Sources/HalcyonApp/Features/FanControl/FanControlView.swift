@@ -20,10 +20,12 @@ private struct FanControlPage: View {
     let historyUpdates: SampledValue<TelemetryHistory>
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
+    @Environment(\.thermalAssistController) private var thermalAssistController
 
     var body: some View {
         let snapshot = snapshotUpdates.value
         let fans = snapshot?.fanList ?? []
+        let isFanless: Bool = if case .fanless = snapshot?.fans { true } else { false }
         let unsupportedReason: String? = {
             if case .unsupported(let reason) = state.controlSupport { return HelperReason.localized(reason) }
             return nil
@@ -43,16 +45,23 @@ private struct FanControlPage: View {
                 }
             } content: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    FanColumn(snapshotUpdates: snapshotUpdates)
-                    FanControlControls(
-                        inventory: FanControlInventory(fans: fans), locked: locked,
-                        snapshotUpdates: snapshotUpdates
-                    )
-                    .equatable()
-                    AutomationRulesSection(snapshotUpdates: snapshotUpdates)
-                    FanSpeedHistory(
-                        snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates)
-                    ControlFooter()
+                    if !isFanless {
+                        FanColumn(snapshotUpdates: snapshotUpdates)
+                        FanControlControls(
+                            inventory: FanControlInventory(fans: fans), locked: locked,
+                            snapshotUpdates: snapshotUpdates
+                        )
+                        .equatable()
+                    }
+                    ThermalAssistCard(
+                        snapshot: snapshot, controller: thermalAssistController ?? .shared,
+                        showsReadings: isFanless)
+                    if !isFanless {
+                        AutomationRulesSection(snapshotUpdates: snapshotUpdates)
+                        FanSpeedHistory(
+                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates)
+                        ControlFooter()
+                    }
                 }
             }
         }
