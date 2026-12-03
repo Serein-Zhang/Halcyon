@@ -5,7 +5,6 @@ import SwiftUI
 
 /// A compact instrument strip. Automation labels and control routing stay stable across layouts.
 struct MenuBarPanel: View {
-    @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var preferences: SensorPreferences
     @EnvironmentObject private var themeManager: ThemeManager
@@ -15,6 +14,7 @@ struct MenuBarPanel: View {
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
         .samplingInterval
+    @State private var appearanceID = 0
     private let dailyToolsInitialStates: [DailyTool: DailyToolState]?
 
     init(dailyToolsInitialStates: [DailyTool: DailyToolState]? = nil) {
@@ -22,42 +22,31 @@ struct MenuBarPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
-            PanelHeader(
-                statusAssessmentUpdates: model.statusAssessmentUpdates,
-                snapshotUpdates: state.snapshotUpdates)
-            PanelReadoutStrip(snapshotUpdates: state.snapshotUpdates, unit: unit)
-            PanelTemperatureTrend(
-                historyUpdates: model.historyUpdates, unit: unit,
-                isPanelVisible: model.popoverVisible, colorScheme: colorScheme)
-            if model.isEnabled(.sensors), !preferences.favoriteSensorIDs.isEmpty {
-                PanelFavoriteSensors(
-                    snapshotUpdates: state.snapshotUpdates,
-                    historyUpdates: model.historyUpdates,
-                    favoriteIDs: preferences.favoriteSensorIDs, unit: unit, colorScheme: colorScheme)
-            }
-            if model.isEnabled(.fanControl) {
-                HairlineDivider()
-                QuickControl()
-            }
-            DailyToolsCompactEntry(
-                isModuleEnabled: model.isEnabled(.dailyTools), initialStates: dailyToolsInitialStates)
-            HairlineDivider()
-            footer
-        }
-        .padding(DesignTokens.Spacing.x4_5)
+        MenuBarPanelContent(
+            statusAssessmentUpdates: model.statusAssessmentUpdates,
+            historyUpdates: model.historyUpdates,
+            sensorsEnabled: model.isEnabled(.sensors),
+            fanControlEnabled: model.isEnabled(.fanControl),
+            dailyToolsEnabled: model.isEnabled(.dailyTools),
+            favoriteSensorIDs: preferences.favoriteSensorIDs,
+            unit: unit,
+            colorScheme: colorScheme,
+            appearanceID: appearanceID,
+            popoverVisible: model.popoverVisible,
+            dailyToolsInitialStates: dailyToolsInitialStates,
+            footer: footer
+        )
         .frame(width: 340)
-        .background {
-            DesignTokens.Colors.surface
-                .overlay(alignment: .top) {
-                    PanelStatusGlow(updates: model.statusAssessmentUpdates, height: 260)
-                }
-        }
         .clipped()
         .tint(DesignTokens.Colors.accent)
         .environment(\.surfaceIsActive, surfaceIsActive && model.popoverVisible)
         .environment(\.readingInterval, samplingInterval.seconds)
+        .onChange(of: model.popoverVisible) { visible in
+            guard visible else { return }
+            appearanceID &+= 1
+        }
     }
+
 
     /// Downsample only after gap detection, keeping both ends of the actual sampled span exact.
     static func temperaturePoints(in history: TelemetryHistory, unit: TemperatureUnit)
@@ -135,6 +124,96 @@ struct MenuBarPanel: View {
         .buttonStyle(QuietButtonStyle())
     }
 }
+private struct MenuBarPanelContent<Footer: View>: View {
+    @EnvironmentObject private var state: PanelState
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
+
+    let statusAssessmentUpdates: SampledValue<StatusWordAssessment?>
+    let historyUpdates: SampledValue<TelemetryHistory>
+    let sensorsEnabled: Bool
+    let fanControlEnabled: Bool
+    let dailyToolsEnabled: Bool
+    let favoriteSensorIDs: [String]
+    let unit: TemperatureUnit
+    let colorScheme: ColorScheme
+    let appearanceID: Int
+    let popoverVisible: Bool
+    let dailyToolsInitialStates: [DailyTool: DailyToolState]?
+    let footer: Footer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSectionEntrance(appearanceID: appearanceID, order: 0) {
+                PanelHeader(
+                    statusAssessmentUpdates: statusAssessmentUpdates,
+                    snapshotUpdates: state.snapshotUpdates)
+            }
+            .id(appearanceID)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+
+            PanelSectionDivider()
+
+            PanelSectionEntrance(appearanceID: appearanceID, order: 1) {
+                PanelReadoutStrip(snapshotUpdates: state.snapshotUpdates, unit: unit)
+            }
+            .id(appearanceID)
+            .padding(.vertical, DesignTokens.Spacing.x1)
+
+            PanelSectionDivider()
+
+            PanelSectionEntrance(appearanceID: appearanceID, order: 2) {
+                PanelTemperatureTrend(
+                    historyUpdates: historyUpdates, unit: unit,
+                    isPanelVisible: popoverVisible && surfaceIsActive,
+                    colorScheme: colorScheme)
+            }
+            .id(appearanceID)
+            .padding(.vertical, DesignTokens.Spacing.x1)
+
+            if sensorsEnabled, !favoriteSensorIDs.isEmpty {
+                PanelSectionDivider()
+                PanelSectionEntrance(appearanceID: appearanceID, order: 3) {
+                    PanelFavoriteSensors(
+                        snapshotUpdates: state.snapshotUpdates,
+                        historyUpdates: historyUpdates,
+                        favoriteIDs: favoriteSensorIDs, unit: unit, colorScheme: colorScheme)
+                }
+                .id(appearanceID)
+            }
+
+            if fanControlEnabled { PanelSectionDivider() }
+            PanelSectionEntrance(appearanceID: appearanceID, order: 4) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    if fanControlEnabled { QuickControl() }
+                    DailyToolsCompactEntry(
+                        isModuleEnabled: dailyToolsEnabled, initialStates: dailyToolsInitialStates)
+                }
+            }
+            .id(appearanceID)
+
+            PanelSectionDivider()
+            PanelSectionEntrance(appearanceID: appearanceID, order: 5) {
+                footer
+            }
+            .id(appearanceID)
+            .padding(.top, 4)
+        }
+        .padding(DesignTokens.Spacing.x4)
+        .frame(width: 340)
+        .background {
+            DesignTokens.Colors.surface
+                .overlay(alignment: .top) {
+                    if popoverVisible {
+                        PanelGlowEntrance(
+                            statusAssessmentUpdates: statusAssessmentUpdates,
+                            snapshotUpdates: state.snapshotUpdates,
+                            appearanceID: appearanceID)
+                    }
+                }
+        }
+    }
+}
 
 private enum PanelStatusAppearance {
     static func color(for assessment: StatusWordAssessment?) -> Color {
@@ -148,17 +227,24 @@ private enum PanelStatusAppearance {
     }
 }
 
-private struct PanelStatusGlow: View {
-    @ObservedObject var updates: SampledValue<StatusWordAssessment?>
+struct PanelStatusGlow: View {
+    @ObservedObject var statusAssessmentUpdates: SampledValue<StatusWordAssessment?>
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     let height: CGFloat
 
     var body: some View {
-        let assessment = updates.value
+        let assessment = statusAssessmentUpdates.value
+        // 主温度取值点
+        let temperature = snapshotUpdates.value?.temperature.flatMap {
+            $0.celsius.isFinite ? $0.celsius : nil
+        }
         AmbientGlow(
-            color: PanelStatusAppearance.color(for: assessment),
-            state: assessment?.title ?? "", height: height)
+            temperature: temperature,
+            fallback: PanelStatusAppearance.color(for: assessment),
+            height: height)
     }
 }
+
 
 private struct PanelHeader: View {
     @ObservedObject var statusAssessmentUpdates: SampledValue<StatusWordAssessment?>
@@ -284,25 +370,74 @@ private struct PanelTemperatureTrend: View {
     let isPanelVisible: Bool
     let colorScheme: ColorScheme
 
+    @Environment(\.displayScale) private var displayScale
+    @State private var seriesCache = PanelTemperatureSeriesCache()
+
     var body: some View {
+        let latestDate = historyUpdates.value.latest?.date
+        let caption = captionValue
+        GeometryReader { geometry in
+            let maximumPointCount = max(
+                2, Int((geometry.size.width * displayScale).rounded(.down)))
+            Group {
+                if isPanelVisible {
+                    trend(
+                        history: historyUpdates.value,
+                        points: seriesCache.points,
+                        caption: caption)
+                } else {
+                    Color.clear.frame(height: 63)
+                }
+            }
+            .onAppear { refresh(maximumPointCount: maximumPointCount) }
+            .onChange(of: latestDate) { _ in
+                refresh(maximumPointCount: maximumPointCount)
+            }
+            .onChange(of: isPanelVisible) { visible in
+                if visible { refresh(maximumPointCount: maximumPointCount) }
+            }
+            .onChange(of: maximumPointCount) { _ in
+                refresh(maximumPointCount: maximumPointCount)
+            }
+            .onChange(of: unit.rawValue) { _ in
+                refresh(maximumPointCount: maximumPointCount)
+            }
+        }
+        .frame(height: 63)
+        .help(String(localized: "主温度在已采样时段内的变化，最长显示 30 分钟。"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("主温度变化")
+        .accessibilityValue(caption)
+    }
+
+    private var captionValue: String {
+        guard isPanelVisible, seriesCache.pointCount > 0 else {
+            return String(localized: "暂无数据")
+        }
         let history = historyUpdates.value
         let end = history.latest?.date ?? Date()
         let start = end.addingTimeInterval(-30 * 60)
-        let points = MenuBarPanel.temperaturePoints(in: history, unit: unit)
         let celsius = history.latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
-        let span = end.timeIntervalSince(max(start, points.first?.date ?? end))
+        let span = end.timeIntervalSince(max(start, seriesCache.firstPointDate ?? end))
         let duration = MenuBarPanel.durationLabel(for: span)
-        let caption =
-            points.isEmpty
-            ? String(localized: "暂无数据")
-            : String(
-                localized: "主温度 \(DisplayFormat.temperature(celsius, unit: unit)) · 近 \(duration)")
+        return String(
+            localized: "主温度 \(DisplayFormat.temperature(celsius, unit: unit)) · 近 \(duration)")
+    }
+
+    private func trend(
+        history: TelemetryHistory, points: [SeriesPoint], caption: String
+    ) -> some View {
+        let end = history.latest?.date ?? Date()
+        let start = end.addingTimeInterval(-30 * 60)
+        let celsius = history.latest?.temperature.flatMap { $0.isFinite ? $0 : nil }
         return VStack(spacing: 4) {
             Sparkline(
                 points: points, domain: start...end,
                 tint: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                     ?? DesignTokens.Colors.textTertiary,
-                minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75, fitsDataSpan: true
+                minimumSpan: unit == .celsius ? 3 : 5.4, lineWidth: 1.75, fitsDataSpan: true,
+                coloring: .temperature(threshold: unit.value(
+                    fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold))
             )
             .frame(height: 48)
             .environment(\.surfaceIsActive, isPanelVisible)
@@ -314,10 +449,13 @@ private struct PanelTemperatureTrend: View {
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
-        .help(String(localized: "主温度在已采样时段内的变化，最长显示 30 分钟。"))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("主温度变化")
-        .accessibilityValue(caption)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func refresh(maximumPointCount: Int) {
+        guard isPanelVisible else { return }
+        seriesCache.update(
+            history: historyUpdates.value, unit: unit, maximumPointCount: maximumPointCount)
     }
 }
 
@@ -327,46 +465,30 @@ private struct PanelFavoriteSensors: View {
     let favoriteIDs: [String]
     let unit: TemperatureUnit
     let colorScheme: ColorScheme
-    @Environment(\.appActions) private var actions
 
     var body: some View {
         let items = KeySensorSelection.items(
             sensors: snapshotUpdates.value?.sensors ?? [], favoriteIDs: favoriteIDs,
-            catalog: historyUpdates.value.sensorCatalog)
-        return VStack(spacing: 0) {
-            ForEach(items) { item in
-                HairlineDivider()
-                let celsius = item.sensor.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
-                Button {
-                    actions.showMainWindow(.sensors)
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(verbatim: item.name)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Text(verbatim: DisplayFormat.temperature(celsius, unit: unit))
-                            .monospacedDigit()
-                            .foregroundStyle(
-                                celsius.flatMap {
-                                    TemperatureRamp.color(at: $0, scheme: colorScheme)
-                                }
-                                    ?? DesignTokens.Colors.textTertiary
-                            )
-                            .fixedSize()
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(SidebarRowButtonStyle())
-                .accessibilityLabel("传感器 \(item.name)")
-                .accessibilityValue(DisplayFormat.temperature(celsius, unit: unit))
-                .accessibilityHint("打开散热页面")
-            }
+            catalog: historyUpdates.value.sensorCatalog
+        ).map { item in
+            let celsius = item.sensor.flatMap { $0.celsius.isFinite ? $0.celsius : nil }
+            return PanelFavoriteReading(
+                id: item.id,
+                name: item.name,
+                temperature: DisplayFormat.temperature(celsius, unit: unit),
+                colorTemperature: displayedCelsius(celsius))
         }
+        return PanelFavoriteSensorRows(items: items, colorScheme: colorScheme).equatable()
+    }
+
+    private func displayedCelsius(_ celsius: Double?) -> Double? {
+        guard let celsius, celsius.isFinite else { return nil }
+        let displayedValue = unit.value(fromCelsius: celsius)
+        guard displayedValue.isFinite else { return nil }
+        return unit.celsius(fromValue: (displayedValue * 10).rounded() / 10)
     }
 }
+
 
 /// A single button column, not a nested card. The full reading is retained for VoiceOver.
 private struct PanelReading: View {
@@ -524,5 +646,351 @@ private struct QuickControl: View {
                     if state.installRequest != nil { actions.showMainWindow(.fanControl) }
                 }
             })
+    }
+}
+private struct PanelSectionDivider: View {
+    var body: some View {
+        HairlineDivider().padding(.vertical, DesignTokens.Spacing.x1)
+    }
+}
+
+private struct PanelFavoriteReading: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let temperature: String
+    let colorTemperature: Double?
+}
+
+private struct PanelFavoriteSensorRows: View, @preconcurrency Equatable {
+    let items: [PanelFavoriteReading]
+    let colorScheme: ColorScheme
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.items == rhs.items && lhs.colorScheme == rhs.colorScheme
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(items) { item in
+                PanelFavoriteSensorRow(
+                    item: item, colorScheme: colorScheme,
+                    showsDivider: item.id != items.first?.id)
+                    .equatable()
+            }
+        }
+    }
+}
+
+private struct PanelFavoriteSensorRow: View, @preconcurrency Equatable {
+    let item: PanelFavoriteReading
+    let colorScheme: ColorScheme
+    let showsDivider: Bool
+
+    @Environment(\.appActions) private var actions
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item
+            && lhs.colorScheme == rhs.colorScheme
+            && lhs.showsDivider == rhs.showsDivider
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if showsDivider { HairlineDivider() }
+            Button {
+                actions.showMainWindow(.sensors)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: item.name)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text(verbatim: item.temperature)
+                        .foregroundStyle(
+                            item.colorTemperature.flatMap {
+                                TemperatureRamp.color(at: $0, scheme: colorScheme)
+                            } ?? DesignTokens.Colors.textTertiary)
+                        .fixedSize()
+                }
+                .font(.system(size: 11, weight: .medium))
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarRowButtonStyle())
+            .accessibilityLabel("传感器 \(item.name)")
+            .accessibilityValue(item.temperature)
+            .accessibilityHint("打开散热页面")
+        }
+    }
+}
+
+private struct PanelTemperatureSeriesCache {
+    private var buffer = PanelTrendPointBuffer(capacity: 2)
+    private var configuredUnit: String?
+    private var configuredInterval: TimeInterval?
+    private var bucketSize = 1
+    private var bucketCount = 0
+    private var bucketMinimum: SeriesPoint?
+    private var bucketMaximum: SeriesPoint?
+    private var firstPoint: SeriesPoint?
+    private var latestPoint: SeriesPoint?
+    private var segment = 0
+    private var latestSourceDate: Date?
+    private var lastSourceHadTemperature = false
+    private var isConfigured = false
+
+    var points: [SeriesPoint] {
+        var result = buffer.elements
+        if let firstPoint, result.first?.date != firstPoint.date {
+            result.insert(firstPoint, at: 0)
+        }
+        if let minimum = bucketMinimum, let maximum = bucketMaximum {
+            if minimum.date <= maximum.date {
+                if result.last?.date != minimum.date { result.append(minimum) }
+                if result.last?.date != maximum.date { result.append(maximum) }
+            } else {
+                if result.last?.date != maximum.date { result.append(maximum) }
+                if result.last?.date != minimum.date { result.append(minimum) }
+            }
+        } else if let minimum = bucketMinimum {
+            if result.last?.date != minimum.date { result.append(minimum) }
+        } else if let maximum = bucketMaximum {
+            if result.last?.date != maximum.date { result.append(maximum) }
+        }
+        if let latestPoint, result.last?.date != latestPoint.date {
+            result.append(latestPoint)
+        }
+        return result
+    }
+
+    var pointCount: Int {
+        var count = buffer.count
+        var lastDate = buffer.last?.date ?? firstPoint?.date
+        if let firstPoint, buffer.first?.date != firstPoint.date { count += 1 }
+        if let minimum = bucketMinimum, let maximum = bucketMaximum {
+            if minimum.date <= maximum.date {
+                if lastDate != minimum.date { count += 1; lastDate = minimum.date }
+                if lastDate != maximum.date { count += 1; lastDate = maximum.date }
+            } else {
+                if lastDate != maximum.date { count += 1; lastDate = maximum.date }
+                if lastDate != minimum.date { count += 1; lastDate = minimum.date }
+            }
+        } else if let minimum = bucketMinimum {
+            if lastDate != minimum.date { count += 1; lastDate = minimum.date }
+        } else if let maximum = bucketMaximum {
+            if lastDate != maximum.date { count += 1; lastDate = maximum.date }
+        }
+        if let latestPoint, lastDate != latestPoint.date { count += 1 }
+        return count
+    }
+
+    var firstPointDate: Date? {
+        firstPoint?.date ?? buffer.first?.date ?? bucketMinimum?.date
+            ?? bucketMaximum?.date ?? latestPoint?.date
+    }
+
+    mutating func update(
+        history: TelemetryHistory, unit: TemperatureUnit, maximumPointCount: Int
+    ) {
+        let maximumPointCount = max(2, maximumPointCount)
+        guard let latest = history.latest else {
+            reset(
+                maximumPointCount: maximumPointCount, unit: unit,
+                interval: history.intervalSeconds)
+            return
+        }
+        let cutoff = latest.date.addingTimeInterval(-30 * 60)
+        let mustRebuild = !isConfigured
+            || configuredUnit != unit.rawValue
+            || configuredInterval != history.intervalSeconds
+            || buffer.capacity != maximumPointCount
+            || latestSourceDate.map { $0 > latest.date || $0 < cutoff } == true
+
+        if mustRebuild {
+            reset(
+                maximumPointCount: maximumPointCount, unit: unit,
+                interval: history.intervalSeconds)
+            append(
+                history.samples(since: cutoff), unit: unit,
+                interval: history.intervalSeconds)
+        } else if let latestSourceDate {
+            append(
+                history.samples(since: max(cutoff, latestSourceDate)),
+                unit: unit, interval: history.intervalSeconds)
+        } else {
+            append(
+                history.samples(since: cutoff), unit: unit,
+                interval: history.intervalSeconds)
+        }
+        buffer.removePoints(before: cutoff)
+        if let firstPoint, firstPoint.date < cutoff { self.firstPoint = nil }
+        if let bucketMinimum, bucketMinimum.date < cutoff { self.bucketMinimum = nil }
+        if let bucketMaximum, bucketMaximum.date < cutoff { self.bucketMaximum = nil }
+        if let latestPoint, latestPoint.date < cutoff { self.latestPoint = nil }
+    }
+
+    private mutating func reset(
+        maximumPointCount: Int, unit: TemperatureUnit, interval: TimeInterval
+    ) {
+        buffer = PanelTrendPointBuffer(capacity: maximumPointCount)
+        configuredUnit = unit.rawValue
+        configuredInterval = interval
+        let safeInterval = interval.isFinite && interval > 0 ? interval : 1
+        let estimatedCount = min(30 * 60 / safeInterval + 1, 1_000_000)
+        let bucketBudget = max(1, maximumPointCount / 2)
+        bucketSize = max(1, Int((estimatedCount / Double(bucketBudget)).rounded(.up)))
+        bucketCount = 0
+        bucketMinimum = nil
+        bucketMaximum = nil
+        firstPoint = nil
+        latestPoint = nil
+        segment = 0
+        latestSourceDate = nil
+        lastSourceHadTemperature = false
+        isConfigured = true
+    }
+
+    private mutating func append(
+        _ samples: [TelemetrySample], unit: TemperatureUnit, interval: TimeInterval
+    ) {
+        for sample in samples where latestSourceDate.map({ sample.date > $0 }) ?? true {
+            append(sample, unit: unit, interval: interval)
+        }
+    }
+
+    private mutating func append(
+        _ sample: TelemetrySample, unit: TemperatureUnit, interval: TimeInterval
+    ) {
+        let maximumGap = max(interval * 2, 4)
+        let gap = latestSourceDate.map {
+            sample.date.timeIntervalSince($0) > maximumGap
+        } ?? false
+        guard let celsius = sample.temperature, celsius.isFinite else {
+            finishBucket(preservingLatest: true)
+            latestPoint = nil
+            latestSourceDate = sample.date
+            lastSourceHadTemperature = false
+            return
+        }
+        let value = unit.value(fromCelsius: celsius)
+        guard value.isFinite else {
+            finishBucket(preservingLatest: true)
+            latestPoint = nil
+            latestSourceDate = sample.date
+            lastSourceHadTemperature = false
+            return
+        }
+        if !lastSourceHadTemperature || gap {
+            if lastSourceHadTemperature { finishBucket(preservingLatest: true) }
+            if latestSourceDate != nil { segment += 1 }
+        }
+
+        let point = SeriesPoint(date: sample.date, value: value, segment: segment)
+        if firstPoint == nil { firstPoint = point }
+        latestPoint = point
+        if bucketMinimum.map({ value < $0.value }) ?? true { bucketMinimum = point }
+        if bucketMaximum.map({ value > $0.value }) ?? true { bucketMaximum = point }
+        bucketCount += 1
+        if bucketCount >= bucketSize { finishBucket(preservingLatest: false) }
+        latestSourceDate = sample.date
+        lastSourceHadTemperature = true
+    }
+
+    private mutating func finishBucket(preservingLatest: Bool) {
+        var lastDate = buffer.last?.date
+        if let minimum = bucketMinimum, let maximum = bucketMaximum {
+            if minimum.date <= maximum.date {
+                if lastDate != minimum.date {
+                    buffer.append(minimum)
+                    lastDate = minimum.date
+                }
+                if lastDate != maximum.date {
+                    buffer.append(maximum)
+                    lastDate = maximum.date
+                }
+            } else {
+                if lastDate != maximum.date {
+                    buffer.append(maximum)
+                    lastDate = maximum.date
+                }
+                if lastDate != minimum.date {
+                    buffer.append(minimum)
+                    lastDate = minimum.date
+                }
+            }
+        } else if let minimum = bucketMinimum {
+            if lastDate != minimum.date {
+                buffer.append(minimum)
+                lastDate = minimum.date
+            }
+        } else if let maximum = bucketMaximum {
+            if lastDate != maximum.date {
+                buffer.append(maximum)
+                lastDate = maximum.date
+            }
+        }
+        if preservingLatest, let latestPoint, lastDate != latestPoint.date {
+            buffer.append(latestPoint)
+        }
+        bucketCount = 0
+        bucketMinimum = nil
+        bucketMaximum = nil
+    }
+}
+
+private struct PanelTrendPointBuffer {
+    private var storage: [SeriesPoint?]
+    private var head = 0
+    private(set) var count = 0
+    let capacity: Int
+
+    init(capacity: Int) {
+        let capacity = max(2, capacity)
+        self.capacity = capacity
+        storage = Array(repeating: nil, count: capacity)
+    }
+
+    var first: SeriesPoint? {
+        guard count > 0 else { return nil }
+        return storage[head]
+    }
+    var last: SeriesPoint? {
+        guard count > 0 else { return nil }
+        return storage[(head + count - 1) % capacity]
+    }
+
+    var elements: [SeriesPoint] {
+        var result: [SeriesPoint] = []
+        result.reserveCapacity(count)
+        for offset in 0..<count {
+            if let point = storage[(head + offset) % capacity] { result.append(point) }
+        }
+        return result
+    }
+
+    mutating func append(_ point: SeriesPoint) {
+        if count < capacity {
+            storage[(head + count) % capacity] = point
+            count += 1
+        } else {
+            storage[head] = point
+            head = (head + 1) % capacity
+        }
+    }
+
+    mutating func replaceLast(_ point: SeriesPoint) {
+        guard count > 0 else {
+            append(point)
+            return
+        }
+        storage[(head + count - 1) % capacity] = point
+    }
+
+    mutating func removePoints(before cutoff: Date) {
+        while let first, first.date < cutoff {
+            storage[head] = nil
+            head = (head + 1) % capacity
+            count -= 1
+        }
     }
 }

@@ -3,11 +3,8 @@ import SwiftUI
 /// Text-valued readout to accommodate units chosen by each page; nil means unknown and suppresses
 /// both a numeric zero fallback and its unit.
 ///
-/// Digits change in place, like an instrument, even inside an animated parent such as the
-/// gauge's arc spring. Any animated text change (a per-glyph numeric transition or the default
-/// cross-fade) re-rasterizes the drawing layer on the main thread for every frame it runs;
-/// offscreen that cost about 20–25 ms of every 30 ms while the overview's readouts settled,
-/// which alone breaks the window's CPU budget. `numericValue` stays part of the interface.
+/// Each character is a native text layer, so Core Animation runs digit transitions without
+/// re-rasterizing animated SwiftUI text on the main thread.
 package struct DesignReadout: View {
     /// How the readout sits in its slot.
     package struct Fit: Equatable {
@@ -72,13 +69,14 @@ package struct DesignReadout: View {
                     .minimumScaleFactor(fit.minimumScale)
             }
             if scales {
-                // Digits and unit shrink together, in two steps, so a narrow column never
-                // truncates the number.
-                ViewThatFits(in: .horizontal) {
-                    valueRow(size: size)
-                    valueRow(size: size * (1 + fit.minimumScale) / 2)
-                    valueRow(size: size * fit.minimumScale)
+                GeometryReader { geometry in
+                    valueRow(size: selectedSize(for: geometry.size.width))
+                        .frame(
+                            maxWidth: .infinity, maxHeight: .infinity,
+                            alignment: Alignment(horizontal: fit.alignment, vertical: .center))
                 }
+                .frame(
+                    height: RollingNumberTextView.lineHeight(size: size, weight: .semibold))
             } else {
                 valueRow(size: size)
             }
@@ -86,13 +84,35 @@ package struct DesignReadout: View {
         .accessibilityElement(children: .combine)
     }
 
+    @MainActor
+    private func selectedSize(for availableWidth: CGFloat) -> CGFloat {
+        guard availableWidth.isFinite else { return size }
+        let middleSize = size * (1 + fit.minimumScale) / 2
+        if rowWidth(at: size) <= availableWidth { return size }
+        if rowWidth(at: middleSize) <= availableWidth { return middleSize }
+        return size * fit.minimumScale
+    }
+
+    @MainActor
+    private func rowWidth(at size: CGFloat) -> CGFloat {
+        let displayedValue = value ?? String(localized: "—")
+        let digitsWidth = RollingNumberTextView.measureWidth(
+            text: displayedValue, size: size, weight: .semibold)
+        guard value != nil, let unit else { return digitsWidth }
+        let unitWidth = RollingNumberTextView.measureTextWidth(
+            text: unit, size: Self.unitSize(for: size), weight: .regular,
+            monospacedDigits: false)
+        return digitsWidth + DesignTokens.Spacing.x1 + unitWidth
+    }
+
     private func valueRow(size: CGFloat) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
-            Text(verbatim: value ?? String(localized: "—"))
-                .font(.system(size: size, weight: .semibold))
-                .monospacedDigit()
-                .tracking(size >= 40 ? -0.5 : 0)
-                .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : color)
+        let displayedValue = value ?? String(localized: "—")
+        let rollingNumber = RollingNumberText(
+            displayedValue, numericValue: numericValue, size: size,
+            color: value == nil ? DesignTokens.Colors.textTertiary : color)
+        return HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+            rollingNumber
+                .alignmentGuide(.firstTextBaseline) { _ in rollingNumber.firstTextBaseline }
                 .accessibilityLabel(Text(verbatim: Self.spokenValue(value)))
             if value != nil, let unit {
                 Text(unit)
@@ -101,7 +121,7 @@ package struct DesignReadout: View {
             }
         }
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: true, vertical: true)
         // Strips inherited animations from the digits and the unit; colour flips are instant.
         .transaction { $0.animation = nil }
     }

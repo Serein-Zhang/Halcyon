@@ -6,35 +6,48 @@ import SwiftUI
 
 // MARK: - CPU
 
+struct PerformanceHistoryProjectionKey: Hashable {
+    let chartRange: Int
+    let historyLength: Int
+}
+
 struct CPUCard: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let historyUpdates: SampledValue<TelemetryHistory>
     let historyWindowCache: MonitoringHistoryWindowCache
     let chartRange: ChartRange
     let historyLength: HistoryLength
 
     var body: some View {
-        let metrics = snapshotUpdates.value?.system
-        DesignCard {
-            CardHeaderRow("CPU", symbol: "cpu", tint: DesignTokens.Colors.cpu)
-        } content: {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: DesignTokens.Spacing.sectionGap) {
-                    CPUSummary(metrics: metrics)
-                        .frame(width: 208, alignment: .leading)
-                    chart.frame(minWidth: 280, maxWidth: .infinity)
+        SampledProjection(
+            source: snapshotUpdates,
+            key: PerformanceHistoryProjectionKey(
+                chartRange: chartRange.rawValue, historyLength: historyLength.rawValue),
+            project: { snapshot in
+                CPUCardProjection(metrics: snapshot?.system)
+            }) { projection in
+            let metrics = projection.metrics
+            DesignCard {
+                CardHeaderRow("CPU", symbol: "cpu", tint: DesignTokens.Colors.cpu)
+            } content: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: DesignTokens.Spacing.sectionGap) {
+                        CPUSummary(metrics: metrics)
+                            .frame(width: 208, alignment: .leading)
+                        chart.frame(minWidth: 280, maxWidth: .infinity)
+                    }
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                        CPUSummary(metrics: metrics)
+                        chart
+                    }
                 }
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    CPUSummary(metrics: metrics)
-                    chart
-                }
+                HairlineDivider()
+                CoreGrid(cores: metrics?.cpuCoreUsage ?? [])
+                PerformanceLevels(levels: metrics?.cpuPerformanceLevels, loaded: metrics != nil)
+            } footer: {
+                Text("整体占用是全部逻辑核心的平均值，逐核心占用分别为 0–100%；平均负载是运行或等待运行的线程数的平均值，不是百分比。")
+                    .monitoringFootnote()
             }
-            HairlineDivider()
-            CoreGrid(cores: metrics?.cpuCoreUsage ?? [])
-            PerformanceLevels(levels: metrics?.cpuPerformanceLevels, loaded: metrics != nil)
-        } footer: {
-            Text("整体占用是全部逻辑核心的平均值，逐核心占用分别为 0–100%；平均负载是运行或等待运行的线程数的平均值，不是百分比。")
-                .monitoringFootnote()
         }
     }
 
@@ -49,11 +62,59 @@ struct CPUCard: View {
                 series: [
                     .init(
                         id: "cpu", name: "CPU", color: DesignTokens.Colors.cpu,
-                        points: charts.points(\.cpuUsage, multiplier: 100))
+                        points: charts.points("performance.cpu", \.cpuUsage, multiplier: 100))
                 ],
                 domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
                 scale: .percentage, height: 120, startLabel: charts.startLabel)
         }
+    }
+}
+
+private struct CPUCardProjection: Equatable {
+    struct Signature: Equatable {
+        let loaded: Bool
+        let usage: String
+        let usageCaption: String
+        let coreReadings: [String]
+        let loads: [String]
+        let levels: [String]
+    }
+
+    let metrics: SystemMetrics?
+    private let signature: Signature
+
+    init(metrics: SystemMetrics?) {
+        self.metrics = metrics
+        let usage = SystemValue.fraction(metrics?.cpuUsage)
+        let coreCount = metrics?.cpuCoreUsage?.count ?? 0
+        let caption: String
+        if let usage, coreCount > 0 {
+            caption = String(
+                localized:
+                    "约等于 \(DisplayFormat.number(usage * Double(coreCount), fractionDigits: 1)) 个核心满载 · 共 \(coreCount) 核"
+            )
+        } else {
+            caption = ""
+        }
+        signature = Signature(
+            loaded: metrics != nil,
+            usage: DisplayFormat.percentValue(usage),
+            usageCaption: caption,
+            coreReadings: (metrics?.cpuCoreUsage ?? []).map {
+                DisplayFormat.percent(SystemValue.fraction($0))
+            },
+            loads: [
+                SystemValue.load(metrics?.loadAverage1),
+                SystemValue.load(metrics?.loadAverage5),
+                SystemValue.load(metrics?.loadAverage15),
+            ],
+            levels: (metrics?.cpuPerformanceLevels ?? []).map {
+                "\($0.index)|\($0.name ?? "")|\($0.logicalCPUCount.map(String.init) ?? "")"
+            })
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.signature == rhs.signature
     }
 }
 

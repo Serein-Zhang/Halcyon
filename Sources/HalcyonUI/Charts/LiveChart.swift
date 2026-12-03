@@ -94,19 +94,8 @@ package struct LiveChart: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: height)
             } else {
-                VStack(spacing: 4) {
-                    chart(displayed)
-                    HStack {
-                        Text(displayed.domain.lowerBound != domain.lowerBound
-                             ? ChartTimeDomain.startLabel(for: displayed.domain)
-                             : startLabel ?? String(localized: "起点"))
-                        Spacer(minLength: 8)
-                        Text(String(localized: "现在"))
-                    }
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                }
-                .frame(height: height)
+                chart(displayed)
+                    .frame(height: height)
             }
         }
         .accessibilityElement(children: .contain)
@@ -191,83 +180,97 @@ package struct LiveChart: View {
         let yLower = min(displayed.axis.range.lowerBound, ticks.first ?? displayed.axis.range.lowerBound)
         let yUpper = max(displayed.axis.range.upperBound, ticks.last ?? displayed.axis.range.upperBound)
         let range = yLower...yUpper
-        return HStack(spacing: 8) {
-            GeometryReader { geometry in
-                let plot = CGRect(origin: .zero, size: geometry.size)
-                ZStack(alignment: .topLeading) {
-                    Path { path in
-                        for tick in ticks {
-                            let y = plotY(tick, range: range, height: plot.height)
-                            path.move(to: CGPoint(x: 0, y: y))
-                            path.addLine(to: CGPoint(x: plot.width, y: y))
-                        }
-                    }
-                    .stroke(DesignTokens.Colors.hairline, lineWidth: 0.5)
-                    if let threshold = displayed.threshold {
-                        Path { path in
-                            let y = plotY(threshold, range: range, height: plot.height)
-                            path.move(to: CGPoint(x: 0, y: y))
-                            path.addLine(to: CGPoint(x: plot.width, y: y))
-                        }
-                        .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
-                                style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    }
-                    ChartPlaybackSurface(
-                        lines: displayed.lines.map { line in
-                            ChartPlaybackLine(
-                                id: line.id, samples: line.points.map {
-                                    .init(time: $0.date.timeIntervalSinceReferenceDate,
-                                          value: $0.value, segment: $0.segmentKey)
-                                }, color: NSColor(seriesColor(for: line)), dashed: line.dashed)
-                        }, domain: displayed.domain, range: range, interval: readingInterval,
-                        active: surfaceIsActive, reduceMotion: reduceMotion,
-                        finalSample: rendersFinalSample, fitsDataSpan: fitsDataSpan,
-                        lineWidth: 1.75, scanX: hoverX,
-                        scanColor: NSColor(DesignTokens.Colors.textTertiary.opacity(0.75)),
-                        onHover: { x, date in hoverX = x; hoverDate = date })
-                    if let hoverDate, let hoverX {
-                        let width = min(220, max((plot.width - 32) * 0.48, 1))
-                        let labelHeight = min(plot.height, CGFloat(displayed.lines.count + 1) * 18
-                            + DesignTokens.Spacing.x4)
-                        let endpoints = displayed.lines.compactMap { line -> CGPoint? in
-                            guard let point = line.points.last else { return nil }
-                            return CGPoint(x: plot.maxX - 6,
-                                           y: plotY(point.value, range: range, height: plot.height))
-                        }
-                        let labelFrame = ChartTooltipLayout.frame(
-                            plot: plot, scanX: hoverX,
-                            size: CGSize(width: width, height: labelHeight), endpoints: endpoints)
-                        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                        hoverTooltip(at: hoverDate, displayed: displayed)
-                            .frame(width: labelFrame.width, height: labelFrame.height, alignment: .topLeading)
-                            .clipShape(shape)
-                            .background(DesignTokens.Colors.floatingSurface, in: shape)
-                            .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
-                            .shadow(color: DesignTokens.Colors.floatingShadow, radius: 12, y: 5)
-                            .position(x: labelFrame.midX, y: labelFrame.midY)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
-            // Hidden copies reserve the widest caller-formatted label without a guessed gutter.
-            VStack {
-                ForEach(ticks, id: \.self) { number in
-                    Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
-                }
-            }
-            .hidden()
-            .frame(maxHeight: .infinity)
-            .overlay {
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(spacing: 4) {
                 GeometryReader { geometry in
+                    let plot = CGRect(origin: .zero, size: geometry.size)
+                    ZStack(alignment: .topLeading) {
+                        Path { path in
+                            for tick in ticks {
+                                let y = plotY(tick, range: range, height: plot.height)
+                                path.move(to: CGPoint(x: 0, y: y))
+                                path.addLine(to: CGPoint(x: plot.width, y: y))
+                            }
+                        }
+                        .stroke(DesignTokens.Colors.hairline, lineWidth: 0.5)
+                        if let threshold = displayed.threshold {
+                            Path { path in
+                                let y = plotY(threshold, range: range, height: plot.height)
+                                path.move(to: CGPoint(x: 0, y: y))
+                                path.addLine(to: CGPoint(x: plot.width, y: y))
+                            }
+                            .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
+                                    style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                        }
+                        ChartPlaybackSurface(
+                            lines: displayed.lines.map { line in
+                                ChartPlaybackLine(
+                                    id: line.id, samples: line.points.map {
+                                        .init(time: $0.date.timeIntervalSinceReferenceDate,
+                                              value: $0.value, segment: $0.segmentKey)
+                                    }, color: NSColor(seriesColor(for: line)), dashed: line.dashed,
+                                    coloring: line.coloring)
+                            }, domain: displayed.domain, range: range, interval: readingInterval,
+                            active: surfaceIsActive, reduceMotion: reduceMotion,
+                            finalSample: rendersFinalSample, fitsDataSpan: fitsDataSpan,
+                            lineWidth: 1.75, scanX: hoverX,
+                            scanColor: NSColor(DesignTokens.Colors.textTertiary.opacity(0.75)),
+                            onHover: { x, date in hoverX = x; hoverDate = date })
+                        if let hoverDate, let hoverX {
+                            let width = min(220, max((plot.width - 32) * 0.48, 1))
+                            let labelHeight = min(plot.height, CGFloat(displayed.lines.count + 1) * 18
+                                + DesignTokens.Spacing.x4)
+                            let endpoints = displayed.lines.compactMap { line -> CGPoint? in
+                                guard let point = line.points.last else { return nil }
+                                return CGPoint(x: plot.maxX - 6,
+                                               y: plotY(point.value, range: range, height: plot.height))
+                            }
+                            let labelFrame = ChartTooltipLayout.frame(
+                                plot: plot, scanX: hoverX,
+                                size: CGSize(width: width, height: labelHeight), endpoints: endpoints)
+                            let shape = RoundedRectangle(
+                                cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                            hoverTooltip(at: hoverDate, displayed: displayed)
+                                .frame(
+                                    width: labelFrame.width, height: labelFrame.height,
+                                    alignment: .topLeading)
+                                .clipShape(shape)
+                                .background(DesignTokens.Colors.floatingSurface, in: shape)
+                                .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
+                                .shadow(color: DesignTokens.Colors.floatingShadow, radius: 12, y: 5)
+                                .position(x: labelFrame.midX, y: labelFrame.midY)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+                xAxisLabels(displayed)
+            }
+            VStack(spacing: 4) {
+                // Hidden copies reserve the widest caller-formatted label without a guessed gutter.
+                VStack {
                     ForEach(ticks, id: \.self) { number in
                         Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
-                            .fixedSize()
-                            .position(x: geometry.size.width / 2,
-                                      y: plotY(number, range: range, height: geometry.size.height))
                     }
-                    .animation(surfaceIsActive && !reduceMotion ? DesignTokens.Motion.standard : nil,
-                               value: displayed.axis.range)
                 }
+                .hidden()
+                .frame(maxHeight: .infinity)
+                .overlay {
+                    GeometryReader { geometry in
+                        ForEach(ticks, id: \.self) { number in
+                            Text(verbatim: ChartAxisLabel.compact(axisFormat?(number) ?? format(number)))
+                                .fixedSize()
+                                .position(x: geometry.size.width / 2,
+                                          y: plotY(number, range: range, height: geometry.size.height))
+                        }
+                        .animation(
+                            surfaceIsActive && !reduceMotion ? DesignTokens.Motion.standard : nil,
+                            value: displayed.axis.range)
+                    }
+                }
+                xAxisLabels(displayed)
+                    .hidden()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 0)
             }
             .font(DesignTokens.TypeSize.metadataFont)
             .monospacedDigit()
@@ -276,6 +279,19 @@ package struct LiveChart: View {
         .transaction { $0.animation = nil }
     }
 
+    private func xAxisLabels(_ displayed: ChartSnapshot) -> some View {
+        HStack {
+            Text(
+                displayed.domain.lowerBound != domain.lowerBound
+                    ? ChartTimeDomain.startLabel(for: displayed.domain)
+                    : startLabel ?? String(localized: "起点"))
+            Spacer(minLength: 8)
+            Text(String(localized: "现在"))
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.textTertiary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
     private func plotY(_ value: Double, range: ClosedRange<Double>, height: CGFloat) -> CGFloat {
         6 + (range.upperBound - value) / max(1e-12, range.upperBound - range.lowerBound) * max(0, height - 12)
     }
@@ -305,9 +321,12 @@ package struct LiveChart: View {
 
     private func seriesColor(for line: RenderedChartSeries) -> Color {
         // Sampling snapshots freeze geometry, never appearance. Even inactive charts must use
-        // the current parent's scheme-specific temperature color rather than the cached palette.
-        let current = series.first { $0.id == line.id }?.color ?? line.color
+        // the current parent's scheme-specific palette rather than the cached one.
         let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)!
+        if let coloring = line.coloring, let value = line.points.last?.value {
+            return Color(nsColor: coloring.resolvedColor(at: value, appearance: appearance))
+        }
+        let current = series.first { $0.id == line.id }?.color ?? line.color
         var resolved = NSColor(current)
         appearance.performAsCurrentDrawingAppearance {
             resolved = resolved.usingColorSpace(.sRGB) ?? resolved
@@ -320,7 +339,7 @@ package struct LiveChart: View {
         var low = Double.infinity
         var high = -Double.infinity
         for line in lines {
-            for point in line.points {
+            for point in line.points where domain.contains(point.date) {
                 low = min(low, point.value)
                 high = max(high, point.value)
             }
@@ -328,7 +347,10 @@ package struct LiveChart: View {
         return ChartSnapshot(
             lines: lines,
             domain: ChartTimeDomain.fitted(
-                domain, firstSample: fitsDataSpan ? lines.lazy.compactMap { $0.points.first?.date }.min() : nil,
+                domain,
+                firstSample: fitsDataSpan
+                    ? lines.lazy.compactMap { $0.firstSample(in: domain) }.min()
+                    : nil,
                 enabled: fitsDataSpan),
             scale: scale,
             axis: YAxisDomainCalculator.update(

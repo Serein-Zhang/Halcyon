@@ -7,7 +7,7 @@ import SwiftUI
 // MARK: - Memory
 
 struct MemoryCard: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let historyUpdates: SampledValue<TelemetryHistory>
     let historyWindowCache: MonitoringHistoryWindowCache
     let chartRange: ChartRange
@@ -22,63 +22,114 @@ struct MemoryCard: View {
     }
 
     var body: some View {
-        let metrics = snapshotUpdates.value?.system
+        SampledProjection(
+            source: snapshotUpdates,
+            key: PerformanceHistoryProjectionKey(
+                chartRange: chartRange.rawValue, historyLength: historyLength.rawValue),
+            project: { snapshot in
+                MemoryCardProjection(metrics: snapshot?.system)
+            }) { projection in
+            let metrics = projection.metrics
+            let composition = MemoryComposition(
+                used: metrics?.memoryUsedBytes, cached: metrics?.memoryCachedBytes,
+                total: metrics?.memoryTotalBytes)
+            DesignCard {
+                ViewThatFits(in: .horizontal) {
+                    MemoryCardInlineHeader(pressure: metrics?.memoryPressure, short: false)
+                    MemoryCardInlineHeader(pressure: metrics?.memoryPressure, short: true)
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                        MemoryCardHeading()
+                        MemoryPressurePill(pressure: metrics?.memoryPressure, short: true)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    ByteReadout(
+                        label: String(localized: "已用"), bytes: metrics?.memoryUsedBytes,
+                        style: .memory)
+                        .accessibilityLabel("已用内存")
+                    FactRow(label: String(localized: "总量"), bytes: metrics?.memoryTotalBytes, style: .memory)
+                    composition.bar(statusColor: pressureColor)
+                    composition.legend
+                }
+                // Activity Monitor's terms. Swap shows only what is used: macOS grows its swap files
+                // on demand, so their current size is not a capacity and is not shown as a total.
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                    FactRow(label: String(localized: "联动内存"), bytes: metrics?.memoryWiredBytes, style: .memory)
+                    HairlineDivider()
+                    FactRow(label: String(localized: "被压缩"), bytes: metrics?.memoryCompressedBytes, style: .memory)
+                    HairlineDivider()
+                    FactRow(label: String(localized: "已缓存文件"), bytes: metrics?.memoryCachedBytes, style: .memory)
+                    HairlineDivider()
+                    FactRow(label: String(localized: "已使用的交换"), bytes: metrics?.swapUsedBytes, style: .memory)
+                }
+                SystemHistoryChart(
+                    historyUpdates: historyUpdates, historyWindowCache: historyWindowCache,
+                    chartRange: chartRange, historyLength: historyLength
+                ) { charts in
+                    LiveChart(
+                        title: String(localized: "内存占用历史"),
+                        series: [
+                            .init(
+                                id: "memory", name: String(localized: "已用"),
+                                color: DesignTokens.Colors.memory,
+                                points: charts.points(
+                                    "performance.memory", \.memoryUsedFraction, multiplier: 100))
+                        ],
+                        domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
+                        scale: .percentage, height: 120, startLabel: charts.startLabel)
+                }
+                // Whitespace, not another hairline, parts the chart from the rows above.
+                .padding(.top, DesignTokens.Spacing.x2)
+            } footer: {
+                Text("已用内存包括 App 内存、联动和被压缩内存；已缓存文件可回收，不计入已用。")
+                    .monitoringFootnote()
+            }
+        }
+    }
+}
+@MainActor
+private struct MemoryCardProjection: @preconcurrency Equatable {
+    struct Signature: Equatable {
+        let pressure: MemoryPressure?
+        let bytes: [String]
+        let usedPercent: String
+        let cachedPercent: String
+    }
+
+    let metrics: SystemMetrics?
+    private let signature: Signature
+
+    init(metrics: SystemMetrics?) {
+        self.metrics = metrics
         let composition = MemoryComposition(
             used: metrics?.memoryUsedBytes, cached: metrics?.memoryCachedBytes,
             total: metrics?.memoryTotalBytes)
-        DesignCard {
-            ViewThatFits(in: .horizontal) {
-                MemoryCardInlineHeader(pressure: metrics?.memoryPressure, short: false)
-                MemoryCardInlineHeader(pressure: metrics?.memoryPressure, short: true)
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                    MemoryCardHeading()
-                    MemoryPressurePill(pressure: metrics?.memoryPressure, short: true)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                ByteReadout(
-                    label: String(localized: "已用"), bytes: metrics?.memoryUsedBytes,
-                    style: .memory)
-                    .accessibilityLabel("已用内存")
-                FactRow(label: String(localized: "总量"), bytes: metrics?.memoryTotalBytes, style: .memory)
-                composition.bar(statusColor: pressureColor)
-                composition.legend
-            }
-            // Activity Monitor's terms. Swap shows only what is used: macOS grows its swap files
-            // on demand, so their current size is not a capacity and is not shown as a total.
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                FactRow(label: String(localized: "联动内存"), bytes: metrics?.memoryWiredBytes, style: .memory)
-                HairlineDivider()
-                FactRow(label: String(localized: "被压缩"), bytes: metrics?.memoryCompressedBytes, style: .memory)
-                HairlineDivider()
-                FactRow(label: String(localized: "已缓存文件"), bytes: metrics?.memoryCachedBytes, style: .memory)
-                HairlineDivider()
-                FactRow(label: String(localized: "已使用的交换"), bytes: metrics?.swapUsedBytes, style: .memory)
-            }
-            SystemHistoryChart(
-                historyUpdates: historyUpdates, historyWindowCache: historyWindowCache,
-                chartRange: chartRange, historyLength: historyLength
-            ) { charts in
-                LiveChart(
-                    title: String(localized: "内存占用历史"),
-                    series: [
-                        .init(
-                            id: "memory", name: String(localized: "已用"),
-                            color: DesignTokens.Colors.memory,
-                            points: charts.points(\.memoryUsedFraction, multiplier: 100))
-                    ],
-                    domain: charts.domain, format: { DisplayFormat.percent($0 / 100) },
-                    scale: .percentage, height: 120, startLabel: charts.startLabel)
-            }
-            // Whitespace, not another hairline, parts the chart from the rows above.
-            .padding(.top, DesignTokens.Spacing.x2)
-        } footer: {
-            Text("已用内存包括 App 内存、联动和被压缩内存；已缓存文件可回收，不计入已用。")
-                .monitoringFootnote()
+        signature = Signature(
+            pressure: metrics?.memoryPressure,
+            bytes: [
+                Self.byteText(metrics?.memoryUsedBytes),
+                Self.byteText(metrics?.memoryTotalBytes),
+                Self.byteText(metrics?.memoryWiredBytes),
+                Self.byteText(metrics?.memoryCompressedBytes),
+                Self.byteText(metrics?.memoryCachedBytes),
+                Self.byteText(metrics?.swapUsedBytes),
+            ],
+            usedPercent: DisplayFormat.percent(composition.usedFraction),
+            cachedPercent: DisplayFormat.percent(composition.cachedFraction))
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.signature == rhs.signature
+    }
+
+    private static func byteText(_ value: UInt64?) -> String {
+        guard let parts = SystemValue.byteParts(value, style: .memory) else {
+            return DisplayFormat.unavailable
         }
+        return "\(parts.value)|\(parts.unit)"
     }
 }
 

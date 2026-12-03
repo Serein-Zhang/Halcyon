@@ -7,13 +7,18 @@ struct RenderedChartSeries: Identifiable {
     let name: String
     let color: Color
     let dashed: Bool
+    let coloring: ChartThresholdColoring?
     let points: [RenderedChartPoint]
+    func firstSample(in domain: ClosedRange<Date>) -> Date? {
+        points.first(where: { domain.contains($0.date) })?.date
+    }
 
     static func prepare(
         _ series: [LiveChartSeries], domain: ClosedRange<Date>
     ) -> [Self] {
         return series.map { source in
             var points: [RenderedChartPoint] = []
+            var preroll: [RenderedChartPoint] = []
             points.reserveCapacity(source.points.count)
             var key = ""
             var previousSourceSegment: Int?
@@ -31,14 +36,21 @@ struct RenderedChartSeries: Identifiable {
                 if afterInvalid {
                     key = "\(source.id)-\(point.segment)-\(point.date.timeIntervalSinceReferenceDate)"
                 }
-                if domain.contains(point.date) {
-                    points.append(.init(date: point.date, value: point.value, segmentKey: key))
+                let rendered = RenderedChartPoint(date: point.date, value: point.value, segmentKey: key)
+                if point.date < domain.lowerBound {
+                    preroll.append(rendered)
+                    if preroll.count > 8 { preroll.removeFirst() }
+                } else if domain.contains(point.date) {
+                    points.append(rendered)
                 }
                 previousSourceSegment = point.segment
                 previousDate = point.date
                 afterInvalid = false
             }
-            return Self(id: source.id, name: source.name, color: source.color, dashed: source.dashed, points: points)
+            if !points.isEmpty { points.insert(contentsOf: preroll, at: 0) }
+            return Self(
+                id: source.id, name: source.name, color: source.color, dashed: source.dashed,
+                coloring: source.coloring, points: points)
         }
     }
 }

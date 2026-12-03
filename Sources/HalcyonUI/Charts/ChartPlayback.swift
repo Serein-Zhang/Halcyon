@@ -81,8 +81,10 @@ struct ChartPlaybackGeometry {
             append(sample)
         }
         let first = input[0].time
-        samples.removeAll { $0.time < first }
-        segments.removeAll { $0.curve.end < first }
+        let firstPrior = samples.lastIndex(where: { $0.time < first })
+        let prerollStart = firstPrior.map { samples[max(0, $0 - 7)].time } ?? first
+        samples.removeAll { $0.time < prerollStart }
+        segments.removeAll { $0.curve.end < prerollStart }
     }
 
     private mutating func append(_ sample: ChartPlaybackSample) {
@@ -166,7 +168,7 @@ struct ChartPlaybackScheduler {
 
     mutating func submit(now: Double, lastSample: Double, interval: Double,
                          active: Bool = true, reduceMotion: Bool = false,
-                         finalSample: Bool = false) -> ChartPlaybackPlan? {
+                         finalSample: Bool = false, currentTime: Double? = nil) -> ChartPlaybackPlan? {
         guard active else { suspend(); return nil }
 
         let configured = interval.isFinite && interval > 0 ? interval : 2
@@ -207,7 +209,7 @@ struct ChartPlaybackScheduler {
                                        convergedAt: now, stop: lastSample, lag: lag,
                                        lastSample: lastSample, reanchors: true)
         } else {
-            let current = displayedTime(at: now)
+            let current = currentTime ?? displayedTime(at: now)
             let desired = now - lag
             let reanchor = current == nil || changedInterval
                 || abs(desired - (current ?? desired)) > estimatedInterval

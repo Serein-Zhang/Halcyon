@@ -85,6 +85,7 @@ private struct HistoryTemperatureChart: View {
                 $0.temperature.map(unit.value(fromCelsius:))
             },
             maximumCount: 240)
+        let threshold = unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold)
         LiveChart(
             title: String(localized: "温度"),
             series: [.init(
@@ -92,12 +93,11 @@ private struct HistoryTemperatureChart: View {
                 color: history.latest?.temperature.flatMap {
                     TemperatureRamp.color(at: $0, scheme: colorScheme)
                 } ?? DesignTokens.Colors.textTertiary,
-                points: points)],
+                points: points, coloring: .temperature(threshold: threshold))],
             domain: start...end,
             format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
             scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-            threshold: unit.value(
-                fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
+            threshold: threshold,
             height: 120)
     }
 }

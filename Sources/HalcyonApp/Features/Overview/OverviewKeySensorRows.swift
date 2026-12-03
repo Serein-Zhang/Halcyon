@@ -32,6 +32,7 @@ struct OverviewKeySensorRows: View {
             id: item.id,
             label: favorites ? item.name : (item.sensor?.group.title ?? item.name),
             value: value,
+            numericValue: celsius,
             color: celsius.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) },
             help: item.detail,
             accessibilityLabel: "\(item.detail) \(value)")

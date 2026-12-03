@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 import HalcyonCore
 import HalcyonUI
 import HalcyonPlatform
@@ -39,7 +38,7 @@ private struct PerformancePageContent: View {
         self.historyLength = historyLength
         _chartRange = chartRange
         _historyWindowCache = StateObject(
-            wrappedValue: MonitoringHistoryWindowCache(historyUpdates: historyUpdates))
+            wrappedValue: MonitoringHistoryWindowCache())
     }
 
     var body: some View {
@@ -92,15 +91,24 @@ private struct PerformancePageContent: View {
     }
 }
 
+@MainActor
 struct SystemCharts {
     let samples: [TelemetrySample]
-    let domain: ClosedRange<Date>
+    let window: MonitoringChartWindow
     let startLabel: String
     let gap: TimeInterval
+    let maximumPixels: Int
+    let historyWindowCache: MonitoringHistoryWindowCache
 
-    /// Keep original timestamps: decimating before LiveChart would turn valid samples into gaps.
-    func points(_ value: KeyPath<TelemetrySample, Double?>, multiplier: Double = 1) -> [SeriesPoint] {
-        TelemetryHistory.series(samples, maximumGap: gap) { sample in
+    var domain: ClosedRange<Date> { window.domain }
+
+    func points(
+        _ id: String, _ value: KeyPath<TelemetrySample, Double?>, multiplier: Double = 1
+    ) -> [SeriesPoint] {
+        historyWindowCache.seriesPoints(
+            key: id, samples: samples, window: window, gap: gap,
+            maximumPixels: maximumPixels
+        ) { sample in
             sample[keyPath: value].flatMap { value in
                 guard value.isFinite, value >= 0 else { return nil }
                 return value * multiplier
@@ -108,30 +116,231 @@ struct SystemCharts {
         }
     }
 }
-/// Caches only the currently requested chart window and clears before each history mutation.
+
+/// Shares the selected sample slice and extends each converted series only with new samples.
 @MainActor
 final class MonitoringHistoryWindowCache: ObservableObject {
-    private var observation: AnyCancellable?
-    private var cachedDomain: ClosedRange<Date>?
+    private var cachedMinutes: Int?
+    private var cachedHistoryMinutes: Int?
+    private var cachedInterval: TimeInterval?
+    private var cachedLatestDate: Date?
+    private var cachedSampleCount: Int?
+    private var cachedOldestSample: TelemetrySample?
+    private var cachedLatestSample: TelemetrySample?
     private var cachedSamples: [TelemetrySample] = []
-
-    init(historyUpdates: SampledValue<TelemetryHistory>) {
-        observation = historyUpdates.objectWillChange.sink { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.cachedDomain = nil
-                self?.cachedSamples = []
-            }
-        }
-    }
+    private var cachedSeries: [String: MonitoringCachedSeries] = [:]
 
     func samples(
         in history: TelemetryHistory, for window: MonitoringChartWindow
     ) -> [TelemetrySample] {
-        if cachedDomain != window.domain {
+        let latestSample = history.latest
+        let latestDate = latestSample?.date
+        let sampleCount = history.samples.count
+        let oldestSample = history.samples.first
+        let configurationChanged =
+            cachedHistoryMinutes != history.historyMinutes
+            || cachedInterval != history.intervalSeconds
+        let dateMovedBackwards = cachedLatestDate.map { cachedDate in
+            latestDate.map { $0 < cachedDate } ?? true
+        } ?? false
+        let historyWasReplaced =
+            (cachedSampleCount.map { sampleCount < $0 } ?? false)
+            || dateMovedBackwards
+            || (cachedLatestDate == latestDate && cachedSampleCount != nil
+                && (cachedSampleCount != sampleCount || cachedOldestSample != oldestSample
+                    || cachedLatestSample != latestSample))
+
+        if configurationChanged || historyWasReplaced {
+            cachedSeries.removeAll(keepingCapacity: true)
+        }
+        if configurationChanged || historyWasReplaced || cachedMinutes != window.minutes
+            || cachedLatestDate != latestDate
+        {
             cachedSamples = history.samples(since: window.start)
-            cachedDomain = window.domain
+            cachedMinutes = window.minutes
+            cachedHistoryMinutes = history.historyMinutes
+            cachedInterval = history.intervalSeconds
+            cachedLatestDate = latestDate
+            cachedSampleCount = sampleCount
+            cachedOldestSample = oldestSample
+            cachedLatestSample = latestSample
         }
         return cachedSamples
+    }
+
+    func seriesPoints(
+        key: String,
+        samples: [TelemetrySample],
+        window: MonitoringChartWindow,
+        gap: TimeInterval,
+        maximumPixels: Int,
+        value: (TelemetrySample) -> Double?
+    ) -> [SeriesPoint] {
+        let series = cachedSeries[key, default: MonitoringCachedSeries()]
+        if series.minutes != window.minutes || series.gap != gap
+            || series.lastSampleDate.map({ $0 < window.start }) == true
+            || (samples.last?.date).map({ latest in
+                series.lastSampleDate.map { latest < $0 } ?? false
+            }) == true
+            || (samples.isEmpty && series.lastSampleDate != nil)
+        {
+            series.reset(minutes: window.minutes, gap: gap)
+        }
+
+        let firstNewSample: Int
+        if let lastSampleDate = series.lastSampleDate {
+            var low = 0
+            var high = samples.count
+            while low < high {
+                let middle = (low + high) / 2
+                if samples[middle].date <= lastSampleDate {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            firstNewSample = low
+        } else {
+            firstNewSample = 0
+        }
+        for sample in samples[firstNewSample...] {
+            series.append(sample, gap: gap, value: value)
+        }
+        series.removeSamples(before: window.start)
+        cachedSeries[key] = series
+        return MonitoringSeriesDecimator.points(
+            series.points, domain: window.domain, maximumPixels: maximumPixels)
+    }
+}
+
+@MainActor
+private final class MonitoringCachedSeries {
+    private(set) var points: [SeriesPoint] = []
+    private(set) var minutes: Int?
+    private(set) var gap: TimeInterval?
+    private(set) var lastSampleDate: Date?
+    private var previousSampleDate: Date?
+    private var previousHadValue = false
+    private var segment = 0
+
+    func reset(minutes: Int, gap: TimeInterval) {
+        points.removeAll(keepingCapacity: true)
+        self.minutes = minutes
+        self.gap = gap
+        lastSampleDate = nil
+        previousSampleDate = nil
+        previousHadValue = false
+        segment = 0
+    }
+
+    func append(
+        _ sample: TelemetrySample, gap: TimeInterval,
+        value: (TelemetrySample) -> Double?
+    ) {
+        let paused = previousSampleDate.map {
+            sample.date.timeIntervalSince($0) > gap
+        } ?? true
+        defer {
+            previousSampleDate = sample.date
+            lastSampleDate = sample.date
+        }
+        guard let value = value(sample), value.isFinite else {
+            previousHadValue = false
+            return
+        }
+        if !points.isEmpty, !previousHadValue || paused {
+            segment += 1
+        }
+        points.append(SeriesPoint(date: sample.date, value: value, segment: segment))
+        previousHadValue = true
+    }
+
+    func removeSamples(before date: Date) {
+        let expiredCount = points.prefix { $0.date < date }.count
+        guard expiredCount > 0 else { return }
+        points.removeFirst(expiredCount)
+
+        guard let firstPoint = points.first else {
+            segment = 0
+            return
+        }
+        let segmentOffset = firstPoint.segment
+        guard segmentOffset > 0 else { return }
+        for index in points.indices {
+            let point = points[index]
+            points[index] = SeriesPoint(
+                date: point.date, value: point.value, segment: point.segment - segmentOffset)
+        }
+        segment -= segmentOffset
+    }
+}
+
+enum MonitoringSeriesDecimator {
+    /// Upper bound for cached history handed to a chart. The playback layer buckets again by its
+    /// real pixel width; a size-reading wrapper here would pin the chart's height and clip its axis.
+    static let maximumChartBuckets = 1_600
+
+    static func points(
+        _ points: [SeriesPoint], domain: ClosedRange<Date>, maximumPixels: Int
+    ) -> [SeriesPoint] {
+        let pixelCount = max(1, maximumPixels)
+        guard points.count > pixelCount * 2,
+            domain.upperBound > domain.lowerBound
+        else { return points }
+
+        let duration = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        func pixel(for point: SeriesPoint) -> Int {
+            let fraction =
+                point.date.timeIntervalSince(domain.lowerBound) / duration
+            return min(max(Int(fraction * Double(pixelCount)), 0), pixelCount - 1)
+        }
+
+        var result: [SeriesPoint] = []
+        result.reserveCapacity(min(points.count, pixelCount * 2 + 16))
+        var segmentStart = 0
+        while segmentStart < points.count {
+            let segment = points[segmentStart].segment
+            var segmentEnd = segmentStart + 1
+            while segmentEnd < points.count, points[segmentEnd].segment == segment {
+                segmentEnd += 1
+            }
+            append(points[segmentStart], to: &result)
+            var bucketStart = segmentStart
+            while bucketStart < segmentEnd {
+                let bucket = pixel(for: points[bucketStart])
+                var bucketEnd = bucketStart + 1
+                var minimumIndex = bucketStart
+                var maximumIndex = bucketStart
+                while bucketEnd < segmentEnd, pixel(for: points[bucketEnd]) == bucket {
+                    if points[bucketEnd].value < points[minimumIndex].value {
+                        minimumIndex = bucketEnd
+                    }
+                    if points[bucketEnd].value > points[maximumIndex].value {
+                        maximumIndex = bucketEnd
+                    }
+                    bucketEnd += 1
+                }
+                if minimumIndex < maximumIndex {
+                    append(points[minimumIndex], to: &result)
+                    append(points[maximumIndex], to: &result)
+                } else if maximumIndex < minimumIndex {
+                    append(points[maximumIndex], to: &result)
+                    append(points[minimumIndex], to: &result)
+                } else {
+                    append(points[minimumIndex], to: &result)
+                }
+                bucketStart = bucketEnd
+            }
+            append(points[segmentEnd - 1], to: &result)
+            segmentStart = segmentEnd
+        }
+        return result
+    }
+
+    private static func append(_ point: SeriesPoint, to points: inout [SeriesPoint]) {
+        if points.last != point {
+            points.append(point)
+        }
     }
 }
 
@@ -147,12 +356,16 @@ struct SystemHistoryChart<Content: View>: View {
         let history = historyUpdates.value
         let window = MonitoringChartWindow(
             history: history, range: chartRange, historyLength: historyLength)
-        let charts = SystemCharts(
-            samples: historyWindowCache.samples(in: history, for: window),
-            domain: window.domain,
-            startLabel: window.startLabel, gap: history.intervalSeconds * 2)
-        content(charts)
-            .environment(\.readingInterval, history.intervalSeconds)
+        let samples = historyWindowCache.samples(in: history, for: window)
+        content(
+            SystemCharts(
+                samples: samples, window: window, startLabel: window.startLabel,
+                gap: history.intervalSeconds * 2,
+                maximumPixels: MonitoringSeriesDecimator.maximumChartBuckets,
+                historyWindowCache: historyWindowCache
+            )
+        )
+        .environment(\.readingInterval, history.intervalSeconds)
     }
 }
 

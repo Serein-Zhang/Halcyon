@@ -58,7 +58,8 @@ private struct OverviewTemperatureTrend: View {
         let end = history.latest?.date ?? Date()
         let domain = end.addingTimeInterval(-60)...end
         let maximumGap = max(history.intervalSeconds * 2, 4)
-        let samples = history.samples(since: domain.lowerBound)
+        let preroll = max(history.intervalSeconds, 0.1) * 8
+        let samples = history.samples(since: domain.lowerBound.addingTimeInterval(-preroll))
         let temperature = snapshotUpdates.value?.temperature.flatMap {
             $0.celsius.isFinite ? $0.celsius : nil
         }
@@ -69,19 +70,21 @@ private struct OverviewTemperatureTrend: View {
         let points = TelemetryHistory.series(samples, maximumGap: maximumGap) {
             $0.temperature.map(unit.value(fromCelsius:))
         }
+        let threshold = unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold)
         LiveChart(
             title: String(localized: "温度"),
             series: [
                 .init(
                     id: "temperature", name: String(localized: "主温度"),
-                    color: temperatureColor, points: points)
+                    color: temperatureColor, points: points,
+                    coloring: .temperature(threshold: threshold))
             ],
             domain: domain,
             format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
             scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
-            threshold: unit.value(fromCelsius: StatusWordCalculator.sustainedTemperatureThreshold),
+            threshold: threshold,
             height: 200, startLabel: String(localized: "−1 分"),
-            showsTitle: false)
+            fitsDataSpan: true, showsTitle: false)
     }
 }
 
@@ -93,7 +96,8 @@ private struct OverviewLoadTrend: View {
         let end = history.latest?.date ?? Date()
         let domain = end.addingTimeInterval(-60)...end
         let maximumGap = max(history.intervalSeconds * 2, 4)
-        let samples = history.samples(since: domain.lowerBound)
+        let preroll = max(history.intervalSeconds, 0.1) * 8
+        let samples = history.samples(since: domain.lowerBound.addingTimeInterval(-preroll))
         let cpuPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
             $0.cpuUsage.map { $0 * 100 }
         }
@@ -113,6 +117,6 @@ private struct OverviewLoadTrend: View {
             format: { "\(DisplayFormat.number($0, fractionDigits: 0)) %" },
             scale: .percentage, height: 200,
             startLabel: String(localized: "−1 分"),
-            showsTitle: false)
+            fitsDataSpan: true, showsTitle: false)
+        }
     }
-}
