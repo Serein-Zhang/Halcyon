@@ -8,6 +8,21 @@ package enum KeepAwakeMode: Hashable, CaseIterable, Sendable {
     case system, display
 }
 
+/// Bounds for one keyboard-cleaning session. The event tap always expires on its own at the
+/// deadline, and the keyboard tap never filters the mouse, so a click can stop it at any time.
+package enum KeyboardCleaningDuration {
+    package static let minimum: TimeInterval = 10
+    package static let maximum: TimeInterval = 600
+    package static let standard: TimeInterval = 30
+    package static let presets: [TimeInterval] = [30, 60, 120, 300]
+
+    /// Whole seconds within `minimum...maximum`; non-finite input falls back to `standard`.
+    package static func clamped(_ seconds: TimeInterval) -> TimeInterval {
+        guard seconds.isFinite else { return standard }
+        return min(max(seconds.rounded(), minimum), maximum)
+    }
+}
+
 @MainActor
 package protocol KeepAwakeSystem: AnyObject {
     var hasResources: Bool { get }
@@ -27,8 +42,25 @@ package protocol DailyTemporaryEffectSystem: AnyObject {
     func refresh() throws
 }
 
+/// One-off requests. None of them needs the fan helper; none changes state that outlives the
+/// request except the pasteboard (undoable through `undoClipboardChange`) and the apps or disks
+/// the user explicitly asked to quit or eject.
 package enum DailyToolAction: String, CaseIterable, Hashable, Sendable {
-    case sleepDisplay, lockScreen, startScreenSaver, ejectExternalDisks
+    case sleepDisplay, lockScreen, startScreenSaver
+    /// Sample one on-screen colour with the system loupe and copy it as `#RRGGBB` (sRGB).
+    case pickColor
+    /// Replace the pasteboard with its plain-text representation only.
+    case plainTextClipboard
+    /// Recognise text in a pasteboard image (or copied image file) and copy that text.
+    case recognizeClipboardText
+    case clearClipboard
+    /// Put back what the last clipboard action replaced. Only `.ready` while that backup exists
+    /// and nothing else has written the pasteboard since.
+    case undoClipboardChange
+    /// Ask every regular app except Halcyon and the Finder to quit normally; apps may still
+    /// ask to save or refuse. Never force-quits.
+    case quitApplications
+    case ejectExternalDisks
 }
 
 package enum DailyToolActionAvailability: Equatable, Sendable {
@@ -53,9 +85,56 @@ package struct DailyExternalDiskResult: Equatable, Identifiable, Sendable {
     }
 }
 
+/// What a clipboard action wrote. Every case is undoable while `undoClipboardChange` is ready.
+package enum DailyClipboardChange: Equatable, Sendable {
+    /// `hex` is `#RRGGBB` in sRGB, already on the pasteboard.
+    case pickedColor(hex: String)
+    case plainText(characters: Int)
+    case recognizedText(characters: Int)
+    case cleared
+}
+
+/// A regular app `quitApplications` would ask to quit, read without changing anything.
+package struct DailyQuittableApplication: Equatable, Identifiable, Sendable {
+    package let id: Int32
+    package let name: String
+    package let bundleIdentifier: String?
+
+    package init(id: Int32, name: String, bundleIdentifier: String?) {
+        self.id = id
+        self.name = name
+        self.bundleIdentifier = bundleIdentifier
+    }
+}
+
+package struct DailyApplicationQuitResult: Equatable, Identifiable, Sendable {
+    package enum Outcome: Equatable, Sendable {
+        case quit
+        /// The quit request was delivered but the app is still running (often a save prompt).
+        case stillRunning
+        /// The system did not deliver the quit request.
+        case refused
+    }
+
+    package let id: Int32
+    package let name: String
+    package let outcome: Outcome
+
+    package init(id: Int32, name: String, outcome: Outcome) {
+        self.id = id
+        self.name = name
+        self.outcome = outcome
+    }
+}
+
 package enum DailyToolActionResult: Equatable, Sendable {
     case completed
+    /// The user dismissed an interactive request (for example the colour loupe); nothing changed.
+    case cancelled
     case ejectedExternalDisks([DailyExternalDiskResult])
+    case clipboard(DailyClipboardChange)
+    case clipboardRestored
+    case quitApplications([DailyApplicationQuitResult])
 }
 
 @MainActor

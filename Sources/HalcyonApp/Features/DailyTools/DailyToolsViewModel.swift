@@ -11,10 +11,13 @@ final class DailyToolsViewModel: ObservableObject {
     @Published private(set) var actionResults: [DailyToolAction: DailyToolActionResult] = [:]
     @Published private(set) var actionErrors: [DailyToolAction: String] = [:]
     @Published private(set) var actionAvailabilities: [DailyToolAction: DailyToolActionAvailability] = [:]
+    @Published private(set) var lastClipboardAction: DailyToolAction?
+    @Published private(set) var restoredClipboardAction: DailyToolAction?
     private var observationID: UUID?
     private var operations: [DailyTool: Task<Void, Never>] = [:]
     private var operationIDs: [DailyTool: UUID] = [:]
     private var submittedAction: DailyToolAction?
+    private var observedPendingAction: DailyToolAction?
 
     /// Initial states, when supplied by a host, must be actual backend readback snapshots.
     init(states: [DailyTool: DailyToolState] = [:]) { self.states = states }
@@ -96,7 +99,18 @@ final class DailyToolsViewModel: ObservableObject {
         // Once requested, the service owns the operation and its result, even if this page closes.
         Task { [weak self] in
             do {
-                _ = try await service.perform(action)
+                let result = try await service.perform(action)
+                if let self {
+                    switch result {
+                    case .clipboard(_):
+                        self.lastClipboardAction = action
+                        self.restoredClipboardAction = nil
+                    case .clipboardRestored:
+                        self.restoredClipboardAction = self.lastClipboardAction
+                    default:
+                        break
+                    }
+                }
                 self?.submittedAction = nil
                 self?.readActions(from: service)
             } catch {
@@ -109,6 +123,23 @@ final class DailyToolsViewModel: ObservableObject {
 
     private func readActions(from service: any DailyToolsService) {
         let progress = service.actionProgress
+        if let pending = progress.pending {
+            observedPendingAction = pending
+        } else if let action = observedPendingAction {
+            if let result = progress.results[action] {
+                switch result {
+                case .clipboard(_):
+                    lastClipboardAction = action
+                    restoredClipboardAction = nil
+                case .clipboardRestored:
+                    restoredClipboardAction = lastClipboardAction
+                default:
+                    break
+                }
+            }
+            observedPendingAction = nil
+        }
+
         if pendingAction != (progress.pending ?? submittedAction) {
             pendingAction = progress.pending ?? submittedAction
         }

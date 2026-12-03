@@ -18,6 +18,8 @@ final class DailyToolsServiceStub: DailyToolsService {
     var activationError: Error?
     var deactivationErrors: [DailyTool: Error] = [:]
     var beforeActivation: (@MainActor () async -> Void)?
+    var performError: Error?
+    var beforePerform: (@MainActor (DailyToolAction) async -> Void)?
     var beforeDeactivation: (@MainActor (DailyTool) async -> Void)?
     var updatesReadback = true
     private(set) var requests: [Request] = []
@@ -59,6 +61,8 @@ final class DailyToolsServiceStub: DailyToolsService {
 
     func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
         requests.append(.perform(action))
+        await beforePerform?(action)
+        if let performError { throw performError }
         return .completed
     }
 }

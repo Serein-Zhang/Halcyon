@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import HalcyonPlatform
 import Testing
 
 @testable import HalcyonApp
@@ -127,6 +128,73 @@ struct DailyToolsCompactEntryTests {
         let model = DailyToolsCompactModel(initialStates: service.currentStates)
         #expect(model.status(isModuleEnabled: true, availability: service.availability)
             == .active(.cleanKeyboard, until: deadline, additional: 1))
+    }
+
+    @Test
+    func keyboardCleaningUsesTheSavedDurationAndCapsItsDeadline() async throws {
+        let suite = "halcyon.dailyToolsCompact.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        defaults.set(90, forKey: DailyToolsPreferences.keyboardCleaningSecondsKey)
+        let service = DailyToolsServiceStub()
+        let model = DailyToolsCompactModel(initialStates: service.currentStates)
+        await model.requestKeyboardCleaning(
+            isModuleEnabled: true, service: service, now: now, defaults: defaults)
+        #expect(service.requests == [.activate(.cleanKeyboard, now.addingTimeInterval(90))])
+        model.cancelFeedback()
+
+        defaults.set(900, forKey: DailyToolsPreferences.keyboardCleaningSecondsKey)
+        #expect(DailyToolsPreferences.keyboardCleaningSeconds(in: defaults) == KeyboardCleaningDuration.maximum)
+        let cappedService = DailyToolsServiceStub()
+        let cappedModel = DailyToolsCompactModel(initialStates: cappedService.currentStates)
+        await cappedModel.requestKeyboardCleaning(
+            isModuleEnabled: true, service: cappedService, now: now, defaults: defaults)
+        #expect(cappedService.requests == [
+            .activate(.cleanKeyboard, now.addingTimeInterval(KeyboardCleaningDuration.maximum)),
+        ])
+        cappedModel.cancelFeedback()
+    }
+
+    @Test
+    func quickActionFailureIsReported() async {
+        let service = DailyToolsServiceStub()
+        let model = DailyToolsCompactModel()
+        service.performError = TestFailure.denied
+
+        await model.request(.lockScreen, isModuleEnabled: true, service: service)
+
+        #expect(service.requests == [.perform(.lockScreen)])
+        #expect(model.requestError == TestFailure.denied.localizedDescription)
+    }
+
+    @Test
+    func quickActionsIgnoreRequestsWhileAnotherRequestIsPending() async {
+        let service = DailyToolsServiceStub()
+        let model = DailyToolsCompactModel()
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        service.beforePerform = { _ in
+            entered.continuation.yield(())
+            var iterator = release.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let request = Task {
+            defer { entered.continuation.finish() }
+            await model.request(.lockScreen, isModuleEnabled: true, service: service)
+        }
+        var entry = entered.stream.makeAsyncIterator()
+        #expect(await entry.next() != nil)
+
+        await model.request(.sleepDisplay, isModuleEnabled: true, service: service)
+        #expect(model.pending)
+        #expect(service.requests == [.perform(.lockScreen)])
+
+        release.continuation.finish()
+        await request.value
+        #expect(service.requests == [.perform(.lockScreen)])
+        model.cancelFeedback()
     }
 
     private enum TestFailure: LocalizedError {

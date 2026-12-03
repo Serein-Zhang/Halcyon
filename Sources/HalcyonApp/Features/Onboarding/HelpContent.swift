@@ -366,7 +366,7 @@ struct HelpContent: Sendable {
                 summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看，也可按应用或类别浏览。选中的项目默认移入废纸篓。")),
             HelpModuleGuide(
                 page: .dailyTools,
-                summary: String(localized: "保持唤醒、临时隐藏桌面图标、键盘清洁；也可让显示器睡眠、锁定屏幕、启动屏幕保护程序，或逐盘尝试推出外置物理磁盘。")),
+                summary: String(localized: "保持唤醒、临时隐藏桌面图标、键盘清洁；也可取色、转换或识别剪贴板内容、清空剪贴板、请求退出应用，以及锁屏、让显示器睡眠或推出外置磁盘。")),
         ]
     }
 
@@ -463,23 +463,35 @@ struct HelpContent: Sendable {
                 question: String(localized: "保持唤醒和隐藏桌面图标会改变系统设置吗？"),
                 answer: [
                     String(localized: "保持唤醒可选「仅系统」或「系统与显示器」，只防止闲置睡眠，不阻止合盖或手动睡眠，也不会点亮已熄灭的显示器。"),
-                    String(localized: "按屏覆盖原静态壁纸，不移动文件、不更改访达或偏好；不支持动态或视频壁纸。遮罩仅改变视觉，并非隐私保护，鼠标可穿透并操作桌面。"),
+                    String(localized: "隐藏桌面图标会临时关闭「系统设置 › 桌面与程序坞 › 显示项目 › 在桌面上」，支持动态和视频壁纸；不移动文件，也不重启访达。"),
+                    String(localized: "结束工具、到时或退出清晏时会恢复原设置；若清晏意外退出，下次打开时会自动恢复。"),
+                    String(localized: "如果你已在系统设置中关闭「在桌面上」，此工具会显示为不可用。"),
                 ]),
             HelpQuestion(
                 id: "everyday-quick-access", topic: .everyday,
                 question: String(localized: "如何从菜单栏或概览管理日常工具？"),
                 answer: [
                     String(localized: "菜单栏面板可直接开始或停止保持唤醒。工具生效时，面板会显示当前工具；限时工具还会显示剩余时间。点「停止」可结束当前显示的工具。"),
+                    String(localized: "菜单栏面板的「快捷工具」菜单可直接取色、处理剪贴板、启动键盘清洁、锁屏等。退出全部应用或推出全部外置磁盘需要确认，可点「更多工具…」前往日常工具页。"),
                     String(localized: "有工具生效时，概览页会显示提示卡片；可从卡片停止当前工具，或打开日常工具页。"),
                     String(localized: "在「快捷指令」App 中可使用「开始保持唤醒」「停止保持唤醒」和「获取保持唤醒状态」。"),
                     String(localized: "在「设置」中关闭日常工具模块前，清晏会先尝试恢复所有生效中的工具；确认恢复后才会关闭模块。"),
                 ]),
             HelpQuestion(
+                id: "everyday-instant-actions", topic: .everyday,
+                question: String(localized: "屏幕取色、剪贴板和退出应用会怎样操作？"),
+                answer: [
+                    String(localized: "屏幕取色会打开放大镜；选中颜色后，#RRGGBB 会复制到剪贴板，按 Esc 可取消。"),
+                    String(localized: "剪贴板转纯文本会移除格式；识别图片文字会在本机识别剪贴板图片或拷贝的图片文件，不上传；也可清空剪贴板。"),
+                    String(localized: "这四项操作改动剪贴板后，2 分钟内可撤销；剪贴板被其他内容替换后不能撤销。"),
+                    String(localized: "「退出全部应用」会先请你确认，再请求除清晏和访达以外的应用正常退出；不会强制退出，有未保存内容的应用会先询问。"),
+                ]),
+            HelpQuestion(
                 id: "everyday-permissions", topic: .everyday,
                 question: String(localized: "日常工具哪些操作需要系统权限？"),
                 answer: [
-                    String(localized: "键盘清洁固定 30 秒，只屏蔽键盘，仍可用鼠标停止。它需要「辅助功能」和「输入监控」权限；「锁定屏幕」只需要「辅助功能」权限。"),
-                    String(localized: "可从日常工具页的权限提示或「设置 › 权限」打开相应系统设置；清晏不会自行请求这些权限。其余工具不需要辅助功能或输入监控权限；所有日常工具都不使用风扇后台助手。"),
+                    String(localized: "在日常工具页，键盘清洁可选 30 秒、1 分钟、2 分钟、5 分钟，或自定义 10 秒至 10 分钟；菜单栏快捷工具会使用该时长。键盘清洁只屏蔽键盘，鼠标可随时点「停止」，到时自动解除。它需要「辅助功能」和「输入监控」权限；「锁定屏幕」只需要「辅助功能」权限。"),
+                    String(localized: "屏幕取色、剪贴板处理和退出应用不需要系统权限。可从日常工具页的权限提示或「设置 › 权限」打开相应系统设置；清晏不会自行请求权限，日常工具也不使用风扇后台助手。"),
                     String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
                 ]),
             HelpQuestion(

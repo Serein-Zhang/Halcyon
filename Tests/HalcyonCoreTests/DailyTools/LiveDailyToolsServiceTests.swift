@@ -6,6 +6,7 @@ import enum HalcyonPlatform.DailyToolsPlatformError
 import protocol HalcyonPlatform.DailyToolsActionsSystem
 import protocol HalcyonPlatform.DailyTemporaryEffectSystem
 import protocol HalcyonPlatform.KeepAwakeSystem
+import enum HalcyonPlatform.KeyboardCleaningDuration
 
 @MainActor
 @Suite
@@ -16,7 +17,7 @@ struct LiveDailyToolsServiceTests {
         var first = fixture.service.states.makeAsyncIterator()
         var second = fixture.service.states.makeAsyncIterator()
         let requested = fixture.clock.now.addingTimeInterval(45)
-        let actual = effect == .cleanKeyboard ? fixture.clock.now.addingTimeInterval(30) : requested
+        let actual = requested
         try await fixture.service.activate(effect, until: requested)
         let firstSnapshot = try #require(await first.next())
         #expect(Set(firstSnapshot.keys) == Set(DailyTool.allCases))
@@ -100,6 +101,24 @@ struct LiveDailyToolsServiceTests {
     }
 
     @Test
+    func keyboardAcceptsFiveMinutesAndCapsOneHourAtTenMinutes() async throws {
+        let fiveMinuteFixture = DailyToolsFixture()
+        let fiveMinuteDeadline = fiveMinuteFixture.clock.now.addingTimeInterval(300)
+        try await fiveMinuteFixture.service.activate(.cleanKeyboard, until: fiveMinuteDeadline)
+        #expect(
+            await fiveMinuteFixture.state(of: .cleanKeyboard)
+                == .active(effect: .cleanKeyboard, until: fiveMinuteDeadline))
+
+        let oneHourFixture = DailyToolsFixture()
+        let tenMinuteDeadline = oneHourFixture.clock.now.addingTimeInterval(KeyboardCleaningDuration.maximum)
+        try await oneHourFixture.service.activate(
+            .cleanKeyboard, until: oneHourFixture.clock.now.addingTimeInterval(3_600))
+        #expect(
+            await oneHourFixture.state(of: .cleanKeyboard)
+                == .active(effect: .cleanKeyboard, until: tenMinuteDeadline))
+    }
+
+    @Test
     func failedActivationStaysRestorableUntilItsPartialEffectIsReleased() async throws {
         let fixture = DailyToolsFixture()
         fixture.desktop.isObservable = false
@@ -137,26 +156,32 @@ struct LiveDailyToolsServiceTests {
         #expect(await fixture.state(of: .hideDesktopIcons) == .inactive)
     }
 
-    @Test
-    func wallpaperBecomingUnsupportedReleasesTheCoverWithoutChangingPower() async throws {
-        let fixture = DailyToolsFixture()
-        try await fixture.service.activate(.hideDesktopIcons, until: nil)
-        try await fixture.service.activate(.keepAwake(.system), until: nil)
-        fixture.desktop.externalChange = .unavailable("Unsupported wallpaper")
-        fixture.clock.advance(seconds: 2)
-        #expect(!fixture.desktop.hasResources)
-        #expect(await fixture.state(of: .hideDesktopIcons) == .unavailable(reason: "Unsupported wallpaper"))
-        #expect(await fixture.state(of: .keepAwake) == .active(effect: .keepAwake(.system), until: nil))
-    }
 
     @Test(arguments: DailyToolAction.allCases)
     func oneOffActionsKeepTheSystemsResultsAndFailuresForTheNextPage(_ action: DailyToolAction) async throws {
         let fixture = DailyToolsFixture()
-        let outcome: DailyToolActionResult = action == .ejectExternalDisks
-            ? .ejectedExternalDisks([
+        let outcome: DailyToolActionResult
+        switch action {
+        case .sleepDisplay, .lockScreen, .startScreenSaver:
+            outcome = .completed
+        case .pickColor:
+            outcome = .clipboard(.pickedColor(hex: "#FFFFFF"))
+        case .plainTextClipboard:
+            outcome = .clipboard(.plainText(characters: 0))
+        case .recognizeClipboardText:
+            outcome = .clipboard(.recognizedText(characters: 0))
+        case .clearClipboard:
+            outcome = .clipboard(.cleared)
+        case .undoClipboardChange:
+            outcome = .clipboardRestored
+        case .quitApplications:
+            outcome = .quitApplications([])
+        case .ejectExternalDisks:
+            outcome = .ejectedExternalDisks([
                 .init(id: "one", name: "Backup", outcome: .ejected),
                 .init(id: "two", name: "Media", outcome: .failed("Disk is in use")),
-            ]) : .completed
+            ])
+        }
         fixture.actions.outcome = outcome
         #expect(try await fixture.service.perform(action) == outcome)
         #expect(fixture.service.actionProgress.results[action] == outcome)
@@ -266,7 +291,6 @@ private final class TestDailyTemporaryEffect: DailyTemporaryEffectSystem {
     var isObservable = true
     var error: DailyToolsPlatformError?
     var restoreError: DailyToolsPlatformError?
-    var externalChange: DailyToolsPlatformError?
 
     func readIsActive() throws -> Bool {
         if let error { throw error }
@@ -283,13 +307,7 @@ private final class TestDailyTemporaryEffect: DailyTemporaryEffectSystem {
         hasResources = false
     }
 
-    func refresh() throws {
-        if let externalChange {
-            try disable()
-            error = externalChange
-            throw externalChange
-        }
-    }
+    func refresh() throws {}
 }
 
 @MainActor

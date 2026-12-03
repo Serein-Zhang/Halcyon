@@ -25,7 +25,7 @@ package final class LiveDailyToolsService: DailyToolsService {
 
     package convenience init() {
         self.init(
-            power: KeepAwakeAssertion(), desktop: DesktopIconCover(),
+            power: KeepAwakeAssertion(), desktop: DesktopItemsPreference(),
             keyboard: KeyboardCleaningTap(), actions: SystemDailyToolActions(), clock: DailyToolsWallClock())
         lifecycle = DailyToolsSystemLifecycle(
             refresh: { [weak self] in self?.refresh(forcePublish: true) },
@@ -76,8 +76,9 @@ package final class LiveDailyToolsService: DailyToolsService {
         let now = clock.now
         let deadline: Date?
         if tool == .cleanKeyboard {
-            let limit = now.addingTimeInterval(30)
-            deadline = requestedDeadline.map { min($0, limit) } ?? limit
+            let limit = now.addingTimeInterval(KeyboardCleaningDuration.maximum)
+            deadline = requestedDeadline.map { min($0, limit) }
+                ?? now.addingTimeInterval(KeyboardCleaningDuration.standard)
         } else {
             deadline = requestedDeadline
         }
@@ -194,7 +195,7 @@ package final class LiveDailyToolsService: DailyToolsService {
                 return .failed(message, canRestore: true)
             }
             guard let effect else {
-                // A stale assertion, partial cover or disabled tap may still need cleanup.
+                // A stale assertion, owned preference ledger or disabled tap may still need cleanup.
                 return hasResources(for: tool)
                     ? .failed(String(localized: "系统未确认工具已生效。"), canRestore: true)
                     : .inactive

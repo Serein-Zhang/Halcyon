@@ -45,7 +45,7 @@ enum SystemPermission: String, CaseIterable, Identifiable {
         case .accessibility:
             String(localized: "让日常工具的「键盘清洁」临时屏蔽键盘，让「锁定屏幕」发送系统的锁屏快捷键。")
         case .inputMonitoring:
-            String(localized: "让「键盘清洁」在 30 秒内拦下按键。")
+            String(localized: "让「键盘清洁」在你设定的时长内拦下按键。")
         }
     }
 
