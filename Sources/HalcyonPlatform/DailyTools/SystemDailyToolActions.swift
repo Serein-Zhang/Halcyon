@@ -11,6 +11,7 @@ package final class SystemDailyToolActions: DailyToolsActionsSystem {
     private static let screenSaver = URL(
         fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app", isDirectory: true)
     private var inFlight: Set<DailyToolAction> = []
+    private let clipboardTools = ClipboardTools()
 
     package init() {}
 
@@ -40,10 +41,13 @@ package final class SystemDailyToolActions: DailyToolsActionsSystem {
             guard FileManager.default.isExecutableFile(atPath: ExternalDiskEjector.executable.path) else {
                 return .unavailable(reason: String(localized: "系统的 diskutil 不存在或不可执行。"))
             }
+        case .undoClipboardChange:
+            return clipboardTools.availability(for: action)
+        case .pickColor, .plainTextClipboard, .recognizeClipboardText, .clearClipboard, .quitApplications:
+            break
         }
         return .ready
     }
-
     package func perform(_ action: DailyToolAction) async throws -> DailyToolActionResult {
         try Task.checkCancellation()
         if case .unavailable(let reason, let permission) = availability(for: action) {
@@ -66,6 +70,18 @@ package final class SystemDailyToolActions: DailyToolsActionsSystem {
             try await lockScreen()
         case .startScreenSaver:
             try await startScreenSaver()
+        case .pickColor:
+            return try await clipboardTools.pickColor()
+        case .plainTextClipboard:
+            return try clipboardTools.plainTextClipboard()
+        case .recognizeClipboardText:
+            return try await clipboardTools.recognizeClipboardText()
+        case .clearClipboard:
+            return try clipboardTools.clearClipboard()
+        case .undoClipboardChange:
+            return try clipboardTools.undoClipboardChange()
+        case .quitApplications:
+            return .quitApplications(try await ApplicationQuitter.quitApplications())
         case .ejectExternalDisks:
             return .ejectedExternalDisks(try await ExternalDiskEjector.eject())
         }

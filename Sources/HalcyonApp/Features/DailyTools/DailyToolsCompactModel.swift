@@ -1,4 +1,6 @@
+import Foundation
 import HalcyonCore
+import HalcyonPlatform
 import SwiftUI
 
 enum DailyToolsCompactAction: Equatable {
@@ -57,7 +59,9 @@ final class DailyToolsCompactModel: ObservableObject {
     @Published private(set) var readback: Readback
     @Published private(set) var pending = false
     @Published private(set) var requestError: String?
+    @Published private(set) var feedback: String?
     private var observationID: UUID?
+    private var feedbackTask: Task<Void, Never>?
 
     init(initialStates: [DailyTool: DailyToolState]? = nil) {
         readback = initialStates.map(Readback.snapshot) ?? .reading
@@ -78,7 +82,9 @@ final class DailyToolsCompactModel: ObservableObject {
                 if case .unavailable? = states[$0] { return true }
                 return false
             })
-        { return }
+        {
+            return
+        }
         readback = .disconnected
     }
 
@@ -115,7 +121,8 @@ final class DailyToolsCompactModel: ObservableObject {
                 }
             }
             if let firstActive {
-                return .active(firstActive.tool, until: firstActive.until, additional: activeCount - 1)
+                return .active(
+                    firstActive.tool, until: firstActive.until, additional: activeCount - 1)
             }
             if !onlyActive {
                 switch states[.keepAwake] {
@@ -138,22 +145,137 @@ final class DailyToolsCompactModel: ObservableObject {
         onlyActive: Bool = false, now: Date = .now
     ) async {
         guard !pending,
-            status(isModuleEnabled: isModuleEnabled, availability: service.availability,
-                   onlyActive: onlyActive).action == action
+            status(
+                isModuleEnabled: isModuleEnabled, availability: service.availability,
+                onlyActive: onlyActive
+            ).action == action
         else { return }
-        requestError = nil
-        pending = true
+        beginRequest()
         defer { pending = false }
         do {
             switch action {
             case .enableKeepAwake:
-                try await service.activate(.keepAwake(.system), until: KeepAwakeDuration.oneHour.deadline(from: now))
+                try await service.activate(
+                    .keepAwake(.system), until: KeepAwakeDuration.oneHour.deadline(from: now))
             case .stop(let tool), .restore(let tool):
                 try await service.deactivate(tool)
             }
             // Neither success nor failure replaces the backend's readback.
         } catch {
             requestError = error.localizedDescription
+        }
+    }
+
+    func request(
+        _ action: DailyToolAction, isModuleEnabled: Bool, service: any DailyToolsService
+    ) async {
+        guard !pending, isModuleEnabled, service.actionAvailability(action) == .ready else {
+            return
+        }
+        beginRequest()
+        do {
+            let result = try await service.perform(action)
+            pending = false
+            showFeedback(Self.feedback(for: result))
+        } catch {
+            pending = false
+            requestError = error.localizedDescription
+        }
+    }
+
+    func canActivate(
+        _ tool: DailyTool, isModuleEnabled: Bool, service: any DailyToolsService
+    ) -> Bool {
+        guard !pending, isModuleEnabled, service.availability == .ready,
+            case .snapshot(let states) = readback, let state = states[tool]
+        else { return false }
+        switch state {
+        case .inactive: return true
+        case .failed(_, let canRestore): return !canRestore
+        case .unavailable, .active: return false
+        }
+    }
+
+    func requestKeyboardCleaning(
+        isModuleEnabled: Bool, service: any DailyToolsService, now: Date = .now,
+        defaults: UserDefaults = .standard
+    ) async {
+        let seconds = KeyboardCleaningDuration.clamped(
+            DailyToolsPreferences.keyboardCleaningSeconds(in: defaults))
+        await requestActivation(
+            .cleanKeyboard, seconds: seconds,
+            isModuleEnabled: isModuleEnabled, service: service, now: now)
+    }
+
+    func requestHideDesktopIcons(
+        isModuleEnabled: Bool, service: any DailyToolsService, now: Date = .now
+    ) async {
+        await requestActivation(
+            .hideDesktopIcons, seconds: 3_600,
+            isModuleEnabled: isModuleEnabled, service: service, now: now)
+    }
+
+    func cancelFeedback() {
+        feedbackTask?.cancel()
+        feedbackTask = nil
+        feedback = nil
+    }
+
+    private func requestActivation(
+        _ effect: DailyToolEffect, seconds: TimeInterval, isModuleEnabled: Bool,
+        service: any DailyToolsService, now: Date
+    ) async {
+        guard canActivate(effect.tool, isModuleEnabled: isModuleEnabled, service: service) else {
+            return
+        }
+        beginRequest()
+        do {
+            try await service.activate(effect, until: now.addingTimeInterval(seconds))
+            pending = false
+            showFeedback(String(localized: "已完成"))
+        } catch {
+            pending = false
+            requestError = error.localizedDescription
+        }
+    }
+
+    private func beginRequest() {
+        requestError = nil
+        cancelFeedback()
+        pending = true
+    }
+
+    private func showFeedback(_ message: String) {
+        feedbackTask?.cancel()
+        feedback = message
+        feedbackTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(3))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.feedback = nil
+            self.feedbackTask = nil
+        }
+    }
+
+    private static func feedback(for result: DailyToolActionResult) -> String {
+        switch result {
+        case .cancelled:
+            String(localized: "已取消")
+        case .clipboard(.pickedColor(let hex)):
+            String(localized: "已复制 \(hex)")
+        case .clipboard(.plainText):
+            String(localized: "已转为纯文本")
+        case .clipboard(.recognizedText):
+            String(localized: "已复制识别文字")
+        case .clipboard(.cleared):
+            String(localized: "剪贴板已清空")
+        case .clipboardRestored:
+            String(localized: "已恢复剪贴板")
+        case .completed, .ejectedExternalDisks, .quitApplications:
+            String(localized: "已完成")
         }
     }
 }

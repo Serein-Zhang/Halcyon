@@ -1,4 +1,5 @@
 import HalcyonCore
+import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
@@ -6,7 +7,13 @@ struct DailyToolsCompactPresentation {
     let status: DailyToolsCompactStatus
     let pending: Bool
     let requestError: String?
+    let feedback: String?
+    let actionIsAvailable: @MainActor (DailyToolAction) -> Bool
+    let canActivate: @MainActor (DailyTool) -> Bool
     let submit: @MainActor (DailyToolsCompactAction) -> Void
+    let submitAction: @MainActor (DailyToolAction) -> Void
+    let submitKeyboardCleaning: @MainActor () -> Void
+    let submitHideDesktopIcons: @MainActor () -> Void
 }
 
 /// Both surfaces listen only to temporary-tool readback, never to instant-action availability.
@@ -36,12 +43,32 @@ struct DailyToolsCompactObserver<Content: View>: View {
         let presentation = DailyToolsCompactPresentation(
             status: model.status(isModuleEnabled: isModuleEnabled, availability: service.availability,
                                  onlyActive: onlyActive),
-            pending: model.pending, requestError: model.requestError,
+            pending: model.pending, requestError: model.requestError, feedback: model.feedback,
+            actionIsAvailable: { service.actionAvailability($0) == .ready },
+            canActivate: { model.canActivate($0, isModuleEnabled: isModuleEnabled, service: service) },
             submit: { action in
                 guard observing else { return }
                 Task {
                     await model.request(action, isModuleEnabled: isModuleEnabled, service: service,
                                         onlyActive: onlyActive)
+                }
+            },
+            submitAction: { action in
+                guard observing else { return }
+                Task {
+                    await model.request(action, isModuleEnabled: isModuleEnabled, service: service)
+                }
+            },
+            submitKeyboardCleaning: {
+                guard observing else { return }
+                Task {
+                    await model.requestKeyboardCleaning(isModuleEnabled: isModuleEnabled, service: service)
+                }
+            },
+            submitHideDesktopIcons: {
+                guard observing else { return }
+                Task {
+                    await model.requestHideDesktopIcons(isModuleEnabled: isModuleEnabled, service: service)
                 }
             })
         content(presentation)
@@ -50,8 +77,12 @@ struct DailyToolsCompactObserver<Content: View>: View {
                 await model.observe(service)
             }
             .onChange(of: observing) { active in
-                if !active { model.pauseObservation() }
+                if !active {
+                    model.pauseObservation()
+                    model.cancelFeedback()
+                }
             }
+            .onDisappear { model.cancelFeedback() }
     }
 }
 
@@ -75,7 +106,7 @@ struct DailyToolsCompactEntry: View {
 
     private func row(_ entry: DailyToolsCompactPresentation) -> some View {
         HStack(spacing: DesignTokens.Spacing.x2) {
-            DailyToolsCompactReadout(status: entry.status, pending: entry.pending)
+            DailyToolsCompactReadout(status: entry.status, pending: entry.pending, feedback: entry.feedback)
             Spacer(minLength: 0)
             if let issue = entry.requestError {
                 Image(systemName: "exclamationmark.circle")
@@ -94,6 +125,7 @@ struct DailyToolsCompactEntry: View {
             } else if let action = entry.status.action {
                 DailyToolsCompactActionButton(action: action, entry: entry)
             }
+            quickToolsMenu(entry)
             Button {
                 actions.showMainWindow(.dailyTools)
             } label: {
@@ -107,6 +139,65 @@ struct DailyToolsCompactEntry: View {
             .accessibilityLabel("打开日常工具")
         }
         .controlSize(.mini)
+    }
+
+    private func quickToolsMenu(_ entry: DailyToolsCompactPresentation) -> some View {
+        Menu {
+            ForEach(DailyToolsActionGroup.allCases) { group in
+                Section(group.title) {
+                    ForEach(group.actions.filter { !$0.needsConfirmation }, id: \.self) { action in
+                        Button {
+                            entry.submitAction(action)
+                        } label: {
+                            Label(action.title, systemImage: action.symbol)
+                        }
+                        .disabled(entry.pending || !entry.actionIsAvailable(action))
+                    }
+                    if group.actions.contains(.pickColor),
+                       entry.actionIsAvailable(.undoClipboardChange) {
+                        Button {
+                            entry.submitAction(.undoClipboardChange)
+                        } label: {
+                            Label(DailyToolAction.undoClipboardChange.title,
+                                  systemImage: DailyToolAction.undoClipboardChange.symbol)
+                        }
+                        .disabled(entry.pending)
+                    }
+                    if group.actions.allSatisfy({ $0.needsConfirmation }) {
+                        Button {
+                            actions.showMainWindow(.dailyTools)
+                        } label: {
+                            Text(String(localized: "更多工具…"))
+                        }
+                    }
+                }
+            }
+            Section(String(localized: "持续工具")) {
+                Button {
+                    entry.submitKeyboardCleaning()
+                } label: {
+                    Text(String(localized: "键盘清洁（\(DailyToolsPreferences.durationTitle(seconds: DailyToolsPreferences.keyboardCleaningSeconds()))）"))
+                }
+                .disabled(entry.pending || !entry.canActivate(.cleanKeyboard))
+                Button {
+                    entry.submitHideDesktopIcons()
+                } label: {
+                    Text(String(localized: "隐藏桌面图标（60 分钟）"))
+                }
+                .disabled(entry.pending || !entry.canActivate(.hideDesktopIcons))
+            }
+        } label: {
+            Image(systemName: "square.grid.2x2")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .frame(width: 20, height: 20)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .buttonStyle(QuietButtonStyle())
+        .help(String(localized: "快捷工具"))
+        .accessibilityLabel(String(localized: "快捷工具"))
+        .disabled(entry.pending)
     }
 }
 
@@ -125,6 +216,14 @@ struct DailyToolsCompactActionButton: View {
 struct DailyToolsCompactReadout: View {
     let status: DailyToolsCompactStatus
     let pending: Bool
+    let feedback: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(status: DailyToolsCompactStatus, pending: Bool, feedback: String? = nil) {
+        self.status = status
+        self.pending = pending
+        self.feedback = feedback
+    }
 
     private var tool: DailyTool? {
         switch status {
@@ -158,11 +257,18 @@ struct DailyToolsCompactReadout: View {
                         Text(String(localized: "另有 \(additional) 项"))
                     }
                 }
-                if pending {
-                    Text("处理中…")
-                } else {
-                    detail
+                Group {
+                    if pending {
+                        Text("处理中…")
+                    } else if let feedback {
+                        Text(feedback)
+                            .transition(.opacity)
+                    } else {
+                        detail
+                    }
                 }
+                .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                           value: feedback)
             }
             .font(DesignTokens.TypeSize.metadataFont)
             .foregroundStyle(DesignTokens.Colors.textSecondary)

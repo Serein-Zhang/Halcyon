@@ -31,7 +31,8 @@ package final class KeyboardCleaningTap: DailyTemporaryEffectSystem {
         try Self.checkPermissions()
         disable()
 
-        let state = KeyboardCleaningState(deadline: ProcessInfo.processInfo.systemUptime + min(seconds, 30))
+        let deadline = ProcessInfo.processInfo.systemUptime + min(seconds, KeyboardCleaningDuration.maximum)
+        let state = KeyboardCleaningState(deadline: deadline)
         let keyboardEvents = (CGEventMask(1) << CGEventType.keyDown.rawValue)
             | (CGEventMask(1) << CGEventType.keyUp.rawValue)
             | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
