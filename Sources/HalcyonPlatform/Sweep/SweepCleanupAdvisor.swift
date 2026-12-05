@@ -1,6 +1,6 @@
 import Foundation
 
-package struct SweepCleanupSuggestion: Identifiable, Sendable {
+package struct SweepCleanupSuggestion: Identifiable, Equatable, Sendable {
     package enum Category: String, CaseIterable, Hashable, Sendable {
         case applicationCache
         case logs
@@ -18,6 +18,9 @@ package struct SweepCleanupSuggestion: Identifiable, Sendable {
         case pnpmCache
         case extractedArchive
         case oldInstaller
+        case browserCache
+        case largeOldDownload
+        case xcodeArchives
 
         package var title: String {
             switch self {
@@ -37,14 +40,17 @@ package struct SweepCleanupSuggestion: Identifiable, Sendable {
             case .pnpmCache: String(localized: "pnpm 缓存")
             case .extractedArchive: String(localized: "可能已解压的压缩包")
             case .oldInstaller: String(localized: "较旧的安装包")
+            case .browserCache: String(localized: "浏览器缓存")
+            case .largeOldDownload: String(localized: "大型旧下载")
+            case .xcodeArchives: String(localized: "Xcode 归档")
             }
         }
 
         package var risk: Risk {
             switch self {
-            case .applicationCache:
+            case .applicationCache, .browserCache:
                 .automaticallyRecreated
-            case .logs, .extractedArchive, .oldInstaller:
+            case .logs, .extractedArchive, .oldInstaller, .largeOldDownload, .xcodeArchives:
                 .confirmFirst
             case .xcodeDerivedData, .simulatorCache, .iosDeviceSupport,
                  .npmCache, .pipCache, .homebrewCache, .gradleCache, .cargoCache,
@@ -72,6 +78,12 @@ package struct SweepCleanupSuggestion: Identifiable, Sendable {
                 String(localized: "旁边有同名文件夹；压缩包仍可能是备份，请先确认内容。")
             case .oldInstaller:
                 String(localized: "修改时间已超过 30 天；仅凭时间无法判断是否仍需要它。")
+            case .browserCache:
+                String(localized: "浏览器会自动重建缓存；清理后网页首次打开可能变慢，不影响书签、密码与历史记录。")
+            case .largeOldDownload:
+                String(localized: "文件或文件夹至少 500 MB 且超过 90 天未修改；请先确认仍不需要。")
+            case .xcodeArchives:
+                String(localized: "归档含有 dSYM；符号化已发布版本的崩溃报告需要它。")
             }
         }
     }
@@ -105,6 +117,8 @@ package struct SweepCleanupSuggestion: Identifiable, Sendable {
 package enum SweepCleanupAdvisor {
     private static let minimumSuggestionBytes: Int64 = 50 * 1_024 * 1_024
     private static let oldInstallerAge: TimeInterval = 30 * 24 * 60 * 60
+    private static let largeOldDownloadAge: TimeInterval = 90 * 24 * 60 * 60
+    private static let minimumLargeDownloadBytes: Int64 = 500 * 1_024 * 1_024
 
     private struct PathRule {
         let path: String
@@ -129,6 +143,39 @@ package enum SweepCleanupAdvisor {
         let homeCacheRootPath = subpath(homePath, ".cache")
 
         let pathRules: [PathRule] = [
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "Google", "Chrome"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "com.google.Chrome"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "com.apple.Safari"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "Firefox"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "org.mozilla.firefox"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "Microsoft Edge"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "com.microsoft.edgemac"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "BraveSoftware"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "com.brave.Browser"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Caches", "company.thebrowser.Browser"),
+                category: .browserCache),
+            PathRule(
+                path: subpath(homePath, "Library", "Developer", "Xcode", "Archives"),
+                category: .xcodeArchives),
             PathRule(
                 path: subpath(homePath, "Library", "Developer", "Xcode", "DerivedData"),
                 category: .xcodeDerivedData),
@@ -164,6 +211,7 @@ package enum SweepCleanupAdvisor {
             PathRule(path: subpath(homePath, "Library", "Caches", "pnpm"), category: .pnpmCache),
         ]
         let targetPaths = Set(pathRules.map(\.path))
+        let browserCachePaths = Set(pathRules.filter { $0.category == .browserCache }.map(\.path))
         let watchedParents: Set<String> = [
             homeCachesPath, systemCachesPath, homeLogsPath, systemLogsPath,
             homeDownloadsPath, homeCacheRootPath,
@@ -224,6 +272,7 @@ package enum SweepCleanupAdvisor {
                 guard let url = node.url else { continue }
                 let path = normalizedPath(url)
                 guard !isExcludedDockerPath(path) else { continue }
+                guard !browserCachePaths.contains(where: { $0.hasPrefix(path + "/") }) else { continue }
                 if let category = managerCacheCategory(named: node.name) {
                     include(node, path: path, category: category)
                 } else if parentPath != homeCacheRootPath {
@@ -248,6 +297,7 @@ package enum SweepCleanupAdvisor {
                 extractedFolderNames.insert(normalizedFilename(node.name))
             }
         }
+        var claimedDownloadPaths: Set<String> = []
         for node in downloads {
             guard !isCancelled() else { return [] }
             guard node.canClean, node.usage != nil, let url = node.url else { continue }
@@ -255,6 +305,7 @@ package enum SweepCleanupAdvisor {
             if let basename = extractedArchiveBasename(node.name),
                extractedFolderNames.contains(normalizedFilename(basename))
             {
+                claimedDownloadPaths.insert(path)
                 include(node, path: path, category: .extractedArchive)
             }
             if isInstaller(node.name) {
@@ -262,9 +313,28 @@ package enum SweepCleanupAdvisor {
                 if let modifiedAt = fileDates(url),
                    now.timeIntervalSince(modifiedAt) > oldInstallerAge
                 {
+                    claimedDownloadPaths.insert(path)
                     include(node, path: path, category: .oldInstaller)
                 }
             }
+        }
+
+        for node in downloads {
+            guard !isCancelled() else { return [] }
+            switch node.kind {
+            case .file, .folder: break
+            default: continue
+            }
+            guard node.canClean, let url = node.url,
+                  let allocated = node.usage?.allocated,
+                  allocated >= minimumLargeDownloadBytes
+            else { continue }
+            let path = normalizedPath(url)
+            guard !claimedDownloadPaths.contains(path),
+                  let modifiedAt = fileDates(url),
+                  now.timeIntervalSince(modifiedAt) > largeOldDownloadAge
+            else { continue }
+            include(node, path: path, category: .largeOldDownload)
         }
 
         var suggestions: [SweepCleanupSuggestion] = []

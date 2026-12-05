@@ -11,6 +11,10 @@ import Testing
         let scanTime = now
         let homeCaches = folder("/Users/test/Library/Caches", children: [
             folder("/Users/test/Library/Caches/ExampleApp", allocated: 60 * megabyte),
+            folder("/Users/test/Library/Caches/Google", allocated: 120 * megabyte, children: [
+                folder("/Users/test/Library/Caches/Google/Chrome", allocated: 60 * megabyte),
+            ]),
+            folder("/Users/test/Library/Caches/com.google.Chrome", allocated: 60 * megabyte),
             folder("/Users/test/Library/Caches/Homebrew", allocated: 60 * megabyte, children: [
                 file("/Users/test/Library/Caches/Homebrew/download.tar", allocated: 5 * megabyte),
             ]),
@@ -71,6 +75,7 @@ import Testing
             folder("/Users/test/Downloads/source", allocated: 1 * megabyte),
             file("/Users/test/Downloads/source.tar.gz", allocated: 60 * megabyte),
             file("/Users/test/Downloads/old.dmg", allocated: 60 * megabyte),
+            file("/Users/test/Downloads/large-old.bin", allocated: 500 * megabyte),
         ])
         let user = folder("/Users/test", children: [library, hiddenCache, npm, gradle, cargo, go, downloads])
 
@@ -87,7 +92,10 @@ import Testing
             in: root,
             home: home,
             now: now,
-            fileDates: { _ in scanTime.addingTimeInterval(-31 * 24 * 60 * 60) })
+            fileDates: { url in
+                let ageInDays = url.lastPathComponent == "large-old.bin" ? 91 : 31
+                return scanTime.addingTimeInterval(-TimeInterval(ageInDays) * 24 * 60 * 60)
+            })
 
         #expect(Set(suggestions.map(\.category)) == Set(SweepCleanupSuggestion.Category.allCases))
         #expect(suggestions.allSatisfy { !$0.nodes.isEmpty && $0.expectedFreedBytes != nil })
@@ -95,6 +103,9 @@ import Testing
         #expect(suggestions.first(where: { $0.category == .logs })?.risk == .confirmFirst)
         #expect(suggestions.first(where: { $0.category == .oldInstaller })?.risk == .confirmFirst)
         #expect(suggestions.first(where: { $0.category == .npmCache })?.risk == .redownloadOrRecompile)
+        #expect(suggestions.first(where: { $0.category == .browserCache })?.risk == .automaticallyRecreated)
+        #expect(suggestions.first(where: { $0.category == .largeOldDownload })?.risk == .confirmFirst)
+        #expect(suggestions.first(where: { $0.category == .xcodeArchives })?.risk == .confirmFirst)
 
         let homebrew = suggestions.first(where: { $0.category == .homebrewCache })
         #expect(homebrew?.urls == [URL(fileURLWithPath: "/Users/test/Library/Caches/Homebrew", isDirectory: true)])
@@ -103,9 +114,13 @@ import Testing
         let recommendedURLs = suggestions.flatMap(\.urls)
         #expect(Set(recommendedURLs).count == recommendedURLs.count)
         #expect(recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/.cache/pip", isDirectory: true)))
+        #expect(!recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Library/Caches/Google", isDirectory: true)))
+        #expect(recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Library/Caches/Google/Chrome", isDirectory: true)))
+        #expect(recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Library/Caches/com.google.Chrome", isDirectory: true)))
+        #expect(recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Downloads/large-old.bin")))
         #expect(!recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/.cache/Foo", isDirectory: true)))
         #expect(!recommendedURLs.contains(where: { $0.path.hasPrefix("/Users/test/Library/Caches/Docker Desktop") }))
-        #expect(!recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Library/Developer/Xcode/Archives", isDirectory: true)))
+        #expect(recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Library/Developer/Xcode/Archives", isDirectory: true)))
         #expect(!recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/Library/Developer/CoreSimulator/Devices", isDirectory: true)))
         #expect(!recommendedURLs.contains(URL(fileURLWithPath: "/Users/test/.cargo/bin", isDirectory: true)))
     }
@@ -227,6 +242,115 @@ import Testing
         ])
         #expect(archiveSuggestion?.expectedFreedBytes == 240 * megabyte)
     }
+    @Test func matchesOnlyTheExactBrowserCacheLocationsWithoutOverlappingAncestors() {
+        let cachesPath = "/Users/test/Library/Caches"
+        let exactNames = [
+            "Google/Chrome",
+            "com.google.Chrome",
+            "com.apple.Safari",
+            "Firefox",
+            "org.mozilla.firefox",
+            "Microsoft Edge",
+            "com.microsoft.edgemac",
+            "BraveSoftware",
+            "com.brave.Browser",
+            "company.thebrowser.Browser",
+        ]
+        let directBrowserCaches = exactNames
+            .filter { $0 != "Google/Chrome" }
+            .map { folder("\(cachesPath)/\($0)", allocated: 60 * megabyte) }
+        let google = folder("\(cachesPath)/Google", allocated: 120 * megabyte, children: [
+            folder("\(cachesPath)/Google/Chrome", allocated: 60 * megabyte),
+            folder("\(cachesPath)/Google/Chromium", allocated: 60 * megabyte),
+        ])
+        let caches = folder(cachesPath, children: [
+            google,
+            folder("\(cachesPath)/com.google.Chrome Canary", allocated: 60 * megabyte),
+        ] + directBrowserCaches)
+        let root = folder("/", children: [
+            folder("/Users", children: [folder("/Users/test", children: [
+                folder("/Users/test/Library", children: [caches]),
+            ])]),
+        ])
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: home, now: now, fileDates: { _ in nil })
+        let browserCache = suggestions.first(where: { $0.category == .browserCache })
+
+        #expect(Set(browserCache?.urls.map(\.path) ?? []) == Set(exactNames.map { "\(cachesPath)/\($0)" }))
+        #expect(browserCache?.urls.contains(URL(fileURLWithPath: "\(cachesPath)/Google/Chromium", isDirectory: true)) != true)
+        #expect(browserCache?.urls.contains(URL(fileURLWithPath: "\(cachesPath)/com.google.Chrome Canary", isDirectory: true)) != true)
+        #expect(browserCache?.urls.contains(URL(fileURLWithPath: "\(cachesPath)/Google", isDirectory: true)) != true)
+    }
+
+    @Test func suggestsLargeOldDownloadsOnlyPastBothThresholdsAndWithoutExistingClaims() {
+        let downloadsPath = "/Users/test/Downloads"
+        let largeFilePath = "\(downloadsPath)/large-old.bin"
+        let largeFolderPath = "\(downloadsPath)/large-old-folder"
+        let tooSmallPath = "\(downloadsPath)/under-500mb.bin"
+        let recentPath = "\(downloadsPath)/89-days.bin"
+        let boundaryPath = "\(downloadsPath)/exactly-90-days.bin"
+        let installerPath = "\(downloadsPath)/old.dmg"
+        let archivePath = "\(downloadsPath)/bundle.zip"
+        let downloads = folder(downloadsPath, children: [
+            file(largeFilePath, allocated: 500 * megabyte),
+            folder(largeFolderPath, allocated: 500 * megabyte),
+            file(tooSmallPath, allocated: 499 * megabyte),
+            file(recentPath, allocated: 500 * megabyte),
+            file(boundaryPath, allocated: 500 * megabyte),
+            file(installerPath, allocated: 600 * megabyte),
+            folder("\(downloadsPath)/bundle", allocated: 1 * megabyte),
+            file(archivePath, allocated: 600 * megabyte),
+        ])
+        let root = folder("/", children: [
+            folder("/Users", children: [folder("/Users/test", children: [downloads])]),
+        ])
+        let dates = [
+            largeFilePath: now.addingTimeInterval(-91 * 24 * 60 * 60),
+            largeFolderPath: now.addingTimeInterval(-91 * 24 * 60 * 60),
+            tooSmallPath: now.addingTimeInterval(-120 * 24 * 60 * 60),
+            recentPath: now.addingTimeInterval(-89 * 24 * 60 * 60),
+            boundaryPath: now.addingTimeInterval(-90 * 24 * 60 * 60),
+            installerPath: now.addingTimeInterval(-120 * 24 * 60 * 60),
+            archivePath: now.addingTimeInterval(-120 * 24 * 60 * 60),
+        ]
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: home, now: now, fileDates: { dates[$0.path] })
+        let largeDownloads = suggestions.first(where: { $0.category == .largeOldDownload })
+
+        #expect(Set(largeDownloads?.urls.map(\.path) ?? []) == Set([largeFilePath, largeFolderPath]))
+        #expect(suggestions.first(where: { $0.category == .oldInstaller })?.urls == [
+            URL(fileURLWithPath: installerPath),
+        ])
+        #expect(suggestions.first(where: { $0.category == .extractedArchive })?.urls == [
+            URL(fileURLWithPath: archivePath),
+        ])
+    }
+
+    @Test func recommendsOnlyTheExactXcodeArchivesPath() {
+        let archivesPath = "/Users/test/Library/Developer/Xcode/Archives"
+        let nearMatchPath = "/Users/test/Library/Developer/Xcode/Archives-old"
+        let xcode = folder("/Users/test/Library/Developer/Xcode", children: [
+            folder(archivesPath, allocated: 60 * megabyte),
+            folder(nearMatchPath, allocated: 60 * megabyte),
+        ])
+        let root = folder("/", children: [
+            folder("/Users", children: [folder("/Users/test", children: [
+                folder("/Users/test/Library", children: [
+                    folder("/Users/test/Library/Developer", children: [xcode]),
+                ]),
+            ])]),
+        ])
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: home, now: now, fileDates: { _ in nil })
+        let archives = suggestions.first(where: { $0.category == .xcodeArchives })
+
+        #expect(archives?.urls == [URL(fileURLWithPath: archivesPath, isDirectory: true)])
+        #expect(archives?.reason.contains("dSYM") == true)
+    }
+
 }
 
 private func folder(

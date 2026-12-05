@@ -1,0 +1,527 @@
+import HalcyonCore
+import HalcyonPlatform
+import HalcyonUI
+import SwiftUI
+
+struct SweepDuplicatesWorkspace: View {
+    let model: SweepViewModel
+    let result: SweepScanResult
+
+    init(model: SweepViewModel, result: SweepScanResult) {
+        self.model = model
+        self.result = result
+    }
+
+    var body: some View {
+        SweepDuplicatesWorkspaceContent(model: model, features: model.features, result: result)
+    }
+}
+
+private struct SweepDuplicatesWorkspaceContent: View {
+    @ObservedObject var model: SweepViewModel
+    @ObservedObject var features: SweepFeaturesModel
+    let result: SweepScanResult
+
+    @Environment(\.sweepService) private var service
+    @State private var displayedGroupLimit = 100
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+            if let outcome = features.duplicateOutcome {
+                outcomeCard(outcome)
+            }
+            phaseContent
+        }
+        .onAppear {
+            features.syncDuplicates(with: result)
+        }
+        .onChange(of: result.id) { _ in
+            displayedGroupLimit = 100
+            features.syncDuplicates(with: result)
+        }
+    }
+
+    @ViewBuilder
+    private var phaseContent: some View {
+        switch features.duplicatePhase {
+        case .idle:
+            idleCard
+        case .scanning(let progress):
+            scanningCard(progress)
+        case .finished:
+            if let report = features.duplicateReport {
+                finishedContent(report)
+            }
+        case .cancelled:
+            stoppedCard
+        case .failed(let message):
+            failureCard(message)
+        case .cleaning:
+            cleaningCard
+        }
+    }
+
+    private var idleCard: some View {
+        DesignCard {
+            CardHeaderRow(String(localized: "重复内容检测"), symbol: "doc.on.doc")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    Text(String(localized: "只比较内容完全相同的文件，不按文件名判断。"))
+                    Text(String(localized: "跳过应用包，以及系统和资料库位置。"))
+                    Text(String(localized: "硬链接指向同一份数据，不计作重复文件。"))
+                }
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+                minimumSizeControl
+
+                Button(String(localized: "查找重复内容")) {
+                    features.startDuplicateScan(result: result)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(model.isBusy)
+                .fixedSize()
+            }
+        }
+    }
+    private var minimumSizeControl: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                Text(String(localized: "最小文件大小"))
+                    .font(DesignTokens.TypeSize.cardTitleFont)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text(String(localized: "小于此大小的文件不参与比较。"))
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            SegmentedControl(
+                String(localized: "最小文件大小"),
+                options: [
+                    .init(String(localized: "1 MB"), value: 1_048_576),
+                    .init(String(localized: "10 MB"), value: 10_485_760),
+                    .init(String(localized: "100 MB"), value: 104_857_600),
+                ],
+                selection: Binding(
+                    get: { features.duplicateOptions.minimumSize },
+                    set: { features.setDuplicateMinimumSize($0) }))
+        }
+    }
+
+    private func scanningCard(_ progress: SweepDuplicateProgress) -> some View {
+        let stageTitle = stageTitle(for: progress.stage)
+        return DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "正在查找重复内容"), symbol: "doc.on.doc")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    if progress.fraction == nil {
+                        BusyIndicator(size: 13, label: stageTitle)
+                    }
+                    Text(stageTitle)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Spacer(minLength: DesignTokens.Spacing.x2)
+                    Button(String(localized: "停止")) {
+                        features.cancelDuplicateScan()
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                }
+
+                if let fraction = progress.fraction {
+                    LoadIntensityBar(
+                        fraction: fraction, tint: DesignTokens.Colors.accentFill, height: 4
+                    )
+                    .accessibilityElement()
+                    .accessibilityLabel(Text(stageTitle))
+                    .accessibilityValue(
+                        Text(String(localized: "已完成百分之 \(Int((fraction * 100).rounded()))")))
+                }
+                if progress.stage != .enumerating, progress.bytesToHash > 0 {
+                    Text(
+                        String(
+                            localized:
+                                "当前阶段 \(SweepFormat.bytes(progress.bytesHashed)) / \(SweepFormat.bytes(progress.bytesToHash))"
+                        )
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+
+                HStack(spacing: DesignTokens.Spacing.x4) {
+                    progressMetric(
+                        title: String(localized: "已检查文件"),
+                        value: SweepFormat.count(progress.filesExamined))
+                    progressMetric(
+                        title: String(localized: "候选文件"),
+                        value: SweepFormat.count(progress.candidateFiles))
+                    Spacer(minLength: 0)
+                }
+
+                if let currentPath = progress.currentPath {
+                    Text(SweepFormat.displayPath(URL(fileURLWithPath: currentPath)))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private func progressMetric(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            Text(title)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+            Text(value)
+                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func finishedContent(_ report: SweepDuplicateReport) -> some View {
+        Group {
+            if report.groups.isEmpty {
+                emptyResult(report)
+            } else if let selection = features.duplicateSelection {
+                let removalFiles = selection.filesToRemove(
+                    in: report, isRemoved: { model.isRemoved($0) })
+                let reclaimableBytes = selection.reclaimableBytes(
+                    in: report, isRemoved: { model.isRemoved($0) })
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+                    summaryCard(
+                        report: report,
+                        selectedFileCount: removalFiles.count,
+                        reclaimableBytes: reclaimableBytes)
+                    groupRows(report)
+                    selectionFooter(
+                        selectedFileCount: removalFiles.count, reclaimableBytes: reclaimableBytes)
+                }
+            }
+        }
+    }
+
+    private func emptyResult(_ report: SweepDuplicateReport) -> some View {
+        let title =
+            report.isTruncated
+            ? String(localized: "本次结果不完整")
+            : String(localized: "未发现重复内容")
+        let checked = SweepFormat.count(report.filesExamined)
+        let unreadable = SweepFormat.count(report.unreadableCount)
+        let message: String
+        if report.isTruncated {
+            message = String(
+                localized: "已达到候选文件上限，当前结果可能不完整。本次检查了 \(checked) 个文件，无法读取 \(unreadable) 个。",
+                locale: SweepFormat.pluralLocale())
+        } else {
+            message = String(
+                localized: "本次检查了 \(checked) 个文件，无法读取 \(unreadable) 个。",
+                locale: SweepFormat.pluralLocale())
+        }
+        let threshold = String(
+            localized: "只比较了 \(SweepFormat.bytes(features.duplicateOptions.minimumSize)) 及以上的文件。")
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+            EmptyStateView(
+                symbol: "doc.on.doc", title: title, message: "\(message)\n\(threshold)"
+            )
+            .frame(maxWidth: .infinity)
+            minimumSizeControl
+            retryButton
+        }
+    }
+
+    private func summaryCard(
+        report: SweepDuplicateReport, selectedFileCount: Int, reclaimableBytes: Int64
+    ) -> some View {
+        let readout = selectedFileCount > 0 ? byteReadout(for: reclaimableBytes) : nil
+        return DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "查找结果"), symbol: "doc.on.doc")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    DesignReadout(
+                        value: readout?.value,
+                        unit: readout?.unit,
+                        size: DesignTokens.TypeSize.primaryReadout,
+                        fit: .init(alignment: .leading, minimumScale: 0.8))
+                    Text(String(localized: "已勾选可回收"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+
+                HStack(spacing: DesignTokens.Spacing.x6) {
+                    summaryMetric(
+                        title: String(localized: "重复组"),
+                        value: SweepFormat.count(report.groups.count))
+                    summaryMetric(
+                        title: String(localized: "待移除文件"),
+                        value: SweepFormat.count(selectedFileCount))
+                }
+
+                if selectedFileCount > SweepFeaturesModel.batchLimit {
+                    cautionNote(
+                        String(
+                            localized:
+                                "本次只处理前 \(SweepFormat.count(SweepFeaturesModel.batchLimit)) 项。",
+                            locale: SweepFormat.pluralLocale()))
+                }
+                if report.groups.contains(where: \.mayShareStorage) {
+                    cautionNote(String(localized: "部分文件可能与克隆共享存储，删除后未必释放空间。"))
+                }
+                if report.isTruncated {
+                    cautionNote(String(localized: "已达到候选文件上限，结果可能不完整。"))
+                }
+                if report.unreadableCount > 0 {
+                    cautionNote(
+                        String(
+                            localized: "有 \(SweepFormat.count(report.unreadableCount)) 个文件无法读取。",
+                            locale: SweepFormat.pluralLocale()))
+                }
+
+                Text(String(localized: "按分配大小估算。移入废纸篓的文件要在清倒废纸篓后才释放空间。"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    duplicateCleanupButton(selectedFileCount: selectedFileCount)
+
+                    Button(String(localized: "重新查找")) {
+                        features.startDuplicateScan(result: result)
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .disabled(model.isBusy)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func duplicateCleanupButton(selectedFileCount: Int) -> some View {
+        let isEnabled = !model.isBusy && selectedFileCount > 0
+        let button = Button(String(localized: "移入废纸篓")) {
+            Task { await features.runDuplicateCleanup(model: model, service: service) }
+        }
+        if isEnabled {
+            button.buttonStyle(PrimaryButtonStyle())
+                .fixedSize()
+        } else {
+            button.buttonStyle(SoftButtonStyle())
+                .disabled(true)
+                .fixedSize()
+        }
+    }
+
+    private func byteReadout(for bytes: Int64) -> (value: String, unit: String?) {
+        let formatted = SweepFormat.bytes(bytes)
+        guard let separator = formatted.lastIndex(where: { $0.isWhitespace }) else {
+            return (formatted, nil)
+        }
+        let value = String(formatted[..<separator])
+        let unit = String(formatted[formatted.index(after: separator)...])
+        return (value, unit.isEmpty ? nil : unit)
+    }
+
+    private func summaryMetric(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            Text(title)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+            Text(value)
+                .font(DesignTokens.TypeSize.cardReadoutFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func cautionNote(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(DesignTokens.Colors.statusAttention)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func groupRows(_ report: SweepDuplicateReport) -> some View {
+        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            ForEach(report.groups.prefix(displayedGroupLimit)) { group in
+                SweepDuplicateGroupRow(group: group, model: model, features: features)
+            }
+
+            if report.groups.count > displayedGroupLimit {
+                Button(String(localized: "显示更多")) {
+                    displayedGroupLimit = min(displayedGroupLimit + 100, report.groups.count)
+                }
+                .buttonStyle(QuietButtonStyle())
+                .padding(.top, DesignTokens.Spacing.x1)
+            }
+        }
+    }
+    private func selectionFooter(selectedFileCount: Int, reclaimableBytes: Int64) -> some View {
+        let amount =
+            selectedFileCount > 0
+            ? SweepFormat.bytes(reclaimableBytes)
+            : String(localized: "—")
+        return HStack(spacing: DesignTokens.Spacing.x2) {
+            Spacer(minLength: 0)
+            Text(
+                String(
+                    localized: "已勾选 \(amount) · \(SweepFormat.count(selectedFileCount)) 个文件",
+                    locale: SweepFormat.pluralLocale())
+            )
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .lineLimit(1)
+            duplicateCleanupButton(selectedFileCount: selectedFileCount)
+        }
+    }
+
+    private var stoppedCard: some View {
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "已停止查找"), symbol: "pause.circle")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                Text(String(localized: "本次查找已取消，尚未生成完整结果。"))
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                minimumSizeControl
+                retryButton
+            }
+        }
+    }
+
+    private func failureCard(_ message: String) -> some View {
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "无法查找重复内容"), symbol: "exclamationmark.triangle")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                Text(message)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                minimumSizeControl
+                retryButton
+            }
+        }
+    }
+
+    private var retryButton: some View {
+        Button(String(localized: "重新查找")) {
+            features.startDuplicateScan(result: result)
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        .disabled(model.isBusy)
+        .fixedSize()
+    }
+
+    private var cleaningCard: some View {
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "正在移入废纸篓"), symbol: "trash")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                if let progress = model.batchProgress, progress.total > 0 {
+                    Text(
+                        String(
+                            localized:
+                                "正在处理 \(SweepFormat.count(progress.completed)) / \(SweepFormat.count(progress.total)) 项",
+                            locale: SweepFormat.pluralLocale())
+                    )
+                    .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    LoadIntensityBar(
+                        fraction: Double(progress.completed) / Double(progress.total),
+                        tint: DesignTokens.Colors.accentFill
+                    )
+                    .accessibilityElement()
+                    .accessibilityLabel(Text(String(localized: "清理进度")))
+                    .accessibilityValue(
+                        Text(
+                            String(
+                                localized:
+                                    "\(SweepFormat.count(progress.completed)) / \(SweepFormat.count(progress.total))"
+                            )))
+                } else {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        BusyIndicator(label: String(localized: "正在移入废纸篓"))
+                        Text(String(localized: "正在处理重复文件…"))
+                            .font(DesignTokens.TypeSize.bodyFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func outcomeCard(_ outcome: SweepWorkspaceOutcome) -> some View {
+        let canUndo = features.canUndo(outcome, model: model)
+        return DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "重复内容清理结果"), symbol: "checkmark.circle")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                Text(
+                    String(
+                        localized: "已移入废纸篓 \(outcome.trashedCount) 项",
+                        locale: SweepFormat.pluralLocale())
+                )
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text(String(localized: "已移入项目的分配大小约 \(SweepFormat.bytes(outcome.reclaimedBytes))"))
+                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                if outcome.failedCount > 0 {
+                    Text(
+                        String(
+                            localized: "失败 \(SweepFormat.count(outcome.failedCount)) 项",
+                            locale: SweepFormat.pluralLocale())
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                }
+                if outcome.skippedCount > 0 {
+                    Text(
+                        String(
+                            localized: "跳过 \(SweepFormat.count(outcome.skippedCount)) 项",
+                            locale: SweepFormat.pluralLocale())
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                if let errorMessage = outcome.errorMessage {
+                    Text(errorMessage)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.statusAttention)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if canUndo {
+                    Button(String(localized: "撤销")) {
+                        Task { await features.undoDuplicateCleanup(model: model, service: service) }
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .disabled(model.isBusy)
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    private func stageTitle(for stage: SweepDuplicateStage) -> String {
+        switch stage {
+        case .enumerating: String(localized: "1/3 收集文件")
+        case .sampling: String(localized: "2/3 比较片段")
+        case .hashing: String(localized: "3/3 校验内容")
+        }
+    }
+}

@@ -13,6 +13,7 @@ package protocol SweepService: AnyObject, Sendable {
     /// Prioritizes the named subtree while a scan is running; `nil` restores the normal order.
     func focusScan(on directory: URL?)
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection
+    func registerDuplicateCandidates(scanID: UUID, files: [SweepDuplicateFile]) async throws -> Set<URL>
     func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch
     func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch
@@ -23,6 +24,9 @@ extension SweepService {
     package func clearScanIndex() async throws { throw CocoaError(.featureUnsupported) }
     package func discardScan(_ scanID: UUID) {}
     package func expandDirectory(scanID: UUID, node: SweepNode) async throws -> SweepScanResult {
+        throw CocoaError(.featureUnsupported)
+    }
+    package func registerDuplicateCandidates(scanID: UUID, files: [SweepDuplicateFile]) async throws -> Set<URL> {
         throw CocoaError(.featureUnsupported)
     }
     package func focusScan(on directory: URL?) {}
@@ -130,6 +134,7 @@ private final class SweepScanEvents: Sendable {
 private struct SweepScanRegistry {
     var candidates: [URL: SweepCandidate]
     var directoryTargets: [URL: SweepDirectoryTarget]
+    let rootURL: URL
     var revision: UInt64 = 0
 
     mutating func replaceBranch(_ root: URL, with inventory: SweepInventory) {
@@ -376,6 +381,41 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         try state.withLock { current in
             let candidates = try Self.validatedCandidates(scanID: scanID, paths: paths, state: current)
             return try Self.makeSelection(scanID: scanID, candidates: candidates, revision: current.registry?.revision ?? 0)
+        }
+    }
+
+    package func registerDuplicateCandidates(
+        scanID: UUID, files: [SweepDuplicateFile]
+    ) async throws -> Set<URL> {
+        try state.withLock { current in
+            guard current.scanID == scanID else { throw SweepFailure.notScanned }
+            guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
+            guard var registry = current.registry else { throw SweepFailure.notScanned }
+
+            var accepted = Set<URL>()
+            accepted.reserveCapacity(files.count)
+            var didChange = false
+            for file in files {
+                if let existing = registry.candidates[file.url] {
+                    accepted.insert(existing.url)
+                    continue
+                }
+                guard let candidate = try? SweepCandidate.duplicate(file, scanRoot: registry.rootURL) else {
+                    continue
+                }
+                if let existing = registry.candidates[candidate.url] {
+                    accepted.insert(existing.url)
+                    continue
+                }
+                registry.candidates[candidate.url] = candidate
+                accepted.insert(candidate.url)
+                didChange = true
+            }
+            if didChange {
+                registry.revision &+= 1
+                current.registry = registry
+            }
+            return accepted
         }
     }
 
@@ -643,7 +683,9 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
     private func install(_ inventory: SweepInventory, id: UUID) -> SweepScanResult? {
         state.withLock { current in
             guard current.scanID == id, current.isScanning, current.operationID == nil else { return nil }
-            current.registry = SweepScanRegistry(candidates: inventory.candidates, directoryTargets: inventory.directoryTargets)
+            guard let rootURL = inventory.root.url else { return nil }
+            current.registry = SweepScanRegistry(
+                candidates: inventory.candidates, directoryTargets: inventory.directoryTargets, rootURL: rootURL)
             current.isScanning = false
             return SweepScanResult(id: id, root: inventory.root, coverage: inventory.coverage)
         }

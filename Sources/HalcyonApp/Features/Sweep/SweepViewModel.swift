@@ -89,7 +89,7 @@ final class SweepViewModel: ObservableObject {
 
     let groupingCache = SweepGroupingCache()
     /// 智能清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
-    let features = SweepFeaturesModel()
+    private(set) var features = SweepFeaturesModel()
     /// 扫描完成后显示的工作区；切换控件只在有结果时出现，切换时各工作区状态保留在各自模型里。
     @Published var workspace: SweepWorkspace = .browse
 
@@ -123,7 +123,11 @@ final class SweepViewModel: ObservableObject {
     @Published private(set) var batchResult: SweepBatchResult?
     @Published private(set) var undoReceipt: SweepUndoReceipt?
     @Published private(set) var pendingDirectDeletion: DirectDeletionPrompt?
-    @Published private(set) var isOperating = false
+    @Published private(set) var isOperating = false {
+        didSet {
+            if !isOperating, discardsScanAfterBatch { discardSession() }
+        }
+    }
 
     private var scanTask: Task<Void, Never>?
     private var expansionTask: Task<Void, Never>?
@@ -133,6 +137,11 @@ final class SweepViewModel: ObservableObject {
     private var requestID: UUID?
     private var activeBatch: SweepBatch?
     private var removedPathKeys: Set<String> = []
+    private var discardsScanAfterBatch = false
+
+    var hasBatchState: Bool {
+        isOperating || batchResult != nil || undoReceipt != nil || actionError != nil
+    }
 
     var isScanning: Bool {
         if case .scanning = phase {
@@ -291,8 +300,18 @@ final class SweepViewModel: ObservableObject {
         if wasScanning { phase = .cancelled }
     }
 
-    /// The main window owns the session; its page may come and go independently.
+    /// Release browsing state when its surface closes, but keep the result and undo of any batch.
     func discardSession() {
+        if isOperating {
+            discardsScanAfterBatch = true
+            return
+        }
+        discardsScanAfterBatch = false
+        features.smartCleanTask?.cancel()
+        features.duplicateTask?.cancel()
+        features = SweepFeaturesModel()
+        workspace = .browse
+        explorerMode = .space
         // Credentials issued for this scan must not outlive the window that showed its result.
         if let scanID = scanResult?.id { sessionService?.discardScan(scanID) }
         setScanFocus(nil)
@@ -315,9 +334,7 @@ final class SweepViewModel: ObservableObject {
         removedPaths = []
         removedPathKeys.removeAll()
         pendingDirectDeletion = nil
-        lastBatchItems = [:]
-        batchResult = nil
-        undoReceipt = nil
+        batchProgress = nil
     }
     private func setScanFocus(_ directory: URL?) {
         scanFocusURL = directory
@@ -616,12 +633,20 @@ final class SweepViewModel: ObservableObject {
         }
     }
     func undo(using service: any SweepService) async {
-        guard !isBusy, let receipt = undoReceipt else { return }
+        guard !isBusy, !isScanning, let receipt = undoReceipt else { return }
+        let previousBatch = batchResult
+        let previousKind = lastBatchKind
         isOperating = true
         actionError = nil
         batchResult = nil
         lastBatchKind = .undo
-        defer { isOperating = false }
+        defer {
+            if batchResult == nil {
+                batchResult = previousBatch
+                lastBatchKind = previousKind
+            }
+            isOperating = false
+        }
         do {
             await execute(try service.undo(receipt), restoring: true)
         } catch {
