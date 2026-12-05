@@ -90,6 +90,8 @@ final class SweepViewModel: ObservableObject {
     let groupingCache = SweepGroupingCache()
     /// 智能清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
     let features = SweepFeaturesModel()
+    /// 扫描完成后显示的工作区；切换控件只在有结果时出现，切换时各工作区状态保留在各自模型里。
+    @Published var workspace: SweepWorkspace = .browse
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var scanProgress: SweepScanProgress?

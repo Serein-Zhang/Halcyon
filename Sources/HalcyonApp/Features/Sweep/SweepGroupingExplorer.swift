@@ -61,8 +61,13 @@ struct SweepGroupingExplorer: View {
 
     private func groupedContent(_ result: SweepGroupingResult, key: SweepGroupingCache.Key) -> some View {
         let groups = result.groups
+        let largestGroupShare = groups.first.flatMap { group in
+            SweepRowMetrics.share(
+                of: (group.allocated > 0 || group.unknownCount == 0) ? group.allocated : nil,
+                in: root.allocated)
+        }
         let folded = result.map.foldedIDs
-        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+        return VStack(alignment: .leading, spacing: 0) {
             if groups.isEmpty {
                 Text(byOwner ? String(localized: "没有可归属的应用项目。") : String(localized: "没有可归类的项目。"))
                     .font(DesignTokens.TypeSize.bodyFont)
@@ -70,17 +75,20 @@ struct SweepGroupingExplorer: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 if result.map.measuredCount > 0 {
-                    SweepGroupMap(
-                        result: result, cacheKey: key, model: model, expanded: $expanded, pointer: $pointer)
-                        .frame(height: width >= 760 ? 240 : 200)
-                    SweepGroupReadout(result: result, pointer: pointer, total: root.allocated, byOwner: byOwner)
-                        .padding(.bottom, DesignTokens.Spacing.x2)
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                        SweepGroupMap(
+                            result: result, cacheKey: key, model: model, expanded: $expanded, pointer: $pointer)
+                            .frame(height: width >= 760 ? 240 : 200)
+                        SweepGroupReadout(result: result, pointer: pointer, total: root.allocated, byOwner: byOwner)
+                    }
+                    .padding(.bottom, DesignTokens.Spacing.x2)
                 }
-                LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(result.groups) { group in
                         let rank = result.map.groupIndexByID[group.id] ?? 0
                         SweepGroupRow(
                             group: group, model: model, referenceAllocated: root.allocated,
+                            largestShare: largestGroupShare,
                             isExpanded: Binding(
                                 get: { expanded.contains(group.id) },
                                 set: { isExpanded in
@@ -114,10 +122,9 @@ struct SweepGroupingExplorer: View {
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, DesignTokens.Spacing.x2)
+                .padding(.top, DesignTokens.Spacing.x3)
         }
     }
-
 }
 struct SweepGroupRow: View {
     let group: SweepGroup
@@ -125,6 +132,7 @@ struct SweepGroupRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     let referenceAllocated: Int64?
+    let largestShare: Double?
     @Binding var isExpanded: Bool
     let tint: Color
     let isHighlighted: Bool
@@ -182,6 +190,10 @@ struct SweepGroupRow: View {
         let groupSizeAccessibility = formattedSize.map { value in
             group.isLowerBound ? String(localized: "至少 \(value)") : value
         } ?? String(localized: "未知大小")
+        let groupShare = SweepRowMetrics.share(
+            of: formattedSize == nil ? nil : group.allocated,
+            in: referenceAllocated)
+        let groupShareLabel = SweepRowMetrics.shareText(groupShare)
         let selectionControlTitle = groupUnavailableTitle
             ?? (allSelected ? String(localized: "移出清理选择") : String(localized: "全选可清理项"))
         VStack(spacing: DesignTokens.Spacing.x1) {
@@ -206,6 +218,7 @@ struct SweepGroupRow: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .frame(width: 18, height: 20)
                 .disabled(groupUnavailableTitle != nil || model.isBusy)
                 .help(selectionControlTitle)
                 .accessibilityLabel(selectionControlTitle)
@@ -219,53 +232,67 @@ struct SweepGroupRow: View {
                 } label: {
                     HStack(spacing: DesignTokens.Spacing.x2) {
                         groupIcon
+                            .frame(width: 20, height: 20)
                         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                             Text(group.title)
-                                .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
+                                .font(DesignTokens.TypeSize.bodyFont.weight(.semibold))
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                             Text(String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
                                 .font(DesignTokens.TypeSize.metadataFont)
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .lineLimit(1)
                         }
-                        Spacer(minLength: DesignTokens.Spacing.x2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
                         if let groupSafety {
-                            SweepSafetyBadge(safety: groupSafety)
+                            SweepSafetyBadge(safety: groupSafety, isCompact: true)
+                                .frame(width: 18)
+                        } else {
+                            Color.clear
+                                .frame(width: 18, height: 18)
+                                .accessibilityHidden(true)
                         }
-                        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
-                            HStack(spacing: 6) {
-                                SweepSwatch(color: tint)
-                                Text(groupSizeLabel)
-                                    .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                                    .foregroundStyle(groupSizeLabel == "—" ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .accessibilityLabel(groupSizeAccessibility)
-                            }
-                            SweepAllocationBar(
-                                value: group.allocated, total: referenceAllocated,
-                                tint: tint,
-                                height: 3, width: 72)
-                        }
-                        Image(systemName: reduceMotion
-                            ? (isExpanded ? "chevron.down" : "chevron.right")
-                            : "chevron.right")
+
+                        Text(groupSizeLabel)
+                            .font(SweepRowMetrics.sizeFont)
+                            .foregroundStyle(groupSizeLabel == "—"
+                                ? (contrast == .increased
+                                    ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                                : DesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
+                            .accessibilityLabel(groupSizeAccessibility)
+
+                        Text(groupShareLabel ?? "—")
+                            .font(SweepRowMetrics.shareFont)
+                            .foregroundStyle(groupShareLabel == nil
+                                ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
+                            .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
+                            .accessibilityHidden(true)
+
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            .rotationEffect(.degrees(!reduceMotion && isExpanded ? 90 : 0))
-                            .contentTransition(.opacity)
+                            .frame(width: SweepRowMetrics.chevronWidth)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .animation(
                                 DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
                                 value: isExpanded)
                             .accessibilityHidden(true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "\(group.title)，\(group.nodes.count) 处位置，\(groupSizeAccessibility)", locale: SweepFormat.pluralLocale()))
-                .accessibilityHint((isExpanded ? String(localized: "收起位置") : String(localized: "展开位置")))
+                .accessibilityValue(Text(groupShareLabel ?? "—"))
+                .accessibilityHint(isExpanded ? String(localized: "收起位置") : String(localized: "展开位置"))
             }
             .padding(.horizontal, DesignTokens.Spacing.x2)
-            .padding(.vertical, DesignTokens.Spacing.x2)
+            .frame(height: SweepRowMetrics.regularHeight)
             .onHover { hovering in
                 withAnimation(DesignTokens.Motion.animation(
                     for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
@@ -273,11 +300,19 @@ struct SweepGroupRow: View {
                 }
                 onHoverChange(hovering)
             }
-            .background(
-                isHovering || isHighlighted
-                    ? (contrast == .increased ? DesignTokens.Colors.pressFill : DesignTokens.Colors.hoverFill)
-                    : Color.clear,
-                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+            .background {
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                        .fill(
+                            isHovering || isHighlighted
+                                ? (contrast == .increased ? DesignTokens.Colors.pressFill : DesignTokens.Colors.hoverFill)
+                                : Color.clear)
+                    SweepShareWash(
+                        share: groupShare, largest: largestShare, tint: tint,
+                        isEmphasized: isHovering || isHighlighted)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+            }
 
             if isExpanded {
                 LazyVStack(spacing: DesignTokens.Spacing.x1) {
@@ -288,7 +323,7 @@ struct SweepGroupRow: View {
                             showsLocationHint: duplicateNames.contains(node.displayName))
                     }
                 }
-                .padding(.leading, 28)
+                .padding(.leading, 14)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }

@@ -115,12 +115,6 @@ struct SweepTreemapView: View {
             .modifier(SweepMapKeyboardHandling { key in
                 perform(key, snapshot: renderedSnapshot)
             })
-            .onAppear {
-                if renderedSnapshot != nil { revealInitialMapIfNeeded() }
-            }
-            .onChange(of: renderedSnapshot?.key) { _ in
-                if renderedSnapshot != nil { revealInitialMapIfNeeded() }
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -383,6 +377,7 @@ struct SweepTreemapView: View {
                         .accessibilityHidden(true)
                 }
             }
+            .onAppear { revealInitialMapIfNeeded() }
     }
 
     private func mapAccessibilityValue(level: SweepNode, pending: Bool) -> String {
@@ -518,7 +513,7 @@ private struct SweepMapFloatingTooltip: View {
             SweepMapTooltip(
                 node: node, color: color, referenceAllocated: referenceAllocated,
                 selectionState: selectionState, explanation: explanation, isPreview: isPreview)
-                .frame(width: max(0, min(260, bounds.width - 16)))
+                .frame(width: max(0, min(280, bounds.width - 16)))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
@@ -537,7 +532,7 @@ private struct SweepMapTooltipLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let tooltip = subviews.first else { return }
-        let width = max(0, min(260, bounds.width - 16))
+        let width = max(0, min(280, bounds.width - 16))
         let tooltipProposal = ProposedViewSize(width: width, height: nil)
         let size = tooltip.sizeThatFits(tooltipProposal)
         let x: CGFloat
@@ -730,11 +725,12 @@ private struct SweepTreemapTile: View {
         size: CGSize, preview: CGRect?, previewTiles: [SweepMapTile], label: SweepTileLabel
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: SweepTileGeometry.cornerRadius(for: size), style: .continuous)
+        let labelPadding: CGFloat = label.prominence == .standard ? SweepTileLabel.padding : 10
         return ZStack(alignment: .topLeading) {
             shape.fill(fillColor(framing: preview != nil))
             if node.safety == .protectedReadOnly, hue != nil {
                 SweepHatch().stroke(
-                    DesignTokens.Colors.surface.opacity(contrast == .increased ? 0.48 : 0.28), lineWidth: 1)
+                    DesignTokens.Colors.surface.opacity(SweepMapTone.hatch(colorScheme, contrast: contrast)), lineWidth: 1)
             }
 
             if let preview, let hue {
@@ -750,15 +746,15 @@ private struct SweepTreemapTile: View {
             let showsBadge = size.width >= 40 && size.height >= 28
             let trailingReserve = label.clearance == .trailing && showsBadge
                 ? (reservesBadge ? SweepTileLabel.badgeReserve : 0) + riskReserve : 0
-            let besideMark = size.width - SweepTileLabel.padding * 2 - trailingReserve
-            let labelWidth = max(0, size.width - SweepTileLabel.padding * 2 - trailingReserve)
-            let labelHeight = max(0, (preview?.minY ?? size.height) - SweepTileLabel.padding * 2
+            let besideMark = size.width - labelPadding * 2 - trailingReserve
+            let labelWidth = max(0, size.width - labelPadding * 2 - trailingReserve)
+            let labelHeight = max(0, (preview?.minY ?? size.height) - labelPadding * 2
                 - (label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0))
             SweepTileLabels(
-                node: node, sizeText: sizeLabel.text, content: label.content,
+                node: node, sizeText: sizeLabel.text, content: label.content, prominence: label.prominence,
                 strikes: isRemoved, showsOwnerIcon: besideMark >= 64,
                 availableWidth: labelWidth, availableHeight: labelHeight)
-                .padding(SweepTileLabel.padding)
+                .padding(labelPadding)
                 .padding(.trailing, trailingReserve)
                 .padding(.top, label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -775,12 +771,19 @@ private struct SweepTreemapTile: View {
             }
         }
         .clipShape(shape)
+.overlay {
+            if isSelected {
+                shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.14 : 0.06))
+            }
+        }
         .overlay {
-            if !node.isComplete {
-                shape.strokeBorder(
-                    DesignTokens.Colors.textSecondary.opacity(contrast == .increased ? 1 : 0.7),
-                    style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            } else if contrast == .increased {
+            if case .aggregate = node.kind {
+                shape.inset(by: 1).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+            } else if !node.isComplete, size.width >= 40, size.height >= 28 {
+                shape.inset(by: 1).strokeBorder(
+                    DesignTokens.Colors.textSecondary.opacity(contrast == .increased ? 1 : 0.5),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            } else if node.isComplete, contrast == .increased {
                 shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
             }
         }
@@ -806,14 +809,16 @@ private struct SweepTreemapTile: View {
 
     private func fillColor(framing: Bool) -> Color {
         guard let hue else {
-            let base: Double = node.kind == .aggregate ? 0.09 : 0.15
-            return DesignTokens.Colors.textTertiary.opacity(
-                base + (isPointed ? 0.07 : 0) + (contrast == .increased ? 0.14 : 0))
+            let base = (node.kind == .aggregate ? 0.09 : 0.15) + (contrast == .increased ? 0.14 : 0)
+            let fill = isPointed ? max(base, SweepMapTone.hoverFill(colorScheme, contrast: contrast)) : base
+            return DesignTokens.Colors.textTertiary.opacity(fill)
         }
         let color = SweepMapPalette.hue(hue)
         if isRemoved { return color.opacity(SweepMapTone.removedFill(colorScheme, contrast: contrast)) }
         if framing {
-            return color.opacity(SweepMapTone.frameFill(colorScheme, contrast: contrast) + (isPointed ? 0.08 : 0))
+            return color.opacity(isPointed
+                ? SweepMapTone.hoverFill(colorScheme, contrast: contrast)
+                : SweepMapTone.frameFill(colorScheme, contrast: contrast))
         }
         return color.opacity(isPointed
             ? SweepMapTone.hoverFill(colorScheme, contrast: contrast)
@@ -965,6 +970,7 @@ private struct SweepTileLabels: View {
     let node: SweepNode
     let sizeText: String
     let content: SweepTileLabel.Content
+    let prominence: SweepTileLabel.Prominence
     let strikes: Bool
     /// The app icon costs 19 pt of the name line, so narrow tiles keep the name instead.
     let showsOwnerIcon: Bool
@@ -979,7 +985,8 @@ private struct SweepTileLabels: View {
                     if showsOwnerIcon, let owner = node.owner {
                         SweepMapOwnerIcon(owner: owner, fallbackSymbol: node.kindSymbol)
                     }
-                    name(size: 12, reservesSize: true,
+                    name(size: namePointSize, displayFont: nameFont, fallbackFont: sizeFont,
+                         reservesSize: true,
                          reservesIcon: showsOwnerIcon && node.owner != nil)
                 }
                 // A size is never truncated: the category glyph gives way first, then the line.
@@ -987,18 +994,18 @@ private struct SweepTileLabels: View {
                     HStack(spacing: 4) {
                         if node.category != .other {
                             Image(systemName: node.category.symbol)
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(sizeFont)
                         }
                         Text(sizeText)
-                            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                            .font(sizeFont)
                     }
                     .fixedSize()
                     Text(sizeText)
-                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .font(sizeFont)
                         .fixedSize()
                     Color.clear.frame(width: 0, height: 0)
                 }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             .accessibilityHidden(true)
         case .name:
@@ -1021,16 +1028,31 @@ private struct SweepTileLabels: View {
         }
     }
 
+    private var nameFont: Font { SweepTileLabel.nameFont(prominence) }
+    private var sizeFont: Font { SweepTileLabel.sizeFont(prominence) }
+
+    private var namePointSize: CGFloat {
+        switch prominence {
+        case .standard: 12
+        case .large: 14
+        case .hero: 17
+        }
+    }
+
     private var compactSize: some View {
         Text(sizeText)
-            .font(.system(size: 11, weight: .medium).monospacedDigit())
-            .foregroundStyle(DesignTokens.Colors.textPrimary)
+            .font(SweepTileLabel.sizeFont(.standard))
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
             .fixedSize()
     }
 
-    private func name(size: CGFloat, reservesSize: Bool = false, reservesIcon: Bool = false) -> some View {
+    private func name(
+        size: CGFloat, displayFont: Font? = nil, fallbackFont: Font? = nil,
+        reservesSize: Bool = false, reservesIcon: Bool = false
+    ) -> some View {
         SweepNodeName(
             node: node, fontSize: size, color: DesignTokens.Colors.textPrimary,
+            displayFont: displayFont, fallbackFont: fallbackFont,
             strikes: strikes, fallbackSize: content == .name ? sizeText : nil,
             availableWidth: max(0, availableWidth - (reservesIcon ? 19 : 0)),
             availableHeight: max(0, availableHeight - (reservesSize ? SweepTileLabel.sizeLineHeight + 2 : 0)))
@@ -1098,12 +1120,14 @@ private struct SweepTreemapPreview: View {
                 ZStack(alignment: .topLeading) {
                     shape.fill(DesignTokens.Colors.surface)
                     shape.fill(fill(for: tile.node, index: entry.offset))
-                    if covered {
+                    if selected {
+                        shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.14 : 0.06))
+                    } else if covered {
                         shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.18 : 0.10))
                     }
                     if tile.node.safety == .protectedReadOnly, !SweepMapPalette.isNeutral(tile.node) {
                         SweepHatch().stroke(
-                            DesignTokens.Colors.surface.opacity(contrast == .increased ? 0.48 : 0.28), lineWidth: 1)
+                            DesignTokens.Colors.surface.opacity(SweepMapTone.hatch(colorScheme, contrast: contrast)), lineWidth: 1)
                     }
                     label(for: tile.node, size: tileSize, reservesSelection: selected)
                         .padding(.trailing, selected ? 14 : 0)
@@ -1119,17 +1143,19 @@ private struct SweepTreemapPreview: View {
                 }
                 .clipShape(shape)
                 .overlay {
-                    if !tile.node.isComplete {
-                        shape.strokeBorder(
-                            DesignTokens.Colors.textSecondary.opacity(contrast == .increased ? 1 : 0.7),
-                            style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    } else if contrast == .increased {
+                    if case .aggregate = tile.node.kind {
+                        shape.inset(by: 1).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+                    } else if !tile.node.isComplete, tileSize.width >= 40, tileSize.height >= 28 {
+                        shape.inset(by: 1).strokeBorder(
+                            DesignTokens.Colors.textSecondary.opacity(contrast == .increased ? 1 : 0.5),
+                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    } else if tile.node.isComplete, contrast == .increased {
                         shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
                     }
                 }
                 .overlay {
                     if selected {
-                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 1.5)
+                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
                     } else if covered {
                         shape.strokeBorder(DesignTokens.Colors.accentFill.opacity(0.65), lineWidth: 1)
                     }
@@ -1146,14 +1172,19 @@ private struct SweepTreemapPreview: View {
 
 
     private func fill(for node: SweepNode, index: Int) -> Color {
-        let hovered = pointedChild == node.id ? (colorScheme == .dark ? 0.06 : 0.14) : 0
+        let isHovered = pointedChild == node.id
         if SweepMapPalette.isNeutral(node) {
-            return DesignTokens.Colors.textTertiary.opacity(0.14 + hovered + (contrast == .increased ? 0.14 : 0))
+            let base = 0.14 + (contrast == .increased ? 0.14 : 0)
+            let fill = isHovered
+                ? max(base, SweepMapTone.hoverFill(colorScheme, contrast: contrast))
+                : base
+            return DesignTokens.Colors.textTertiary.opacity(fill)
         }
         if case .removed = selectionState(for: node) {
             return hue.opacity(SweepMapTone.removedFill(colorScheme, contrast: contrast))
         }
-        return hue.opacity(SweepMapTone.previewFill(index, colorScheme, contrast: contrast) + hovered)
+        let base = SweepMapTone.previewFill(index, colorScheme, contrast: contrast)
+        return hue.opacity(isHovered ? max(base, SweepMapTone.hoverFill(colorScheme, contrast: contrast)) : base)
     }
 
     @ViewBuilder
@@ -1172,8 +1203,8 @@ private struct SweepTreemapPreview: View {
                 if style == .nameAndSize {
                     ViewThatFits(in: .horizontal) {
                         Text(isRemoved ? String(localized: "已移除") : SweepFormat.size(node.usage, isComplete: node.isComplete).text)
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .fixedSize()
                         Color.clear.frame(width: 0, height: 0)
                     }
@@ -1190,6 +1221,8 @@ struct SweepNodeName: View {
     let node: SweepNode
     let fontSize: CGFloat
     let color: Color
+    var displayFont: Font? = nil
+    var fallbackFont: Font? = nil
     var strikes = false
     var fallbackSize: String? = nil
     var availableWidth: CGFloat = 0
@@ -1204,15 +1237,17 @@ struct SweepNodeName: View {
             }
         } else {
             SweepWrappedTileName(
-                name: node.displayName, fontSize: fontSize, color: color, strikes: strikes,
+                name: node.displayName, fontSize: fontSize, color: color,
+                strikes: strikes,
                 preservesExtension: node.kind == .file || node.kind == .package || node.kind == .symbolicLink,
-                fallbackSize: fallbackSize, availableWidth: availableWidth, availableHeight: availableHeight)
+                fallbackSize: fallbackSize, availableWidth: availableWidth, availableHeight: availableHeight,
+                displayFont: displayFont, fallbackFont: fallbackFont)
         }
     }
 
     private func text(_ value: String) -> Text {
         Text(value)
-            .font(.system(size: fontSize, weight: .semibold))
+            .font(displayFont ?? .system(size: fontSize, weight: .semibold))
             .foregroundColor(color)
             .strikethrough(strikes)
     }
@@ -1228,6 +1263,8 @@ struct SweepWrappedTileName: View {
     var fallbackSize: String? = nil
     let availableWidth: CGFloat
     let availableHeight: CGFloat
+    var displayFont: Font? = nil
+    var fallbackFont: Font? = nil
 
     var body: some View {
         let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
@@ -1285,7 +1322,7 @@ struct SweepWrappedTileName: View {
                     }
                 if let fallbackSize {
                     Text(fallbackSize)
-                        .font(.system(size: fontSize, weight: .medium).monospacedDigit())
+                        .font(fallbackFont ?? .system(size: fontSize, weight: .medium).monospacedDigit())
                         .foregroundColor(color)
                         .fixedSize()
                 }
@@ -1298,7 +1335,7 @@ struct SweepWrappedTileName: View {
 
     private func text(_ value: String) -> Text {
         Text(value)
-            .font(.system(size: fontSize, weight: .semibold))
+            .font(displayFont ?? .system(size: fontSize, weight: .semibold))
             .foregroundColor(color)
             .strikethrough(strikes)
     }

@@ -2106,6 +2106,27 @@
 "② 补全大小" = "② Calculating sizes";
 "这个文件夹的内容会在扫描完成后展开。" = "This folder’s contents open when the scan finishes.";
 
+/* ==== SweepBrowseUI ==== */
+"拂尘工作区" = "Sweep Workspaces";
+"智能清理" = "Smart Clean";
+"重复内容" = "Duplicates";
+"按应用归属" = "By app";
+"浏览操作说明" = "Browse controls";
+"点按" = "Click";
+"点按文件夹" = "Click a folder";
+"点按圆标" = "Click a circle";
+"优先扫描此文件夹" = "Scan this folder first";
+"进入并优先扫描" = "Open and scan first";
+"进入文件夹" = "Open folder";
+"方向键" = "Arrow keys";
+"移动焦点" = "Move focus";
+"选择或取消选择" = "Select or deselect";
+"名称" = "Name";
+"大小" = "Size";
+"占比" = "Share";
+"已选 %@" = "%@ selected";
+"未能完整扫描：%@。" = "The scan could not cover everything: %@.";
+
 /* ==== FanAutoTune ==== */
 "本机风扇校准" = "Fan Calibration on This Mac";
 "待开始" = "Ready to Start";
