@@ -23,9 +23,11 @@ import Testing
         #expect(SweepTileLabel.layout(for: CGSize(width: 200, height: 12), reservesBadge: false).content == .none)
     }
 
-    /// A narrow, tall tile keeps its name by moving it below the corner mark instead of losing it.
+    /// A narrow, tall tile keeps its name by moving it below the corner mark instead of losing it:
+    /// eight characters fit across the full width but not beside the mark.
     @Test func narrowTallTilesPlaceTheLabelBelowTheCornerMark() {
-        let label = SweepTileLabel.layout(for: CGSize(width: 66, height: 120), reservesBadge: true)
+        let label = SweepTileLabel.layout(
+            for: CGSize(width: 80, height: 120), reservesBadge: true, name: "Pictures")
         #expect(label == SweepTileLabel(content: .nameAndSize, clearance: .top))
         let short = SweepTileLabel.layout(for: CGSize(width: 50, height: 30), reservesBadge: true)
         #expect(short.content == .none || short.clearance != .none)

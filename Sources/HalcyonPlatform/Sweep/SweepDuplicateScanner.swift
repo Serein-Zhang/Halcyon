@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 package enum SweepDuplicateScanner {
@@ -51,6 +52,7 @@ package enum SweepDuplicateScanner {
         }
         guard !isCancelled() else { return nil }
 
+        var gitWorkTreeCache = GitWorkTreeCache()
         var groups: [SweepDuplicateGroup] = []
         groups.reserveCapacity(hashing.sets.count)
         for set in hashing.sets {
@@ -61,6 +63,7 @@ package enum SweepDuplicateScanner {
             for var file in rankedFiles {
                 guard !isCancelled() else { return nil }
                 file.mayShareBlocks = SweepDuplicateEnumerator.mayShareBlocks(at: file.url)
+                file.isInGitWorkTree = gitWorkTreeCache.containsMarker(forFileAt: file.url)
                 files.append(file)
             }
             groups.append(SweepDuplicateGroup(id: set.digest, size: set.files[0].size, files: files))
@@ -85,5 +88,51 @@ package enum SweepDuplicateScanner {
             isTruncated: enumeration.isTruncated,
             duration: start.duration(to: clock.now)
         )
+    }
+}
+
+private struct GitWorkTreeCache {
+    private var workTreeByDirectory: [String: Bool] = [:]
+
+    mutating func containsMarker(forFileAt url: URL) -> Bool {
+        var directory = parentDirectory(of: url.path)
+        var visited: [String] = []
+
+        while true {
+            if let cached = workTreeByDirectory[directory] {
+                for path in visited {
+                    workTreeByDirectory[path] = cached
+                }
+                return cached
+            }
+
+            visited.append(directory)
+            if hasGitMarker(in: directory) {
+                for path in visited {
+                    workTreeByDirectory[path] = true
+                }
+                return true
+            }
+
+            guard directory != "/" else {
+                for path in visited {
+                    workTreeByDirectory[path] = false
+                }
+                return false
+            }
+            directory = parentDirectory(of: directory)
+        }
+    }
+
+    private func hasGitMarker(in directory: String) -> Bool {
+        let markerPath = directory == "/" ? "/.git" : directory + "/.git"
+        var info = stat()
+        // 读取目录项本身，不跟随 `.git` 可能指向的其他路径。
+        return markerPath.withCString { lstat($0, &info) } == 0
+    }
+
+    private func parentDirectory(of path: String) -> String {
+        guard let separator = path.lastIndex(of: "/") else { return "/" }
+        return separator == path.startIndex ? "/" : String(path[..<separator])
     }
 }

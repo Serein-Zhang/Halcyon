@@ -78,12 +78,20 @@ struct SweepMapTooltip: View {
                 .fill(color)
                 .frame(width: 8, height: 8)
                 .padding(.top, 4)
-            Text(node.displayName)
-                .font(.system(size: DesignTokens.TypeSize.cardTitle, weight: .semibold))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(node.displayName)
+                    .font(.system(size: DesignTokens.TypeSize.cardTitle, weight: .semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let aggregateContentsDescription = node.aggregateContentsDescription {
+                    Text(aggregateContentsDescription)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 

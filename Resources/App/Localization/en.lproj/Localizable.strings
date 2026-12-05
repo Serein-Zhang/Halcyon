@@ -998,6 +998,7 @@
 "正在处理" = "Processing";
 "未执行" = "Not started.";
 "其余项目" = "Other Items";
+"内含 %@ 项" = "%@ items inside";
 "未命名项目" = "Unnamed item";
 "至少 %@" = "At least %@";
 
@@ -2104,7 +2105,6 @@
 "推荐保留" = "Recommended Keeper";
 "保留" = "Keep";
 "保留 %@" = "Keep %@";
-"选择后其他副本将标记为移除" = "Selecting this file marks other copies for removal.";
 "已移入废纸篓" = "Moved to Trash";
 "完整路径" = "Full Path";
 "修改日期" = "Modified Date";
@@ -2121,6 +2121,8 @@
 "当前保留项" = "Current Keeper";
 "设为保留项" = "Set as Keeper";
 "未选为保留项" = "Not the Keeper";
+"Git 仓库" = "Git Repository";
+"位于 Git 仓库" = "In a Git repository";
 "无法读取扫描位置" = "Unable to Read Scan Location";
 "重复内容检测" = "Find Duplicate Files";
 "只比较内容完全相同的文件，不按文件名判断。" = "Only files with identical contents are compared; filenames don't matter.";
@@ -2137,10 +2139,13 @@
 "已达到候选文件上限，当前结果可能不完整。本次检查了 %@ 个文件，无法读取 %@ 个。" = "The candidate-file limit was reached, so results may be incomplete. Checked %@ files; %@ could not be read.";
 "本次检查了 %@ 个文件，无法读取 %@ 个。" = "Checked %@ files; %@ could not be read.";
 "查找结果" = "Scan Results";
-"已勾选可回收" = "Selected to Reclaim";
+"本批分配大小" = "Allocated Size in This Batch";
+"本批分配大小：%@" = "Allocated Size in This Batch: %@";
 "重复组" = "Duplicate Groups";
-"待移除文件" = "Files to Remove";
-"本次只处理前 %@ 项。" = "Only the first %@ items will be processed in this run.";
+"本批文件数" = "Files in This Batch";
+"仍有 %@ 个勾选文件可在后续批次继续处理。" = "Files still selected for later batches: %@.";
+"有 %@ 个仍勾选的文件没有可用保留副本，暂不能移入废纸篓。" = "Selected files without an available keeper: %@; they can’t be moved to the Trash yet.";
+"移入废纸篓（%@ 个文件）" = "Move to Trash (%@)";
 "部分文件可能与克隆共享存储，删除后未必释放空间。" = "Some files may share storage with clones; deleting them may not free space.";
 "已达到候选文件上限，结果可能不完整。" = "The candidate-file limit was reached; results may be incomplete.";
 "有 %@ 个文件无法读取。" = "%@ files could not be read.";
@@ -2198,7 +2203,7 @@
 "推荐" = "Recommended";
 "推荐保留项" = "Recommended to keep";
 "设为保留项 %@" = "Keep %@";
-"选择后该文件将成为保留项，其余副本标记为移入废纸篓" = "Keeps this file and marks the other copies for the Trash";
+"设为保留项后，本文件不再移除；原保留项仅在不位于 Git 仓库时会自动标记为移除。" = "Setting this file as the keeper clears its removal mark; the previous keeper is marked for removal only if it is not in a Git repository.";
 "不移除" = "Keep";
 "点击切换该文件是否移入废纸篓" = "Toggles whether this file is moved to the Trash";
 "移入废纸篓 %@" = "Move %@ to Trash";
@@ -2208,7 +2213,6 @@
 "当前阶段 %@ / %@" = "This step: %@ of %@";
 "只比较了 %@ 及以上的文件。" = "Only files of %@ or larger were compared.";
 "按分配大小估算。移入废纸篓的文件要在清倒废纸篓后才释放空间。" = "Estimated from allocated size. Files moved to the Trash free space only after the Trash is emptied.";
-"已勾选 %@ · %@ 个文件" = "Selected %@ · %@ files";
 "1/3 收集文件" = "1/3 Collecting Files";
 "2/3 比较片段" = "2/3 Comparing Samples";
 "3/3 校验内容" = "3/3 Verifying Contents";
@@ -2375,3 +2379,4 @@
 "已接通电源，暂未充电" = "Connected to power; not charging";
 "充电状态暂不可读，系统估算剩余时间 %@" = "Charging status unavailable; estimated time remaining: %@";
 "充电状态暂不可读" = "Charging status unavailable";
+"点按查看内容" = "Click to view contents";

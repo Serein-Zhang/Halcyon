@@ -65,6 +65,8 @@ package struct SweepNode: Identifiable, Equatable, Sendable, Codable {
     package let usage: SweepUsage?
     package let isComplete: Bool
     package let itemCount: Int
+    /// 只对 `.aggregate` 节点有意义：被合并进来的直接条目（同级项）个数；`nil` 表示未知（例如旧缓存）。
+    package let directItemCount: Int?
     package let children: [SweepNode]
     package let owner: SweepOwner?
     package let category: SweepCategory
@@ -82,7 +84,7 @@ package struct SweepNode: Identifiable, Equatable, Sendable, Codable {
 
     package init(
         id: ID, name: String, kind: Kind = .file, usage: SweepUsage?, isComplete: Bool = true,
-        itemCount: Int = 1, children: [SweepNode] = [], owner: SweepOwner? = nil,
+        itemCount: Int = 1, directItemCount: Int? = nil, children: [SweepNode] = [], owner: SweepOwner? = nil,
         category: SweepCategory = .other, safety: SweepSafety = .protectedReadOnly,
         isTrashOnly: Bool = false, protectionReason: SweepProtectionReason? = nil
     ) {
@@ -92,6 +94,7 @@ package struct SweepNode: Identifiable, Equatable, Sendable, Codable {
         self.usage = usage
         self.isComplete = isComplete
         self.itemCount = itemCount
+        self.directItemCount = directItemCount
         self.children = children
         self.owner = owner
         self.category = category

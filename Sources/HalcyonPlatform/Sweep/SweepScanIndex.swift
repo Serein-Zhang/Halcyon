@@ -308,6 +308,7 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         let kind: SweepNode.Kind
         let usage: SweepUsage?
         let items: Int
+        let entries: Int?
         let complete: Bool
         let children: [Preview]
 
@@ -324,15 +325,24 @@ package final class SweepScanIndexStore: @unchecked Sendable {
                 }
                 if limit < node.children.count {
                     var count = 0, total = SweepUsage.zero, complete = true, known = false
+                    var entries: Int? = 0
                     for child in node.children.dropFirst(limit) {
+                        let representedEntries: Int? = child.kind == .aggregate ? child.directItemCount : 1
+                        if let current = entries, let representedEntries {
+                            let sum = current.addingReportingOverflow(max(0, representedEntries))
+                            entries = sum.overflow ? .max : max(0, sum.partialValue)
+                        } else {
+                            entries = nil
+                        }
                         count += min(Int.max - count, child.itemCount)
                         if let usage = child.usage { total.add(usage); known = true }
                         complete = complete && child.isComplete
                     }
                     children.append(Self(name: "", kind: .aggregate, usage: known ? total : nil,
-                                         items: count, complete: complete, children: []))
+                                         items: count, entries: entries, complete: complete, children: []))
                 }
                 return Self(name: node.name, kind: node.kind, usage: node.usage, items: node.itemCount,
+                            entries: node.kind == .aggregate ? node.directItemCount : nil,
                             complete: node.isComplete, children: children)
             }
             return convert(root, depth: 0)
@@ -344,7 +354,8 @@ package final class SweepScanIndexStore: @unchecked Sendable {
             func visit(_ entry: Self, url: URL, depth: Int) -> SweepNode? {
                 remaining -= 1
                 guard remaining >= 0, depth <= 4, entry.children.count <= 17,
-                      entry.items >= 0, (entry.usage?.logical ?? 0) >= 0, (entry.usage?.allocated ?? 0) >= 0
+                      entry.items >= 0, (entry.usage?.logical ?? 0) >= 0, (entry.usage?.allocated ?? 0) >= 0,
+                      entry.entries.map({ $0 >= 0 }) != false
                 else { return nil }
                 var children: [SweepNode] = []
                 for child in entry.children {
@@ -361,7 +372,9 @@ package final class SweepScanIndexStore: @unchecked Sendable {
                 }
                 return SweepNode(id: entry.kind == .aggregate ? .aggregate(parent: url) : .item(url),
                                  name: entry.name, kind: entry.kind, usage: entry.usage, isComplete: entry.complete,
-                                 itemCount: entry.items, children: children, safety: .protectedReadOnly)
+                                 itemCount: entry.items,
+                                 directItemCount: entry.kind == .aggregate ? entry.entries : nil,
+                                 children: children, safety: .protectedReadOnly)
             }
             return visit(self, url: URL(fileURLWithPath: path, isDirectory: true), depth: 0)
         }

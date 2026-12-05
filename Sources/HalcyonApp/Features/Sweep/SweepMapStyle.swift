@@ -85,6 +85,12 @@ struct SweepTileLabel: Equatable {
         case size
         case none
     }
+    enum NameDisplay: Equatable {
+        case complete(String)
+        case truncated(String)
+        case none
+    }
+
 
     /// Which side of the text gives way to the corner mark.
     enum Clearance: Equatable {
@@ -130,7 +136,6 @@ struct SweepTileLabel: Equatable {
     static let padding: CGFloat = 7
     static let badgeReserve: CGFloat = 20
     static let badgeHeight: CGFloat = 22
-    private static let nameWidth: CGFloat = 44
     private static let sizeWidth: CGFloat = 34
     private static let twoLineHeight: CGFloat = 42
     private static let oneLineHeight: CGFloat = 22
@@ -153,45 +158,124 @@ struct SweepTileLabel: Equatable {
         return label
     }
 
-    static func layout(for size: CGSize, reservesBadge: Bool) -> Self {
-        let fullWidth = size.width - padding * 2
-        let besideBadge = fullWidth - (reservesBadge ? badgeReserve : 0)
-        let belowBadge = size.height - (reservesBadge ? badgeHeight : 0)
+    static func tileName(for node: SweepNode) -> String {
+        let name = node.displayName
+        guard node.kind == .package,
+              (name as NSString).pathExtension.lowercased() == "app"
+        else { return name }
+        return (name as NSString).deletingPathExtension
+    }
+
+    /// Uses grapheme clusters for the minimum prefix and the same measured font as the label.
+    static func nameDisplay(for name: String, width: CGFloat, font: NSFont) -> NameDisplay {
+        guard width > 0, !name.isEmpty else { return .none }
+        if (name as NSString).size(withAttributes: [.font: font]).width <= width {
+            return .complete(name)
+        }
+
+        let characters = Array(name)
+        let minimumPrefixCount = min(8, characters.count)
+        guard characters.count > minimumPrefixCount else { return .none }
+        for count in stride(from: characters.count - 1, through: minimumPrefixCount, by: -1) {
+            let candidate = String(characters[..<count]) + "…"
+            if (candidate as NSString).size(withAttributes: [.font: font]).width <= width {
+                return .truncated(candidate)
+            }
+        }
+        return .none
+    }
+
+    private static func namePointSize(_ prominence: Prominence) -> CGFloat {
+        switch prominence {
+        case .standard: 12
+        case .large: 14
+        case .hero: 17
+        }
+    }
+
+    private static func nameLineWidth(
+        for size: CGSize, reservesBadge: Bool, prominence: Prominence, hasOwner: Bool
+    ) -> CGFloat {
+        let inset = prominence == .standard ? padding : 10
+        let available = max(0, size.width - inset * 2 - (reservesBadge ? badgeReserve : 0))
+        return max(0, available - (hasOwner && available >= 64 ? 19 : 0))
+    }
+
+    private static func canDisplayName(_ name: String?, width: CGFloat, font: NSFont) -> Bool {
+        nameDisplay(for: name ?? "abcdefgh", width: width, font: font) != .none
+    }
+
+    static func layout(
+        for size: CGSize, reservesBadge: Bool, name: String? = nil, hasOwner: Bool = false
+    ) -> Self {
+        layout(
+            for: size, reservesBadge: reservesBadge, name: name, hasOwner: hasOwner,
+            prominence: prominence(for: size))
+    }
+
+    private static func layout(
+        for size: CGSize, reservesBadge: Bool, name: String?, hasOwner: Bool, prominence: Prominence
+    ) -> Self {
         let clearance: Clearance = reservesBadge ? .trailing : .none
-        if besideBadge >= nameWidth, size.height >= twoLineHeight {
+        let pairFont = NSFont.systemFont(ofSize: namePointSize(prominence), weight: .semibold)
+        let pairWidth = nameLineWidth(
+            for: size, reservesBadge: reservesBadge, prominence: prominence, hasOwner: hasOwner)
+        if size.height >= twoLineHeight, canDisplayName(name, width: pairWidth, font: pairFont) {
             return Self(content: .nameAndSize, clearance: clearance)
         }
-        if reservesBadge, fullWidth >= nameWidth, belowBadge >= twoLineHeight {
+
+        let belowBadge = size.height - (reservesBadge ? badgeHeight : 0)
+        let belowPairWidth = nameLineWidth(
+            for: size, reservesBadge: false, prominence: prominence, hasOwner: hasOwner)
+        if reservesBadge, belowBadge >= twoLineHeight,
+           canDisplayName(name, width: belowPairWidth, font: pairFont) {
             return Self(content: .nameAndSize, clearance: .top)
         }
-        if besideBadge >= nameWidth, size.height >= oneLineHeight {
+
+        let nameFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let sideNameWidth = nameLineWidth(
+            for: size, reservesBadge: reservesBadge, prominence: .standard, hasOwner: false)
+        if size.height >= oneLineHeight, canDisplayName(name, width: sideNameWidth, font: nameFont) {
             return Self(content: .name, clearance: clearance)
         }
-        if besideBadge >= sizeWidth, size.height >= oneLineHeight {
+
+        let sideSizeWidth = max(0, size.width - padding * 2 - (reservesBadge ? badgeReserve : 0))
+        if sideSizeWidth >= sizeWidth, size.height >= oneLineHeight {
             return Self(content: .size, clearance: clearance)
         }
-        if reservesBadge, fullWidth >= sizeWidth, belowBadge >= oneLineHeight {
+        let belowSizeWidth = max(0, size.width - padding * 2)
+        if reservesBadge, belowSizeWidth >= sizeWidth, belowBadge >= oneLineHeight {
             return Self(content: .size, clearance: .top)
         }
         return Self(content: .none, clearance: .none)
     }
 
     /// A warning mark always stays in the corner. When it would push the name off a narrow tile,
-    /// the text drops below the marks instead of beside them.
-    static func layout(for size: CGSize, selectionMark: Bool, warningMark: Bool) -> Self {
-        var label = markedLayout(for: size, selectionMark: selectionMark, warningMark: warningMark)
+    /// the text drops below the marks instead of losing a readable name.
+    static func layout(
+        for size: CGSize, selectionMark: Bool, warningMark: Bool,
+        name: String? = nil, hasOwner: Bool = false
+    ) -> Self {
+        var label = markedLayout(
+            for: size, selectionMark: selectionMark, warningMark: warningMark,
+            name: name, hasOwner: hasOwner)
         if label.content == .nameAndSize { label.prominence = prominence(for: size) }
         return label
     }
 
-    private static func markedLayout(for size: CGSize, selectionMark: Bool, warningMark: Bool) -> Self {
+    private static func markedLayout(
+        for size: CGSize, selectionMark: Bool, warningMark: Bool, name: String?, hasOwner: Bool
+    ) -> Self {
         let extra = selectionMark && warningMark ? badgeReserve : 0
+        let tileProminence = prominence(for: size)
         let beside = layout(
             for: CGSize(width: max(0, size.width - extra), height: size.height),
-            reservesBadge: selectionMark || warningMark)
+            reservesBadge: selectionMark || warningMark, name: name, hasOwner: hasOwner,
+            prominence: tileProminence)
         guard warningMark else { return beside }
         let below = layout(
-            for: CGSize(width: size.width, height: max(0, size.height - badgeHeight)), reservesBadge: false)
+            for: CGSize(width: size.width, height: max(0, size.height - badgeHeight)),
+            reservesBadge: false, name: name, hasOwner: hasOwner, prominence: tileProminence)
         if beside.content != .nameAndSize, below.content == .nameAndSize {
             return Self(content: .nameAndSize, clearance: .top)
         }
@@ -201,17 +285,25 @@ struct SweepTileLabel: Equatable {
         return beside
     }
 
-    /// Nested previews use smaller type, carry no corner mark and need less room.
-    static func previewContent(for size: CGSize) -> Content {
-        let width = size.width - 10
-        if width >= 40, size.height >= 34 { return .nameAndSize }
-        if width >= 40, size.height >= 18 { return .name }
+    /// Nested previews use smaller type and the same minimum-readable-name rule as full tiles.
+    static func previewContent(
+        for size: CGSize, name: String, reservesSelection: Bool = false
+    ) -> Content {
+        let width = max(0, size.width - 10 - (reservesSelection ? 14 : 0))
+        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let showsName = nameDisplay(for: name, width: width, font: font) != .none
+        if showsName, size.height >= 34 { return .nameAndSize }
+        if size.height >= 18, showsName || width >= sizeWidth { return .name }
         return .none
     }
 }
 
 enum SweepTileGeometry {
     static let gap: CGFloat = 2
+    static let nestedPreviewMinimumTileWidth: CGFloat = 96
+    static let nestedPreviewMinimumTileHeight: CGFloat = 64
+    static let nestedPreviewMinimumContentWidth: CGFloat = 64
+    static let nestedPreviewMinimumContentHeight: CGFloat = 40
 
     static func cornerRadius(for size: CGSize) -> CGFloat {
         min(6, max(2, min(size.width, size.height) / 5))

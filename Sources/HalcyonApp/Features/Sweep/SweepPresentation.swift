@@ -140,11 +140,19 @@ extension SweepSafety {
 extension SweepNode {
     var displayName: String {
         if case .aggregate = id {
-            return itemCount == 0
-                ? String(localized: "其余项目")
-                : String(localized: "其余 \(itemCount) 项", locale: SweepFormat.pluralLocale())
+            guard let directItemCount, directItemCount > 0 else {
+                return String(localized: "其余项目")
+            }
+            return String(localized: "其余 \(directItemCount) 项", locale: SweepFormat.pluralLocale())
         }
         return name.isEmpty ? String(localized: "未命名项目") : name
+    }
+    /// Secondary to the 「其余 N 项」 title: everything inside, counted recursively.
+    var aggregateContentsDescription: String? {
+        guard case .aggregate = id,
+              let directItemCount,
+              itemCount > directItemCount else { return nil }
+        return String(localized: "内含 \(SweepFormat.count(itemCount)) 项")
     }
     /// The parent directory is the shortest useful clue when a group contains duplicate names.
     var locationHint: String? {

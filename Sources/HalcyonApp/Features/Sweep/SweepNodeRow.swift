@@ -43,18 +43,22 @@ struct SweepNodeRow: View {
         let sizeLabel = SweepFormat.size(node.usage, isComplete: node.isComplete)
         let isSelected = selectionState == .selected
         let isRemoved = selectionState == .removed
-        let metadata = makeMetadata(explanation: explanation)
+        let aggregateContentsDescription = node.aggregateContentsDescription
+        let metadata = makeMetadata(
+            explanation: explanation, aggregateContentsDescription: aggregateContentsDescription)
         let locationMetadata = showsLocationHint
             ? [node.locationScopeLabel, node.locationHint].compactMap { $0 }.joined(separator: " · ")
             : ""
         let metadataLine = isCompact
-            ? locationMetadata
+            ? [aggregateContentsDescription, locationMetadata]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             : (locationMetadata.isEmpty ? metadata : "\(metadata) · \(locationMetadata)")
         let share = SweepRowMetrics.share(of: node.allocated, in: referenceAllocated)
         let shareText = SweepRowMetrics.shareText(share) ?? "—"
         let canShowChevron = canNavigateNow && node.isDrillable
         let accessibilityValue = makeAccessibilityValue(
             sizeLabel: sizeLabel, shareText: share == nil ? nil : shareText,
+            aggregateContentsDescription: aggregateContentsDescription,
             explanation: explanation, explanationText: explanationText)
         let rowHint = makeRowHint(
             isSelected: isSelected, explanation: explanation, explanationText: explanationText)
@@ -124,14 +128,16 @@ struct SweepNodeRow: View {
                         .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
                         .accessibilityLabel(sizeLabel.accessibilityText)
 
-                    Text(shareText)
-                        .font(SweepRowMetrics.shareFont)
-                        .foregroundStyle(contrast == .increased
-                            ? DesignTokens.Colors.textSecondary
-                            : DesignTokens.Colors.textTertiary)
-                        .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
-                        .accessibilityHidden(true)
-
+                    VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
+                        Text(shareText)
+                            .font(SweepRowMetrics.shareFont)
+                            .foregroundStyle(contrast == .increased
+                                ? DesignTokens.Colors.textSecondary
+                                : DesignTokens.Colors.textTertiary)
+                        SweepShareBar(share: share, largest: largestShare, tint: rowTint)
+                    }
+                    .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
+                    .accessibilityHidden(true)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -155,19 +161,14 @@ struct SweepNodeRow: View {
         .frame(maxWidth: .infinity)
         .frame(height: isCompact ? SweepRowMetrics.compactHeight : SweepRowMetrics.regularHeight)
         .background {
-            ZStack {
-                SweepShareWash(
-                    share: share, largest: largestShare, tint: rowTint,
-                    isEmphasized: isHovering || isHighlighted)
-                if isHovering || isHighlighted {
-                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                        .fill(contrast == .increased
-                            ? DesignTokens.Colors.pressFill
-                            : DesignTokens.Colors.hoverFill)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .fill(isHovering || isHighlighted
+                    ? (contrast == .increased
+                        ? DesignTokens.Colors.pressFill
+                        : DesignTokens.Colors.hoverFill)
+                    : Color.clear)
         }
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
         .onHover { hovering in
             withAnimation(DesignTokens.Motion.animation(
                 for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
@@ -288,16 +289,6 @@ struct SweepNodeRow: View {
     private var rowIcon: some View {
         nodeIcon
             .frame(width: 18, height: 18)
-            .overlay(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(rowTint)
-                    .frame(width: 7, height: 7)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .strokeBorder(DesignTokens.Colors.surface, lineWidth: 1)
-                    }
-                    .accessibilityHidden(true)
-            }
     }
 
     @ViewBuilder
@@ -314,22 +305,31 @@ struct SweepNodeRow: View {
         }
     }
 
-    private func makeMetadata(explanation: SweepSelectionExplanation?) -> String {
-        if let explanation, explanation.kind != .scanPreview { return explanation.title }
+    private func makeMetadata(
+        explanation: SweepSelectionExplanation?,
+        aggregateContentsDescription: String?
+    ) -> String {
         var parts: [String] = []
-        if let owner = node.owner { parts.append(owner.name) }
-        parts.append(node.category.title)
+        if let explanation, explanation.kind != .scanPreview {
+            parts.append(explanation.title)
+        } else {
+            if let owner = node.owner { parts.append(owner.name) }
+            parts.append(node.category.title)
+        }
+        if let aggregateContentsDescription { parts.append(aggregateContentsDescription) }
         return parts.joined(separator: " · ")
     }
 
     private func makeAccessibilityValue(
         sizeLabel: SweepSizeLabel,
         shareText: String?,
+        aggregateContentsDescription: String?,
         explanation: SweepSelectionExplanation?,
         explanationText: String
     ) -> String {
         var parts = [sizeLabel.accessibilityText]
         if let shareText { parts.append("\(String(localized: "占比")) \(shareText)") }
+        if let aggregateContentsDescription { parts.append(aggregateContentsDescription) }
         if node.safety == .resetsApplicationState { parts.append(String(localized: "会重置应用状态")) }
         if explanation == nil, node.isTrashOnly { parts.append(String(localized: "只能移入废纸篓，不能直接删除")) }
         if explanation != nil { parts.append(explanationText) }

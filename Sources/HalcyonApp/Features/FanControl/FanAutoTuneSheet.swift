@@ -374,7 +374,8 @@ struct FanAutoTuneContent: View {
                     placeholder: String(localized: "曲线名称"),
                     text: $name,
                     accessibilityLabel: String(localized: "曲线名称"),
-                    accessibilityHint: String(localized: "保存后只加入曲线列表，不会自动应用。"))
+                    accessibilityHint: String(localized: "保存后只加入曲线列表，不会自动应用。"),
+                    takesInitialFocus: false)
                     .frame(minWidth: 160, maxWidth: .infinity)
                 HStack(spacing: 8) {
                     Button(String(localized: "保存为曲线")) {
