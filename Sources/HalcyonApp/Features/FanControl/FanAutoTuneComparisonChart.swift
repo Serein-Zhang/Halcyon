@@ -31,6 +31,11 @@ struct FanAutoTuneComparisonChart: View {
             chart
                 .frame(height: 190)
             legend
+            Text(String(localized: "0% 为风扇最低转速，100% 为最高转速。"))
+                .font(Self.labelFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
