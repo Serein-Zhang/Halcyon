@@ -165,7 +165,19 @@ struct FanAutoTuneCalibrationPanel: View {
     }
 
     private func finishedContent(_ result: FanCalibrationResult) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+        let recommendationUsed = result.recommendationCoolingSpan != nil
+        let recommendationStatus: String
+        if recommendationUsed {
+            recommendationStatus = String(localized: "本次校准已用于曲线建议，不会自动保存或应用。")
+        } else if let coolingSpan = result.coolingSpan, coolingSpan.isFinite {
+            recommendationStatus = String(
+                localized: "未测得高速档比低速档更凉，未纳入曲线建议；继续使用历史建议。")
+        } else {
+            recommendationStatus = String(
+                localized: "无法比较高速档与低速档的均温差，未纳入曲线建议；继续使用历史建议。")
+        }
+
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
             Text(coolingSummary(for: result))
                 .font(DesignTokens.TypeSize.cardReadoutFont)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -188,11 +200,13 @@ struct FanAutoTuneCalibrationPanel: View {
                 String(localized: "已交回校准前的风扇模式。"),
                 symbol: "arrow.uturn.backward")
             detailRow(
-                String(localized: "本次测量已用于曲线建议，不会自动保存或应用。"),
-                symbol: "checkmark.circle.fill", tint: DesignTokens.Colors.statusNormal)
+                recommendationStatus,
+                symbol: recommendationUsed ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                tint: recommendationUsed
+                    ? DesignTokens.Colors.statusNormal
+                    : DesignTokens.Colors.statusAttention)
         }
     }
-
     private func stoppedContent(_ reason: FanCalibrationStop) -> some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
             Text(stopDescription(reason))
@@ -309,18 +323,20 @@ struct FanAutoTuneCalibrationPanel: View {
 
     private func coolingSummary(for result: FanCalibrationResult) -> String {
         guard let coolingSpan = result.coolingSpan, coolingSpan.isFinite else {
-            return String(localized: "无法比较最低与最高风扇转速下的温度变化。")
+            return String(localized: "无法比较低速档与高速档的均温差。")
         }
         let displayedChange = unit.value(fromCelsius: coolingSpan) - unit.value(fromCelsius: 0)
         let amount =
             "\(DisplayFormat.number(abs(displayedChange), fractionDigits: 1)) \(unit.symbol)"
         if displayedChange > 0 {
-            return String(localized: "从最低转速升至最高转速，温度下降约 \(amount)。")
+            return String(
+                localized: "低速档与高速档的均温相差约 \(amount)；高速档测得更凉。")
         }
         if displayedChange < 0 {
-            return String(localized: "从最低转速升至最高转速，期间温度上升约 \(amount)。")
+            return String(
+                localized: "低速档与高速档的均温相差约 \(amount)；高速档测得更热。")
         }
-        return String(localized: "从最低转速升至最高转速，温度基本持平。")
+        return String(localized: "低速档与高速档的均温基本持平。")
     }
 
     private func stopColor(for reason: FanCalibrationStop) -> Color {

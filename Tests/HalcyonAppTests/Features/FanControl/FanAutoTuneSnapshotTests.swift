@@ -127,7 +127,7 @@ struct FanAutoTuneSnapshots {
             comparison: comparison, usedArchive: false, calibration: calibration,
             calibrationRefusal: nil, curves: [], unit: .celsius,
             actions: FanAutoTuneActions(
-                startCalibration: {}, stopCalibration: {}, save: { _ in false }, close: {}))
+                startCalibration: {}, stopCalibration: {}, save: { _ in false }, close: {}, quit: {}))
     }
 
     private func requireProposal(_ outcome: FanAutoTuneOutcome) throws -> FanAutoTuneProposal {

@@ -190,15 +190,16 @@ private func tunerTestLoadPercent(calibration: FanCalibrationResult?) -> Double?
     let baseline = tunerTestLoadPercent(calibration: nil)
     let smallCooling = tunerTestLoadPercent(calibration: tunerTestCalibration(coolingSpan: 1))
     let largeCooling = tunerTestLoadPercent(calibration: tunerTestCalibration(coolingSpan: 30))
-    let negativeCooling = tunerTestLoadPercent(calibration: tunerTestCalibration(coolingSpan: -5))
+    let negativeCooling = tunerTestLoadPercent(calibration: tunerTestCalibration(coolingSpan: -2))
+    let zeroCooling = tunerTestLoadPercent(calibration: tunerTestCalibration(coolingSpan: 0))
 
-    guard let baseline, let smallCooling, let largeCooling, let negativeCooling else {
+    guard let baseline, let smallCooling, let largeCooling, let negativeCooling, let zeroCooling else {
         Issue.record("有效证据应能计算负载点")
         return
     }
 
     #expect(largeCooling > baseline)
     #expect(smallCooling < baseline)
-    #expect(negativeCooling < baseline)
-    #expect(smallCooling == negativeCooling)
+    #expect(negativeCooling == baseline)
+    #expect(zeroCooling == baseline)
 }

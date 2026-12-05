@@ -58,7 +58,7 @@ struct FanAutoTuneSheetSnapshotTests {
         let appearanceName: NSAppearance.Name = isDark ? .darkAqua : .aqua
         let colorScheme: ColorScheme = isDark ? .dark : .light
         let target = NSSize(width: 820, height: 900)
-        let rootView = FanAutoTuneSheet(makeController: controller)
+        let rootView = FanAutoTuneSheet(makeController: controller, onQuit: {})
             .environment(\.colorScheme, colorScheme)
             .defaultAppStorage(defaults)
             .frame(width: target.width, height: target.height, alignment: .topLeading)

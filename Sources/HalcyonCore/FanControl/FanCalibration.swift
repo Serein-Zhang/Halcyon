@@ -166,6 +166,12 @@ package struct FanCalibration: Sendable {
         return .hold
     }
 
+    /// Stops immediately when the helper explicitly rejects an applied calibration target.
+    package mutating func helperRejectedControl() -> FanCalibrationCommand {
+        guard status.isRunning else { return .hold }
+        return stop(.controlLost)
+    }
+
     package mutating func cancel() -> FanCalibrationCommand {
         guard status.isRunning else { return .hold }
         return stop(.cancelled)

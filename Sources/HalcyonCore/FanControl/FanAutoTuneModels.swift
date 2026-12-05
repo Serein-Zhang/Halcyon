@@ -25,7 +25,7 @@ package enum FanAutoTunePreference: String, CaseIterable, Codable, Identifiable,
     package var detail: String {
         switch self {
         case .quiet: String(localized: "风扇晚一点转起来，负载时也压低转速；满速点保持在安全范围内。")
-        case .balanced: String(localized: "参考本机平时的温度和系统自动时的转速，兼顾安静和温度。")
+        case .balanced: String(localized: "参考本机平时的温度和实测转速，兼顾安静和温度。")
         case .cool: String(localized: "风扇早一点转起来，负载时转得更快，换取更低的温度。")
         }
     }
@@ -121,14 +121,20 @@ package struct FanCalibrationResult: Equatable, Sendable {
         self.duration = duration
     }
 
-    /// How much cooler the lowest-fraction step ran than the highest-fraction one, in °C. Negative
-    /// when the load rose during calibration; nil without two distinct fractions.
+    /// Low-speed mean temperature minus high-speed mean temperature, in °C. Negative
+    /// values indicate that the high-speed step averaged warmer, not why it did so.
     package var coolingSpan: Double? {
         guard let low = measurements.min(by: { $0.fraction < $1.fraction }),
             let high = measurements.max(by: { $0.fraction < $1.fraction }),
             high.fraction > low.fraction
         else { return nil }
         return low.celsius - high.celsius
+    }
+
+    /// Only a finite, positive cooling effect can justify adjusting the historical recommendation.
+    package var recommendationCoolingSpan: Double? {
+        guard let coolingSpan, coolingSpan.isFinite, coolingSpan > 0 else { return nil }
+        return coolingSpan
     }
 }
 
