@@ -33,7 +33,8 @@ struct SweepSelectionExplanation: Equatable {
         case .coveredByAncestor: Self(kind: .coveredByAncestor)
         case .removed: Self(kind: .removed)
         case .limitReached: Self(kind: .limitReached)
-        case .unavailable(.aggregate): Self(kind: node.children.isEmpty ? .scannerAggregate : .foldedRest)
+        case .unavailable(.aggregate):
+            Self(kind: node.children.isEmpty ? .scannerAggregate : .foldedRest)
         case .unavailable(.incomplete): Self(kind: .incomplete)
         case .unavailable(.preview): Self(kind: .scanPreview)
         case .unavailable(.protected): Self(kind: protectionKind(for: node))
@@ -43,10 +44,12 @@ struct SweepSelectionExplanation: Equatable {
     /// Whether the item is read-only for good, as opposed to unavailable for now.
     var isProtection: Bool {
         switch kind {
-        case .runningApplication, .systemLocation, .personalData, .containerFolder, .application, .specialFolder,
-             .protectedLocation:
+        case .runningApplication, .systemLocation, .personalData, .containerFolder, .application,
+            .specialFolder,
+            .protectedLocation:
             true
-        case .incomplete, .scannerAggregate, .foldedRest, .removed, .limitReached, .coveredByAncestor, .scanPreview:
+        case .incomplete, .scannerAggregate, .foldedRest, .removed, .limitReached,
+            .coveredByAncestor, .scanPreview:
             false
         }
     }
@@ -105,8 +108,9 @@ struct SweepSelectionExplanation: Equatable {
 
     var symbol: String {
         switch kind {
-        case .runningApplication: "app.badge"
-        case .systemLocation, .personalData, .containerFolder, .application, .specialFolder, .protectedLocation:
+        case .runningApplication, .systemLocation, .personalData, .containerFolder, .application,
+            .specialFolder,
+            .protectedLocation:
             "lock.fill"
         case .incomplete: "circle.dashed"
         case .scannerAggregate, .foldedRest: "square.grid.2x2"
@@ -118,20 +122,29 @@ struct SweepSelectionExplanation: Equatable {
     }
 
     private static let systemTrees: Set<String> = [
-        "system", "library", "bin", "sbin", "etc", "dev", "cores", "var", "usr", "volumesbackup", "private",
+        "system", "library", "bin", "sbin", "etc", "dev", "cores", "var", "usr", "volumesbackup",
+        "private",
     ]
     private static let specialNames: Set<String> = [
         ".trash", ".trashes", ".spotlight-v100", ".fseventsd", ".documentrevisions-v100",
         ".appledouble", ".appledesktop", ".temporaryitems",
     ]
     private static let personalLibraryTrees: Set<String> = [
-        "keychains", "mail", "messages", "safari", "accounts", "calendars", "cloudstorage", "mobile documents",
+        "keychains", "mail", "messages", "safari", "accounts", "calendars", "cloudstorage",
+        "mobile documents",
     ]
 
     /// Mirrors the scanner's path rules to name the kind of protection; anything else it marked
-    /// read-only (file flags, other reasons) keeps the general wording.
+    /// read-only (file flags, other reasons) keeps the general wording. The scanner marks every
+    /// ancestor of a running app as running too, so a location the path rules already name (system,
+    /// container, personal data) keeps that name; "running" only replaces the general wording.
     static func protectionKind(for node: SweepNode) -> Kind {
-        if node.protectionReason == .runningApplication { return .runningApplication }
+        let kind = pathProtectionKind(for: node)
+        return kind == .protectedLocation && node.protectionReason == .runningApplication
+            ? .runningApplication : kind
+    }
+
+    private static func pathProtectionKind(for node: SweepNode) -> Kind {
         guard let url = node.url else { return .protectedLocation }
         var parts = url.standardizedFileURL.path.split(separator: "/").map { $0.lowercased() }
         if parts.starts(with: ["system", "volumes", "data"]) { parts.removeFirst(3) }
@@ -143,7 +156,9 @@ struct SweepSelectionExplanation: Equatable {
         guard let first = parts.first else { return .containerFolder }
         if systemTrees.contains(first) { return .systemLocation }
         if first == "volumes" { return .containerFolder }
-        if ["users", "applications", "opt"].contains(first), parts.count == 1 { return .containerFolder }
+        if ["users", "applications", "opt"].contains(first), parts.count == 1 {
+            return .containerFolder
+        }
         if first == "users" {
             if parts.count == 2 { return .containerFolder }
             if parts.count >= 3, parts[2] == "library" {

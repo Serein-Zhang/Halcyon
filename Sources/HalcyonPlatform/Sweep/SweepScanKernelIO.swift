@@ -399,8 +399,13 @@ extension SweepScanKernel {
                     }
                     if let top { lane.addProgress(summary, top: top) }
                     if retained.count == Self.childrenLimit, let last = retained.last {
-                        guard before(last) else { omitted.merge(summary); return job.bucket }
+                        guard before(last) else {
+                            omitted.merge(summary)
+                            omitted.addEntries(1)
+                            return job.bucket
+                        }
                         omitted.merge(retained.removeLast().1)
+                        omitted.addEntries(1)
                     }
                     var lower = 0
                     var upper = retained.count

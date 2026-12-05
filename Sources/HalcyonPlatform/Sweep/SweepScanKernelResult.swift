@@ -174,6 +174,7 @@ extension SweepScanKernel {
                                    reason: dropped.running ? .runningApplication : nil, trashOnly: dropped.trashOnly)
                 entry.otherUsage = dropped.usage
                 entry.otherItems = dropped.items
+                entry.otherEntries = dropped.entries
                 entry.otherIncomplete = dropped.incomplete || detached
                 entry.otherHasSize = dropped.hasSize
             }

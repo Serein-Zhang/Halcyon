@@ -266,13 +266,15 @@ struct SweepGroupRow: View {
                             .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
                             .accessibilityLabel(groupSizeAccessibility)
 
-                        Text(groupShareLabel ?? "—")
-                            .font(SweepRowMetrics.shareFont)
-                            .foregroundStyle(groupShareLabel == nil
-                                ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
-                            .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
-                            .accessibilityHidden(true)
-
+                        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
+                            Text(groupShareLabel ?? "—")
+                                .font(SweepRowMetrics.shareFont)
+                                .foregroundStyle(groupShareLabel == nil
+                                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
+                            SweepShareBar(share: groupShare, largest: largestShare, tint: tint)
+                        }
+                        .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
+                        .accessibilityHidden(true)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -301,19 +303,13 @@ struct SweepGroupRow: View {
                 onHoverChange(hovering)
             }
             .background {
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                        .fill(
-                            isHovering || isHighlighted
-                                ? (contrast == .increased ? DesignTokens.Colors.pressFill : DesignTokens.Colors.hoverFill)
-                                : Color.clear)
-                    SweepShareWash(
-                        share: groupShare, largest: largestShare, tint: tint,
-                        isEmphasized: isHovering || isHighlighted)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .fill(isHovering || isHighlighted
+                        ? (contrast == .increased
+                            ? DesignTokens.Colors.pressFill
+                            : DesignTokens.Colors.hoverFill)
+                        : Color.clear)
             }
-
             if isExpanded {
                 LazyVStack(spacing: DesignTokens.Spacing.x1) {
                     ForEach(group.nodes) { node in

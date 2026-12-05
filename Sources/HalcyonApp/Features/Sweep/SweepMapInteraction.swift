@@ -287,15 +287,26 @@ enum SweepMapCompaction {
         let folded = Array(tail)
         let members = folded + aggregates
         let usage = sum(members)
+        var directItemCount: Int? = folded.count
+        for aggregate in aggregates {
+            guard let aggregateCount = aggregate.directItemCount,
+                  let accumulatedCount = directItemCount else {
+                directItemCount = nil
+                break
+            }
+            let (count, overflow) = accumulatedCount.addingReportingOverflow(max(0, aggregateCount))
+            directItemCount = overflow ? .max : count
+        }
         let rest = SweepNode(
             id: .aggregate(parent: parent), name: "", kind: .aggregate,
             usage: SweepUsage(allocated: usage.allocated, logical: usage.logical),
             isComplete: members.allSatisfy(\.isComplete),
-            // Same measure as the scanner's own aggregate: every item inside, counted recursively.
+            // Keep recursive item counts separate from the number of direct entries.
             itemCount: members.reduce(0) { total, node in
                 let sum = total.addingReportingOverflow(max(0, node.itemCount))
                 return sum.overflow ? .max : sum.partialValue
             },
+            directItemCount: directItemCount,
             children: members, category: .other, safety: .protectedReadOnly)
         let drawn = Array(measured[..<foldStart]) + [rest]
         return SweepLevelLayout(mapItems: drawn.sorted(by: isLarger), folded: folded, undrawn: undrawn)

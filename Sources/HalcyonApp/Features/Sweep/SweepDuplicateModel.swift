@@ -84,19 +84,20 @@ extension SweepFeaturesModel {
         let mailbox = SweepDuplicateProgressMailbox()
         duplicatePhase = .scanning(SweepDuplicateProgress(stage: .enumerating))
 
-        let scanTask = Task.detached(priority: .utility) {
+        let scanTask = Task.detached(priority: .utility) { () -> (SweepDuplicateReport, SweepDuplicateSelection)? in
             defer { mailbox.finish() }
-            return SweepDuplicateScanner.scan(
+            guard let report = SweepDuplicateScanner.scan(
                 root: root,
                 home: home,
                 options: options,
                 progress: { progress in mailbox.report(progress) },
                 isCancelled: { mailbox.isCancelled }
-            )
+            ), !mailbox.isCancelled else { return nil }
+            return (report, SweepDuplicateSelection(report: report))
         }
 
         duplicateTask = Task { @MainActor [weak self] in
-            let report = await withTaskCancellationHandler {
+            let output = await withTaskCancellationHandler {
                 while !Task.isCancelled && !mailbox.isFinished {
                     do {
                         try await Task.sleep(nanoseconds: 100_000_000)
@@ -128,12 +129,12 @@ extension SweepFeaturesModel {
             guard let self,
                   self.duplicateGeneration == generation,
                   self.duplicateResultID == result.id else { return }
-            guard !Task.isCancelled, let report else {
+            guard !Task.isCancelled, let (report, selection) = output else {
                 self.duplicatePhase = .cancelled
                 return
             }
             self.duplicateReport = report
-            self.duplicateSelection = SweepDuplicateSelection(report: report)
+            self.duplicateSelection = selection
             self.duplicateOutcome = nil
             self.duplicatePhase = .finished
         }
@@ -174,50 +175,23 @@ extension SweepFeaturesModel {
         duplicateSelection = selection
     }
 
+    func duplicateRemovalBatch(model: SweepViewModel) -> SweepDuplicateRemovalBatch? {
+        duplicateSelection?.removalBatch(limit: Self.batchLimit, isRemoved: model.isRemoved)
+    }
 
     /// 仅将复核并注册接受的重复文件节点交给清理服务；每批最多使用清理服务的注册上限。
     func runDuplicateCleanup(model: SweepViewModel, service: any SweepService) async {
         guard case .finished = duplicatePhase,
-              let report = duplicateReport,
-              let selection = duplicateSelection,
+              !model.isBusy,
               let scanID = duplicateResultID,
-              model.scanResult?.id == scanID else { return }
+              model.scanResult?.id == scanID,
+              let batch = duplicateRemovalBatch(model: model) else { return }
 
-        var plan: [(groupID: String, keeper: SweepDuplicateFile, files: [SweepDuplicateFile])] = []
-        var initialSkipped = 0
-        var plannedCount = 0
-        for group in report.groups {
-            let candidates = group.files.filter {
-                selection.isMarkedForRemoval($0.url, in: group.id) && !model.isRemoved($0.url)
-            }
-            guard !candidates.isEmpty else { continue }
-
-            let selectedKeeper = selection.keeper(in: group.id).flatMap { keeperURL in
-                group.files.first { $0.url.standardizedFileURL == keeperURL.standardizedFileURL }
-            }
-            let keeper: SweepDuplicateFile?
-            if let selectedKeeper, !model.isRemoved(selectedKeeper.url) {
-                keeper = selectedKeeper
-            } else {
-                keeper = group.files.first {
-                    !model.isRemoved($0.url) && !selection.isMarkedForRemoval($0.url, in: group.id)
-                }
-            }
-            guard let keeper else {
-                initialSkipped += candidates.count
-                continue
-            }
-
-            let capacity = max(0, Self.batchLimit - plannedCount)
-            let batchFiles = Array(candidates.prefix(capacity))
-            initialSkipped += candidates.count - batchFiles.count
-            guard !batchFiles.isEmpty else { continue }
-            plan.append((groupID: group.id, keeper: keeper, files: batchFiles))
-            plannedCount += batchFiles.count
-        }
+        let initialSkipped = batch.unavailableCount
+        let plannedCount = batch.fileCount
         duplicatePhase = .cleaning
 
-        guard !plan.isEmpty else {
+        guard !batch.groups.isEmpty else {
             duplicateOutcome = SweepWorkspaceOutcome(
                 trashedCount: 0, failedCount: 0, skippedCount: initialSkipped,
                 reclaimedBytes: 0, errorMessage: nil, undoReceipt: nil)
@@ -229,7 +203,7 @@ extension SweepFeaturesModel {
         let mailbox = SweepDuplicateProgressMailbox()
         let verificationTask = Task.detached(priority: .userInitiated) {
             SweepDuplicateVerifier.verify(
-                plan, options: options, isCancelled: { mailbox.isCancelled })
+                batch.groups, options: options, isCancelled: { mailbox.isCancelled })
         }
         let verified = await withTaskCancellationHandler {
             await verificationTask.value

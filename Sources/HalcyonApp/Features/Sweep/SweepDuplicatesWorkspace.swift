@@ -189,19 +189,26 @@ private struct SweepDuplicatesWorkspaceContent: View {
         Group {
             if report.groups.isEmpty {
                 emptyResult(report)
-            } else if let selection = features.duplicateSelection {
-                let removalFiles = selection.filesToRemove(
-                    in: report, isRemoved: { model.isRemoved($0) })
-                let reclaimableBytes = selection.reclaimableBytes(
-                    in: report, isRemoved: { model.isRemoved($0) })
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
-                    summaryCard(
-                        report: report,
-                        selectedFileCount: removalFiles.count,
-                        reclaimableBytes: reclaimableBytes)
-                    groupRows(report)
-                    selectionFooter(
-                        selectedFileCount: removalFiles.count, reclaimableBytes: reclaimableBytes)
+            } else if let batch = features.duplicateRemovalBatch(model: model) {
+                LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    summaryCard(report: report, batch: batch)
+                        .padding(.bottom, DesignTokens.Spacing.x2)
+
+                    ForEach(report.groups.prefix(displayedGroupLimit)) { group in
+                        SweepDuplicateGroupRow(group: group, model: model, features: features)
+                    }
+
+                    if report.groups.count > displayedGroupLimit {
+                        Button(String(localized: "显示更多")) {
+                            displayedGroupLimit = min(
+                                displayedGroupLimit + 100, report.groups.count)
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.top, DesignTokens.Spacing.x1)
+                    }
+
+                    selectionFooter(batch: batch)
+                        .padding(.top, DesignTokens.Spacing.x2)
                 }
             }
         }
@@ -237,20 +244,20 @@ private struct SweepDuplicatesWorkspaceContent: View {
     }
 
     private func summaryCard(
-        report: SweepDuplicateReport, selectedFileCount: Int, reclaimableBytes: Int64
+        report: SweepDuplicateReport, batch: SweepDuplicateRemovalBatch
     ) -> some View {
-        let readout = selectedFileCount > 0 ? byteReadout(for: reclaimableBytes) : nil
+        let readout = byteReadout(for: batch.allocatedBytes)
         return DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "查找结果"), symbol: "doc.on.doc")
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                     DesignReadout(
-                        value: readout?.value,
-                        unit: readout?.unit,
+                        value: readout.value,
+                        unit: readout.unit,
                         size: DesignTokens.TypeSize.primaryReadout,
                         fit: .init(alignment: .leading, minimumScale: 0.8))
-                    Text(String(localized: "已勾选可回收"))
+                    Text(String(localized: "本批分配大小"))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
@@ -260,15 +267,18 @@ private struct SweepDuplicatesWorkspaceContent: View {
                         title: String(localized: "重复组"),
                         value: SweepFormat.count(report.groups.count))
                     summaryMetric(
-                        title: String(localized: "待移除文件"),
-                        value: SweepFormat.count(selectedFileCount))
+                        title: String(localized: "本批文件数"),
+                        value: SweepFormat.count(batch.fileCount))
                 }
 
-                if selectedFileCount > SweepFeaturesModel.batchLimit {
+                if batch.remainingCount > 0 {
+                    remainingBatchNote(batch.remainingCount)
+                }
+                if batch.unavailableCount > 0 {
                     cautionNote(
                         String(
                             localized:
-                                "本次只处理前 \(SweepFormat.count(SweepFeaturesModel.batchLimit)) 项。",
+                                "有 \(SweepFormat.count(batch.unavailableCount)) 个仍勾选的文件没有可用保留副本，暂不能移入废纸篓。",
                             locale: SweepFormat.pluralLocale()))
                 }
                 if report.groups.contains(where: \.mayShareStorage) {
@@ -289,32 +299,45 @@ private struct SweepDuplicatesWorkspaceContent: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: DesignTokens.Spacing.x2) {
-                    duplicateCleanupButton(selectedFileCount: selectedFileCount)
-
-                    Button(String(localized: "重新查找")) {
-                        features.startDuplicateScan(result: result)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesignTokens.Spacing.x2) {
+                        summaryActions(fileCount: batch.fileCount)
                     }
-                    .buttonStyle(SoftButtonStyle())
-                    .disabled(model.isBusy)
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                        summaryActions(fileCount: batch.fileCount)
+                    }
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func duplicateCleanupButton(selectedFileCount: Int) -> some View {
-        let isEnabled = !model.isBusy && selectedFileCount > 0
-        let button = Button(String(localized: "移入废纸篓")) {
+    private func summaryActions(fileCount: Int) -> some View {
+        duplicateCleanupButton(fileCount: fileCount)
+
+        Button(String(localized: "重新查找")) {
+            features.startDuplicateScan(result: result)
+        }
+        .buttonStyle(SoftButtonStyle())
+        .disabled(model.isBusy)
+    }
+
+    @ViewBuilder
+    private func duplicateCleanupButton(fileCount: Int) -> some View {
+        let isEnabled = !model.isBusy && fileCount > 0
+        let title = String(
+            localized: "移入废纸篓（\(SweepFormat.count(fileCount)) 个文件）",
+            locale: SweepFormat.pluralLocale())
+        let button = Button(title) {
             Task { await features.runDuplicateCleanup(model: model, service: service) }
         }
         if isEnabled {
             button.buttonStyle(PrimaryButtonStyle())
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             button.buttonStyle(SoftButtonStyle())
                 .disabled(true)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -353,38 +376,32 @@ private struct SweepDuplicatesWorkspaceContent: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func groupRows(_ report: SweepDuplicateReport) -> some View {
-        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            ForEach(report.groups.prefix(displayedGroupLimit)) { group in
-                SweepDuplicateGroupRow(group: group, model: model, features: features)
+    private func selectionFooter(batch: SweepDuplicateRemovalBatch) -> some View {
+        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
+            if batch.remainingCount > 0 {
+                remainingBatchNote(batch.remainingCount)
             }
-
-            if report.groups.count > displayedGroupLimit {
-                Button(String(localized: "显示更多")) {
-                    displayedGroupLimit = min(displayedGroupLimit + 100, report.groups.count)
+            HStack(spacing: DesignTokens.Spacing.x2) {
+                if batch.fileCount > 0 {
+                    Text(String(localized: "本批分配大小：\(SweepFormat.bytes(batch.allocatedBytes))"))
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
-                .buttonStyle(QuietButtonStyle())
-                .padding(.top, DesignTokens.Spacing.x1)
+                duplicateCleanupButton(fileCount: batch.fileCount)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
-    private func selectionFooter(selectedFileCount: Int, reclaimableBytes: Int64) -> some View {
-        let amount =
-            selectedFileCount > 0
-            ? SweepFormat.bytes(reclaimableBytes)
-            : String(localized: "—")
-        return HStack(spacing: DesignTokens.Spacing.x2) {
-            Spacer(minLength: 0)
-            Text(
-                String(
-                    localized: "已勾选 \(amount) · \(SweepFormat.count(selectedFileCount)) 个文件",
-                    locale: SweepFormat.pluralLocale())
-            )
-            .font(DesignTokens.TypeSize.metadataFont)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .lineLimit(1)
-            duplicateCleanupButton(selectedFileCount: selectedFileCount)
-        }
+
+    private func remainingBatchNote(_ count: Int) -> some View {
+        Text(
+            String(
+                localized: "仍有 \(SweepFormat.count(count)) 个勾选文件可在后续批次继续处理。",
+                locale: SweepFormat.pluralLocale())
+        )
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var stoppedCard: some View {

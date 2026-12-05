@@ -119,6 +119,13 @@ struct SweepDuplicateGroupRow: View {
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel(String(localized: "推荐保留项"))
     }
+    private var gitRepositoryMark: some View {
+        Text(String(localized: "Git 仓库"))
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel(String(localized: "位于 Git 仓库"))
+    }
     private func fileRow(_ file: SweepDuplicateFile) -> some View {
         let fileName = file.url.lastPathComponent
         let isKeeper = keeperURL == file.url
@@ -151,7 +158,8 @@ struct SweepDuplicateGroupRow: View {
                     : isKeeper
                         ? String(localized: "当前保留项")
                         : String(localized: "未选为保留项"))
-            .accessibilityHint(String(localized: "选择后该文件将成为保留项，其余副本标记为移入废纸篓"))
+            .accessibilityHint(
+                String(localized: "设为保留项后，本文件不再移除；原保留项仅在不位于 Git 仓库时会自动标记为移除。"))
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
@@ -160,6 +168,10 @@ struct SweepDuplicateGroupRow: View {
                         .foregroundStyle(isRemoved ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
                         .strikethrough(isRemoved)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    if file.isInGitWorkTree {
+                        gitRepositoryMark
+                    }
 
                     if isRecommended {
                         recommendationMark

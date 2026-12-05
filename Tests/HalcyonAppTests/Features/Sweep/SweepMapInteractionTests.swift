@@ -25,9 +25,12 @@ import Testing
                   usage: usage.map { SweepUsage(allocated: $0, logical: $0 * 2) }, safety: .safe)
     }
 
-    private func scannerAggregate(usage: Int64, count: Int, complete: Bool = false) -> SweepNode {
+    private func scannerAggregate(
+        usage: Int64, count: Int, directItemCount: Int? = nil, complete: Bool = false
+    ) -> SweepNode {
         SweepNode(id: .aggregate(parent: parentURL), name: "", kind: .aggregate,
-                  usage: SweepUsage(allocated: usage, logical: usage * 3), isComplete: complete, itemCount: count)
+                  usage: SweepUsage(allocated: usage, logical: usage * 3), isComplete: complete,
+                  itemCount: count, directItemCount: directItemCount)
     }
 
     @Test func neighborMovesInFourDirectionsAndStopsAtEdges() {
@@ -226,9 +229,36 @@ import Testing
         #expect(rest.kind == .aggregate)
         #expect(rest.children == [tinyFolder] + tinyFiles + [scanner])
         #expect(rest.itemCount == 26)
+        #expect(rest.directItemCount == nil)
         #expect(rest.usage == SweepUsage(allocated: 131, logical: 362))
         #expect(rest.isComplete == (folderComplete && scannerComplete))
         #expect(SweepMapCompaction.layout(for: level, in: compactSize) == layout)
+    }
+
+    @Test func compactionRestCountUsesDirectEntriesAndKeepsRecursiveTotal() throws {
+        let foldedFolderCount = 4
+        let smallFolders = (0..<foldedFolderCount).map { index in
+            let url = parentURL.appendingPathComponent("small-\(index)", isDirectory: true)
+            return folder(at: url, usage: 1, count: 2_000, children: [])
+        }
+        let largest = file("largest", usage: 100_000)
+        let scanner = scannerAggregate(usage: 100, count: 43_500, directItemCount: 15)
+        let level = folder(at: parentURL, usage: 100_104,
+                           children: [largest] + smallFolders + [scanner])
+        let layout = SweepMapCompaction.layout(for: level, in: compactSize)
+        let rest = try #require(layout.rest)
+        let expectedDirectCount = foldedFolderCount + 15
+
+        #expect(rest.directItemCount == expectedDirectCount)
+        #expect(rest.itemCount == foldedFolderCount * 2_000 + 43_500)
+        #expect(rest.displayName.contains(SweepFormat.count(expectedDirectCount)))
+        #expect(!rest.displayName.contains(SweepFormat.count(43_500)))
+    }
+
+    @Test func aggregateWithoutKnownDirectCountUsesGenericDisplayName() {
+        let aggregate = scannerAggregate(usage: 100, count: 43_500)
+
+        #expect(aggregate.displayName == String(localized: "其余项目"))
     }
 
     @Test func compactionKeepsSingleSmallMeasurableTileWithoutAggregate() {

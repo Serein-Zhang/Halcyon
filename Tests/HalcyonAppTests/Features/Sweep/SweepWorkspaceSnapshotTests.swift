@@ -42,6 +42,162 @@ struct SweepWorkspaceSnapshotTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_DUPLICATES_BATCH_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderBatchedDuplicateSnapshots() async throws {
+        let directory = URL(
+            fileURLWithPath: try #require(
+                ProcessInfo.processInfo.environment["HALCYON_SWEEP_DUPLICATES_BATCH_SNAPSHOT_DIR"]),
+            isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+
+        let fixture = try await Self.makeFixture()
+        let groups = Self.batchedDuplicateGroups()
+        let appearances: [(name: String, appearance: NSAppearance.Name, colorScheme: ColorScheme)] = [
+            ("light", .aqua, .light), ("dark", .darkAqua, .dark),
+        ]
+
+        for language in [SnapshotLanguage.chinese, .english] {
+            try language.rendering {
+                for appearance in appearances {
+                    let view = Self.workspaceView(
+                        for: .duplicateResults, fixture: fixture, duplicateGroups: groups)
+                    let languageName = language.rawValue == "en" ? "en" : "zh"
+                    let filename = "duplicates-batched-\(languageName)-\(appearance.name).png"
+                    try Self.render(
+                        view, appearance: appearance.appearance,
+                        colorScheme: appearance.colorScheme, service: fixture.service,
+                        to: directory.appendingPathComponent(filename))
+                }
+            }
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_DUPLICATE_SCROLL_BENCHMARK"] == "1"))
+    @MainActor
+    func measureDuplicateWorkspaceScrolling() async throws {
+        _ = NSApplication.shared
+        let fixture = try await Self.makeFixture()
+        let groups = Self.batchedDuplicateGroups(count: 1_641)
+        try #require(groups.count == 1_641)
+        let view = Self.workspaceView(
+            for: .duplicateResults, fixture: fixture, duplicateGroups: groups)
+        let target = NSSize(width: 900, height: 1_320)
+        let rootView = Self.workspaceRootView(
+            view, colorScheme: .light, service: fixture.service, target: target)
+        let (hosting, window) = Self.makeHostingWindow(
+            rootView: rootView, appearance: .aqua, target: target)
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        Self.prepareHostingLayout(hosting)
+        let scrollView = try #require(Self.scrollView(in: hosting))
+        scrollView.layoutSubtreeIfNeeded()
+        let clipView = scrollView.contentView
+        let documentView = try #require(scrollView.documentView)
+        clipView.layoutSubtreeIfNeeded()
+
+        let pageHeight = clipView.bounds.height
+        let minimumOriginY = documentView.frame.minY
+        let maxOriginY = max(minimumOriginY, documentView.frame.maxY - pageHeight)
+        let scrollRange = maxOriginY - minimumOriginY
+        let scrollStep = min(pageHeight * 0.2, scrollRange / 24)
+        try #require(pageHeight > 0)
+        try #require(scrollRange > 0)
+        try #require(scrollStep > 0.5)
+
+        clipView.scroll(
+            to: NSPoint(x: clipView.bounds.origin.x, y: minimumOriginY + scrollRange / 2))
+        scrollView.reflectScrolledClipView(clipView)
+        hosting.layoutSubtreeIfNeeded()
+
+        let sampleCount = 20
+        var layoutTimesMilliseconds: [Double] = []
+        layoutTimesMilliseconds.reserveCapacity(sampleCount)
+        var previousOriginY = clipView.bounds.origin.y
+        for index in 0..<sampleCount {
+            let direction: CGFloat = index < sampleCount / 2 ? 1 : -1
+            let targetOrigin = NSPoint(
+                x: clipView.bounds.origin.x,
+                y: previousOriginY + direction * scrollStep)
+            let start = DispatchTime.now().uptimeNanoseconds
+            clipView.scroll(to: targetOrigin)
+            scrollView.reflectScrolledClipView(clipView)
+            scrollView.layoutSubtreeIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            let actualOriginY = clipView.bounds.origin.y
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+
+            try #require(abs(actualOriginY - previousOriginY) > 0.5)
+            layoutTimesMilliseconds.append(Double(elapsed) / 1_000_000)
+            previousOriginY = actualOriginY
+        }
+
+        let sortedTimes = layoutTimesMilliseconds.sorted()
+        let p50 = (
+            sortedTimes[sortedTimes.count / 2 - 1] + sortedTimes[sortedTimes.count / 2]
+        ) / 2
+        let p95 = sortedTimes[Int(ceil(Double(sortedTimes.count) * 0.95)) - 1]
+        print(
+            "重复项滚动探针：报告 \(groups.count) 组（分页上限 100），\(sortedTimes.count) 个样本，"
+                + "滚动布局耗时 p50=\(String(format: "%.3f", p50)) ms、"
+                + "p95=\(String(format: "%.3f", p95)) ms；不是实机 FPS，不捕获或发布截图。")
+    }
+
+    @MainActor
+    private static func workspaceRootView(
+        _ view: AnyView, colorScheme: ColorScheme,
+        service: any SweepService, target: NSSize
+    ) -> some View {
+        ScrollView {
+            view
+        }
+        .font(DesignTokens.TypeSize.bodyFont)
+        .environment(\.colorScheme, colorScheme)
+        .environment(\._colorSchemeContrast, .standard)
+        .environment(\.sweepService, service)
+        .frame(width: target.width, height: target.height, alignment: .topLeading)
+        .background(DesignTokens.Colors.canvas)
+    }
+
+    @MainActor
+    private static func makeHostingWindow<Root: View>(
+        rootView: Root, appearance: NSAppearance.Name, target: NSSize
+    ) -> (hosting: NSHostingView<Root>, window: NSWindow) {
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
+        hosting.wantsLayer = true
+        hosting.frame = NSRect(origin: .zero, size: target)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: target), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = hosting
+        window.setContentSize(target)
+        hosting.frame = NSRect(origin: .zero, size: target)
+        hosting.layoutSubtreeIfNeeded()
+        return (hosting, window)
+    }
+
+    @MainActor
+    private static func prepareHostingLayout(_ hosting: NSView) {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        hosting.layoutSubtreeIfNeeded()
+    }
+
+    @MainActor
+    private static func scrollView(in view: NSView) -> NSScrollView? {
+        if let scrollView = view as? NSScrollView { return scrollView }
+        for subview in view.subviews {
+            if let scrollView = Self.scrollView(in: subview) { return scrollView }
+        }
+        return nil
+    }
+
     @MainActor
     private static func makeFixture() async throws -> SweepWorkspaceFixture {
         let chrome = SweepOwner(identifier: "com.google.Chrome", name: "Google Chrome")
@@ -89,7 +245,8 @@ struct SweepWorkspaceSnapshotTests {
 
     @MainActor
     private static func workspaceView(
-        for state: WorkspaceSnapshot, fixture: SweepWorkspaceFixture
+        for state: WorkspaceSnapshot, fixture: SweepWorkspaceFixture,
+        duplicateGroups: [SweepDuplicateGroup]? = nil
     ) -> AnyView {
         let model = fixture.model
         let features = model.features
@@ -144,7 +301,14 @@ struct SweepWorkspaceSnapshotTests {
             features.duplicateSelection = SweepDuplicateSelection(report: report)
             return AnyView(SweepDuplicatesWorkspace(model: model, result: fixture.result))
         case .duplicateResults:
-            let report = duplicateReport(root: fixture.result.root.url!, groups: duplicateGroups())
+            let suppliedGroups = duplicateGroups
+            let groups = suppliedGroups ?? Self.duplicateGroups()
+            let candidateFileCount = suppliedGroups == nil
+                ? nil : groups.reduce(0) { $0 + $1.files.count }
+            let report = duplicateReport(
+                root: fixture.result.root.url!, groups: groups,
+                filesExamined: candidateFileCount ?? 184,
+                candidateFiles: candidateFileCount)
             features.duplicatePhase = .finished
             features.duplicateReport = report
             features.duplicateSelection = SweepDuplicateSelection(report: report)
@@ -153,11 +317,13 @@ struct SweepWorkspaceSnapshotTests {
     }
 
     private static func duplicateReport(
-        root: URL, groups: [SweepDuplicateGroup]
+        root: URL, groups: [SweepDuplicateGroup],
+        filesExamined: Int = 184, candidateFiles: Int? = nil
     ) -> SweepDuplicateReport {
         SweepDuplicateReport(
             root: root, options: SweepDuplicateOptions(), groups: groups,
-            filesExamined: 184, candidateFiles: groups.isEmpty ? 42 : 16,
+            filesExamined: filesExamined,
+            candidateFiles: candidateFiles ?? (groups.isEmpty ? 42 : 16),
             unreadableCount: 0, isTruncated: false, duration: .seconds(2))
     }
 
@@ -206,6 +372,51 @@ struct SweepWorkspaceSnapshotTests {
         ]
     }
 
+    private static func batchedDuplicateGroups(count: Int = 1_025) -> [SweepDuplicateGroup] {
+        func duplicateFile(
+            _ path: String, size: Int64, allocated: Int64, inode: Int64,
+            isInGitWorkTree: Bool = false
+        ) -> SweepDuplicateFile {
+            SweepDuplicateFile(
+                url: URL(fileURLWithPath: path), size: size, allocated: allocated,
+                device: 1, inode: inode, modified: Date(timeIntervalSince1970: 1_796_000_000),
+                isInGitWorkTree: isInGitWorkTree)
+        }
+
+        return (0..<count).map { index in
+            let allocated: Int64 =
+                index == 1_024 ? 256_000_000 : 800_000 + Int64(index) * 1_024
+            let files: [SweepDuplicateFile]
+            if index == 0 {
+                files = [
+                    duplicateFile(
+                        "/Users/test/Library/Developer/Xcode/DerivedData/Halcyon-abc/Build/Products/Debug/Halcyon.swiftmodule/arm64-apple-macos.swiftmodule",
+                        size: allocated, allocated: allocated, inode: 10_001),
+                    duplicateFile(
+                        "/Users/test/Downloads/Halcyon-release/Halcyon.swiftmodule/arm64-apple-macos.swiftmodule",
+                        size: allocated, allocated: allocated, inode: 10_002),
+                    duplicateFile(
+                        "/Users/test/Developer/Halcyon/.build/arm64-apple-macosx/debug/Modules/Halcyon.swiftmodule/arm64-apple-macos.swiftmodule",
+                        size: allocated, allocated: allocated, inode: 10_003,
+                        isInGitWorkTree: true),
+                ]
+            } else {
+                let name = "texture-\(index).bin"
+                files = [
+                    duplicateFile(
+                        "/Users/test/Projects/Assets/\(name)",
+                        size: allocated, allocated: allocated, inode: Int64(index) * 2 + 20_000),
+                    duplicateFile(
+                        "/Users/test/Archive/Assets/\(name)",
+                        size: allocated, allocated: allocated, inode: Int64(index) * 2 + 20_001),
+                ]
+            }
+            return SweepDuplicateGroup(
+                id: "batch-\(index)", size: allocated, files: files)
+        }
+    }
+
+
     private static func file(
         _ path: String, name: String, bytes: Int64, category: SweepCategory,
         owner: SweepOwner? = nil
@@ -232,37 +443,16 @@ struct SweepWorkspaceSnapshotTests {
         _ view: AnyView, appearance: NSAppearance.Name, colorScheme: ColorScheme,
         service: any SweepService, to url: URL
     ) throws {
-        let width: CGFloat = 900
-        let height: CGFloat = 1_320
-        let rootView = ScrollView {
-            view
-        }
-        .font(DesignTokens.TypeSize.bodyFont)
-        .environment(\.colorScheme, colorScheme)
-        .environment(\._colorSchemeContrast, .standard)
-        .environment(\.sweepService, service)
-        .frame(width: width, height: height, alignment: .topLeading)
-        .background(DesignTokens.Colors.canvas)
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = []
-        hosting.wantsLayer = true
-        let target = NSSize(width: width, height: height)
-        hosting.frame = NSRect(origin: .zero, size: target)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: target), styleMask: [.borderless],
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: appearance)
-        window.contentView = hosting
-        window.setContentSize(target)
-        hosting.frame = NSRect(origin: .zero, size: target)
+        let target = NSSize(width: 900, height: 1_320)
+        let rootView = Self.workspaceRootView(
+            view, colorScheme: colorScheme, service: service, target: target)
+        let (hosting, window) = Self.makeHostingWindow(
+            rootView: rootView, appearance: appearance, target: target)
         defer {
             window.orderOut(nil)
             window.close()
         }
-        hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-        hosting.layoutSubtreeIfNeeded()
+        Self.prepareHostingLayout(hosting)
         let bitmap = try #require(
             NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: Int(target.width * 2),

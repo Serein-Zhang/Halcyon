@@ -1,13 +1,27 @@
 import Foundation
 
+package struct SweepDuplicateRemovalBatch: Sendable {
+    package let groups: [(groupID: String, keeper: SweepDuplicateFile, files: [SweepDuplicateFile])]
+    package let fileCount: Int
+    package let allocatedBytes: Int64
+    /// 仍勾选、符合条件但不在本批上限内的文件。
+    package let remainingCount: Int
+    /// 该组已没有任何未移除的保留副本，不可纳入清理。
+    package let unavailableCount: Int
+}
+
 /// 一份重复文件组的保留项与移除勾选状态。
 package struct SweepDuplicateSelection: Equatable, Sendable {
     private struct GroupState: Equatable, Sendable {
-        let members: Set<URL>
-        var keeper: URL?
-        var markedForRemoval: Set<URL>
+        let files: [SweepDuplicateFile]
+        let indices: [URL: Int]
+        var keeper: Int?
+        var markedForRemoval: Set<Int>
+
+        func index(for url: URL) -> Int? { indices[url] ?? indices[url.standardizedFileURL] }
     }
 
+    private let groupIDs: [String]
     private var groups: [String: GroupState]
 
     package init(report: SweepDuplicateReport) {
@@ -15,86 +29,100 @@ package struct SweepDuplicateSelection: Equatable, Sendable {
         groups.reserveCapacity(report.groups.count)
 
         for group in report.groups {
-            let members = Set(group.files.map { Self.key($0.url) })
-            let keeper = group.files.first.map { Self.key($0.url) }
-            let markedForRemoval = Set(group.files.dropFirst().map { Self.key($0.url) })
+            var indices: [URL: Int] = [:]
+            indices.reserveCapacity(group.files.count)
+            var marked: Set<Int> = []
+            for (index, file) in group.files.enumerated() {
+                indices[file.url] = index
+                indices[file.url.standardizedFileURL] = index
+                if index != 0, !file.isInGitWorkTree { marked.insert(index) }
+            }
             groups[group.id] = GroupState(
-                members: members, keeper: keeper, markedForRemoval: markedForRemoval)
+                files: group.files, indices: indices,
+                keeper: group.files.indices.first, markedForRemoval: marked)
         }
+        self.groupIDs = report.groups.map(\.id)
         self.groups = groups
     }
 
     package func keeper(in groupID: String) -> URL? {
-        groups[groupID]?.keeper
+        guard let state = groups[groupID], let keeper = state.keeper else { return nil }
+        return state.files[keeper].url
     }
 
     package func isMarkedForRemoval(_ url: URL, in groupID: String) -> Bool {
-        guard let state = groups[groupID] else { return false }
-        let url = Self.key(url)
-        guard state.members.contains(url), state.keeper != url else { return false }
-        return state.markedForRemoval.contains(url)
+        guard let state = groups[groupID], let index = state.index(for: url) else { return false }
+        return state.markedForRemoval.contains(index)
     }
 
     package mutating func setKeeper(_ url: URL, in groupID: String) {
-        guard var state = groups[groupID] else { return }
-        let url = Self.key(url)
-        guard state.members.contains(url) else { return }
+        guard var state = groups[groupID], let index = state.index(for: url),
+              state.keeper != index else { return }
 
-        if let previousKeeper = state.keeper, previousKeeper != url {
-            state.markedForRemoval.insert(previousKeeper)
+        if let previous = state.keeper, !state.files[previous].isInGitWorkTree {
+            state.markedForRemoval.insert(previous)
         }
-        state.keeper = url
-        state.markedForRemoval.remove(url)
+        state.keeper = index
+        state.markedForRemoval.remove(index)
         groups[groupID] = state
     }
 
     package mutating func setMarkedForRemoval(_ marked: Bool, url: URL, in groupID: String) {
-        guard var state = groups[groupID] else { return }
-        let url = Self.key(url)
-        guard state.members.contains(url), state.keeper != url else { return }
+        guard var state = groups[groupID], let index = state.index(for: url),
+              state.keeper != index, state.markedForRemoval.contains(index) != marked else { return }
 
         if marked {
-            state.markedForRemoval.insert(url)
+            state.markedForRemoval.insert(index)
         } else {
-            state.markedForRemoval.remove(url)
+            state.markedForRemoval.remove(index)
         }
         groups[groupID] = state
     }
 
-    /// 按报告顺序返回已勾选且尚未移除的文件；若整组没有可留下的文件，则整组跳过。
-    package func filesToRemove(
-        in report: SweepDuplicateReport, isRemoved: (URL) -> Bool
-    ) -> [SweepDuplicateFile] {
-        var result: [SweepDuplicateFile] = []
-        for group in report.groups {
-            guard let state = groups[group.id] else { continue }
-
-            let hasRemainingFile = group.files.contains { file in
-                !isRemoved(file.url) && !state.markedForRemoval.contains(Self.key(file.url))
+    /// 按报告与组内顺序生成同一份预览及执行计划。超出上限的勾选不是跳过。
+    package func removalBatch(
+        limit: Int, isRemoved: (URL) -> Bool
+    ) -> SweepDuplicateRemovalBatch {
+        var batch: [(groupID: String, keeper: SweepDuplicateFile, files: [SweepDuplicateFile])] = []
+        var fileCount = 0
+        var allocatedBytes: Int64 = 0
+        var remainingCount = 0
+        var unavailableCount = 0
+        for groupID in groupIDs {
+            guard let state = groups[groupID], !state.markedForRemoval.isEmpty else { continue }
+            var keeper: SweepDuplicateFile?
+            var checkedKeeper = false
+            var files: [SweepDuplicateFile] = []
+            for (index, file) in state.files.enumerated() {
+                guard state.markedForRemoval.contains(index), !isRemoved(file.url) else { continue }
+                // 清理过的一整组无需再检查保留项；等遇到实际候选再做路径复核。
+                if !checkedKeeper {
+                    checkedKeeper = true
+                    if let index = state.keeper, !isRemoved(state.files[index].url) {
+                        keeper = state.files[index]
+                    } else {
+                        keeper = state.files.enumerated().first { index, file in
+                            index != state.keeper && !state.markedForRemoval.contains(index) && !isRemoved(file.url)
+                        }?.element
+                    }
+                }
+                if keeper == nil {
+                    unavailableCount += 1
+                } else if fileCount >= limit {
+                    remainingCount += 1
+                } else {
+                    files.append(file)
+                    fileCount += 1
+                    let (sum, overflow) = allocatedBytes.addingReportingOverflow(file.allocated)
+                    allocatedBytes = overflow ? .max : sum
+                }
             }
-            guard hasRemainingFile else { continue }
-
-            result.append(contentsOf: group.files.filter { file in
-                let url = Self.key(file.url)
-                return state.members.contains(url)
-                    && state.keeper != url
-                    && state.markedForRemoval.contains(url)
-                    && !isRemoved(file.url)
-            })
+            if let keeper, !files.isEmpty {
+                batch.append((groupID: groupID, keeper: keeper, files: files))
+            }
         }
-        return result
-    }
-
-    package func reclaimableBytes(in report: SweepDuplicateReport, isRemoved: (URL) -> Bool) -> Int64 {
-        filesToRemove(in: report, isRemoved: isRemoved).reduce(Int64(0)) { total, file in
-            Self.saturatingAdd(total, file.allocated)
-        }
-    }
-
-    private static func key(_ url: URL) -> URL { url.standardizedFileURL }
-
-    private static func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
-        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
-        return overflow ? .max : sum
+        return SweepDuplicateRemovalBatch(
+            groups: batch, fileCount: fileCount, allocatedBytes: allocatedBytes,
+            remainingCount: remainingCount, unavailableCount: unavailableCount)
     }
 }

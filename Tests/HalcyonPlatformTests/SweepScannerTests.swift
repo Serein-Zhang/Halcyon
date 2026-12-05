@@ -100,6 +100,31 @@ import Testing
     #expect(childrenUsage.allocated + allocatedBytes(rootInfo) == inventory.root.usage?.allocated)
 }
 
+@Test func scannerCountsAggregateDirectFoldersSeparatelyFromRecursiveItems() throws {
+    let root = try makeFixtureRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folderCount = SweepWalker.childrenLimit + 6
+    let filesPerFolder = 3
+    for folderIndex in 0..<folderCount {
+        let folder = root.appendingPathComponent(String(format: "folder-%03d", folderIndex), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for fileIndex in 0..<filesPerFolder {
+            let file = folder.appendingPathComponent(String(format: "payload-%03d.bin", fileIndex))
+            try writeAllocatedFile(at: file, byteCount: 1_024 + fileIndex)
+        }
+    }
+
+    let inventory = try scanFolder(root)
+    let aggregates = inventory.root.children.filter { if case .aggregate = $0.kind { true } else { false } }
+    let aggregate = try #require(aggregates.first)
+    let directCount = folderCount - SweepWalker.childrenLimit
+
+    #expect(aggregates.count == 1)
+    #expect(aggregate.directItemCount == directCount)
+    #expect(aggregate.itemCount == directCount * (filesPerFolder + 1))
+    #expect(aggregate.itemCount > directCount)
+}
+
 @Test func scannerRecognizesRootAndRunningApplicationPackages() throws {
     let fixture = try makeFixtureRoot()
     defer { try? FileManager.default.removeItem(at: fixture) }

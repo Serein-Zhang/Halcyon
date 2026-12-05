@@ -29,38 +29,26 @@ enum SweepRowMetrics {
         return share.formatted(.percent.precision(.fractionLength(0)))
     }
 }
-/// A row's size against its largest sibling, drawn as a faint wash in the item's hue from the
-/// leading edge. Measured against the largest sibling rather than the whole level, the list reads
-/// as a bar chart whose top row spans the row; the exact share stays in the share column.
-struct SweepShareWash: View {
+/// A compact comparison bar for the share column, normalized to the largest visible sibling.
+struct SweepShareBar: View {
     let share: Double?
-    /// The largest sibling's share; nil or zero leaves the wash out.
     let largest: Double?
     let tint: Color
-    var isEmphasized = false
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    /// Narrower than this the wash reads as a stray mark rather than a bar.
-    private static let minimumWidth: CGFloat = 14
-
-    private var opacity: Double {
-        let base = colorScheme == .dark ? 0.16 : 0.11
-        return base + (isEmphasized ? 0.06 : 0) + (contrast == .increased ? 0.08 : 0)
-    }
+    private static let height: CGFloat = 3
 
     var body: some View {
         GeometryReader { geometry in
-            if let share, let largest, largest > 0, share > 0 {
-                let width = geometry.size.width * min(1, share / largest)
-                if width >= Self.minimumWidth {
-                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                        .fill(tint.opacity(opacity))
-                        .frame(width: width)
+            if let share, let largest, largest > 0 {
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(DesignTokens.Colors.hoverFill)
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: geometry.size.width * min(1, share / largest))
                 }
             }
         }
-        .allowsHitTesting(false)
+        .frame(height: Self.height)
         .accessibilityHidden(true)
     }
 }

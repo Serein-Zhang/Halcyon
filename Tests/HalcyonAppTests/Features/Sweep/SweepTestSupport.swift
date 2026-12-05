@@ -16,11 +16,13 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var expand: (@Sendable (UUID, SweepNode) async throws -> SweepScanResult)?
     var clearScanIndexFailure: Error?
     var cleanOutcomes: ((URL) -> SweepItemOutcome)?
+    var duplicateRegistration: ((Int, UUID, [SweepDuplicateFile]) throws -> Set<URL>)?
     var finderOnlyRestore: ((URL) -> Bool)?
     var undoOutcome: SweepItemOutcome = .restored
     var cleanBatchGate: FakeSweepBatchGate?
     private let lock = NSLock()
     private var _prepareCalls: [Set<URL>] = []
+    private var _duplicateRegistrationCalls: [(UUID, [SweepDuplicateFile])] = []
     private var _cleanCalls: [(SweepSelection, SweepCleanupMethod)] = []
     private var _undoCalls: [SweepUndoReceipt] = []
     private var _expandCalls: [(UUID, SweepNode)] = []
@@ -33,6 +35,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var cleanCalls: [(SweepSelection, SweepCleanupMethod)] { lock.withLock { _cleanCalls } }
     var undoCalls: [SweepUndoReceipt] { lock.withLock { _undoCalls } }
     var expandCalls: [(UUID, SweepNode)] { lock.withLock { _expandCalls } }
+    var duplicateRegistrationCalls: [(UUID, [SweepDuplicateFile])] { lock.withLock { _duplicateRegistrationCalls } }
     var focusCalls: [URL?] { lock.withLock { _focusCalls } }
     var clearScanIndexCalls: Int { lock.withLock { _clearScanIndexCalls } }
 
@@ -66,6 +69,16 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
         }
         guard let operation else { throw CocoaError(.featureUnsupported) }
         return try await operation(scanID, node)
+    }
+    func registerDuplicateCandidates(scanID: UUID, files: [SweepDuplicateFile]) async throws -> Set<URL> {
+        let (index, operation) = lock.withLock { () -> (
+            Int, ((Int, UUID, [SweepDuplicateFile]) throws -> Set<URL>)?
+        ) in
+            _duplicateRegistrationCalls.append((scanID, files))
+            return (_duplicateRegistrationCalls.count - 1, duplicateRegistration)
+        }
+        guard let operation else { throw CocoaError(.featureUnsupported) }
+        return try operation(index, scanID, files)
     }
 
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {

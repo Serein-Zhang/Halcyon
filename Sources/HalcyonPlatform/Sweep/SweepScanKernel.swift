@@ -33,6 +33,7 @@ struct SweepScanKernel: Sendable {
 
     struct Summary: Sendable {
         var items = 0
+        var entries = 0
         var usage = SweepUsage.zero
         var protected = false
         var running = false
@@ -43,6 +44,8 @@ struct SweepScanKernel: Sendable {
 
         mutating func merge(_ other: Self) {
             items += min(Int.max - items, other.items)
+            let entriesSum = entries.addingReportingOverflow(max(0, other.entries))
+            entries = entriesSum.overflow ? .max : max(0, entriesSum.partialValue)
             usage.add(other.usage)
             protected = protected || other.protected
             running = running || other.running
@@ -52,9 +55,14 @@ struct SweepScanKernel: Sendable {
             hasSize = hasSize || other.hasSize
         }
 
+        mutating func addEntries(_ count: Int) {
+            let sum = entries.addingReportingOverflow(max(0, count))
+            entries = sum.overflow ? .max : max(0, sum.partialValue)
+        }
         func delta(since prior: Self) -> Self {
             Summary(
                 items: max(0, items - prior.items),
+                entries: max(0, entries - prior.entries),
                 usage: SweepUsage(allocated: max(0, usage.allocated - prior.usage.allocated),
                                   logical: max(0, usage.logical - prior.usage.logical)),
                 protected: protected && !prior.protected,

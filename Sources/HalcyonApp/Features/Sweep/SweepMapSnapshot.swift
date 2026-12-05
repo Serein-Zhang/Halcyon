@@ -23,6 +23,8 @@ struct SweepMapSnapshot: Equatable, Sendable {
         /// The rectangle inside the parent tile's visual frame.
         let rect: CGRect
         let tiles: [SweepMapTile]
+        /// One additional level only; these previews never contain further nested previews.
+        let nested: [SweepNode.ID: Preview]
     }
 
     let key: Key
@@ -47,17 +49,38 @@ struct SweepMapSnapshot: Equatable, Sendable {
         for tile in tiles where tile.node.isDrillable {
             let frame = SweepTileGeometry.visualFrame(of: tile.rect)
             guard let rect = SweepTileGeometry.previewRect(in: frame.size) else { continue }
-            previews[tile.id] = Preview(
-                rect: rect,
-                tiles: SweepTileGeometry.previewTiles(for: tile.node, in: rect.size))
+            let previewTiles = SweepTileGeometry.previewTiles(for: tile.node, in: rect.size)
+            var nested: [SweepNode.ID: Preview] = [:]
+            for childTile in previewTiles
+            where childTile.node.isDrillable && !childTile.node.children.isEmpty {
+                let childFrame = SweepTileGeometry.visualFrame(of: childTile.rect)
+                guard let nestedRect = nestedPreviewRect(in: childFrame.size) else { continue }
+                let nestedTiles = SweepTileGeometry.previewTiles(for: childTile.node, in: nestedRect.size)
+                guard !nestedTiles.isEmpty else { continue }
+                nested[childTile.id] = Preview(rect: nestedRect, tiles: nestedTiles, nested: [:])
+            }
+            previews[tile.id] = Preview(rect: rect, tiles: previewTiles, nested: nested)
         }
         return Self(
             key: Key(
                 rootID: root.id, levelID: level.id, path: path.map(\.id), size: size, source: source),
             levelLayout: levelLayout, tiles: tiles, hues: hues, previews: previews)
     }
+    /// A compact one-line header leaves enough room for a useful second-level map.
+    static func nestedPreviewRect(in size: CGSize) -> CGRect? {
+        guard size.width >= SweepTileGeometry.nestedPreviewMinimumTileWidth,
+              size.height >= SweepTileGeometry.nestedPreviewMinimumTileHeight
+        else { return nil }
+        let header = SweepTileLabel.nameLineHeight + 4
+        let rect = CGRect(x: 4, y: header, width: size.width - 8, height: size.height - header - 4)
+        guard rect.width >= SweepTileGeometry.nestedPreviewMinimumContentWidth,
+              rect.height >= SweepTileGeometry.nestedPreviewMinimumContentHeight
+        else { return nil }
+        return rect
+    }
 
     func preview(for id: SweepNode.ID) -> Preview? { previews[id] }
+
 
     var navigation: SweepMapNavigationSnapshot {
         let rest = levelLayout.rest

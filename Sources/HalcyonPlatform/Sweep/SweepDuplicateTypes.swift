@@ -41,10 +41,12 @@ package struct SweepDuplicateFile: Identifiable, Hashable, Sendable {
     package let modified: Date
     /// APFS 报告该文件可能与克隆共享数据块（`EF_MAY_SHARE_BLOCKS`）。为真时删除未必释放空间。
     package var mayShareBlocks: Bool
+    /// 扫描时文件位于带有 `.git` 标记的目录下；不自动勾选。
+    package var isInGitWorkTree: Bool
 
     package init(
         url: URL, size: Int64, allocated: Int64, device: Int64, inode: Int64, modified: Date,
-        mayShareBlocks: Bool = false
+        mayShareBlocks: Bool = false, isInGitWorkTree: Bool = false
     ) {
         self.url = url
         self.size = max(0, size)
@@ -53,6 +55,7 @@ package struct SweepDuplicateFile: Identifiable, Hashable, Sendable {
         self.inode = inode
         self.modified = modified
         self.mayShareBlocks = mayShareBlocks
+        self.isInGitWorkTree = isInGitWorkTree
     }
 
     /// 放进清理篮时使用的节点：只能移入废纸篓。

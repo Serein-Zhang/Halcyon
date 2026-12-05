@@ -451,6 +451,7 @@ struct Entry: Sendable {
     var children: [Entry] = []
     var otherUsage = SweepUsage.zero
     var otherItems = 0
+    var otherEntries = 0
     var otherIncomplete = false
     var otherHasSize = false
     var digestVersion: SweepDigestVersion = .legacy
@@ -508,6 +509,8 @@ struct Entry: Sendable {
     private mutating func aggregate(_ entry: Self) {
         let sum = otherItems.addingReportingOverflow(max(0, entry.items))
         otherItems = sum.overflow ? .max : max(0, sum.partialValue)
+        let entries = otherEntries.addingReportingOverflow(max(0, entry.kind == .aggregate ? entry.otherEntries : 1))
+        otherEntries = entries.overflow ? .max : max(0, entries.partialValue)
         otherIncomplete = otherIncomplete || !entry.complete
         if let size = entry.usage {
             otherHasSize = true
@@ -553,7 +556,8 @@ struct Entry: Sendable {
         }
         if otherItems > 0 {
             nodes.append(SweepNode(id: .aggregate(parent: url), name: "", kind: .aggregate,
-                                   usage: otherHasSize ? otherUsage : nil, isComplete: !otherIncomplete, itemCount: otherItems))
+                                   usage: otherHasSize ? otherUsage : nil, isComplete: !otherIncomplete,
+                                   itemCount: otherItems, directItemCount: otherEntries))
         }
         return SweepNode(id: .item(url), name: isScopeRoot ? (url.lastPathComponent.isEmpty ? path : url.lastPathComponent) : name,
                          kind: kind, usage: usage, isComplete: complete, itemCount: items,
