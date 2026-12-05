@@ -59,7 +59,7 @@ struct SweepView: View {
         }
         .background(DesignTokens.Colors.canvas)
         .safeAreaInset(edge: .bottom) {
-            if model.scanResult != nil {
+            if model.scanResult != nil || model.isOperating || model.actionError != nil {
                 SweepBasketBar(model: model, service: service)
             }
         }
@@ -107,7 +107,9 @@ struct SweepView: View {
             Button(String(localized: "清除索引"), role: .destructive, action: clearIndex)
             Button(String(localized: "取消"), role: .cancel) {}
         } message: {
-            Text(String(localized: "索引只记录各文件夹的大小与目录结构，不含任何文件内容，用来在下次扫描时先显示上次的结果。清除后不影响你的文件，下次扫描会从头计量。"))
+            Text(
+                String(
+                    localized: "索引只记录各文件夹的大小与目录结构，不含任何文件内容，用来在下次扫描时先显示上次的结果。清除后不影响你的文件，下次扫描会从头计量。"))
         }
         .alert(item: $indexMessage) { message in
             Alert(
@@ -123,11 +125,12 @@ struct SweepView: View {
                 String(localized: "扫描范围"),
                 options: [
                     .init(String(localized: "启动卷"), value: .startupVolume),
-                    .init(String(localized: "文件夹"), value: .folder)
+                    .init(String(localized: "文件夹"), value: .folder),
                 ],
-                selection: $target)
-                .frame(height: 30)
-                .disabled(model.isBusy || model.isScanning)
+                selection: $target
+            )
+            .frame(height: 30)
+            .disabled(model.isBusy || model.isScanning)
 
             if target == .folder {
                 Button {
@@ -162,8 +165,9 @@ struct SweepView: View {
                 Button(action: startScan) {
                     Label(
                         scanButtonTitle,
-                        systemImage: isRescan ? "arrow.clockwise" : "play.fill")
-                        .frame(height: 22)
+                        systemImage: isRescan ? "arrow.clockwise" : "play.fill"
+                    )
+                    .frame(height: 22)
                 }
                 .controlSize(.small)
                 .buttonStyle(PrimaryButtonStyle())
@@ -184,7 +188,9 @@ struct SweepView: View {
                 .frame(width: 30, height: 30)
                 .background(
                     DesignTokens.Colors.hoverFill,
-                    in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+                    in: RoundedRectangle(
+                        cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                )
                 .overlay {
                     RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                         .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
@@ -200,6 +206,9 @@ struct SweepView: View {
 
     @ViewBuilder
     private var pageContent: some View {
+        if activeWorkspace == .browse {
+            SweepOperationPanel(model: model, service: service)
+        }
         switch model.phase {
         case .idle:
             SweepIdleScopeCard(
@@ -220,7 +229,6 @@ struct SweepView: View {
         case .failed(let message):
             SweepFailureCard(message: message, canRetry: canBeginScan, onRetry: startScan)
         case .finished(let result):
-            SweepOperationPanel(model: model, service: service)
             SweepOverviewCard(
                 result: result,
                 scope: model.scanScope,
@@ -240,7 +248,7 @@ struct SweepView: View {
         if let root = explorerRoot {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                 if case .finished(let result) = model.phase,
-                   !result.root.children.isEmpty
+                    !result.root.children.isEmpty
                 {
                     SweepWorkspaceSwitcher(workspace: $model.workspace)
                 }
@@ -285,7 +293,7 @@ struct SweepView: View {
 
     private var activeWorkspace: SweepWorkspace {
         guard case .finished(let result) = model.phase,
-              !result.root.children.isEmpty
+            !result.root.children.isEmpty
         else { return .browse }
         return model.workspace
     }

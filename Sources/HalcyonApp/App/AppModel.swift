@@ -1,7 +1,7 @@
 import Combine
 import HalcyonCore
-import HalcyonUI
 import HalcyonPlatform
+import HalcyonUI
 import SwiftUI
 
 enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -165,9 +165,10 @@ final class AppModel: ObservableObject {
     private var telemetryArchive: TelemetryArchive?
 
     init(settings: AppSettings, telemetryArchiveDirectory: URL? = TelemetryArchive.directory) {
-        historyUpdates = SampledValue(TelemetryHistory(
-            historyMinutes: settings.historyLength.rawValue,
-            intervalSeconds: settings.samplingInterval.seconds))
+        historyUpdates = SampledValue(
+            TelemetryHistory(
+                historyMinutes: settings.historyLength.rawValue,
+                intervalSeconds: settings.samplingInterval.seconds))
         longHistoryEnabled = settings.longHistoryEnabled
         enabledModules = settings.enabledModules
         self.telemetryArchiveDirectory = telemetryArchiveDirectory
@@ -211,7 +212,9 @@ final class AppModel: ObservableObject {
 
     private func discardSweepSession() {
         sweepModel.discardSession()
-        sweepModel = SweepViewModel()
+        if !sweepModel.hasBatchState {
+            sweepModel = SweepViewModel()
+        }
     }
 
     /// Saves one module's switch and applies it at once. Turning Fan Control off must first go
@@ -277,7 +280,9 @@ final class AppModel: ObservableObject {
                 longHistorySaveFailed = false
             }
         }
-        guard history.historyMinutes != minutes || history.intervalSeconds != interval else { return }
+        guard history.historyMinutes != minutes || history.intervalSeconds != interval else {
+            return
+        }
         notifyLegacyObservers()
         historyUpdates.modify { $0.configure(historyMinutes: minutes, intervalSeconds: interval) }
     }
@@ -293,7 +298,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func archivedTelemetry(since start: Date, before end: Date) async throws -> [TelemetryArchivePoint] {
+    func archivedTelemetry(since start: Date, before end: Date) async throws
+        -> [TelemetryArchivePoint]
+    {
         guard let telemetryArchive else { throw CocoaError(.fileNoSuchFile) }
         let revision = historyArchiveRevision
         let samples = try await telemetryArchive.samples(since: start, before: end)
@@ -330,7 +337,8 @@ final class AppModel: ObservableObject {
             }
         } else if let word = StatusWordCalculator.fanControlWord(fanControlStatus) {
             next = .init(
-                word: word, holdsClearUntilStable: word.level >= .elevated
+                word: word,
+                holdsClearUntilStable: word.level >= .elevated
                     || previous?.holdsClearUntilStable == true)
         } else if previous?.holdsClearUntilStable == true {
             next = .init(

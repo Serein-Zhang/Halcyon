@@ -84,7 +84,8 @@ struct SweepDirectoryExpansionTests {
         #expect(model.path.map(\.id) == [first.id, second.id, third.id])
         #expect(service.expandCalls.count == 3)
         #expect(service.expandCalls.allSatisfy { $0.0 == initial.id })
-        #expect(SweepExpansionFixtures.node(leaf.id, in: try #require(model.scanResult?.root)) == leaf)
+        #expect(
+            SweepExpansionFixtures.node(leaf.id, in: try #require(model.scanResult?.root)) == leaf)
         #expect(model.go(toDepth: -1) == first.id)
         let reentry = model.drill(into: first)
         #expect(reentry.map { _ in true } == nil)
@@ -116,7 +117,8 @@ struct SweepDirectoryExpansionTests {
         let retry = try #require(model.retryDirectoryExpansion(using: service))
         await retry.value
         #expect(model.expansionError == nil)
-        #expect(SweepExpansionFixtures.node(leaf.id, in: try #require(model.scanResult?.root)) == leaf)
+        #expect(
+            SweepExpansionFixtures.node(leaf.id, in: try #require(model.scanResult?.root)) == leaf)
         #expect(service.expandCalls.count == 2)
     }
 
@@ -179,7 +181,8 @@ struct SweepDirectoryExpansionTests {
 
         await model.moveSelectionToTrash(using: service)
         #expect(service.prepareCalls.isEmpty)
-        gate.succeed(with: SweepScanResult(id: initial.id, root: expandedFolder, coverage: initial.coverage))
+        gate.succeed(
+            with: SweepScanResult(id: initial.id, root: expandedFolder, coverage: initial.coverage))
         await expansion.value
 
         #expect(model.scanResult?.root == initial.root)
@@ -205,7 +208,8 @@ struct SweepDirectoryExpansionTests {
         await gate.waitUntilStarted()
 
         model.goBack()
-        gate.succeed(with: SweepScanResult(id: initial.id, root: expandedFolder, coverage: initial.coverage))
+        gate.succeed(
+            with: SweepScanResult(id: initial.id, root: expandedFolder, coverage: initial.coverage))
         await expansion.value
 
         #expect(model.currentNode?.id == initial.root.id)
@@ -250,8 +254,10 @@ struct SweepDirectoryExpansionTests {
         let service = FakeSweepService()
         service.holdsScanOpen = true
         service.scanEvents = [
-            .progress(SweepScanProgress(
-                usage: SweepUsage(allocated: 4, logical: 5), items: 2, partialRoot: initial.root))
+            .progress(
+                SweepScanProgress(
+                    usage: SweepUsage(allocated: 4, logical: 5), items: 2, partialRoot: initial.root
+                ))
         ]
         let app = AppModel(settings: AppSettings())
         app.applyModules(Set(AppModule.allCases))
@@ -306,6 +312,90 @@ struct SweepDirectoryExpansionTests {
         #expect(oldSession.scanRoot == nil)
         #expect(oldSession.scanProgress == nil)
     }
+    @Test func closingWindowDuringTrashBatchPreservesUndo() async throws {
+        try await expectTrashBatchToSurviveLifecycleChange(.closingWindow)
+    }
+
+    @Test func disablingSweepDuringTrashBatchPreservesUndo() async throws {
+        try await expectTrashBatchToSurviveLifecycleChange(.disablingSweep)
+    }
+
+    private func expectTrashBatchToSurviveLifecycleChange(
+        _ interruption: SweepLifecycleInterruption
+    ) async throws {
+        let leaf = SweepExpansionFixtures.file("visible/item.txt")
+        let folder = SweepExpansionFixtures.folder("visible", children: [leaf])
+        let initial = SweepExpansionFixtures.result(folder: folder)
+        let service = FakeSweepService()
+        service.scanEvents = [.finished(initial)]
+        let batchGate = FakeSweepBatchGate()
+        service.cleanBatchGate = batchGate
+        let app = AppModel(settings: AppSettings())
+        app.applyModules(Set(AppModule.allCases))
+        app.mainWindowIsOpen = true
+        app.selection = .sweep
+        let session = app.sweepModel
+
+        let scan = session.start(.startupVolume, service: service)
+        await scan.value
+        session.drill(into: folder)
+        session.setSelected(true, node: leaf)
+        let itemURL = try #require(leaf.url)
+        #expect(session.scanResult == initial)
+        #expect(session.selectedPaths == [itemURL])
+
+        #expect(session.path.map(\.id) == [folder.id])
+        let trash = Task { await session.moveSelectionToTrash(using: service) }
+        await batchGate.waitUntilStarted()
+        #expect(session.isBusy)
+        #expect(session.batchResult == nil)
+
+        switch interruption {
+        case .closingWindow:
+            app.mainWindowIsOpen = false
+        case .disablingSweep:
+            app.applyModules(Set(AppModule.allCases).subtracting([.sweep]))
+        }
+        #expect(session.isBusy)
+
+        batchGate.release()
+        await trash.value
+
+        #expect(app.sweepModel === session)
+        #expect(session.scanResult == nil)
+        #expect(session.scanRoot == nil)
+        #expect(session.path.isEmpty)
+        #expect(session.selectedPaths.isEmpty)
+        #expect(session.lastBatchKind == .trash)
+        #expect(session.batchResult?.items.map(\.url) == [itemURL])
+        #expect(session.batchResult?.items.map(\.outcome) == [.trashed])
+        let receipt = try #require(session.undoReceipt)
+        #expect(session.batchResult?.undoReceipt == receipt)
+
+        switch interruption {
+        case .closingWindow:
+            app.mainWindowIsOpen = true
+        case .disablingSweep:
+            app.applyModules(Set(AppModule.allCases))
+        }
+        app.selection = .sweep
+        #expect(app.sweepModel === session)
+
+        await session.undo(using: service)
+
+        #expect(service.undoCalls == [receipt])
+        #expect(session.lastBatchKind == .undo)
+        #expect(session.batchResult?.items.map(\.url) == [itemURL])
+        #expect(session.batchResult?.items.map(\.outcome) == [.restored])
+        #expect(session.undoReceipt == nil)
+        #expect(!session.removedPaths.contains(itemURL))
+    }
+
+    private enum SweepLifecycleInterruption {
+        case closingWindow
+        case disablingSweep
+    }
+
 }
 
 private final class SweepExpansionGate: @unchecked Sendable {

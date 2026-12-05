@@ -18,6 +18,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var cleanOutcomes: ((URL) -> SweepItemOutcome)?
     var finderOnlyRestore: ((URL) -> Bool)?
     var undoOutcome: SweepItemOutcome = .restored
+    var cleanBatchGate: FakeSweepBatchGate?
     private let lock = NSLock()
     private var _prepareCalls: [Set<URL>] = []
     private var _cleanCalls: [(SweepSelection, SweepCleanupMethod)] = []
@@ -116,7 +117,9 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             receipt = value
             lock.withLock { trashRecords[value.id] = items.filter { $0.outcome == .trashed }.map(\.url) }
         } else { receipt = nil }
+        let batchGate = cleanBatchGate
         return SweepBatch(total: items.count) { report in
+            await batchGate?.waitUntilReleased()
             for index in items.indices { report(index + 1) }
             return SweepBatchResult(items: items, undoReceipt: receipt)
         }
@@ -130,6 +133,53 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             for index in items.indices { report(index + 1) }
             return SweepBatchResult(items: items, undoReceipt: nil)
         }
+    }
+}
+
+final class FakeSweepBatchGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = false
+    private var released = false
+    private var startWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func waitUntilStarted() async {
+        await withCheckedContinuation { continuation in
+            let alreadyStarted = lock.withLock {
+                if started { return true }
+                startWaiter = continuation
+                return false
+            }
+            if alreadyStarted { continuation.resume() }
+        }
+    }
+
+    func waitUntilReleased() async {
+        await withCheckedContinuation { continuation in
+            let (startedWaiter, resumeImmediately) = lock.withLock {
+                started = true
+                let startedWaiter = self.startWaiter
+                self.startWaiter = nil
+                guard !released else { return (startedWaiter, true) }
+                releaseWaiter = continuation
+                return (startedWaiter, false)
+            }
+            startedWaiter?.resume()
+            if resumeImmediately { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let waiters = lock.withLock {
+            released = true
+            defer {
+                startWaiter = nil
+                releaseWaiter = nil
+            }
+            return (startWaiter, releaseWaiter)
+        }
+        waiters.0?.resume()
+        waiters.1?.resume()
     }
 }
 

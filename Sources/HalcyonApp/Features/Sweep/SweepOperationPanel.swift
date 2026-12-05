@@ -18,10 +18,12 @@ struct SweepOperationPanel: View {
                 } content: {
                     resultContent(result)
                 } footer: {
-                    Text("扫描结果不会自动刷新，已移除的项目已在图中标出；重新扫描可得到最新占用。")
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if model.scanResult != nil {
+                        Text("扫描结果不会自动刷新，已移除的项目已在图中标出；重新扫描可得到最新占用。")
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             } else {
                 EmptyView()
@@ -32,14 +34,18 @@ struct SweepOperationPanel: View {
     private func header(for result: SweepBatchResult) -> some View {
         let recoverySummary = model.trashRecoverySummary
         let receipt = result.undoReceipt
-        let hasUndo = model.lastBatchKind == .trash && receipt != nil && receipt == model.undoReceipt
+        let hasUndo =
+            (model.lastBatchKind == .trash || model.lastBatchKind == .undo)
+            && receipt != nil && receipt == model.undoReceipt
             && !recoverySummary.allTrashedItemsRequireFinderRestore
         let hasUnfinished = hasUnfinishedItems(in: result)
 
         return HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
             Image(systemName: hasUnfinished ? "exclamationmark.triangle.fill" : completionSymbol)
                 .foregroundStyle(
-                    hasUnfinished ? DesignTokens.Colors.statusAttention : DesignTokens.Colors.textSecondary)
+                    hasUnfinished
+                        ? DesignTokens.Colors.statusAttention : DesignTokens.Colors.textSecondary
+                )
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 Text(completionTitle(for: result))
@@ -49,12 +55,15 @@ struct SweepOperationPanel: View {
                     .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if hasUndo, !model.isBusy {
-                    let count = recoverySummary.trashedItemCount - recoverySummary.finderOnlyRestoreCount
-                    Text(String(localized: "撤销会把 \(count) 项放回原处", locale: SweepFormat.pluralLocale()))
-                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                if hasUndo, model.lastBatchKind == .trash, !model.isBusy {
+                    let count =
+                        recoverySummary.trashedItemCount - recoverySummary.finderOnlyRestoreCount
+                    Text(
+                        String(localized: "撤销会把 \(count) 项放回原处", locale: SweepFormat.pluralLocale())
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if recoverySummary.finderOnlyRestoreCount > 0 {
                     Text(trashRecoveryMessage(for: recoverySummary))
@@ -62,7 +71,9 @@ struct SweepOperationPanel: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if model.lastBatchKind == .direct, result.items.contains(where: { $0.outcome == .deleted }) {
+                if model.lastBatchKind == .direct,
+                    result.items.contains(where: { $0.outcome == .deleted })
+                {
                     Text(String(localized: "已直接删除的项目不可撤销"))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.statusCritical)
@@ -110,13 +121,21 @@ struct SweepOperationPanel: View {
                         SweepOperationItemRow(item: item, name: itemName(for: item.url))
                     }
                     Button {
-                        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                        withAnimation(
+                            DesignTokens.Motion.animation(
+                                for: .standard, reduceMotion: reduceMotion)
+                        ) {
                             showsAllCompleted.toggle()
                         }
                     } label: {
                         HStack(spacing: DesignTokens.Spacing.x2) {
                             Image(systemName: showsAllCompleted ? "chevron.up" : "chevron.down")
-                            Text(showsAllCompleted ? String(localized: "收起已完成项目") : String(localized: "以及 \(completed.count - 5) 项已完成", locale: SweepFormat.pluralLocale()))
+                            Text(
+                                showsAllCompleted
+                                    ? String(localized: "收起已完成项目")
+                                    : String(
+                                        localized: "以及 \(completed.count - 5) 项已完成",
+                                        locale: SweepFormat.pluralLocale()))
                         }
                     }
                     .buttonStyle(QuietButtonStyle())
@@ -149,20 +168,30 @@ struct SweepOperationPanel: View {
         switch model.lastBatchKind {
         case .some(.trash):
             return unfinished == 0
-                ? String(localized: "已移入废纸篓 \(completedCount) 项", locale: SweepFormat.pluralLocale())
-                : String(localized: "已移入废纸篓 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
+                ? String(
+                    localized: "已移入废纸篓 \(completedCount) 项", locale: SweepFormat.pluralLocale())
+                : String(
+                    localized: "已移入废纸篓 \(completedCount) 项，\(unfinishedCount) 项未完成",
+                    locale: SweepFormat.pluralLocale())
         case .some(.direct):
             return unfinished == 0
-                ? String(localized: "直接删除完成 \(completedCount) 项", locale: SweepFormat.pluralLocale())
-                : String(localized: "直接删除完成 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
+                ? String(
+                    localized: "直接删除完成 \(completedCount) 项", locale: SweepFormat.pluralLocale())
+                : String(
+                    localized: "直接删除完成 \(completedCount) 项，\(unfinishedCount) 项未完成",
+                    locale: SweepFormat.pluralLocale())
         case .some(.undo):
             return unfinished == 0
                 ? String(localized: "已恢复 \(completedCount) 项", locale: SweepFormat.pluralLocale())
-                : String(localized: "已恢复 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
+                : String(
+                    localized: "已恢复 \(completedCount) 项，\(unfinishedCount) 项未完成",
+                    locale: SweepFormat.pluralLocale())
         case .none:
             return unfinished == 0
                 ? String(localized: "已完成 \(completedCount) 项", locale: SweepFormat.pluralLocale())
-                : String(localized: "已完成 \(completedCount) 项，\(unfinishedCount) 项未完成", locale: SweepFormat.pluralLocale())
+                : String(
+                    localized: "已完成 \(completedCount) 项，\(unfinishedCount) 项未完成",
+                    locale: SweepFormat.pluralLocale())
         }
     }
 
@@ -203,7 +232,9 @@ struct SweepOperationPanel: View {
     private func trashRecoveryMessage(for summary: SweepViewModel.TrashRecoverySummary) -> String {
         summary.allTrashedItemsRequireFinderRestore
             ? String(localized: "只能在访达废纸篓中恢复")
-            : String(localized: "其中 \(summary.finderOnlyRestoreCount) 项只能在访达废纸篓中恢复", locale: SweepFormat.pluralLocale())
+            : String(
+                localized: "其中 \(summary.finderOnlyRestoreCount) 项只能在访达废纸篓中恢复",
+                locale: SweepFormat.pluralLocale())
     }
 
     private func hasUnfinishedItems(in result: SweepBatchResult) -> Bool {
@@ -237,7 +268,10 @@ private struct SweepOperationItemRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
             Image(systemName: statusSymbol)
-                .foregroundStyle(isFailure ? DesignTokens.Colors.statusAttention : DesignTokens.Colors.textTertiary)
+                .foregroundStyle(
+                    isFailure
+                        ? DesignTokens.Colors.statusAttention : DesignTokens.Colors.textTertiary
+                )
                 .frame(width: 16)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
