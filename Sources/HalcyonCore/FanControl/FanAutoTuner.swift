@@ -70,9 +70,11 @@ package enum FanAutoTuner {
         let hot = full - 5
 
         let factor: Double
-        if let coolingSpan = calibration?.coolingSpan {
+        if let coolingSpan = calibration?.recommendationCoolingSpan {
             guard coolingSpan.isFinite else { return nil }
-            factor = min(max(0.5 + max(coolingSpan, 0) / 20, 0.6), 1.3)
+            factor = coolingSpan > 0
+                ? min(max(0.5 + coolingSpan / 20, 0.6), 1.3)
+                : 1
         } else {
             factor = 1
         }

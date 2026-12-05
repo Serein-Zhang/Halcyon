@@ -35,17 +35,20 @@ package final class FanController {
         package let write: (String, [UInt8]) throws -> Void
         package let conditions: () -> Conditions
         package let monotonicTime: () -> Duration
+        package let wait: (TimeInterval) -> Void
 
         package init(
             read: @escaping (String) throws -> SMCValue,
             write: @escaping (String, [UInt8]) throws -> Void,
             conditions: @escaping () -> Conditions,
-            monotonicTime: @escaping () -> Duration
+            monotonicTime: @escaping () -> Duration,
+            wait: @escaping (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)
         ) {
             self.read = read
             self.write = write
             self.conditions = conditions
             self.monotonicTime = monotonicTime
+            self.wait = wait
         }
     }
 
@@ -466,7 +469,16 @@ package final class FanController {
     }
 
     private static func requireMode(_ fan: Fan, expected: UInt8, _ io: IO) throws {
-        let reported = try mode(read(fan.mode, io), key: fan.mode)
+        var reported = try mode(read(fan.mode, io), key: fan.mode)
+        if expected == 1 {
+            // A successful SMC write can precede its readback. Allow a short window for the
+            // automatic value to change without replaying a write or accepting an unknown mode.
+            for _ in 0..<10 {
+                guard reported == 0 else { break }
+                io.wait(0.05)
+                reported = try mode(read(fan.mode, io), key: fan.mode)
+            }
+        }
         guard reported == expected else {
             let label = expected == 0 ? "自动" : "手动"
             throw FanControlError("\(fan.label) 未处于预期的\(label)模式（\(fan.mode)=\(reported)）。")

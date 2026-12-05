@@ -222,6 +222,17 @@ private struct CalibrationDriver {
     #expect(calibration.status == .stopped(.controlLost))
 }
 
+@Test func calibrationStopsImmediatelyWhenHelperRejectsControl() {
+    let plan = shortCalibrationPlan(confirmTimeout: 20)
+    var calibration = FanCalibration(plan: plan)
+    #expect(calibration.begin(celsius: 60, at: calibrationTime(0)) == .apply(fraction: 1.0))
+
+    #expect(calibration.helperRejectedControl() == .restore)
+    #expect(calibration.status == .stopped(.controlLost))
+    #expect(
+        calibration.observe(celsius: 60, controlInEffect: true, at: calibrationTime(1)) == .hold)
+}
+
 @Test func calibrationStopsIfConfirmedControlIsLaterLost() {
     var calibration = FanCalibration(plan: shortCalibrationPlan())
     #expect(calibration.begin(celsius: 60, at: calibrationTime(0)) == .apply(fraction: 1.0))

@@ -1,3 +1,4 @@
+import AppKit
 import HalcyonCore
 import HalcyonPlatform
 import HalcyonUI
@@ -10,6 +11,7 @@ struct FanAutoTuneCard: View {
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var model: AppModel
     @State private var isPresentingSheet = false
+    @State private var quitAfterSheetDismissal = false
 
     var body: some View {
         DesignCard(hoverable: false) {
@@ -44,11 +46,19 @@ struct FanAutoTuneCard: View {
                 }
             }
         }
-        .sheet(isPresented: $isPresentingSheet) {
-            FanAutoTuneSheet(makeController: makeController())
-                .environmentObject(state)
-                .environmentObject(draft)
-                .environmentObject(model)
+        .sheet(isPresented: $isPresentingSheet, onDismiss: {
+            // AppKit can ignore a quit request while a modal sheet is attached.
+            guard quitAfterSheetDismissal else { return }
+            quitAfterSheetDismissal = false
+            NSApp.terminate(nil)
+        }) {
+            FanAutoTuneSheet(makeController: makeController()) {
+                quitAfterSheetDismissal = true
+                isPresentingSheet = false
+            }
+            .environmentObject(state)
+            .environmentObject(draft)
+            .environmentObject(model)
         }
     }
 

@@ -56,7 +56,8 @@ final class FanAutoTuneController: ObservableObject {
     }
 
     var comparison: FanAutoTuneComparison? {
-        if let id = state.mode.curveID,
+        if state.status.isHalcyonControlling,
+            let id = state.mode.curveID,
             let curve = state.curves.first(where: { $0.id == id })
         {
             return FanAutoTuneComparison(title: curve.name, points: curve.points, isMeasured: false)
@@ -230,7 +231,7 @@ final class FanAutoTuneController: ObservableObject {
                     calibrationRefusal = state.calibrationRefusal
                     return
                 }
-                _ = await state.applyCalibration(fraction: fraction, presets: presets())
+                let accepted = await state.applyCalibration(fraction: fraction, presets: presets())
                 calibrationRefusal = state.calibrationRefusal
                 if !state.isCalibrating {
                     _ = machine.cancel()
@@ -239,6 +240,9 @@ final class FanAutoTuneController: ObservableObject {
                 }
                 if calibrationStopRequested {
                     command = machine.cancel()
+                    calibration = machine.status
+                } else if !accepted {
+                    command = machine.helperRejectedControl()
                     calibration = machine.status
                 } else {
                     command = .hold

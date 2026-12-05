@@ -208,7 +208,7 @@ struct FanAutoTuneComparisonChart: View {
             legendItem(title: String(localized: "建议曲线"), color: curveTint, style: .solid)
             if let comparison {
                 legendItem(
-                    title: comparison.title,
+                    title: comparisonLabel(for: comparison),
                     color: DesignTokens.Colors.textSecondary,
                     style: comparison.isMeasured ? .measured : .dashed
                 )
@@ -246,7 +246,14 @@ struct FanAutoTuneComparisonChart: View {
                 .truncationMode(.tail)
         }
         .accessibilityElement(children: .combine)
+
     }
+    private func comparisonLabel(for comparison: FanAutoTuneComparison) -> String {
+        comparison.isMeasured
+            ? comparison.title
+            : String(localized: "当前应用：\(comparison.title)")
+    }
+
 
     private var accessibilitySummary: String {
         let details = keyPoints.map { point in
@@ -254,7 +261,9 @@ struct FanAutoTuneComparisonChart: View {
             let percent = "\(Int(point.percent.rounded()))%"
             return String(localized: "\(keyPointTitle(point.role))：\(temperature)，\(percent)")
         }.joined(separator: String(localized: "；"))
-        return String(localized: "建议曲线关键点：\(details)")
+        let summary = String(localized: "建议曲线关键点：\(details)")
+        guard let comparison else { return summary }
+        return summary + String(localized: "；") + comparisonLabel(for: comparison)
     }
 
     private func keyPointTitle(_ role: FanAutoTuneKeyPointRole) -> String {

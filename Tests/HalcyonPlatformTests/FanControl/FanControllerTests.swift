@@ -29,6 +29,8 @@ private final class FanRig {
     var writes: [FanWrite] = []
     var afterRead: ((FanRig, String) throws -> Void)?
     var afterWrite: ((FanRig, FanWrite) throws -> Void)?
+    var waits: [TimeInterval] = []
+    var afterWait: ((FanRig, TimeInterval) -> Void)?
     /// `md` as on Mac17,9, or `Md` as on other models.
     let modeSuffix: String
 
@@ -62,7 +64,11 @@ private final class FanRig {
             conditions: {
                 FanController.Conditions(pressure: self.pressure, temperature: self.temperature)
             },
-            monotonicTime: { self.time }
+            monotonicTime: { self.time },
+            wait: { interval in
+                self.waits.append(interval)
+                self.afterWait?(self, interval)
+            }
         )
     }
 
@@ -103,6 +109,56 @@ private let released = [FanWrite("F0md", [0]), FanWrite("F1md", [0])]
         ])
         #expect(controller.state == .applying([0: 4100, 1: 4701]))
     }
+    @Test func delayedManualModeReadbackIsRetriedBeforeWritingTarget() throws {
+        let rig = FanRig()
+        let controller = FanController(io: rig.io)
+        var modeOneWasReadBack = false
+        var targetWasWrittenAfterVerification = false
+        rig.afterRead = { rig, key in
+            if key == "F0md", rig.values[key]?.bytes == [1] {
+                modeOneWasReadBack = true
+            }
+        }
+        rig.afterWrite = { rig, write in
+            if write.key == "F0md", write.bytes == [1] {
+                rig.setMode(0, 0)
+            } else if write.key == "F0Tg" {
+                targetWasWrittenAfterVerification = modeOneWasReadBack
+            }
+        }
+        rig.afterWait = { rig, _ in
+            if rig.waits.count == 2 { rig.setMode(0, 1) }
+        }
+
+        try controller.apply([0: 4100])
+
+        #expect(rig.waits == [0.05, 0.05])
+        #expect(rig.writes == [
+            FanWrite("F0md", [1]), FanWrite("F0Tg", FanRig.bytes(4100)),
+        ])
+        #expect(modeOneWasReadBack)
+        #expect(targetWasWrittenAfterVerification)
+        #expect(controller.state == .applying([0: 4100]))
+    }
+
+    @Test func manualModeReadbackThatStaysAutomaticExhaustsRetriesWithoutWritingTarget() {
+        let rig = FanRig()
+        let controller = FanController(io: rig.io)
+        rig.afterWrite = { rig, write in
+            if write.key == "F0md", write.bytes == [1] {
+                rig.setMode(0, 0)
+            }
+        }
+
+        let error = #expect(throws: FanControlError.self) { try controller.apply([0: 4100]) }
+
+        #expect(error?.message == "风扇 1 未能进入手动模式")
+        #expect(rig.waits == Array(repeating: 0.05, count: 10))
+        #expect(rig.writes == [FanWrite("F0md", [1])])
+        #expect(controller.state == .fallback("风扇 1 未能进入手动模式"))
+        #expect(rig.values["F0md"]?.bytes == [0])
+    }
+
 
     @Test(arguments: [999, 9000])
     func outOfRangeTargetIsRejectedBeforeAnyWrite(_ rpm: Int) {

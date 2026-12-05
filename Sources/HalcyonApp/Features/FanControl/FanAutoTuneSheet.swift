@@ -8,6 +8,7 @@ struct FanAutoTuneActions {
     var stopCalibration: () -> Void
     var save: (String) -> Bool
     var close: () -> Void
+    var quit: () -> Void
 }
 
 /// Value-driven content so each state can be rendered without constructing the controller.
@@ -292,15 +293,27 @@ struct FanAutoTuneContent: View {
                 detailRow(
                     String(localized: "负载时实测风扇转速（区间占比）"),
                     percentage(evidence.fanPercentAtLoad))
-                if let coolingSpan = proposal.calibration?.coolingSpan {
-                    detailRow(
-                        String(localized: "校准测得的温差"),
-                        calibrationDifference(coolingSpan))
+                if let calibration = proposal.calibration {
+                    if let coolingSpan = calibration.recommendationCoolingSpan {
+                        detailRow(
+                            String(localized: "已纳入的校准温差"),
+                            calibrationDifference(coolingSpan))
+                    } else {
+                        detailRow(
+                            String(localized: "校准结果"),
+                            calibrationRecommendationStatus(for: calibration))
+                    }
                 }
             }
         }
     }
 
+    private func calibrationRecommendationStatus(for result: FanCalibrationResult) -> String {
+        guard let coolingSpan = result.coolingSpan, coolingSpan.isFinite else {
+            return String(localized: "无法比较高速档与低速档的均温差，未纳入曲线建议；继续使用历史建议。")
+        }
+        return String(localized: "未测得高速档比低速档更凉，未纳入曲线建议；继续使用历史建议。")
+    }
     private func keyPointsCard(_ keyPoints: [FanAutoTuneKeyPoint]) -> some View {
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "曲线关键点"), symbol: "point.topleft.down.to.point.bottomright.curvepath")
@@ -357,14 +370,9 @@ struct FanAutoTuneContent: View {
 
     private func calibrationDifference(_ celsius: Double) -> String {
         let difference = unit == .celsius ? celsius : celsius * 9 / 5
-        let amount = DisplayFormat.number(abs(difference), fractionDigits: 1)
-        if difference > 0 {
-            return String(localized: "高速比低速低 \(amount) \(unit.symbol)")
-        }
-        if difference < 0 {
-            return String(localized: "高速比低速高 \(amount) \(unit.symbol)")
-        }
-        return String(localized: "高速与低速温度相同")
+        let amount = "\(DisplayFormat.number(abs(difference), fractionDigits: 1)) \(unit.symbol)"
+        return String(
+            localized: "低速档与高速档的均温相差约 \(amount)；高速档测得更凉。")
     }
 
     private var saveFooter: some View {
@@ -388,6 +396,10 @@ struct FanAutoTuneContent: View {
                     Button(String(localized: "关闭"), action: actions.close)
                         .buttonStyle(SoftButtonStyle())
                         .keyboardShortcut(.cancelAction)
+                    if calibration.isRunning {
+                        Button(String(localized: "退出清晏"), action: actions.quit)
+                            .buttonStyle(SoftButtonStyle())
+                    }
                 }
             }
             if let nameProblem {
@@ -415,9 +427,14 @@ struct FanAutoTuneSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @StateObject private var controller: FanAutoTuneController
+    @State private var quitting = false
+    private let onQuit: () -> Void
 
-    init(makeController: @autoclosure @escaping () -> FanAutoTuneController) {
+    init(
+        makeController: @autoclosure @escaping () -> FanAutoTuneController, onQuit: @escaping () -> Void
+    ) {
         self._controller = StateObject(wrappedValue: makeController())
+        self.onQuit = onQuit
     }
 
     var body: some View {
@@ -435,10 +452,17 @@ struct FanAutoTuneSheet: View {
                 startCalibration: { controller.startCalibration() },
                 stopCalibration: { controller.stopCalibration() },
                 save: { controller.save(named: $0) },
-                close: { dismiss() }))
+                close: { dismiss() },
+                quit: {
+                    quitting = true
+                    onQuit()
+                }))
             .frame(maxHeight: 900)
             .task { await controller.reload() }
-            .onDisappear { controller.stopCalibration() }
+            .onDisappear {
+                // Quit uses the app's normal shutdown hand-back rather than restoring the old mode.
+                if !quitting { controller.stopCalibration() }
+            }
             .interactiveDismissDisabled(controller.calibration.isRunning)
     }
 }
