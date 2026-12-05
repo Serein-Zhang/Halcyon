@@ -20,11 +20,17 @@ struct PerformanceView: View {
     }
 }
 
+private enum PerformancePageSection: Hashable {
+    case metrics
+    case processes
+}
+
 private struct PerformancePageContent: View {
-    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let historyUpdates: SampledValue<TelemetryHistory>
     let historyLength: HistoryLength
     @Binding var chartRange: ChartRange
+    @State private var section: PerformancePageSection = .metrics
     @StateObject private var historyWindowCache: MonitoringHistoryWindowCache
 
     init(
@@ -33,7 +39,7 @@ private struct PerformancePageContent: View {
         historyLength: HistoryLength,
         chartRange: Binding<ChartRange>
     ) {
-        _snapshotUpdates = ObservedObject(wrappedValue: snapshotUpdates)
+        self.snapshotUpdates = snapshotUpdates
         self.historyUpdates = historyUpdates
         self.historyLength = historyLength
         _chartRange = chartRange
@@ -42,52 +48,136 @@ private struct PerformancePageContent: View {
     }
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        ScrollView {
-            PageScaffold(
-                title: String(localized: "性能"),
-                subtitle: snapshot?.model ?? String(localized: "正在读取性能信息…"),
-                actions: {
-                    SegmentedControl(
-                        String(localized: "时间范围"),
-                        options: ChartRange.allCases.map {
-                            SegmentedControl<ChartRange>.Option($0.title, value: $0)
-                        },
-                        selection: $chartRange)
-                    .fixedSize()
+        Group {
+            if section == .metrics {
+                ScrollView {
+                    pageScaffold(fillsAvailableHeight: false) {
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                            if chartRange.rawValue > historyLength.rawValue {
+                                HistoryLimitNote(historyLength: historyLength)
+                            }
+                            CPUCard(
+                                snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                                historyWindowCache: historyWindowCache,
+                                chartRange: chartRange, historyLength: historyLength)
+                            PerformanceCardsLayout(minimumColumnWidth: 260) {
+                                MemoryCard(
+                                    snapshotUpdates: snapshotUpdates,
+                                    historyUpdates: historyUpdates,
+                                    historyWindowCache: historyWindowCache,
+                                    chartRange: chartRange, historyLength: historyLength)
+                                GPUCard(
+                                    snapshotUpdates: snapshotUpdates,
+                                    historyUpdates: historyUpdates,
+                                    historyWindowCache: historyWindowCache,
+                                    chartRange: chartRange, historyLength: historyLength)
+                                DiskCard(
+                                    snapshotUpdates: snapshotUpdates,
+                                    historyUpdates: historyUpdates,
+                                    historyWindowCache: historyWindowCache,
+                                    chartRange: chartRange, historyLength: historyLength)
+                                NetworkCard(
+                                    snapshotUpdates: snapshotUpdates,
+                                    historyUpdates: historyUpdates,
+                                    historyWindowCache: historyWindowCache,
+                                    chartRange: chartRange, historyLength: historyLength)
+                                MemoryCardCompactHeaderProbe()
+                            }
+                        }
+                    }
                 }
-            ) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    if chartRange.rawValue > historyLength.rawValue {
-                        HistoryLimitNote(historyLength: historyLength)
-                    }
-                    CPUCard(
-                        snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                        historyWindowCache: historyWindowCache,
-                        chartRange: chartRange, historyLength: historyLength)
-                    PerformanceCardsLayout(minimumColumnWidth: 260) {
-                        MemoryCard(
-                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                            historyWindowCache: historyWindowCache,
-                            chartRange: chartRange, historyLength: historyLength)
-                        GPUCard(
-                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                            historyWindowCache: historyWindowCache,
-                            chartRange: chartRange, historyLength: historyLength)
-                        DiskCard(
-                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                            historyWindowCache: historyWindowCache,
-                            chartRange: chartRange, historyLength: historyLength)
-                        NetworkCard(
-                            snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                            historyWindowCache: historyWindowCache,
-                            chartRange: chartRange, historyLength: historyLength)
-                        MemoryCardCompactHeaderProbe()
-                    }
+            } else {
+                pageScaffold(fillsAvailableHeight: true) {
+                    ProcessListView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
         .background(DesignTokens.Colors.canvas)
+    }
+
+    private func pageScaffold<Content: View>(
+        fillsAvailableHeight: Bool,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        PerformancePageScaffold(
+            snapshotUpdates: snapshotUpdates,
+            section: $section,
+            chartRange: $chartRange,
+            fillsAvailableHeight: fillsAvailableHeight,
+            content: content())
+    }
+}
+
+/// The subtitle observes snapshots independently; the process panel does not inherit their cadence.
+private struct PerformancePageScaffold<Content: View>: View {
+    @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
+    @Binding var section: PerformancePageSection
+    @Binding var chartRange: ChartRange
+    let fillsAvailableHeight: Bool
+    let content: Content
+
+    init(
+        snapshotUpdates: SampledValue<HardwareSnapshot?>,
+        section: Binding<PerformancePageSection>,
+        chartRange: Binding<ChartRange>,
+        fillsAvailableHeight: Bool,
+        content: Content
+    ) {
+        self.snapshotUpdates = snapshotUpdates
+        _section = section
+        _chartRange = chartRange
+        self.fillsAvailableHeight = fillsAvailableHeight
+        self.content = content
+    }
+
+    var body: some View {
+        PageScaffold(
+            title: String(localized: "性能"),
+            subtitle: snapshotUpdates.value?.model ?? String(localized: "正在读取性能信息…"),
+            actions: { actions },
+            content: { content }
+        )
+        .frame(maxHeight: fillsAvailableHeight ? .infinity : nil)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if section == .metrics {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    sectionControl
+                    chartRangeControl
+                }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    sectionControl
+                    chartRangeControl
+                }
+            }
+        } else {
+            sectionControl
+        }
+    }
+
+    private var sectionControl: some View {
+        SegmentedControl(
+            String(localized: "性能视图"),
+            options: [
+                .init(String(localized: "指标趋势"), value: .metrics),
+                .init(String(localized: "进程"), value: .processes),
+            ],
+            selection: $section)
+        .frame(width: 176)
+    }
+
+    private var chartRangeControl: some View {
+        SegmentedControl(
+            String(localized: "时间范围"),
+            options: ChartRange.allCases.map {
+                SegmentedControl<ChartRange>.Option($0.title, value: $0)
+            },
+            selection: $chartRange)
+        .fixedSize()
     }
 }
 
