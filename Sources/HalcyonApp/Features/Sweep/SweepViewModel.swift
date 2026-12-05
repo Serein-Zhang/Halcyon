@@ -88,6 +88,8 @@ final class SweepViewModel: ObservableObject {
     static let selectionLimit = 1024
 
     let groupingCache = SweepGroupingCache()
+    /// 智能清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
+    let features = SweepFeaturesModel()
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var scanProgress: SweepScanProgress?
@@ -240,10 +242,10 @@ final class SweepViewModel: ObservableObject {
                         resultTreeRevision += 1
                         phase = .finished(result)
                         if let last = path.last,
-                           last.kind == .folder,
-                           last.children.isEmpty,
-                           last.itemCount > 1,
-                           !expandedDirectories.contains(last.id)
+                            last.kind == .folder,
+                            last.children.isEmpty,
+                            last.itemCount > 1,
+                            !expandedDirectories.contains(last.id)
                         {
                             expansionTask = expand(last, using: sessionService)
                         }
@@ -339,7 +341,6 @@ final class SweepViewModel: ObservableObject {
             setScanFocus(path.last?.url)
         }
     }
-
 
     @discardableResult
     func drill(into node: SweepNode, using service: (any SweepService)? = nil) -> Task<Void, Never>?
@@ -470,7 +471,6 @@ final class SweepViewModel: ObservableObject {
         if isScanning { setScanFocus(path.last?.url) }
         return left
     }
-
 
     private func cancelExpansionForNavigation() {
         expansionTask?.cancel()
