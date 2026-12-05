@@ -2289,6 +2289,7 @@
 "高温" = "Hot";
 "满速" = "Full Speed";
 "过去实测转速" = "Previously Measured Speed";
+"0% 为风扇最低转速，100% 为最高转速。" = "0% is the minimum fan speed; 100% is the maximum.";
 "请输入曲线名称。" = "Enter a curve name.";
 "只生成建议；确认保存后才会出现在曲线列表，不会自动应用。" = "Only a recommendation is generated; it appears in your curve list after you save it. It won’t be applied automatically.";
 "本机信息" = "This Mac";
