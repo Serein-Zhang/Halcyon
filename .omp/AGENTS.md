@@ -49,7 +49,7 @@
 - 只向子进程传递目标、范围、契约、来源与验收条件；返回简短结果、证据及未知项，长内容放 artifact。主会话不逐个轮询、不重复审查已可程序核实的结果。
 - 以最少工作完成可用行为；不对每个子任务追加 review、全面测试或重复验证。子进程实现期间不跑构建、测试或格式化；整合后由一个验收者运行一次覆盖改动的最窄检查，修复失败后仅重验受影响路径。界面和硬件能力仍须各自真实证据，不能用单元测试冒充实机成功。
 - 构建和测试一律放到 Mac mini 上跑，不占本机：`sh Scripts/dev/remote.sh swift build`、`sh Scripts/dev/remote.sh swift test --filter …`，脚本会先把仓库同步到 mini 的 `~/Builds/Halcyon`，并让所有远端命令排队一个一个跑。快照目录写成本机绝对路径即可，脚本会换成 mini 上挂载的本机目录，输出直接写回本机。mini 上没有签名证书，要签名的打包、公证和发布仍在本机做；需要在 mini 上实机运行时用 `HALCYON_SIGN_IDENTITY=- sh Scripts/build/build-app.sh` 打 ad-hoc 包。
-- Mac mini（`ssh mini`）整台专门给 Agent 用：直接在 mini 的真实桌面上操作和实机运行清晏，不需要虚拟机、虚拟屏或沙盒；桌面操作默认可以用前台（真实点击、键盘、切换前台应用），不必先问用户。本机 MacBook 上仍只用虚拟屏幕 AI_Screen 或后台操作。两台机器都不安装后台助手、不写 SMC。
+- Mac mini（`ssh mini`）整台专门给 Agent 用，可完全操控：直接在 mini 的真实桌面上操作和实机运行清晏，不需要虚拟机、虚拟屏或沙盒；可以用前台（真实点击、键盘、切换前台应用），也可以 sudo、安装或更新后台助手、切换风扇模式、应用曲线、运行校准。范围和收尾要求见 `RULES.md` 的 Mac mini 一条。本机 MacBook 上仍只用虚拟屏幕 AI_Screen 或后台操作，不装助手、不写 SMC。
 
 ### macOS 桌面操控
 
@@ -61,4 +61,4 @@
 - 用 `/opt/homebrew/bin/agent-desktop snapshot --app com.serein.halcyon --surface menu-bar-extras -i --compact` 查找状态项；按实际快照中 accessibility name 或 description 以「清晏 · Halcyon」开头的字段限定 ref，不用会随采样变化的 title 或 tooltip 识别。状态项暂未出现时先确认进程仍在；仅在焦点未被接管时执行一次 `open-system-surface --surface menu-bar-extras` 后重取。全屏或自动隐藏状态下仍不可读就记录为 AX 不可观测并停止，不退全屏、不切 Space、不移鼠标、不猜坐标，也不判为启动失败。
 - 清晏状态项是双向 toggle。打开前必须明确 popover 未显示，关闭前必须紧邻动作重新确认它仍显示且仍归本轮；已达目标不点击，状态未知不点击。打开使用最新状态项 ref 执行 `agent-desktop click <ref> --wait-for 'radiogroup:风扇模式' --wait-timeout <bounded-ms>`，在同一动作中捕获 transient popover；不要用 `button:退出清晏` 作等待选择器，主窗口侧栏也有同名按钮，会误匹配主窗口。共享前台下默认不再用 toggle 主动清理：用户切走会自动关闭；只有共同写锁和明确前台交接仍有效、fresh popover 观察刚确认打开时，才立即用 fresh menuitem ref 执行 `click <new-ref> --wait-for-gone 'radiogroup:风扇模式'`。不要仅凭开启动作返回的长期状态项 ref 决定反向点击，也不要用跨步骤 batch 模拟原子性；agent-desktop 1.3.1 曾对 batch 中的菜单栏 ref 返回 AXRole `-25201`。
 - 动作内快照须确认“清晏”标题、温度、系统热压力、风扇实际转速、分段控件“风扇模式”和“退出清晏”。`gone: true` 和 `target_absent: true` 只证明等待 selector 消失，不证明整个 surface 已关闭；关闭验收还须在同一 process instance 下取得完整的 popover 根不存在或 `list-surfaces` 明确无该表面的证据。`WINDOW_NOT_FOUND`、权限错误、超时或读取失败只表示未知。动作送达与业务后置条件分别记录；未知送达遵循全局 `macos-shared-desktop-coordination` 的单次安全重试规则，不重放双向切换。
-- 只读验证不得点击风扇模式控件（自动／均衡／强劲／全速／预设／自定义）、「应用」或「安装…」「更新…」「重新安装…」「卸载…」，也不得触发预设写入、管理员授权、`--install-helper`、`--uninstall-helper`、sudo 或 SMC 写入。若出现警告、授权或确认表面，立即停止；仅可取消能明确归属本轮的提示，不用全局 Escape 或换通道绕过宿主、TCC 或项目授权门槛。
+- 只读验证不得点击风扇模式控件（自动／均衡／强劲／全速／预设／自定义）、「应用」或「安装…」「更新…」「重新安装…」「卸载…」，也不得触发预设写入、管理员授权、`--install-helper`、`--uninstall-helper`、sudo 或 SMC 写入。若出现警告、授权或确认表面，立即停止；仅可取消能明确归属本轮的提示，不用全局 Escape 或换通道绕过宿主、TCC 或项目授权门槛。本条只约束只读验证；在 Mac mini 上做风扇或助手验收时按 `RULES.md` 的 Mac mini 一条，不受本条限制。
