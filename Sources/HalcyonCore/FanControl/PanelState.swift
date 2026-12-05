@@ -42,6 +42,9 @@ package struct InstallRequest: Identifiable, Equatable {
 package enum SelectionOrigin: Equatable {
     case manual
     case automation
+    /// A step of a fan-curve calibration the user started; like automation it never changes the
+    /// saved mode, and only `applyCalibration` uses it.
+    case calibration
 }
 
 package enum ControlStatus: Equatable {
@@ -67,7 +70,8 @@ package enum ControlStatus: Equatable {
         switch self {
         case .automatic: String(localized: "macOS 正在根据温度和负载调节风扇")
         case .applying: String(localized: "正在切换…")
-        case .controlling(_, let targets): String(localized: "清晏正在控制 · \(DisplayFormat.targets(targets))")
+        case .controlling(_, let targets):
+            String(localized: "清晏正在控制 · \(DisplayFormat.targets(targets))")
         case .fallback(let reason), .failed(let reason), .unavailable(let reason): reason
         }
     }
@@ -77,7 +81,8 @@ package enum ControlStatus: Equatable {
         guard case .failed(let fullText) = self else { return nil }
         let suggestion = String(localized: "建议重启 Mac")
         let renderedSuggestion = DisplayText.sentences(suggestion)
-        let reason = fullText.hasSuffix(renderedSuggestion)
+        let reason =
+            fullText.hasSuffix(renderedSuggestion)
             ? String(fullText.dropLast(renderedSuggestion.count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             : fullText
@@ -139,6 +144,13 @@ package final class PanelState: ObservableObject {
     @Published package private(set) var curveReadFailed = false
     @Published package private(set) var curveWriteFailed = false
     @Published package private(set) var curveInput: FanCurveInput?
+    /// True from `beginCalibration` until the calibration ends, the user selects a mode, the
+    /// helper is removed or Halcyon quits. Rules do not select meanwhile.
+    @Published package private(set) var isCalibrating = false
+    /// The targets the running calibration last asked for.
+    @Published package private(set) var calibrationTargets: [Int: Int]?
+    /// The mode to hand back to when the calibration ends.
+    private var calibrationOrigin: FanMode?
 
     private let curveStore: FanCurveStore
     private var isQuitting = false
@@ -192,9 +204,12 @@ package final class PanelState: ObservableObject {
         case .applying(let targets):
             mode.curveID == nil ? .applying(mode) : .controlling(mode, targets: targets)
         case .holding(let targets): .controlling(mode, targets: targets)
-        case .fallback(let reason): .fallback(HelperReason.localized(reason, fallbackCauseOnly: true))
+        case .fallback(let reason):
+            .fallback(HelperReason.localized(reason, fallbackCauseOnly: true))
         case .failed(let reason):
-            .failed(DisplayText.sentences(HelperReason.localized(reason), String(localized: "建议重启 Mac")))
+            .failed(
+                DisplayText.sentences(HelperReason.localized(reason), String(localized: "建议重启 Mac"))
+            )
         case .unsupported(let reason): .unavailable(HelperReason.localized(reason))
         }
     }
@@ -295,6 +310,7 @@ package final class PanelState: ObservableObject {
         defer { isBusy = false }
         message = nil
         manualSelectionToken &+= 1
+        clearCalibration()
         if helper == .ready { await change(to: .automatic, presets: [], origin: .manual) }
         revision &+= 1
         do {
@@ -315,6 +331,8 @@ package final class PanelState: ObservableObject {
         _ mode: FanMode, presets: [FixedRPMPreset], origin: SelectionOrigin = .manual
     ) async {
         if origin == .manual {
+            // The user's choice ends a running calibration; nothing is restored over it.
+            clearCalibration()
             manualSelectionToken &+= 1
             let token = manualSelectionToken
             if isBusy && automationSelectionInFlight {
@@ -325,9 +343,16 @@ package final class PanelState: ObservableObject {
                 guard token == manualSelectionToken else { return }
             }
         }
+        // Rules wait while a calibration runs; a hand-back to the system (e.g. when Pro access
+        // ends) ends it instead. A calibration step needs one in progress.
+        if origin == .automation, isCalibrating {
+            guard mode == .automatic else { return }
+            clearCalibration()
+        }
+        if origin == .calibration, !isCalibrating { return }
         guard !isBusy else { return }
         isBusy = true
-        automationSelectionInFlight = origin == .automation
+        automationSelectionInFlight = origin != .manual
         defer {
             automationSelectionInFlight = false
             isBusy = false
@@ -389,7 +414,9 @@ package final class PanelState: ObservableObject {
             }
         case .unreachable:
             let time = now()
-            if let lastRecheck, time.timeIntervalSince(lastRecheck) < Self.recheckInterval { return }
+            if let lastRecheck, time.timeIntervalSince(lastRecheck) < Self.recheckInterval {
+                return
+            }
             lastRecheck = time
             await checkHelper()
         case .checking, .notInstalled, .outdated, .installing:
@@ -435,6 +462,88 @@ package final class PanelState: ObservableObject {
         return nil
     }
 
+    // MARK: Calibration
+
+    /// Why a fan-curve calibration cannot start now, or nil. Pro access is checked only when one
+    /// starts, since checking may start the trial.
+    package var calibrationRefusal: String? {
+        if case .unsupported(let reason) = controlSupport { return HelperReason.localized(reason) }
+        let fans = snapshot?.fanList ?? []
+        guard !fans.isEmpty else { return String(localized: "读不到风扇，无法校准。") }
+        guard FanTargetMath.targets(fraction: 0, for: fans) != nil else {
+            return String(localized: "当前读不到风扇转速范围，暂时无法校准。")
+        }
+        switch helper {
+        case .ready: break
+        case .notInstalled, .outdated: return String(localized: "需要安装或更新后台助手才能校准。")
+        case .unreachable: return Self.unreachableMessage
+        case .checking, .installing: return String(localized: "正在检查后台助手…")
+        }
+        if isQuitting { return String(localized: "清晏正在退出。") }
+        if isCalibrating { return String(localized: "校准已在进行。") }
+        if isBusy { return String(localized: "正在切换风扇模式，请稍候。") }
+        return nil
+    }
+
+    /// Starts a calibration and remembers the mode in use, to hand back to when it ends. Changes
+    /// no fan by itself. Returns why it cannot start, or nil once it has.
+    package func beginCalibration() -> String? {
+        if let refusal = calibrationRefusal ?? controlAllowed() { return refusal }
+        calibrationOrigin = mode
+        calibrationTargets = nil
+        isCalibrating = true
+        return nil
+    }
+
+    /// Holds every fan at `fraction` (0…1) of its range through the fixed-target path, without
+    /// changing the saved mode. True when the helper confirmed the targets.
+    @discardableResult
+    package func applyCalibration(fraction: Double, presets: [FixedRPMPreset]) async -> Bool {
+        guard isCalibrating, fraction.isFinite, (0...1).contains(fraction),
+            let targets = FanTargetMath.targets(fraction: fraction, for: snapshot?.fanList ?? [])
+        else { return false }
+        calibrationTargets = targets
+        await select(.custom(targets), presets: presets, origin: .calibration)
+        return calibrationInEffect
+    }
+
+    /// True while the helper holds, or is settling on, the calibration's latest targets.
+    package var calibrationInEffect: Bool {
+        guard isCalibrating, let calibrationTargets else { return false }
+        switch status {
+        case .applying(.custom(let targets)), .controlling(.custom(let targets), _):
+            return targets == calibrationTargets
+        default:
+            return false
+        }
+    }
+
+    /// Ends a calibration and hands the fans back to the mode in use before it, or to System Auto
+    /// when that mode cannot be restored. Does nothing once the user has selected a mode, the
+    /// helper was removed or Halcyon is quitting, which hand the fans back themselves.
+    package func endCalibration(presets: [FixedRPMPreset]) async {
+        guard isCalibrating else { return }
+        let origin = calibrationOrigin ?? .automatic
+        clearCalibration()
+        let token = manualSelectionToken
+        if isBusy && automationSelectionInFlight {
+            // A calibration step is still awaiting the helper; restore right after it.
+            await withCheckedContinuation { manualSelectionWaiters.append($0) }
+        }
+        guard token == manualSelectionToken, !isQuitting else { return }
+        await select(origin, presets: presets, origin: .automation)
+        guard token == manualSelectionToken, origin != .automatic else { return }
+        let restored = mode == origin && status.isHalcyonControlling
+        if !restored { await select(.automatic, presets: presets, origin: .automation) }
+    }
+
+    private func clearCalibration() {
+        guard isCalibrating || calibrationOrigin != nil || calibrationTargets != nil else { return }
+        isCalibrating = false
+        calibrationOrigin = nil
+        calibrationTargets = nil
+    }
+
     // MARK: Curves
 
     /// Saves a new or edited curve. False when its name is empty or taken, its points are invalid,
@@ -472,8 +581,10 @@ package final class PanelState: ObservableObject {
     package func restoreForQuit() -> Task<String?, Never>? {
         guard !isQuitting else { return nil }
         isQuitting = true
+        let calibrationMayOwnFans = calibrationTargets != nil
+        clearCalibration()
         revision &+= 1
-        guard helper == .ready, status.isHalcyonControlling else {
+        guard calibrationMayOwnFans || (helper == .ready && status.isHalcyonControlling) else {
             return Task<String?, Never> { nil }
         }
         return Task<String?, Never> {
@@ -506,7 +617,9 @@ package final class PanelState: ObservableObject {
         guard requested != .automatic else {
             message = nil
             if helper == .ready {
-                guard await send(.automatic, for: .automatic, persist: origin == .manual) else { return }
+                guard await send(.automatic, for: .automatic, persist: origin == .manual) else {
+                    return
+                }
             } else if helper == .notInstalled {
                 remember(.automatic, persist: origin == .manual)
                 status = .automatic
@@ -560,7 +673,9 @@ package final class PanelState: ObservableObject {
                 message = Self.unreachableMessage
             }
         case .ready:
-            guard await send(.fixed(targets), for: requested, persist: origin == .manual) else { return }
+            guard await send(.fixed(targets), for: requested, persist: origin == .manual) else {
+                return
+            }
             if let followed {
                 governor = FanCurveGovernor(applied: targets, celsius: followed.celsius, at: now())
                 curveInput = followed
@@ -608,7 +723,9 @@ package final class PanelState: ObservableObject {
             let sent = revision
             governor = FanCurveGovernor()
             clearCurveInput()
-            guard await send(.automatic, for: .automatic, persist: false), sent == revision else { return }
+            guard await send(.automatic, for: .automatic, persist: false), sent == revision else {
+                return
+            }
             lastFixedTargets = nil
             message = Self.curveSensorLostMessage
         }
@@ -617,7 +734,8 @@ package final class PanelState: ObservableObject {
     /// Sends a control request. Success adopts `requested` as the mode; an error reply keeps the
     /// current mode and shows the helper's reason. True when the helper accepted the request.
     @discardableResult
-    private func send(_ request: HelperRequest, for requested: FanMode, persist: Bool) async -> Bool {
+    private func send(_ request: HelperRequest, for requested: FanMode, persist: Bool) async -> Bool
+    {
         let reply: HelperReply
         do {
             reply = try await sendControl(request)
@@ -640,7 +758,7 @@ package final class PanelState: ObservableObject {
         case (.automatic, .automatic):
             break
         case (.fixed(let expected), .applying(let actual)),
-             (.fixed(let expected), .holding(let actual)):
+            (.fixed(let expected), .holding(let actual)):
             guard expected == actual else {
                 absorb(reply)
                 message = String(localized: "后台助手返回的目标转速与请求不一致。")
@@ -708,7 +826,8 @@ package final class PanelState: ObservableObject {
         case .unsupported, .unavailable, .notSampled: return
         }
         let support = FanController.controlSupport(
-            model: snapshot.model, fanCount: fanCount, isAppleSilicon: FanController.isNativeAppleSilicon)
+            model: snapshot.model, fanCount: fanCount,
+            isAppleSilicon: FanController.isNativeAppleSilicon)
         if support != controlSupport { controlSupport = support }
     }
 
@@ -740,56 +859,57 @@ package final class PanelState: ObservableObject {
 /// verbatim; the daemon and the app must continue to exchange the original protocol strings.
 package enum HelperReason {
     private static let patterns: [NSRegularExpression] = [
-        #"^风扇索引 (-?[0-9]+) 无效，此 Mac 报告了 ([0-9]+) 台风扇。$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 读不到模式键（(.+)），无法控制。$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 的目标 ([0-9]+) RPM 不在 ([0-9]+)–([0-9]+) RPM 范围内。$"#, // localization-ignore: helper wire pattern
-        #"^系统热压力偏高（(.+)），现在只能设定接近最高的转速。$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 的模式为未知值（([^=（）]+)=([0-9]+)），未覆盖该模式(。?)$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 未能交回系统自动$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 未能进入手动模式$"#, // localization-ignore: helper wire pattern
-        #"^系统热压力升高（(.+)），已交回系统自动$"#, // localization-ignore: helper wire pattern
-        #"^芯片温度持续达到 ([0-9]+) °C，已交回系统自动$"#, // localization-ignore: helper wire pattern
-        #"^未能重新设定风扇转速（(.+)），已交回系统自动$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 未能在 ([0-9]+) 秒内达到 ([0-9]+) RPM（实测 ([0-9]+)）$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 转速异常（实测 ([0-9]+) RPM）$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 仍为手动模式（([^=（）]+)=([0-9]+)）$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 没有可信的硬件转速范围（([^/（）]+)/([^（）]+)）。$"#, // localization-ignore: helper wire pattern
-        #"^风扇 ([0-9]+) 未处于预期的(自动|手动)模式（([^=（）]+)=([0-9]+)）。$"#, // localization-ignore: helper wire pattern
-        #"^(.+) 未返回可信的转速读数。$"#, // localization-ignore: helper wire pattern
-        #"^(.+) 的类型、长度或属性不符合已知控制协议。$"#, // localization-ignore: helper wire pattern
-        #"^无法读取 (.+)：(.+)$"#, // localization-ignore: helper wire pattern
-        #"^无法写入 (.+)：(.+)$"#, // localization-ignore: helper wire pattern
-        #"^此 Mac 报告了 ([0-9]+) 台风扇，超出已知的机型，暂不支持风扇控制。$"#, // localization-ignore: helper wire pattern
+        #"^风扇索引 (-?[0-9]+) 无效，此 Mac 报告了 ([0-9]+) 台风扇。$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 读不到模式键（(.+)），无法控制。$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 的目标 ([0-9]+) RPM 不在 ([0-9]+)–([0-9]+) RPM 范围内。$"#,  // localization-ignore: helper wire pattern
+        #"^系统热压力偏高（(.+)），现在只能设定接近最高的转速。$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 的模式为未知值（([^=（）]+)=([0-9]+)），未覆盖该模式(。?)$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 未能交回系统自动$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 未能进入手动模式$"#,  // localization-ignore: helper wire pattern
+        #"^系统热压力升高（(.+)），已交回系统自动$"#,  // localization-ignore: helper wire pattern
+        #"^芯片温度持续达到 ([0-9]+) °C，已交回系统自动$"#,  // localization-ignore: helper wire pattern
+        #"^未能重新设定风扇转速（(.+)），已交回系统自动$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 未能在 ([0-9]+) 秒内达到 ([0-9]+) RPM（实测 ([0-9]+)）$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 转速异常（实测 ([0-9]+) RPM）$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 仍为手动模式（([^=（）]+)=([0-9]+)）$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 没有可信的硬件转速范围（([^/（）]+)/([^（）]+)）。$"#,  // localization-ignore: helper wire pattern
+        #"^风扇 ([0-9]+) 未处于预期的(自动|手动)模式（([^=（）]+)=([0-9]+)）。$"#,  // localization-ignore: helper wire pattern
+        #"^(.+) 未返回可信的转速读数。$"#,  // localization-ignore: helper wire pattern
+        #"^(.+) 的类型、长度或属性不符合已知控制协议。$"#,  // localization-ignore: helper wire pattern
+        #"^无法读取 (.+)：(.+)$"#,  // localization-ignore: helper wire pattern
+        #"^无法写入 (.+)：(.+)$"#,  // localization-ignore: helper wire pattern
+        #"^此 Mac 报告了 ([0-9]+) 台风扇，超出已知的机型，暂不支持风扇控制。$"#,  // localization-ignore: helper wire pattern
     ].map { try! NSRegularExpression(pattern: $0) }
 
     package static func localized(
         _ reason: String, bundle: Bundle = .main, fallbackCauseOnly: Bool = false
     ) -> String {
         switch reason {
-        case "风扇控制不可用。": return String(localized: "风扇控制不可用。", bundle: bundle) // localization-ignore: helper wire match
-        case "后台助手无法识别这个请求。": return String(localized: "后台助手无法识别这个请求。", bundle: bundle) // localization-ignore: helper wire match
-        case "此前未能确认风扇已交回系统自动控制，重启 Mac 前不再接管风扇。": // localization-ignore: helper wire match
+        case "风扇控制不可用。": return String(localized: "风扇控制不可用。", bundle: bundle)  // localization-ignore: helper wire match
+        case "后台助手无法识别这个请求。": return String(localized: "后台助手无法识别这个请求。", bundle: bundle)  // localization-ignore: helper wire match
+        case "此前未能确认风扇已交回系统自动控制，重启 Mac 前不再接管风扇。":  // localization-ignore: helper wire match
             return String(localized: "此前未能确认风扇已交回系统自动控制，重启 Mac 前不再接管风扇。", bundle: bundle)
-        case "没有指定要控制的风扇。": return String(localized: "没有指定要控制的风扇。", bundle: bundle) // localization-ignore: helper wire match
-        case "无法读取风扇状态": return String(localized: "无法读取风扇状态", bundle: bundle) // localization-ignore: helper wire match
-        case "风扇模式被系统或其他风扇软件改动，已交回系统自动": // localization-ignore: helper wire match
+        case "没有指定要控制的风扇。": return String(localized: "没有指定要控制的风扇。", bundle: bundle)  // localization-ignore: helper wire match
+        case "无法读取风扇状态": return String(localized: "无法读取风扇状态", bundle: bundle)  // localization-ignore: helper wire match
+        case "风扇模式被系统或其他风扇软件改动，已交回系统自动":  // localization-ignore: helper wire match
             if fallbackCauseOnly {
                 return String(localized: "风扇模式被 macOS 或其他风扇应用改动。", bundle: bundle)
             }
             return String(localized: "风扇模式被系统或其他风扇软件改动，已交回系统自动", bundle: bundle)
-        case "风扇控制只支持 Apple 芯片的 Mac，监测功能不受影响。": // localization-ignore: helper wire match
+        case "风扇控制只支持 Apple 芯片的 Mac，监测功能不受影响。":  // localization-ignore: helper wire match
             return String(localized: "风扇控制只支持 Apple 芯片的 Mac，监测功能不受影响。", bundle: bundle)
-        case "此 Mac 没有风扇，监测功能不受影响。": // localization-ignore: helper wire match
+        case "此 Mac 没有风扇，监测功能不受影响。":  // localization-ignore: helper wire match
             return String(localized: "此 Mac 没有风扇，监测功能不受影响。", bundle: bundle)
         default: break
         }
-        let failedPrefix = "未能确认风扇已交回系统自动控制：" // localization-ignore: helper wire prefix
+        let failedPrefix = "未能确认风扇已交回系统自动控制："  // localization-ignore: helper wire prefix
         if reason.hasPrefix(failedPrefix) {
-            let problems = reason.dropFirst(failedPrefix.count).components(separatedBy: "；") // localization-ignore: helper wire separator
-                .map { localized($0, bundle: bundle) }.joined(separator: String(localized: "；", bundle: bundle))
+            let problems = reason.dropFirst(failedPrefix.count).components(separatedBy: "；")  // localization-ignore: helper wire separator
+                .map { localized($0, bundle: bundle) }.joined(
+                    separator: String(localized: "；", bundle: bundle))
             return String(localized: "未能确认风扇已交回系统自动控制：\(problems)", bundle: bundle)
         }
-        let wakePrefix = "唤醒后未能恢复：" // localization-ignore: helper wire prefix
+        let wakePrefix = "唤醒后未能恢复："  // localization-ignore: helper wire prefix
         if reason.hasPrefix(wakePrefix) {
             let detail = localized(String(reason.dropFirst(wakePrefix.count)), bundle: bundle)
             return String(localized: "唤醒后未能恢复：\(detail)", bundle: bundle)
@@ -802,15 +922,30 @@ package enum HelperReason {
                 return String(reason[range])
             }
             switch index {
-            case 0: return String(localized: "风扇索引 \(values[0]) 无效，此 Mac 报告了 \(values[1]) 台风扇。", bundle: bundle)
-            case 1: return String(localized: "风扇 \(values[0]) 读不到模式键（\(values[1])），无法控制。", bundle: bundle)
-            case 2: return String(localized: "风扇 \(values[0]) 的目标 \(values[1]) RPM 不在 \(values[2])–\(values[3]) RPM 范围内。", bundle: bundle)
-            case 3: return String(localized: "系统热压力偏高（\(pressure(values[0], bundle: bundle))），现在只能设定接近最高的转速。", bundle: bundle)
+            case 0:
+                return String(
+                    localized: "风扇索引 \(values[0]) 无效，此 Mac 报告了 \(values[1]) 台风扇。", bundle: bundle)
+            case 1:
+                return String(
+                    localized: "风扇 \(values[0]) 读不到模式键（\(values[1])），无法控制。", bundle: bundle)
+            case 2:
+                return String(
+                    localized:
+                        "风扇 \(values[0]) 的目标 \(values[1]) RPM 不在 \(values[2])–\(values[3]) RPM 范围内。",
+                    bundle: bundle)
+            case 3:
+                return String(
+                    localized: "系统热压力偏高（\(pressure(values[0], bundle: bundle))），现在只能设定接近最高的转速。",
+                    bundle: bundle)
             case 4:
                 if values[3].isEmpty {
-                    return String(localized: "风扇 \(values[0]) 的模式为未知值（\(values[1])=\(values[2])），未覆盖该模式", bundle: bundle)
+                    return String(
+                        localized: "风扇 \(values[0]) 的模式为未知值（\(values[1])=\(values[2])），未覆盖该模式",
+                        bundle: bundle)
                 }
-                return String(localized: "风扇 \(values[0]) 的模式为未知值（\(values[1])=\(values[2])），未覆盖该模式。", bundle: bundle)
+                return String(
+                    localized: "风扇 \(values[0]) 的模式为未知值（\(values[1])=\(values[2])），未覆盖该模式。",
+                    bundle: bundle)
             case 5: return String(localized: "风扇 \(values[0]) 未能交回系统自动", bundle: bundle)
             case 6: return String(localized: "风扇 \(values[0]) 未能进入手动模式", bundle: bundle)
             case 7:
@@ -830,20 +965,43 @@ package enum HelperReason {
                     return String(localized: "未能重新设定风扇转速（\(localizedReason)）。", bundle: bundle)
                 }
                 return String(localized: "未能重新设定风扇转速（\(localizedReason)），已交回系统自动", bundle: bundle)
-            case 10: return String(localized: "风扇 \(values[0]) 未能在 \(values[1]) 秒内达到 \(values[2]) RPM（实测 \(values[3])）", bundle: bundle)
-            case 11: return String(localized: "风扇 \(values[0]) 转速异常（实测 \(values[1]) RPM）", bundle: bundle)
-            case 12: return String(localized: "风扇 \(values[0]) 仍为手动模式（\(values[1])=\(values[2])）", bundle: bundle)
-            case 13: return String(localized: "风扇 \(values[0]) 没有可信的硬件转速范围（\(values[1])/\(values[2])）。", bundle: bundle)
+            case 10:
+                return String(
+                    localized:
+                        "风扇 \(values[0]) 未能在 \(values[1]) 秒内达到 \(values[2]) RPM（实测 \(values[3])）",
+                    bundle: bundle)
+            case 11:
+                return String(
+                    localized: "风扇 \(values[0]) 转速异常（实测 \(values[1]) RPM）", bundle: bundle)
+            case 12:
+                return String(
+                    localized: "风扇 \(values[0]) 仍为手动模式（\(values[1])=\(values[2])）", bundle: bundle)
+            case 13:
+                return String(
+                    localized: "风扇 \(values[0]) 没有可信的硬件转速范围（\(values[1])/\(values[2])）。",
+                    bundle: bundle)
             case 14:
-                if values[1] == "自动" { // localization-ignore: helper wire match
-                    return String(localized: "风扇 \(values[0]) 未处于预期的自动模式（\(values[2])=\(values[3])）。", bundle: bundle)
+                if values[1] == "自动" {  // localization-ignore: helper wire match
+                    return String(
+                        localized: "风扇 \(values[0]) 未处于预期的自动模式（\(values[2])=\(values[3])）。",
+                        bundle: bundle)
                 }
-                return String(localized: "风扇 \(values[0]) 未处于预期的手动模式（\(values[2])=\(values[3])）。", bundle: bundle)
+                return String(
+                    localized: "风扇 \(values[0]) 未处于预期的手动模式（\(values[2])=\(values[3])）。",
+                    bundle: bundle)
             case 15: return String(localized: "\(values[0]) 未返回可信的转速读数。", bundle: bundle)
             case 16: return String(localized: "\(values[0]) 的类型、长度或属性不符合已知控制协议。", bundle: bundle)
-            case 17: return String(localized: "无法读取 \(values[0])：\(localized(values[1], bundle: bundle))", bundle: bundle)
-            case 18: return String(localized: "无法写入 \(values[0])：\(localized(values[1], bundle: bundle))", bundle: bundle)
-            case 19: return String(localized: "此 Mac 报告了 \(values[0]) 台风扇，超出已知的机型，暂不支持风扇控制。", bundle: bundle)
+            case 17:
+                return String(
+                    localized: "无法读取 \(values[0])：\(localized(values[1], bundle: bundle))",
+                    bundle: bundle)
+            case 18:
+                return String(
+                    localized: "无法写入 \(values[0])：\(localized(values[1], bundle: bundle))",
+                    bundle: bundle)
+            case 19:
+                return String(
+                    localized: "此 Mac 报告了 \(values[0]) 台风扇，超出已知的机型，暂不支持风扇控制。", bundle: bundle)
             default: break
             }
         }
@@ -852,11 +1010,11 @@ package enum HelperReason {
 
     private static func pressure(_ value: String, bundle: Bundle) -> String {
         switch value {
-        case "正常": return String(localized: "正常", bundle: bundle) // localization-ignore: helper wire match
-        case "轻度": return String(localized: "轻度", bundle: bundle) // localization-ignore: helper wire match
-        case "严重": return String(localized: "严重", bundle: bundle) // localization-ignore: helper wire match
-        case "危急": return String(localized: "危急", bundle: bundle) // localization-ignore: helper wire match
-        case "未知": return String(localized: "未知", bundle: bundle) // localization-ignore: helper wire match
+        case "正常": return String(localized: "正常", bundle: bundle)  // localization-ignore: helper wire match
+        case "轻度": return String(localized: "轻度", bundle: bundle)  // localization-ignore: helper wire match
+        case "严重": return String(localized: "严重", bundle: bundle)  // localization-ignore: helper wire match
+        case "危急": return String(localized: "危急", bundle: bundle)  // localization-ignore: helper wire match
+        case "未知": return String(localized: "未知", bundle: bundle)  // localization-ignore: helper wire match
         default: return value
         }
     }
