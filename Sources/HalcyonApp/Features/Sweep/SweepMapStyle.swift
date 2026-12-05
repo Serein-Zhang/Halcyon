@@ -95,6 +95,37 @@ struct SweepTileLabel: Equatable {
 
     let content: Content
     let clearance: Clearance
+    /// How loud the label reads. Only a name-and-size label on a roomy tile grows, so the
+    /// biggest items are read first and small tiles keep the compact type.
+    var prominence: Prominence = .standard
+
+    enum Prominence: Equatable, Comparable {
+        case standard
+        case large
+        case hero
+    }
+
+    static func prominence(for size: CGSize) -> Prominence {
+        if size.width >= 220, size.height >= 150 { return .hero }
+        if size.width >= 140, size.height >= 88 { return .large }
+        return .standard
+    }
+
+    static func nameFont(_ prominence: Prominence) -> Font {
+        switch prominence {
+        case .standard: .system(size: 12, weight: .semibold)
+        case .large: .system(size: 14, weight: .semibold)
+        case .hero: .system(size: 17, weight: .semibold)
+        }
+    }
+
+    static func sizeFont(_ prominence: Prominence) -> Font {
+        switch prominence {
+        case .standard: .system(size: 11, weight: .medium).monospacedDigit()
+        case .large: .system(size: 12, weight: .medium).monospacedDigit()
+        case .hero: .system(size: 15, weight: .medium).monospacedDigit()
+        }
+    }
 
     static let padding: CGFloat = 7
     static let badgeReserve: CGFloat = 20
@@ -114,6 +145,13 @@ struct SweepTileLabel: Equatable {
         return ceil(font.ascender - font.descender + font.leading)
     }()
     static let previewHeaderHeight = max(42, padding * 2 + nameLineHeight * 2 + 2 + sizeLineHeight)
+
+    /// The same label with its prominence set from the tile size (name-and-size labels only).
+    func scaled(to size: CGSize) -> Self {
+        var label = self
+        if label.content == .nameAndSize { label.prominence = Self.prominence(for: size) }
+        return label
+    }
 
     static func layout(for size: CGSize, reservesBadge: Bool) -> Self {
         let fullWidth = size.width - padding * 2
@@ -141,6 +179,12 @@ struct SweepTileLabel: Equatable {
     /// A warning mark always stays in the corner. When it would push the name off a narrow tile,
     /// the text drops below the marks instead of beside them.
     static func layout(for size: CGSize, selectionMark: Bool, warningMark: Bool) -> Self {
+        var label = markedLayout(for: size, selectionMark: selectionMark, warningMark: warningMark)
+        if label.content == .nameAndSize { label.prominence = prominence(for: size) }
+        return label
+    }
+
+    private static func markedLayout(for size: CGSize, selectionMark: Bool, warningMark: Bool) -> Self {
         let extra = selectionMark && warningMark ? badgeReserve : 0
         let beside = layout(
             for: CGSize(width: max(0, size.width - extra), height: size.height),
@@ -197,30 +241,47 @@ struct SweepMapTile: Identifiable, Equatable, Sendable {
 
 
 enum SweepMapTone {
-    // Dark fills leave enough luminance separation for primary text, including hovered previews.
-    static func fill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        0.34 + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
-    }
-    static func hoverFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.37 : 0.46) + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
-    }
-    static func frameFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.22 : 0.18) + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
-    }
-    static func removedFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        0.10 + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
+    /// Increased contrast strengthens the fills while keeping primary labels above 4.5:1.
+    private static func contrastIncrease(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Double {
+        guard contrast == .increased else { return 0 }
+        return scheme == .dark ? 0.04 : 0.14
     }
 
-    /// Preview tiles step through three tones so neighbours separate without new hues.
+    static func fill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        (scheme == .dark ? 0.40 : 0.42) + contrastIncrease(scheme, contrast)
+    }
+
+    static func hoverFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        (scheme == .dark ? 0.41 : 0.54) + contrastIncrease(scheme, contrast)
+    }
+
+    static func frameFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        (scheme == .dark ? 0.24 : 0.20) + contrastIncrease(scheme, contrast)
+    }
+
+    static func removedFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        0.10 + contrastIncrease(scheme, contrast)
+    }
+
+    /// Preview tints leave room for the caller's hover overlay and retain readable labels.
     static func previewFill(_ index: Int, _ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        let steps: [Double] = scheme == .dark ? [0.31, 0.22, 0.27] : [0.40, 0.27, 0.33]
-        return steps[index % steps.count] + (contrast == .increased ? (scheme == .dark ? 0.04 : 0.14) : 0)
+        let steps = scheme == .dark ? (0.35, 0.27, 0.31) : (0.48, 0.36, 0.42)
+        let base: Double = switch ((index % 3) + 3) % 3 {
+        case 0: steps.0
+        case 1: steps.1
+        default: steps.2
+        }
+        return base + contrastIncrease(scheme, contrast)
+    }
+
+    static func hatch(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        contrast == .increased ? 0.40 : (scheme == .dark ? 0.16 : 0.22)
     }
 }
 
 /// Diagonal stripes over read-only items: the map's mark for "look, do not touch".
 struct SweepHatch: Shape {
-    var spacing: CGFloat = 5
+    var spacing: CGFloat = 6
 
     func path(in rect: CGRect) -> Path {
         var path = Path()

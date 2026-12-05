@@ -5,10 +5,13 @@ import HalcyonUI
 import SwiftUI
 
 struct SweepNodeRow: View {
+    static let safetyColumnWidth: CGFloat = 64
+    static let compactSafetyColumnWidth: CGFloat = 18
     let node: SweepNode
     @ObservedObject var model: SweepViewModel
     let referenceAllocated: Int64?
     var tint: Color?
+    var largestShare: Double? = nil
     var isHighlighted = false
     var isCompact = false
     var isRestExpanded: Bool?
@@ -27,6 +30,10 @@ struct SweepNodeRow: View {
         allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
     }
 
+    private var rowTint: Color {
+        tint ?? DesignTokens.Colors.textTertiary
+    }
+
     var body: some View {
         let selectionState = self.selectionState
         let explanation = SweepSelectionExplanation.reason(for: node, state: selectionState)
@@ -37,25 +44,42 @@ struct SweepNodeRow: View {
         let isSelected = selectionState == .selected
         let isRemoved = selectionState == .removed
         let metadata = makeMetadata(explanation: explanation)
+        let locationMetadata = showsLocationHint
+            ? [node.locationScopeLabel, node.locationHint].compactMap { $0 }.joined(separator: " · ")
+            : ""
+        let metadataLine = isCompact
+            ? locationMetadata
+            : (locationMetadata.isEmpty ? metadata : "\(metadata) · \(locationMetadata)")
+        let share = SweepRowMetrics.share(of: node.allocated, in: referenceAllocated)
+        let shareText = SweepRowMetrics.shareText(share) ?? "—"
+        let canShowChevron = canNavigateNow && node.isDrillable
         let accessibilityValue = makeAccessibilityValue(
-            sizeLabel: sizeLabel, explanation: explanation, explanationText: explanationText)
+            sizeLabel: sizeLabel, shareText: share == nil ? nil : shareText,
+            explanation: explanation, explanationText: explanationText)
         let rowHint = makeRowHint(
             isSelected: isSelected, explanation: explanation, explanationText: explanationText)
+
         HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
             selectionControl(
                 state: selectionState, isSelected: isSelected, explanation: explanation,
                 explanationText: explanationText)
-                .frame(width: 18, height: 20)
-            nodeIcon
-                .frame(width: 18, height: 20)
+                .frame(width: 18, height: 18)
 
             Button(action: activateRow) {
                 HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
+                    rowIcon
+                        .frame(width: 18, height: 18)
+
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: DesignTokens.Spacing.x1) {
                             rowName
                                 .font(DesignTokens.TypeSize.bodyFont)
-                                .foregroundStyle(isRemoved ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                                .foregroundStyle(
+                                    isRemoved
+                                        ? DesignTokens.Colors.textTertiary
+                                        : (node.kind == .aggregate
+                                            ? DesignTokens.Colors.textSecondary
+                                            : DesignTokens.Colors.textPrimary))
                                 .strikethrough(isRemoved)
                             if isRemoved {
                                 Text(String(localized: "已移除"))
@@ -64,17 +88,12 @@ struct SweepNodeRow: View {
                                     .fixedSize()
                             }
                         }
-                        if !isCompact {
-                            Text(metadata)
+                        if !metadataLine.isEmpty {
+                            Text(metadataLine)
                                 .font(DesignTokens.TypeSize.metadataFont)
-                                .foregroundStyle(contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        if showsLocationHint, let locationHint = node.locationHint {
-                            Text([node.locationScopeLabel, locationHint].compactMap { $0 }.joined(separator: " · "))
-                                .font(DesignTokens.TypeSize.metadataFont)
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .foregroundStyle(contrast == .increased
+                                    ? DesignTokens.Colors.textSecondary
+                                    : DesignTokens.Colors.textTertiary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -82,46 +101,50 @@ struct SweepNodeRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if node.safety == .resetsApplicationState {
-                        HStack(spacing: 2) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .font(.system(size: 11, weight: .medium))
-                            Text(isCompact ? String(localized: "会重置") : String(localized: "会重置应用状态"))
-                                .font(DesignTokens.TypeSize.metadataFont)
-                        }
-                        .foregroundStyle(DesignTokens.Colors.statusAttention)
-                        .fixedSize()
-                        .help(String(localized: "会重置应用状态"))
-                        .accessibilityLabel(String(localized: "会重置应用状态"))
+                        SweepSafetyBadge(safety: node.safetyStyle, isCompact: isCompact)
+                            .frame(
+                                width: isCompact ? Self.compactSafetyColumnWidth : Self.safetyColumnWidth,
+                                alignment: .leading)
+                    } else {
+                        Color.clear
+                            .frame(
+                                width: isCompact ? Self.compactSafetyColumnWidth : Self.safetyColumnWidth,
+                                height: 18)
+                            .accessibilityHidden(true)
                     }
 
-                    VStack(alignment: .trailing, spacing: 3) {
-                        HStack(spacing: DesignTokens.Spacing.x1) {
-                            if let tint { SweepSwatch(color: tint) }
-                            Text(sizeLabel.text)
-                                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                                .foregroundStyle(sizeLabel.isUnknown
-                                    ? (contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
-                                    : DesignTokens.Colors.textPrimary)
-                                .fixedSize()
-                                .accessibilityLabel(sizeLabel.accessibilityText)
-                        }
-                        SweepAllocationBar(
-                            value: node.usage?.allocated, total: referenceAllocated,
-                            tint: tint ?? node.category.color, height: 3, width: isCompact ? 40 : 72)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+                    Text(sizeLabel.text)
+                        .font(SweepRowMetrics.sizeFont)
+                        .foregroundStyle(sizeLabel.isUnknown
+                            ? (contrast == .increased
+                                ? DesignTokens.Colors.textSecondary
+                                : DesignTokens.Colors.textTertiary)
+                            : DesignTokens.Colors.textPrimary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
+                        .accessibilityLabel(sizeLabel.accessibilityText)
+
+                    Text(shareText)
+                        .font(SweepRowMetrics.shareFont)
+                        .foregroundStyle(contrast == .increased
+                            ? DesignTokens.Colors.textSecondary
+                            : DesignTokens.Colors.textTertiary)
+                        .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
+                        .accessibilityHidden(true)
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .frame(width: 10)
-                        .opacity(node.isDrillable ? 1 : 0)
-                        .offset(x: isHovering && node.isDrillable && allowsNavigation && !reduceMotion ? 2 : 0)
+                        .frame(width: SweepRowMetrics.chevronWidth)
+                        .opacity(canShowChevron ? 1 : 0)
+                        .offset(x: isHovering && canShowChevron && !reduceMotion ? 2 : 0)
                         .accessibilityHidden(true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
             .disabled(!canActivateRow)
             .accessibilityLabel(node.displayName)
             .accessibilityValue(accessibilityValue)
@@ -129,13 +152,22 @@ struct SweepNodeRow: View {
             .help(explanationText)
         }
         .padding(.horizontal, DesignTokens.Spacing.x1)
-        .padding(.vertical, isCompact ? 4 : DesignTokens.Spacing.x2)
-        .frame(minHeight: isCompact ? 36 : 44)
-        .background(
-            isHovering || isHighlighted
-                ? (contrast == .increased ? DesignTokens.Colors.pressFill : DesignTokens.Colors.hoverFill)
-                : Color.clear,
-            in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+        .frame(maxWidth: .infinity)
+        .frame(height: isCompact ? SweepRowMetrics.compactHeight : SweepRowMetrics.regularHeight)
+        .background {
+            ZStack {
+                SweepShareWash(
+                    share: share, largest: largestShare, tint: rowTint,
+                    isEmphasized: isHovering || isHighlighted)
+                if isHovering || isHighlighted {
+                    RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                        .fill(contrast == .increased
+                            ? DesignTokens.Colors.pressFill
+                            : DesignTokens.Colors.hoverFill)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+        }
         .onHover { hovering in
             withAnimation(DesignTokens.Motion.animation(
                 for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
@@ -178,6 +210,7 @@ struct SweepNodeRow: View {
             }
         }
     }
+
 
     @ViewBuilder
     private func selectionControl(
@@ -252,6 +285,22 @@ struct SweepNodeRow: View {
     }
 
     @ViewBuilder
+    private var rowIcon: some View {
+        nodeIcon
+            .frame(width: 18, height: 18)
+            .overlay(alignment: .bottomTrailing) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(rowTint)
+                    .frame(width: 7, height: 7)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .strokeBorder(DesignTokens.Colors.surface, lineWidth: 1)
+                    }
+                    .accessibilityHidden(true)
+            }
+    }
+
+    @ViewBuilder
     private var rowName: some View {
         if node.kind == .aggregate {
             ViewThatFits(in: .horizontal) {
@@ -275,10 +324,12 @@ struct SweepNodeRow: View {
 
     private func makeAccessibilityValue(
         sizeLabel: SweepSizeLabel,
+        shareText: String?,
         explanation: SweepSelectionExplanation?,
         explanationText: String
     ) -> String {
         var parts = [sizeLabel.accessibilityText]
+        if let shareText { parts.append("\(String(localized: "占比")) \(shareText)") }
         if node.safety == .resetsApplicationState { parts.append(String(localized: "会重置应用状态")) }
         if explanation == nil, node.isTrashOnly { parts.append(String(localized: "只能移入废纸篓，不能直接删除")) }
         if explanation != nil { parts.append(explanationText) }

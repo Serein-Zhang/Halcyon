@@ -6,22 +6,30 @@ import SwiftUI
 
 struct SweepSafetyBadge: View {
     let safety: SweepSafetyStyle
+    var isCompact = false
+
+    private var displayTitle: String {
+        safety.title == String(localized: "会重置应用状态")
+            ? String(localized: "会重置")
+            : safety.title
+    }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignTokens.Spacing.x1) {
+        Group {
+            if isCompact {
                 Image(systemName: safety.symbol)
-                Text(safety.title)
-                    .fixedSize(horizontal: true, vertical: false)
+            } else {
+                HStack(spacing: DesignTokens.Spacing.x1) {
+                    Image(systemName: safety.symbol)
+                    Text(displayTitle)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
-            .font(DesignTokens.TypeSize.metadataFont)
-            .foregroundStyle(safety.tint)
-
-            Image(systemName: safety.symbol)
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(safety.tint)
         }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(safety.tint)
         .help(safety.title)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(safety.title)
     }
 }
@@ -40,7 +48,7 @@ struct SweepSelectionMark: View {
                     Circle()
                         .strokeBorder(
                             isSelected || isPartial ? Color.clear : DesignTokens.Colors.textTertiary,
-                            lineWidth: contrast == .increased ? 2 : 1)
+                            lineWidth: contrast == .increased ? 2 : 1.25)
                 }
             if isSelected || isPartial {
                 Image(systemName: isPartial ? "minus" : "checkmark")

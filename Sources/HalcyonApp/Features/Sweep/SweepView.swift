@@ -7,6 +7,7 @@ struct SweepView: View {
     @Environment(\.sweepService) private var service
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var model: SweepViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var availability: ModuleBackendAvailability?
     @State private var target: SweepScanTarget = .startupVolume
     @State private var folder: URL?
@@ -226,7 +227,6 @@ struct SweepView: View {
                 selection: model.selectionSummary,
                 resultDate: model.resultDate,
                 showsPermissionGuide: !result.root.children.isEmpty)
-            SweepSuggestionsCard(model: model)
             if result.root.children.isEmpty {
                 SweepEmptyResultCard(
                     coverage: result.coverage,
@@ -235,9 +235,21 @@ struct SweepView: View {
                     onRetry: startScan)
             }
         }
-        // One explorer below the phase cards, so the map keeps its state when the scan finishes.
+
+        // Keep one browser slot below the phase cards so scan completion preserves its state.
         if let root = explorerRoot {
-            SweepExplorer(model: model, root: root)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                if case .finished(let result) = model.phase,
+                   !result.root.children.isEmpty
+                {
+                    SweepWorkspaceSwitcher(workspace: $model.workspace)
+                }
+
+                workspaceContent(root: root)
+            }
+            .animation(
+                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                value: model.workspace)
         }
     }
 
@@ -250,6 +262,32 @@ struct SweepView: View {
         case .idle, .cancelled, .failed:
             nil
         }
+    }
+
+    @ViewBuilder
+    private func workspaceContent(root: SweepNode) -> some View {
+        switch activeWorkspace {
+        case .browse:
+            SweepExplorer(model: model, root: root)
+                .transition(.opacity)
+        case .smartClean:
+            if case .finished(let result) = model.phase {
+                SweepSmartCleanWorkspace(model: model, result: result)
+                    .transition(.opacity)
+            }
+        case .duplicates:
+            if case .finished(let result) = model.phase {
+                SweepDuplicatesWorkspace(model: model, result: result)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private var activeWorkspace: SweepWorkspace {
+        guard case .finished(let result) = model.phase,
+              !result.root.children.isEmpty
+        else { return .browse }
+        return model.workspace
     }
 
     private var scanButtonTitle: String {

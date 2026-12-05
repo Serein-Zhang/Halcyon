@@ -70,7 +70,7 @@ struct SweepBasketBar: View {
         let selection = selectionReadout(totals: totals, resetsStateCount: resetsStateCount)
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
+                HStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
                     selection
                     Spacer(minLength: DesignTokens.Spacing.x2)
                     fullActionRow
@@ -144,14 +144,12 @@ struct SweepBasketBar: View {
 
     private func selectionReadout(totals: SelectionTotals, resetsStateCount: Int) -> some View {
         let size = totals.size
-        let sizeLabel = totals.allocated == nil
-            ? String(localized: "共 —") : String(localized: "共 \(size.text)")
         let countReadout = readoutText(
             String(localized: "已选 \(totals.count) 项", locale: SweepFormat.pluralLocale()))
-            .font(DesignTokens.TypeSize.cardTitleFont.monospacedDigit())
+            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
-        let sizeReadout = readoutText(sizeLabel)
-            .font(.system(size: 17, weight: .semibold).monospacedDigit())
+        let sizeReadout = readoutText(size.text)
+            .font(.system(size: 20, weight: .semibold).monospacedDigit())
             .foregroundStyle(size.isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             ViewThatFits(in: .horizontal) {
@@ -205,6 +203,7 @@ struct SweepBasketBar: View {
                 Label(isExpanded ? String(localized: "收起") : String(localized: "查看"), systemImage: isExpanded ? "chevron.up" : "chevron.down")
             }
             .buttonStyle(QuietButtonStyle())
+            .frame(minHeight: 28)
             .accessibilityHint(isExpanded ? String(localized: "收起已选项目列表") : String(localized: "展开已选项目列表"))
 
             Button("清空") {
@@ -212,6 +211,7 @@ struct SweepBasketBar: View {
                 isExpanded = false
             }
             .buttonStyle(QuietButtonStyle())
+            .frame(minHeight: 28)
             .disabled(!model.canCleanSelection)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -358,9 +358,10 @@ private struct SweepBasketItemRow: View {
                     .accessibilityLabel(String(localized: "只能移入废纸篓，不能直接删除"))
             }
             Text(SweepFormat.size(item.usage, isComplete: item.isComplete).text)
-                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                .font(SweepRowMetrics.sizeFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
+                .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
             Button(action: onRemove) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))

@@ -1,9 +1,11 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import HalcyonApp
 @testable import HalcyonPlatform
+@testable import HalcyonUI
 
 @Suite struct SweepMapStyleTests {
     private func node(_ name: String, _ bytes: Int64?, kind: SweepNode.Kind = .folder, children: [SweepNode] = []) -> SweepNode {
@@ -95,5 +97,94 @@ import Testing
         let withLongWord = try #require(SweepWrappedTileName.split("Downloads Archive.dmg", width: narrow, font: font))
         #expect(withLongWord.0 == "Downloads")
         #expect(withLongWord.1 == "Archive.dmg")
+    }
+
+    @Test func mapToneTargetsKeepReadableTextInBothThemes() throws {
+        let appearances: [(NSAppearance.Name, ColorScheme, ColorSchemeContrast)] = [
+            (.aqua, .light, .standard),
+            (.darkAqua, .dark, .standard),
+            (.accessibilityHighContrastAqua, .light, .increased),
+            (.accessibilityHighContrastDarkAqua, .dark, .increased),
+        ]
+        for (appearance, scheme, contrast) in appearances {
+            let palette = DesignTokens.Colors.palette(matching: appearance)
+            let surface = palette.nsColor(palette.surface)
+            let text = palette.nsColor(palette.textPrimary)
+            let hues = [
+                palette.cpu, palette.memory, palette.fan1, palette.networkUpload,
+                palette.networkDownload, palette.power, palette.gpu,
+            ].map { palette.nsColor($0) }
+
+            for (hueIndex, hue) in hues.enumerated() {
+                for opacity in [
+                    SweepMapTone.fill(scheme, contrast: contrast),
+                    SweepMapTone.hoverFill(scheme, contrast: contrast),
+                ] {
+                    let background = try mapComposite(hue, over: surface, opacity: opacity)
+                    let ratio = try mapContrastRatio(text, background)
+                    #expect(ratio >= 4.5, "Hue \(hueIndex), \(appearance), opacity \(opacity)")
+                }
+
+                // Preview tiles receive an extra tint when pointed; keep that state readable too.
+                let hoverIncrease = scheme == .dark ? 0.06 : 0.14
+                for step in 0..<3 {
+                    let base = SweepMapTone.previewFill(step, scheme, contrast: contrast)
+                    for isHovered in [false, true] {
+                        let opacity = base + (isHovered ? hoverIncrease : 0)
+                        let background = try mapComposite(hue, over: surface, opacity: opacity)
+                        let ratio = try mapContrastRatio(text, background)
+                        #expect(ratio >= 4.5, "Preview hue \(hueIndex), step \(step), \(appearance), opacity \(opacity)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func tileLabelProminenceStartsAtRoomyNameAndSizeBounds() {
+        let standard = SweepTileLabel.layout(
+            for: CGSize(width: 139, height: 200), selectionMark: false, warningMark: false)
+        let large = SweepTileLabel.layout(
+            for: CGSize(width: 140, height: 88), selectionMark: false, warningMark: false)
+        let hero = SweepTileLabel.layout(
+            for: CGSize(width: 220, height: 150), selectionMark: false, warningMark: false)
+        let nameOnly = SweepTileLabel.layout(
+            for: CGSize(width: 140, height: 22), selectionMark: false, warningMark: false)
+
+        #expect(standard.content == .nameAndSize)
+        #expect(standard.prominence == .standard)
+        #expect(large.prominence == .large)
+        #expect(hero.prominence == .hero)
+        #expect(nameOnly.content == .name)
+        #expect(nameOnly.prominence == .standard)
+    }
+
+    private func mapComposite(_ foreground: NSColor, over background: NSColor, opacity: Double) throws -> NSColor {
+        let front = try #require(foreground.usingColorSpace(.sRGB))
+        let back = try #require(background.usingColorSpace(.sRGB))
+        let alpha = CGFloat(opacity)
+        return NSColor(
+            srgbRed: front.redComponent * alpha + back.redComponent * (1 - alpha),
+            green: front.greenComponent * alpha + back.greenComponent * (1 - alpha),
+            blue: front.blueComponent * alpha + back.blueComponent * (1 - alpha),
+            alpha: 1)
+    }
+
+    private func mapContrastRatio(_ foreground: NSColor, _ background: NSColor) throws -> Double {
+        func luminance(_ color: NSColor) throws -> Double {
+            let rgb = try #require(color.usingColorSpace(.sRGB))
+            func linear(_ component: CGFloat) -> Double {
+                let value = Double(component)
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            let red = linear(rgb.redComponent)
+            let green = linear(rgb.greenComponent)
+            let blue = linear(rgb.blueComponent)
+            return red * 0.2126 + green * 0.7152 + blue * 0.0722
+        }
+
+        let foregroundLuminance = try luminance(foreground)
+        let backgroundLuminance = try luminance(background)
+        return (max(foregroundLuminance, backgroundLuminance) + 0.05)
+            / (min(foregroundLuminance, backgroundLuminance) + 0.05)
     }
 }

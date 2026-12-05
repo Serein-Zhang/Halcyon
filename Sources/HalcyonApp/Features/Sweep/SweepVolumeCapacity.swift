@@ -22,7 +22,7 @@ struct SweepVolumeCapacity: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             if selection == nil {
                 HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
                     Text(volumeTitle)
@@ -40,25 +40,25 @@ struct SweepVolumeCapacity: View {
             capacityBar
 
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
-                    usedLabel
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                    usedAndSelectedLabel
                     Spacer(minLength: DesignTokens.Spacing.x2)
                     availableLabel
                 }
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                    usedLabel
+                    usedAndSelectedLabel
                     availableLabel
                 }
             }
             .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
             .foregroundStyle(detailColor)
 
-            Text(selection == nil
-                ? String(localized: "可用空间按重要用途估算，可能包含可清除空间。")
-                : String(localized: "移入废纸篓的项目在清倒废纸篓前仍占用空间。"))
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(detailColor)
-                .fixedSize(horizontal: false, vertical: true)
+            if selection == nil {
+                Text(String(localized: "可用空间按重要用途估算，可能包含可清除空间。"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(detailColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -67,30 +67,41 @@ struct SweepVolumeCapacity: View {
         return String(localized: "启动卷 · \(name)")
     }
 
-    private var usedLabel: some View {
+    @ViewBuilder
+    private var usedAndSelectedLabel: some View {
         let used = SweepFormat.bytes(measurement.used)
-        let text: String
-        let spoken: String
-        if let selection, selection.allocated > 0 || selection.isLowerBound {
-            let selected: String
-            let selectedSpoken: String
-            if selection.isLowerBound && selection.allocated == 0 {
-                selected = "—"
-                selectedSpoken = String(localized: "未知大小")
-            } else {
-                let size = SweepFormat.bytes(selection.allocated)
-                selected = selection.isLowerBound ? "≥ \(size)" : size
-                selectedSpoken = selection.isLowerBound ? String(localized: "至少 \(size)") : size
+        if let selection, selection.count > 0 {
+            HStack(spacing: DesignTokens.Spacing.x1) {
+                Text(String(localized: "已用 \(used)"))
+                Circle()
+                    .fill(DesignTokens.Colors.accentFill)
+                    .frame(width: 4, height: 4)
+                    .accessibilityHidden(true)
+                Text(String(localized: "已选 \(selectedSizeLabel)"))
             }
-            text = String(localized: "已用 \(used) · 已选 \(selected)")
-            spoken = String(localized: "已用 \(used)，已选 \(selectedSpoken)")
-        } else {
-            text = String(localized: "已用 \(used)")
-            spoken = text
-        }
-        return Text(text)
             .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel(spoken)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(String(localized: "已用 \(used)，已选 \(selectedSizeAccessibility)"))
+        } else {
+            Text(String(localized: "已用 \(used)"))
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var selectedSizeLabel: String {
+        guard let selection, selection.allocated >= 0,
+              !(selection.isLowerBound && selection.allocated == 0) else { return "—" }
+        let size = SweepFormat.bytes(selection.allocated)
+        return selection.isLowerBound ? "≥ \(size)" : size
+    }
+
+    private var selectedSizeAccessibility: String {
+        guard let selection, selection.allocated >= 0,
+              !(selection.isLowerBound && selection.allocated == 0) else {
+            return String(localized: "未知大小")
+        }
+        let size = SweepFormat.bytes(selection.allocated)
+        return selection.isLowerBound ? String(localized: "至少 \(size)") : size
     }
 
     private var availableLabel: some View {
@@ -98,19 +109,25 @@ struct SweepVolumeCapacity: View {
             .fixedSize(horizontal: true, vertical: false)
     }
 
+    private var selectedAmount: Int64? {
+        guard let selection, selection.count > 0, selection.allocated >= 0,
+              !(selection.isLowerBound && selection.allocated == 0) else { return nil }
+        return min(measurement.used, selection.allocated)
+    }
+
     private var capacityBar: some View {
         GeometryReader { geometry in
-            let usedWidth = geometry.size.width * CGFloat(Double(measurement.used) / Double(measurement.total))
-            let selected = min(measurement.used, selection?.allocated ?? 0)
-            let selectedWidth = geometry.size.width * CGFloat(Double(selected) / Double(measurement.total))
+            let total = Double(measurement.total)
+            let usedWidth = geometry.size.width * CGFloat(Double(measurement.used) / total)
+            let selectedWidth = geometry.size.width * CGFloat(
+                Double(selectedAmount ?? 0) / total)
             ZStack(alignment: .leading) {
-                Capsule().fill(contrast == .increased
-                    ? DesignTokens.Colors.textSecondary.opacity(0.35) : DesignTokens.Colors.hoverFill)
-                Capsule()
+                Capsule().fill(DesignTokens.Colors.hoverFill)
+                Rectangle()
                     .fill(DesignTokens.Colors.disk)
                     .frame(width: usedWidth)
                 if selectedWidth > 0 {
-                    Capsule()
+                    Rectangle()
                         .fill(DesignTokens.Colors.accentFill)
                         .frame(width: selectedWidth)
                         .offset(x: usedWidth - selectedWidth)
@@ -118,7 +135,7 @@ struct SweepVolumeCapacity: View {
             }
             .clipShape(Capsule())
         }
-        .frame(height: 4)
+        .frame(height: 6)
         .accessibilityHidden(true)
     }
 

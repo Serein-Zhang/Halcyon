@@ -20,65 +20,32 @@ struct SweepMapTooltip: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-            HStack(spacing: DesignTokens.Spacing.x2) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(color)
-                    .frame(width: 9, height: 9)
-                Text(node.displayName)
-                    .font(DesignTokens.TypeSize.cardTitleFont)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(node.nameTruncation)
-            }
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            header
+            readout
 
             if let url = node.url {
-                Text(SweepFormat.displayPath(url))
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let locationHint = node.locationHint {
                 HStack(spacing: DesignTokens.Spacing.x1) {
                     if let scope = node.locationScopeLabel {
                         Text(scope)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(secondary)
+                            .padding(.horizontal, DesignTokens.Spacing.x1)
+                            .padding(.vertical, 2)
+                            .background(DesignTokens.Colors.hoverFill, in: Capsule())
                     }
-                    Text(String(localized: "上级目录"))
-                    Text(locationHint)
+                    Text(SweepFormat.displayPath(url))
+                        .font(.system(size: DesignTokens.TypeSize.metadata, weight: .regular))
+                        .foregroundStyle(tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(secondary)
-                .fixedSize(horizontal: false, vertical: true)
             }
 
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DesignTokens.Spacing.x1) {
-                    sizeText
-                    Text("·")
-                    shareText
-                }
-                .fixedSize()
-                VStack(alignment: .leading, spacing: 2) {
-                    sizeText
-                    shareText
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-            .foregroundStyle(secondary)
-
-            if !ownerAndCategory.isEmpty {
-                Text(ownerAndCategory)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .lineLimit(2)
-            }
+            properties
 
             if let reason {
-                Text(reason.title)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Text(reason.detail)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(secondary)
@@ -86,74 +53,249 @@ struct SweepMapTooltip: View {
             } else if node.safety == .resetsApplicationState {
                 Text(String(localized: "删除后相关应用可能丢失本地设置或缓存。"))
                     .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.statusAttention)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(String(localized: "可清理"))
-                    .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if reason == nil, node.isTrashOnly {
-                Label(String(localized: "只能移入废纸篓，不能直接删除"), systemImage: "trash")
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                attributeRow(
+                    symbol: "trash",
+                    text: String(localized: "只能移入废纸篓，不能直接删除"))
             }
-            if let hint {
-                Text(hint)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, DesignTokens.Spacing.x1)
-            }
+
+            hintSection
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DesignTokens.Spacing.x3)
+        .frame(maxWidth: 280, alignment: .leading)
         .background(DesignTokens.Colors.floatingSurface, in: shape)
         .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
         .shadow(color: DesignTokens.Colors.floatingShadow, radius: 12, x: 0, y: 5)
     }
 
+    private var header: some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+                .padding(.top, 4)
+            Text(node.displayName)
+                .font(.system(size: DesignTokens.TypeSize.cardTitle, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var readout: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                    sizeText
+                    Spacer(minLength: DesignTokens.Spacing.x1)
+                    shareText
+                }
+                .fixedSize()
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    sizeText
+                    shareText
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            shareBar
+        }
+    }
+
+    @ViewBuilder
+    private var shareBar: some View {
+        if let share {
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(DesignTokens.Colors.hoverFill)
+                    if share > 0 {
+                        Capsule()
+                            .fill(color)
+                            .frame(width: geometry.size.width * share)
+                    }
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var properties: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            if let owner = node.owner {
+                attributeRow(symbol: "app.fill", text: owner.name)
+            }
+            if node.category != .other {
+                attributeRow(symbol: node.category.symbol, text: node.category.title)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+                Image(systemName: reason?.symbol ?? node.safety.symbol)
+                    .font(.system(size: DesignTokens.TypeSize.metadata, weight: .semibold))
+                    .foregroundStyle(statusTint)
+                Text(reason?.title ?? node.safety.title)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func attributeRow(symbol: String, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+            Image(systemName: symbol)
+                .font(.system(size: DesignTokens.TypeSize.metadata, weight: .medium))
+                .foregroundStyle(secondary)
+            Text(text)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var hintSection: some View {
+        if let hint {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                Rectangle()
+                    .fill(DesignTokens.Colors.hairline)
+                    .frame(height: 1)
+
+                ViewThatFits(in: .horizontal) {
+                    hintLine(hint)
+                        .fixedSize()
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                        Text(hint.action)
+                        if let key = hint.key, let keyAction = hint.keyAction {
+                            HStack(spacing: DesignTokens.Spacing.x1) {
+                                keycap(key)
+                                Text(keyAction)
+                            }
+                        }
+                    }
+                    .font(.system(size: DesignTokens.TypeSize.metadata, weight: .regular))
+                    .foregroundStyle(tertiary)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.top, DesignTokens.Spacing.x1)
+        }
+    }
+
+    private func hintLine(_ hint: OperationHint) -> some View {
+        HStack(spacing: DesignTokens.Spacing.x1) {
+            Text(hint.action)
+            if let key = hint.key, let keyAction = hint.keyAction {
+                keycap(key)
+                Text(keyAction)
+            }
+        }
+        .font(.system(size: DesignTokens.TypeSize.metadata, weight: .regular))
+        .foregroundStyle(tertiary)
+    }
+
+    private func keycap(_ label: String) -> some View {
+        Text(label)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(secondary)
+            .padding(.horizontal, DesignTokens.Spacing.x1)
+            .padding(.vertical, 2)
+            .background(DesignTokens.Colors.hoverFill, in: Capsule())
+    }
+
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
     }
+
     private var sizeText: some View {
         Text(SweepFormat.size(node.usage, isComplete: node.isComplete).text)
+            .font(.system(size: 20, weight: .semibold).monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textPrimary)
             .fixedSize()
     }
+
+    private var share: Double? {
+        SweepRowMetrics.share(of: node.allocated, in: referenceAllocated)
+    }
+
     private var shareText: some View {
-        let share = SweepFormat.share(node.allocated, of: referenceAllocated) ?? "—"
-        return Text(String(localized: "占本层 \(share)"))
+        let percentage = SweepRowMetrics.shareText(share) ?? "—"
+        return Text(String(localized: "占本层 \(percentage)"))
+            .font(.system(size: DesignTokens.TypeSize.metadata, weight: .regular).monospacedDigit())
+            .foregroundStyle(secondary)
             .fixedSize()
     }
-    private var ownerAndCategory: String {
-        var parts: [String] = []
-        if let owner = node.owner { parts.append(owner.name) }
-        if node.category != .other { parts.append(node.category.title) }
-        return parts.joined(separator: " · ")
+
+    private var statusTint: Color {
+        if let reason, reason.isProtection {
+            return contrast == .increased ? DesignTokens.Colors.textPrimary : node.safety.tint
+        }
+        if node.safety == .resetsApplicationState {
+            return DesignTokens.Colors.statusAttention
+        }
+        if let reason {
+            switch reason.kind {
+            case .incomplete, .limitReached:
+                return DesignTokens.Colors.statusAttention
+            default:
+                return contrast == .increased ? DesignTokens.Colors.textPrimary : secondary
+            }
+        }
+        return contrast == .increased ? DesignTokens.Colors.textPrimary : node.safety.tint
     }
-    private var hint: String? {
+
+    private var tertiary: Color {
+        contrast == .increased ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textTertiary
+    }
+
+    private var hint: OperationHint? {
         if isPreview {
             guard reason == nil else { return nil }
             if #available(macOS 14.0, *) {
-                return selectionState == .selected
-                    ? String(localized: "点按进入文件夹 · 空格移出清理")
-                    : String(localized: "点按进入文件夹 · 空格加入清理")
+                return OperationHint(
+                    action: String(localized: "点按进入文件夹"),
+                    key: String(localized: "空格"),
+                    keyAction: selectionState == .selected
+                        ? String(localized: "移出清理") : String(localized: "加入清理"))
             }
-            return String(localized: "点按进入文件夹")
+            return OperationHint(action: String(localized: "点按进入文件夹"))
         }
-        if node.kind == .aggregate, !node.children.isEmpty { return String(localized: "点按在列表中展开") }
+        if node.kind == .aggregate, !node.children.isEmpty {
+            return OperationHint(action: String(localized: "点按在列表中展开"))
+        }
         guard reason == nil else { return nil }
         if node.isDrillable {
             if #available(macOS 14.0, *) {
-                return selectionState == .selected
-                    ? String(localized: "点按进入 · 空格移出清理")
-                    : String(localized: "点按进入 · 空格加入清理")
+                return OperationHint(
+                    action: String(localized: "点按进入"),
+                    key: String(localized: "空格"),
+                    keyAction: selectionState == .selected
+                        ? String(localized: "移出清理") : String(localized: "加入清理"))
             }
-            return String(localized: "点按进入")
+            return OperationHint(action: String(localized: "点按进入"))
         }
-        return selectionState == .selected ? String(localized: "点按移出清理") : String(localized: "点按加入清理")
+        if #available(macOS 14.0, *) {
+            return OperationHint(
+                action: String(localized: "点按"),
+                key: String(localized: "空格"),
+                keyAction: selectionState == .selected
+                    ? String(localized: "移出清理") : String(localized: "加入清理"))
+        }
+        return OperationHint(
+            action: selectionState == .selected
+                ? String(localized: "点按移出清理") : String(localized: "点按加入清理"))
     }
+}
+
+private struct OperationHint {
+    let action: String
+    var key: String? = nil
+    var keyAction: String? = nil
 }

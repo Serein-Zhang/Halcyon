@@ -349,7 +349,8 @@ private struct SweepGroupTile: View {
             let shape = RoundedRectangle(
                 cornerRadius: SweepTileGeometry.cornerRadius(for: size), style: .continuous)
             let showsLock = isProtectedReadOnly && size.width >= 40 && size.height >= 28
-            let label = SweepTileLabel.layout(for: size, reservesBadge: showsLock)
+            let label = SweepTileLabel.layout(for: size, reservesBadge: showsLock).scaled(to: size)
+            let padding: CGFloat = label.prominence >= .large ? 10 : SweepTileLabel.padding
             let trailingReserve = label.clearance == .trailing && showsLock ? SweepTileLabel.badgeReserve : 0
             Button(action: onActivate) {
                 ZStack(alignment: .topLeading) {
@@ -359,15 +360,16 @@ private struct SweepGroupTile: View {
                             : SweepMapTone.fill(colorScheme, contrast: contrast)))
                     if isProtectedReadOnly {
                         SweepHatch().stroke(
-                            DesignTokens.Colors.surface.opacity(contrast == .increased ? 0.48 : 0.28), lineWidth: 1)
+                            DesignTokens.Colors.surface.opacity(SweepMapTone.hatch(colorScheme, contrast: contrast)), lineWidth: 1)
                     }
                     labels(
                         label.content,
-                        showsIcon: size.width - SweepTileLabel.padding * 2 - trailingReserve >= 64,
-                        availableWidth: max(0, size.width - SweepTileLabel.padding * 2 - trailingReserve),
-                        availableHeight: max(0, size.height - SweepTileLabel.padding * 2
+                        prominence: label.prominence,
+                        showsIcon: size.width - padding * 2 - trailingReserve >= 64,
+                        availableWidth: max(0, size.width - padding * 2 - trailingReserve),
+                        availableHeight: max(0, size.height - padding * 2
                             - (label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)))
-                        .padding(SweepTileLabel.padding)
+                        .padding(padding)
                         .padding(.trailing, trailingReserve)
                         .padding(.top, label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -387,9 +389,9 @@ private struct SweepGroupTile: View {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
                     } else if isExpanded {
-                        shape.strokeBorder(tint, lineWidth: 2)
+                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
                     } else if isHighlighted {
-                        shape.strokeBorder(tint, lineWidth: contrast == .increased ? 2 : 1.5)
+                        shape.strokeBorder(tint, lineWidth: 1.5)
                             .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
                     }
                 }
@@ -408,15 +410,18 @@ private struct SweepGroupTile: View {
 
     @ViewBuilder
     private func labels(
-        _ content: SweepTileLabel.Content, showsIcon: Bool, availableWidth: CGFloat, availableHeight: CGFloat
+        _ content: SweepTileLabel.Content, prominence: SweepTileLabel.Prominence,
+        showsIcon: Bool, availableWidth: CGFloat, availableHeight: CGFloat
     ) -> some View {
+        let iconSize: CGFloat = prominence == .hero ? 20 : 14
+        let iconReserve = showsIcon ? iconSize + 5 : 0
         switch content {
         case .nameAndSize:
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .top, spacing: 0) {
                     if showsIcon, let owner = group.owner {
                         SweepOwnerIcon(
-                            owner: owner, size: 14, trailingGap: 5,
+                            owner: owner, size: iconSize, trailingGap: 5,
                             fallbackSymbol: group.nodes.first?.kindSymbol ?? "folder.fill")
                     } else if showsIcon, let category = group.category {
                         Image(systemName: category.symbol)
@@ -425,28 +430,29 @@ private struct SweepGroupTile: View {
                             .frame(width: 14)
                             .padding(.trailing, 5)
                     }
-                    title(size: 12, width: max(0, availableWidth - (showsIcon ? 19 : 0)),
+                    title(prominence: prominence,
+                          width: max(0, availableWidth - (showsIcon ? iconReserve : 0)),
                           height: max(0, availableHeight - SweepTileLabel.sizeLineHeight - 2))
                 }
                 ViewThatFits(in: .horizontal) {
                     Text(sizeText)
                         .transaction { $0.animation = nil }
                         .contentTransition(.identity)
-                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .font(SweepTileLabel.sizeFont(prominence))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize()
                     Color.clear.frame(width: 0, height: 0)
                 }
             }
         case .name:
-            title(size: 11, width: availableWidth, height: availableHeight)
+            title(prominence: .standard, width: availableWidth, height: availableHeight)
         case .size:
             ViewThatFits(in: .horizontal) {
                 Text(sizeText)
                     .transaction { $0.animation = nil }
                     .contentTransition(.identity)
-                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .font(SweepTileLabel.sizeFont(.standard))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize()
                 Color.clear.frame(width: 0, height: 0)
             }
@@ -455,10 +461,19 @@ private struct SweepGroupTile: View {
         }
     }
 
-    private func title(size: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        SweepWrappedTileName(
-            name: group.title, fontSize: size, color: DesignTokens.Colors.textPrimary,
+    private func title(
+        prominence: SweepTileLabel.Prominence, width: CGFloat, height: CGFloat
+    ) -> some View {
+        let fontSize: CGFloat
+        switch prominence {
+        case .standard: fontSize = 12
+        case .large: fontSize = 14
+        case .hero: fontSize = 17
+        }
+        return SweepWrappedTileName(
+            name: group.title, fontSize: fontSize, color: DesignTokens.Colors.textPrimary,
             availableWidth: width, availableHeight: height)
+            .font(SweepTileLabel.nameFont(prominence))
             .transaction { $0.animation = nil }
             .contentTransition(.identity)
     }
@@ -474,6 +489,7 @@ private struct SweepGroupRestTile: View {
     let isKeyboardFocused: Bool
     let onActivate: () -> Void
     let onHover: (Bool) -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -493,12 +509,16 @@ private struct SweepGroupRestTile: View {
             let size = geometry.size
             let shape = RoundedRectangle(
                 cornerRadius: SweepTileGeometry.cornerRadius(for: size), style: .continuous)
+            let label = SweepTileLabel.layout(for: size, reservesBadge: false).scaled(to: size)
+            let padding: CGFloat = label.prominence >= .large ? 10 : SweepTileLabel.padding
             Button(action: onActivate) {
                 ZStack(alignment: .topLeading) {
                     shape.fill(
                         DesignTokens.Colors.textTertiary.opacity(
-                            isHighlighted ? 0.20 : (contrast == .increased ? 0.16 : 0.09)))
-                    if SweepTileLabel.layout(for: size, reservesBadge: false).content == .nameAndSize {
+                            isHighlighted
+                                ? SweepMapTone.hoverFill(colorScheme, contrast: contrast)
+                                : SweepMapTone.fill(colorScheme, contrast: contrast)))
+                    if label.content == .nameAndSize {
                         VStack(alignment: .leading, spacing: 2) {
                             ViewThatFits(in: .horizontal) {
                                 Text(title).fixedSize()
@@ -506,28 +526,31 @@ private struct SweepGroupRestTile: View {
                                     .contentTransition(.identity)
                                 Text(String(localized: "其余")).fixedSize()
                             }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .font(SweepTileLabel.nameFont(label.prominence))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
                             ViewThatFits(in: .horizontal) {
                                 Text(sizeText)
                                     .transaction { $0.animation = nil }
                                     .contentTransition(.identity)
                                 Color.clear.frame(width: 0, height: 0)
                             }
-                            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .font(SweepTileLabel.sizeFont(label.prominence))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
-                        .padding(SweepTileLabel.padding)
+                        .padding(padding)
                     }
                 }
                 .clipShape(shape)
                 .overlay {
+                    shape.inset(by: 1).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
+                }
+                .overlay {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
                     } else if isExpanded {
-                        shape.strokeBorder(DesignTokens.Colors.textSecondary, lineWidth: contrast == .increased ? 2 : 1)
+                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
                     } else if isHighlighted {
-                        shape.strokeBorder(DesignTokens.Colors.textSecondary, lineWidth: contrast == .increased ? 2 : 1)
+                        shape.strokeBorder(DesignTokens.Colors.textSecondary, lineWidth: 1.5)
                             .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
                     }
                 }
@@ -561,27 +584,38 @@ struct SweepGroupReadout: View {
         HStack(spacing: DesignTokens.Spacing.x2) {
             if let pointedGroup, let rank = result.map.groupIndexByID[pointedGroup] {
                 let group = result.groups[rank]
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                let isUnknownSize = group.allocated == 0 && group.unknownCount > 0
+                Circle()
                     .fill(SweepGroupMap.rowTint(in: result, at: rank))
                     .frame(width: 8, height: 8)
                 Text(group.title)
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: DesignTokens.Spacing.x2)
-                Text(String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .fixedSize()
-                Text(group.allocated == 0 && group.unknownCount > 0
-                    ? "—" : (group.isLowerBound ? "≥ \(SweepFormat.bytes(group.allocated))" : SweepFormat.bytes(group.allocated)))
-                    .monospacedDigit()
-                    .foregroundStyle(group.allocated == 0 && group.unknownCount > 0
-                        ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-                    .fixedSize()
-                if let share = SweepFormat.share(group.allocated, of: total) {
-                    Text(String(localized: "占扫描 \(share)"))
-                        .monospacedDigit()
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    Text(String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
+                        .font(.system(size: 11))
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .fixedSize()
+                    Text("·")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    Text(isUnknownSize
+                        ? "—" : (group.isLowerBound ? "≥ \(SweepFormat.bytes(group.allocated))" : SweepFormat.bytes(group.allocated)))
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(isUnknownSize
+                            ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                        .fixedSize()
+                    if !isUnknownSize, let share = SweepFormat.share(group.allocated, of: total) {
+                        Text("·")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        Text(String(localized: "占扫描 \(share)"))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .fixedSize()
+                    }
                 }
             } else if pointer?.target == .rest, let range = result.map.foldedRange {
                 let size = SweepFormat.bytes(result.map.restAllocated)
@@ -592,23 +626,25 @@ struct SweepGroupReadout: View {
                         .fixedSize()
                     Text(String(localized: "其余")).fixedSize()
                 }
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer(minLength: DesignTokens.Spacing.x2)
                 Text(result.map.restIsLowerBound ? "≥ \(size)" : size)
-                    .monospacedDigit()
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize()
             } else {
                 Text(byOwner
                     ? String(localized: "指向应用查看占用；方向键移动，回车展开，空格选择。")
                     : String(localized: "指向类别查看占用；方向键移动，回车展开，空格选择。"))
+                    .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
         }
-        .font(DesignTokens.TypeSize.metadataFont)
-        .frame(height: 18)
+        .frame(height: 22)
         .accessibilityHidden(true)
     }
 }
+

@@ -224,6 +224,47 @@ struct SweepSnapshotTests {
         }
     }
 
+    /// The browse workspace on its own: finished results in every explorer mode, both widths,
+    /// light and dark, Chinese and English, plus a keyboard-pointed map. Writes into
+    /// `HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR/<language>/`.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderBrowseShowcase() async throws {
+        let base = URL(
+            fileURLWithPath: try #require(
+                ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"]),
+            isDirectory: true)
+        _ = NSApplication.shared
+        let states = ["results-space", "results-drilled", "results-owner", "results-category", "results-suggestions"]
+        for language in SnapshotLanguage.allCases {
+            let directory = base.appendingPathComponent(language.rawValue, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try await language.rendering {
+                for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    for stateName in states {
+                        for (suffix, width) in [("", CGFloat(900)), ("-narrow", 660)] {
+                            let fixture = try await Self.makeState(named: stateName)
+                            try await Self.renderSettled(
+                                Self.snapshotView(named: stateName, model: fixture.model),
+                                width: width, height: 1500, appearance: appearance,
+                                service: fixture.service,
+                                to: directory.appendingPathComponent("browse-\(stateName)-\(name)\(suffix).png"))
+                            await Self.finishIfNeeded(fixture)
+                        }
+                    }
+                    let drilled = try await Self.makeState(named: "results-drilled")
+                    let root = try #require(drilled.model.scanResult?.root)
+                    let node = try #require(SweepFixtures.node("Users/serein/Library/Containers", in: root))
+                    try await Self.renderSettled(
+                        Self.pointedExplorer(
+                            drilled.model, root: root, pointer: SweepMapPointer(node: node.id, source: .keyboard)),
+                        width: 900, height: 470, appearance: appearance, service: drilled.service,
+                        to: directory.appendingPathComponent("browse-pointer-\(name).png"))
+                }
+            }
+        }
+    }
+
 
     /// The wide explorer's map and list with a pointer held fixed, laid out as the page lays them.
     @MainActor
@@ -357,6 +398,8 @@ struct SweepSnapshotTests {
             service.root = result.root
             service.scanEvents = [.finished(result)]
             await model.start(.folder(try #require(result.root.url)), service: service).value
+            // Suggestions live in the smart-clean workspace, not on the browse page.
+            model.workspace = .smartClean
             return RenderFixture(model: model, service: service)
         case "failed":
             service.scanEvents = [.progress(SweepFixtures.progress)]
@@ -670,6 +713,46 @@ struct SweepSnapshotTests {
         _ view: Content, width: CGFloat, height: CGFloat?, appearance: NSAppearance.Name,
         service: any SweepService, to url: URL
     ) throws {
+        let host = try OffscreenHost(view, width: width, height: height, appearance: appearance, service: service)
+        defer { host.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        try host.capture(to: url)
+    }
+
+    /// Like `render`, but suspends instead of spinning the run loop, so main-actor work the view
+    /// starts (the map layout is prepared off the main thread and lands back on it) can finish.
+    @MainActor
+    private static func renderSettled<Content: View>(
+        _ view: Content, width: CGFloat, height: CGFloat?, appearance: NSAppearance.Name,
+        service: any SweepService, to url: URL
+    ) async throws {
+        let host = try OffscreenHost(view, width: width, height: height, appearance: appearance, service: service)
+        defer { host.close() }
+        // Animations advance only on a screen's display link, so the window is ordered in on a
+        // screen, fully transparent and click-through: nothing shows and nothing can be hit.
+        host.window.alphaValue = 0
+        host.window.ignoresMouseEvents = true
+        host.window.orderBack(nil)
+        // While suspended the main thread runs queued main-actor work but not run-loop observers,
+        // so alternate pauses with brief run-loop turns until follow-up state settles.
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(100))
+            host.spin()
+        }
+        try host.capture(to: url)
+    }
+}
+
+@MainActor
+private struct OffscreenHost {
+    let window: NSWindow
+    let hosting: NSView
+    let target: NSSize
+
+    init<Content: View>(
+        _ view: Content, width: CGFloat, height: CGFloat?, appearance: NSAppearance.Name,
+        service: any SweepService
+    ) throws {
         let colorScheme: ColorScheme =
             [.darkAqua, .accessibilityHighContrastDarkAqua].contains(appearance) ? .dark : .light
         // An offscreen window does not see the system Increase Contrast setting; the high-contrast
@@ -682,6 +765,9 @@ struct SweepSnapshotTests {
             .environment(\.sweepService, service)
             .frame(width: width, height: height, alignment: .topLeading)
             .background(DesignTokens.Colors.canvas)
+            // An offscreen window gets no display-link ticks, so an animated change would be
+            // captured at its starting value; land every change at its final state instead.
+            .transaction { $0.animation = nil }
         let hosting = NSHostingView(rootView: rootView)
         hosting.sizingOptions = []
         hosting.wantsLayer = true
@@ -696,12 +782,13 @@ struct SweepSnapshotTests {
         window.contentView = hosting
         window.setContentSize(target)
         hosting.frame = NSRect(origin: .zero, size: target)
-        defer {
-            window.orderOut(nil)
-            window.close()
-        }
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        self.window = window
+        self.hosting = hosting
+        self.target = target
+    }
+
+    func capture(to url: URL) throws {
         hosting.layoutSubtreeIfNeeded()
         let bitmap = try #require(
             NSBitmapImageRep(
@@ -714,7 +801,19 @@ struct SweepSnapshotTests {
         let data = try #require(bitmap.representation(using: .png, properties: [:]))
         try data.write(to: url)
     }
+
+    /// Turns the run loop briefly so SwiftUI's observers commit pending state and layout.
+    func spin() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        hosting.layoutSubtreeIfNeeded()
+    }
+
+    func close() {
+        window.orderOut(nil)
+        window.close()
+    }
 }
+
 
 @MainActor
 private struct RenderFixture {

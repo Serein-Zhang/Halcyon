@@ -24,6 +24,16 @@ struct SweepLevelList: View {
     @State private var pageScrollRequest = 0
 
     private var restExpanded: Bool { expandedRestLevel == level.id }
+    private var largestVisibleShare: Double? {
+        var largest: Double?
+        for node in layout.mapItems {
+            guard let share = SweepRowMetrics.share(of: node.allocated, in: level.allocated) else {
+                continue
+            }
+            largest = max(largest ?? share, share)
+        }
+        return largest
+    }
 
     private enum RowID: Hashable {
         case item(SweepNode.ID)
@@ -98,11 +108,11 @@ struct SweepLevelList: View {
     private var rows: some View {
         Group {
             if isCompact {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     rowContents
                 }
             } else {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
                     rowContents
                 }
             }
@@ -117,6 +127,12 @@ struct SweepLevelList: View {
 
     @ViewBuilder
     private var rowContents: some View {
+        let largestShare = largestVisibleShare
+
+        if !layout.mapItems.isEmpty || !layout.undrawn.isEmpty {
+            columnHeader
+        }
+
         if layout.mapItems.isEmpty && layout.undrawn.isEmpty {
             Text(String(localized: "当前层没有项目"))
                 .font(DesignTokens.TypeSize.bodyFont)
@@ -125,13 +141,13 @@ struct SweepLevelList: View {
                 .padding(DesignTokens.Spacing.x2)
         }
         ForEach(SweepLevelRows(layout: layout), id: \.id) { node in
-            row(node)
+            row(node, largestShare: largestShare)
                 .transition(rowTransition)
                 .id(RowID.item(node.id))
                 .background { pageAnchor(for: .item(node.id)) }
             if node.id == layout.rest?.id && restExpanded {
                 ForEach(node.children) { child in
-                    row(child, foldedInto: node.id)
+                    row(child, foldedInto: node.id, largestShare: largestShare)
                         .transition(rowTransition)
                         .padding(.leading, DesignTokens.Spacing.x3)
                         .id(RowID.folded(child.id))
@@ -139,6 +155,26 @@ struct SweepLevelList: View {
                 }
             }
         }
+    }
+
+    private var columnHeader: some View {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
+            Color.clear.frame(width: 18)
+            Color.clear.frame(width: 18)
+            Text(String(localized: "名称"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(
+                width: isCompact ? SweepNodeRow.compactSafetyColumnWidth : SweepNodeRow.safetyColumnWidth)
+            Text(String(localized: "大小"))
+                .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
+            Text(String(localized: "占比"))
+                .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
+            Color.clear.frame(width: SweepRowMetrics.chevronWidth)
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.textTertiary)
+        .padding(.horizontal, DesignTokens.Spacing.x1)
+        .frame(height: 18)
     }
 
     private var rowTransition: AnyTransition {
@@ -166,19 +202,23 @@ struct SweepLevelList: View {
         }
     }
 
-    private func row(_ node: SweepNode, foldedInto parent: SweepNode.ID? = nil) -> some View {
+    private func row(
+        _ node: SweepNode,
+        foldedInto parent: SweepNode.ID? = nil,
+        largestShare: Double?
+    ) -> some View {
         let expandable = parent == nil && node.kind == .aggregate && !node.children.isEmpty
         let target = SweepMapPointer(node: parent ?? node.id, child: parent == nil ? nil : node.id, source: .list)
         let highlighted = parent == nil
             ? pointer?.highlights(node.id) == true
             : (pointer?.node == target.node && pointer?.child == target.child)
-        let tint: Color = parent == nil
+        let tint: Color = parent == nil && node.kind != .aggregate
             ? hues[node.id].map(SweepMapPalette.hue) ?? DesignTokens.Colors.textTertiary
             : DesignTokens.Colors.textTertiary
         let reveal: (() -> Void)? = expandable ? { toggleRest() } : nil
         return SweepNodeRow(
             node: node, model: model, referenceAllocated: level.allocated, tint: tint,
-            isHighlighted: highlighted, isCompact: isCompact,
+            largestShare: largestShare, isHighlighted: highlighted, isCompact: isCompact,
             isRestExpanded: expandable ? restExpanded : nil, onRevealRest: reveal,
             onHoverChange: { hovering in
                 withAnimation(DesignTokens.Motion.animation(

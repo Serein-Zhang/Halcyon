@@ -9,6 +9,7 @@ struct SweepExplorer: View {
     @ObservedObject private var selection: SweepViewModel.ExplorerSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var pointer: SweepMapPointer?
     let root: SweepNode
     private var displayedRoot: SweepNode { model.scanResult?.root ?? root }
 
@@ -21,16 +22,9 @@ struct SweepExplorer: View {
     var body: some View {
         let scanning = model.isScanning
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "浏览"), symbol: "square.grid.2x2") {
-                if scanning {
-                    StatusCapsule(
-                        title: model.scanRootCachedAt == nil
-                            ? String(localized: "扫描中 · 只读") : String(localized: "上次结果 · 只读"),
-                        color: DesignTokens.Colors.textSecondary)
-                } else {
-                    SweepExplorerModeControl(mode: $selection.mode)
-                }
-            }
+            SweepExplorerHeader(
+                mode: $selection.mode, isScanning: scanning,
+                root: displayedRoot, model: model, pointer: $pointer)
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 if scanning {
@@ -43,7 +37,7 @@ struct SweepExplorer: View {
                 Group {
                     switch selection.mode {
                     case .space:
-                        SweepSpaceExplorer(root: displayedRoot, model: model)
+                        SweepSpaceExplorer(root: displayedRoot, model: model, pointer: $pointer)
                     case .owner:
                         SweepGroupingExplorer(root: displayedRoot, model: model, byOwner: true)
                     case .category:
@@ -55,6 +49,7 @@ struct SweepExplorer: View {
             }
             .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: selection.mode)
         }
+        .onChange(of: selection.mode) { _ in pointer = nil }
     }
 }
 
@@ -75,22 +70,86 @@ private struct SweepExplorerModeControl: View {
     }
 }
 
+
+private struct SweepExplorerHeader: View {
+    @Binding var mode: SweepViewModel.ExplorerMode
+    let isScanning: Bool
+    let root: SweepNode
+    @ObservedObject var model: SweepViewModel
+    @Binding var pointer: SweepMapPointer?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
+                leadingContent
+                    .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+                trailingContent
+            }
+
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                trailingContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                leadingContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var leadingContent: some View {
+        switch mode {
+        case .space:
+            SweepBreadcrumbs(root: root, model: model, pointer: $pointer)
+        case .owner:
+            Text(String(localized: "按应用归属"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+        case .category:
+            Text(String(localized: "按类别"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    @ViewBuilder
+    private var trailingContent: some View {
+        if isScanning {
+            StatusCapsule(
+                title: model.scanRootCachedAt == nil
+                    ? String(localized: "扫描中 · 只读") : String(localized: "上次结果 · 只读"),
+                color: DesignTokens.Colors.textSecondary)
+        } else {
+            SweepExplorerModeControl(mode: $mode)
+        }
+    }
+}
+
+
 private struct SweepBreadcrumbs: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
     @Binding var pointer: SweepMapPointer?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredDepth: Int?
 
     var body: some View {
         ScrollViewReader { proxy in
             HStack(spacing: DesignTokens.Spacing.x2) {
-                // The scan root has nowhere to go back to, so the button only exists below it.
                 if model.canGoBack {
                     Button(action: navigateBack) {
-                        Label(String(localized: "返回"), systemImage: "chevron.left")
-                            .font(DesignTokens.TypeSize.metadataFont)
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                DesignTokens.Colors.hoverFill,
+                                in: RoundedRectangle(
+                                    cornerRadius: DesignTokens.Corner.control, style: .continuous))
                     }
-                    .buttonStyle(QuietButtonStyle())
+                    .buttonStyle(.plain)
                     .disabled(!model.canNavigate)
                     .help(String(localized: "返回上一级（esc）"))
                     .accessibilityLabel(String(localized: "返回上一级"))
@@ -99,7 +158,9 @@ private struct SweepBreadcrumbs: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DesignTokens.Spacing.x1) {
-                        breadcrumbButton(root.displayName, depth: -1, isCurrent: model.path.isEmpty)
+                        breadcrumbButton(
+                            root.displayName, depth: -1, isCurrent: model.path.isEmpty,
+                            symbol: root.kind == .folder ? "folder" : "internaldrive")
                         ForEach(Array(model.path.enumerated()), id: \.offset) { entry in
                             HStack(spacing: DesignTokens.Spacing.x1) {
                                 Image(systemName: "chevron.right")
@@ -114,13 +175,12 @@ private struct SweepBreadcrumbs: View {
                         }
                         Color.clear.frame(width: 1, height: 1).id("breadcrumbEnd")
                     }
-                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .onAppear { proxy.scrollTo("breadcrumbEnd", anchor: .trailing) }
                 .onChange(of: model.path.map(\.id)) { _ in
                     proxy.scrollTo("breadcrumbEnd", anchor: .trailing)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .animation(
                 DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
@@ -129,26 +189,45 @@ private struct SweepBreadcrumbs: View {
     }
 
     @ViewBuilder
-    private func breadcrumbButton(_ title: String, depth: Int, isCurrent: Bool) -> some View {
+    private func breadcrumbButton(
+        _ title: String, depth: Int, isCurrent: Bool, symbol: String? = nil
+    ) -> some View {
         if isCurrent {
-            Text(title)
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .fixedSize(horizontal: true, vertical: false)
+            breadcrumbLabel(
+                title, symbol: symbol, color: DesignTokens.Colors.textPrimary, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
         } else {
             Button {
                 navigate(toDepth: depth)
             } label: {
-                Text(title)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: true, vertical: false)
+                breadcrumbLabel(
+                    title, symbol: symbol,
+                    color: hoveredDepth == depth
+                        ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary,
+                    weight: .regular)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(QuietButtonStyle())
+            .buttonStyle(.plain)
+            .onHover { hoveredDepth = $0 ? depth : nil }
             .disabled(!model.canNavigate)
             .accessibilityLabel(title)
         }
+    }
+
+    private func breadcrumbLabel(
+        _ title: String, symbol: String?, color: Color, weight: Font.Weight
+    ) -> some View {
+        HStack(spacing: DesignTokens.Spacing.x1) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+        }
+        .font(.system(size: 12, weight: weight))
+        .foregroundStyle(color)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func navigateBack() {
@@ -169,23 +248,24 @@ private struct SweepBreadcrumbs: View {
     }
 }
 
+
 private struct SweepSpaceExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
+    @Binding var pointer: SweepMapPointer?
     /// A scan in progress streams a read-only tree: folders open, nothing can be selected.
     private var isPreview: Bool { model.isScanning }
     @Environment(\.sweepService) private var service
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var mapSize: CGSize = .zero
-    @State private var pointer: SweepMapPointer?
     @State private var revealRestRequest = 0
     @State private var mapSnapshot: SweepMapSnapshot?
 
     private var node: SweepNode { model.currentNode ?? root }
     private var isWide: Bool { width >= 720 }
-    private var mapHeight: CGFloat { isWide ? 400 : 300 }
-    private var listWidth: CGFloat { min(340, max(300, width * 0.34)) }
+    private var mapHeight: CGFloat { isWide ? 420 : 320 }
+    private var listWidth: CGFloat { min(360, max(300, width * 0.36)) }
     private var showsContents: Bool {
         !model.isExpandingDirectory && model.expansionError == nil
     }
@@ -225,16 +305,15 @@ private struct SweepSpaceExplorer: View {
         let level = node
         let snapshot = preparedSnapshot
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            SweepBreadcrumbs(root: root, model: model, pointer: $pointer)
             SweepLevelSummary(
-                level: level, showsKeyboardHelp: isWide, isPreview: isPreview,
-                showsItems: showsContents, showsPendingFolderContents: showsPendingFolderContents)
+                level: level, isPreview: isPreview, showsItems: showsContents,
+                showsPendingFolderContents: showsPendingFolderContents)
             if !showsContents {
                 expansionStatus
             }
 
             if isWide {
-                HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.x4) {
                     map(snapshot: snapshot)
                     if showsContents {
                         list(level: level, snapshot: snapshot, isCompact: true)
@@ -289,7 +368,7 @@ private struct SweepSpaceExplorer: View {
                 isPreview: isPreview, allowsNavigation: true, allowsSelection: !isPreview)
         } else {
             SweepMapLayoutPlaceholder()
-                .frame(height: isCompact ? mapHeight : 36)
+                .frame(height: mapHeight)
         }
     }
 
@@ -356,13 +435,9 @@ private struct SweepSpaceExplorer: View {
 
 private struct SweepMapLayoutPlaceholder: View {
     var body: some View {
-        Text(String(localized: "正在准备空间分布…"))
-            .font(DesignTokens.TypeSize.metadataFont)
-            .foregroundStyle(DesignTokens.Colors.textTertiary)
+        RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+            .fill(DesignTokens.Colors.hoverFill)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                DesignTokens.Colors.hoverFill,
-                in: RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -370,7 +445,6 @@ private struct SweepMapLayoutPlaceholder: View {
 
 private struct SweepLevelSummary: View {
     let level: SweepNode
-    let showsKeyboardHelp: Bool
     var isPreview = false
     var showsItems = true
     var showsPendingFolderContents = false
@@ -385,19 +459,19 @@ private struct SweepLevelSummary: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x3) {
                         summary(size)
-                            .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: DesignTokens.Spacing.x2)
                         help
-                            .fixedSize(horizontal: true, vertical: false)
                     }
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                         summary(size)
-                        help
+                        HStack {
+                            Spacer(minLength: DesignTokens.Spacing.x2)
+                            help
+                        }
                     }
                 }
             }
         }
-        .font(DesignTokens.TypeSize.metadataFont)
         .foregroundStyle(DesignTokens.Colors.textSecondary)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -405,48 +479,112 @@ private struct SweepLevelSummary: View {
     private func summary(_ size: SweepSizeLabel) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
             Text(level.displayName)
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("·").accessibilityHidden(true)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("·")
+                .font(.system(size: 12))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
             Text(size.text)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .monospacedDigit()
                 .fixedSize()
                 .accessibilityLabel(size.accessibilityText)
             if showsItems {
-                Text("·").accessibilityHidden(true)
+                Text("·")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .accessibilityHidden(true)
                 Text(String(localized: "\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .monospacedDigit()
                     .fixedSize()
             }
         }
     }
+
     @ViewBuilder
     private var help: some View {
         if showsItems {
-            Text(isPreview
-                ? (showsKeyboardHelp
-                    ? String(localized: "点按文件夹进入并优先扫描 · 方向键移动 · ↩ 进入 · esc 返回")
-                    : String(localized: "点按文件夹进入并优先扫描"))
-                : showsKeyboardHelp
-                ? String(localized: "点按文件夹进入 · 点按圆标加入清理 · 方向键移动 · ↩ 进入 · 空格 选择 · esc 返回")
-                : String(localized: "点按文件夹进入 · 点按圆标加入清理"))
-                .fixedSize(horizontal: false, vertical: true)
+            InfoPopoverButton(label: String(localized: "浏览操作说明")) {
+                SweepExplorerHelpPopover(isPreview: isPreview)
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
     }
 }
 
-/// Categories are named only where the scanner recognised one, with glyphs rather than colours so
-/// they never compete with the map hues.
+
+private struct SweepExplorerHelpPopover: View {
+    let isPreview: Bool
+
+    private var instructions: [(key: String, description: String)] {
+        if isPreview {
+            return [
+                (String(localized: "点按文件夹"), String(localized: "优先扫描此文件夹")),
+                (String(localized: "方向键"), String(localized: "移动焦点")),
+                (String(localized: "↩"), String(localized: "进入并优先扫描")),
+                (String(localized: "esc"), String(localized: "返回上一级"))
+            ]
+        }
+        return [
+            (String(localized: "点按文件夹"), String(localized: "进入文件夹")),
+            (String(localized: "点按圆标"), String(localized: "加入清理篮")),
+            (String(localized: "方向键"), String(localized: "移动焦点")),
+            (String(localized: "↩"), String(localized: "进入文件夹")),
+            (String(localized: "空格"), String(localized: "选择或取消选择")),
+            (String(localized: "esc"), String(localized: "返回上一级"))
+        ]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            Text(String(localized: "浏览操作说明"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                ForEach(Array(instructions.enumerated()), id: \.offset) { item in
+                    HStack(spacing: DesignTokens.Spacing.x3) {
+                        Text(item.element.key)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .frame(width: 88)
+                            .padding(.vertical, DesignTokens.Spacing.x1)
+                            .background(
+                                DesignTokens.Colors.hoverFill,
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text(item.element.description)
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+
+/// Categories are named only where the scanner recognised one, as quiet chips with glyphs rather
+/// than colours so they never compete with the map hues.
 private struct SweepCategoryLegend: View {
     let level: SweepNode
 
     var body: some View {
         let breakdown = SweepGrouping.categoryBreakdown(of: level).filter { $0.category != .other }
         if !breakdown.isEmpty {
-            SweepFlowLayout(spacing: DesignTokens.Spacing.x3, lineSpacing: DesignTokens.Spacing.x1) {
+            SweepFlowLayout(spacing: DesignTokens.Spacing.x1, lineSpacing: DesignTokens.Spacing.x1) {
                 Text(String(localized: "已识别"))
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .padding(.trailing, DesignTokens.Spacing.x1)
+                    .frame(height: 22)
                     .fixedSize()
                 ForEach(breakdown.indices, id: \.self) { index in
                     let item = breakdown[index]
@@ -460,17 +598,21 @@ private struct SweepCategoryLegend: View {
                     let size = isUnknown ? "—" : SweepFormat.bytes(item.allocated)
                     HStack(spacing: DesignTokens.Spacing.x1) {
                         Image(systemName: item.category.symbol)
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Text(item.category.title)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Text(!isUnknown && lowerBound ? "≥ \(size)" : size)
                             .monospacedDigit()
+                            .fontWeight(.medium)
                             .foregroundStyle(isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
                             .accessibilityLabel(isUnknown ? String(localized: "未知大小")
                                 : (lowerBound ? String(localized: "至少 \(size)") : size))
                     }
                     .font(DesignTokens.TypeSize.metadataFont)
+                    .padding(.horizontal, DesignTokens.Spacing.x2)
+                    .frame(height: 22)
+                    .background(DesignTokens.Colors.hoverFill, in: Capsule(style: .continuous))
                     .fixedSize()
                     .accessibilityElement(children: .combine)
                 }
@@ -478,4 +620,3 @@ private struct SweepCategoryLegend: View {
         }
     }
 }
-
