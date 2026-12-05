@@ -4,7 +4,7 @@ import HalcyonPlatform
 import SwiftUI
 
 /// Presentation-only interpretation. Charging direction never overrides a low-level warning.
-struct BatteryPresentation {
+struct BatteryPresentation: Equatable {
     let percent: Double?
     let severity: BatteryLevelSeverity
     let chargeStatus: ChargeStatus

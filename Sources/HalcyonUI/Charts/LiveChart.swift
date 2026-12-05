@@ -267,9 +267,10 @@ package struct LiveChart: View {
                             value: displayed.axis.range)
                     }
                 }
+                // Match the time labels' single-line height before collapsing the gutter's width.
                 xAxisLabels(displayed)
+                    .fixedSize(horizontal: true, vertical: true)
                     .hidden()
-                    .fixedSize(horizontal: false, vertical: true)
                     .frame(width: 0)
             }
             .font(DesignTokens.TypeSize.metadataFont)
