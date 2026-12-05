@@ -119,6 +119,7 @@ private struct FanControlControls: View, Equatable {
                 PresetList(fans: fans, locked: locked, naming: $naming)
                 CurveList(locked: locked, snapshotUpdates: snapshotUpdates)
             }
+            FanAutoTuneCard(locked: locked)
             if let curve = draft.curveDraft {
                 DesignCard(hoverable: false) {
                     FanCurveEditor(

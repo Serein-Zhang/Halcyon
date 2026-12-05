@@ -257,6 +257,7 @@ package final class AutomationRulesController: ObservableObject {
     }
 
     private func blockReason(_ state: PanelState) -> String? {
+        if state.isCalibrating { return String(localized: "正在校准风扇曲线，规则暂停。") }
         if let refusal = controlRefusal() { return refusal }
         if case .unsupported(let reason) = state.controlSupport { return HelperReason.localized(reason) }
         switch state.helper {
