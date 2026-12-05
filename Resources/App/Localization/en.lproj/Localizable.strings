@@ -1195,6 +1195,55 @@
 "主温度即「%@」；上方「当前最高温度」取全部传感器中的最高值，两者可能不同。" = "Primary temperature is “%@”. Peak temperature above is the highest reading across all sensors, so the two can differ.";
 "虚线为该传感器的提醒阈值 %@，曲线接近时显示。" = "The dashed line marks this sensor’s alert threshold (%@) and appears when the curve approaches it.";
 
+/* 性能进程列表 */
+"性能视图" = "Performance View";
+"指标趋势" = "Metric Trends";
+"进程" = "Processes";
+"进程列表" = "Process list";
+"操作" = "Actions";
+"升序" = "Ascending";
+"降序" = "Descending";
+"普通应用" = "App";
+"后台进程" = "Background process";
+"系统进程" = "System process";
+"其他用户" = "Other user";
+"来源未知" = "Unknown source";
+"权限不足" = "Insufficient permissions";
+"不可读取" = "Unreadable";
+"PID %@" = "PID %@";
+"进程操作：%@" = "Actions for %@";
+"显示此进程的可用操作" = "Show available actions for this process";
+"在活动监视器中查看" = "View in Activity Monitor";
+"请求正常退出…" = "Request Quit…";
+"正常退出「%@」？" = "Ask “%@” to quit?";
+"正常退出进程？" = "Ask the process to quit?";
+"正常退出" = "Request Quit";
+"将向 %@ 请求正常退出；如果无法正常退出，不会强制结束它。" = "Halcyon will ask %@ to quit. If it stays open, Halcyon won’t force it to quit.";
+"已在访达显示 %@ 所在位置。" = "Showed the location of %@ in Finder.";
+"无法在访达中显示此进程对应的应用。" = "Could not show the app associated with this process in Finder.";
+"已打开活动监视器。搜索 %@ 后，可用 PID %@ 核对。" = "Activity Monitor is open. Search for %1$@, then check PID %2$@.";
+"无法打开活动监视器或进程已变化。" = "Could not open Activity Monitor, or the process has changed.";
+"无法确认该进程的身份或正常退出资格，未发送退出请求。" = "Could not verify this process is eligible to quit. No request was sent.";
+"进程已变化，未执行操作。" = "The process has changed. No action was taken.";
+"应用已退出。" = "The app has quit.";
+"已请求退出，应用仍在运行。请检查它是否需要保存。" = "The app was asked to quit and is still running. Check if it is waiting for you to save changes.";
+"系统未能发送退出请求。" = "macOS could not send the quit request.";
+"无法确认应用是否已退出。" = "Could not verify that the app has quit.";
+"CPU 以单个逻辑核心为 100% 计；多核进程的读数可以超过 100%。" = "CPU usage is 100% per logical core, so a process using multiple cores can exceed 100%.";
+"内存显示物理内存占用（physical footprint）。" = "Memory shows each process’s physical footprint.";
+"macOS 没有公开的逐进程 GPU 使用量读数。" = "macOS doesn’t provide public per-process GPU usage readings.";
+"正在读取进程列表" = "Reading process list";
+"正在读取进程列表…" = "Reading process list…";
+"无法读取进程信息" = "Process information unavailable";
+"系统当前无法读取进程列表。不可用读数不会显示为 0。" = "macOS can’t read the process list right now. Unavailable readings are not shown as zero.";
+"暂无可显示的进程" = "No processes to display";
+"当前没有可显示的进程。" = "There are currently no processes to display.";
+"没有找到匹配的进程" = "No matching processes";
+"尝试使用其他名称或 PID 搜索。" = "Try searching for another name or PID.";
+"清除操作消息" = "Clear action message";
+"搜索名称或 PID" = "Search name or PID";
+"按名称或 PID 搜索进程" = "Search processes by name or PID";
+
 /* 折扇与菜单栏打磨 */
 "macOS 根据温度和负载调节风扇" = "macOS adjusts the fans based on temperature and load";
 "后台助手未安装" = "Helper Not Installed";
