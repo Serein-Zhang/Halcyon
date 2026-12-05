@@ -46,6 +46,7 @@ swift test                                   # equivalent to make test
 swift test --filter HalcyonCoreTests         # one target / suite / test name
 sh Scripts/check/check-localization.sh       # localization check
 sh Scripts/dev/render-ui-snapshots.sh [dir]  # offscreen UI snapshot gallery
+sh Scripts/dev/remote.sh swift test --filter X # build/test on another Mac over SSH (default host: mini)
 sh Scripts/build/build-app.sh [debug|release]
 HALCYON_SIGN_IDENTITY=- sh Scripts/build/build-app.sh debug
 swift run Halcyon --diagnostics              # read-only, non-GUI hardware report
