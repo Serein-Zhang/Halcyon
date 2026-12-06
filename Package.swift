@@ -31,7 +31,7 @@ let package = Package(
         .target(name: "LicenseCore"),
         // App logic without SwiftUI or AppKit: control state, curves, rules, settings, history and
         // formatting. HalcyonUI and the app use it; it imports neither.
-        .target(name: "HalcyonCore", dependencies: ["HalcyonPlatform", "LicenseCore"]),
+        .target(name: "HalcyonCore", dependencies: ["CSMC", "HalcyonPlatform", "LicenseCore"]),
         // Shared SwiftUI and AppKit components and styles; depends on HalcyonCore, never on the app.
         .target(name: "HalcyonUI", dependencies: ["HalcyonCore", "HalcyonPlatform", "Brand"]),
         .executableTarget(

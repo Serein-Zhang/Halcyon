@@ -239,9 +239,8 @@ private struct SensorDetailHistoryCard: View {
             maximumCount: 240)
         let points = unit == .celsius
             ? celsiusPoints
-            : celsiusPoints.map {
-                SeriesPoint(
-                    date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
+            : celsiusPoints.map { point in
+                point.mapValue { unit.value(fromCelsius: $0) }
             }
         let statistics = history.sensorStatistics[sensor.id]
         let effectiveThreshold = thresholdCelsius ?? TemperatureChartThreshold.celsius
@@ -249,6 +248,9 @@ private struct SensorDetailHistoryCard: View {
         let current = values.last.flatMap {
             $0.date == history.latest?.date ? $0.celsius : nil
         }
+        let latestSample = SeriesLatestSample(
+            date: history.latest?.date ?? window.end,
+            value: current.map(unit.value(fromCelsius:)))
         DesignCard(hoverable: false) {
             CardHeaderRow(String(localized: "温度"), symbol: "chart.xyaxis.line") {
                 TelemetryRangeControl(selection: $range, title: String(localized: "时间范围"))
@@ -288,7 +290,8 @@ private struct SensorDetailHistoryCard: View {
                     id: sensor.id, name: String(localized: "当前"),
                     color: current.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
                         ?? DesignTokens.Colors.textTertiary,
-                    points: points, coloring: .temperature(threshold: displayThreshold))],
+                    points: points, coloring: .temperature(threshold: displayThreshold),
+                    latestSample: latestSample)],
                 domain: window.domain,
                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
                 axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },

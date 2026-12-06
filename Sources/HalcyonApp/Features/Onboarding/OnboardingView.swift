@@ -41,7 +41,7 @@ struct OnboardingView: View {
                         .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
                 }
                 .padding(.horizontal, DesignTokens.Spacing.pagePadding)
-                .padding(.vertical, step == 3 ? 10 : 28)
+                .padding(.vertical, step == 3 ? 4 : 28)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -73,6 +73,17 @@ struct OnboardingView: View {
             }
             .padding(.leading, DesignTokens.Spacing.x3)
             .accessibilityHidden(true)
+            if step == 3 {
+                HStack(spacing: DesignTokens.Spacing.x1) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(String(localized: "向下滚动查看更多"))
+                }
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityElement(children: .combine)
+            }
             Spacer()
             if step > 0 {
                 Button("上一步") { step -= 1 }
@@ -205,11 +216,11 @@ struct OnboardingView: View {
     }
 
     private func heading(_ title: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+        VStack(alignment: .leading, spacing: step == 3 ? DesignTokens.Spacing.x2 : DesignTokens.Spacing.x4) {
             Image(systemName: symbol)
-                .font(.system(size: 28, weight: .light))
+                .font(.system(size: step == 3 ? 22 : 28, weight: .light))
                 .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(height: 32)
+                .frame(height: step == 3 ? 24 : 32)
                 .accessibilityHidden(true)
             Text(title)
                 .font(DesignTokens.TypeSize.pageTitleFont)

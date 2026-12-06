@@ -75,6 +75,10 @@ struct ProCard: View {
         switch state {
         case .trial: String(localized: "粘贴收到的许可证文本即可激活。")
         case .expired: String(localized: "风扇控制需要许可证；监测仍然免费。")
+        case .unavailable:
+            String(
+                localized:
+                    "钥匙串暂时不允许清晏读取许可证，风扇控制已暂停。重新打开清晏后会再次读取；也可以重新粘贴许可证。")
         case .licensed: String(localized: "已在这台 Mac 上激活。")
         }
     }
@@ -85,7 +89,7 @@ struct ProCard: View {
         case .trial:
             Button("输入许可证…", action: enterLicense)
                 .buttonStyle(SoftButtonStyle())
-        case .expired:
+        case .expired, .unavailable:
             Button("输入许可证…", action: enterLicense)
                 .buttonStyle(PrimaryButtonStyle())
         case .licensed:
@@ -255,6 +259,13 @@ struct ProControlNotice: View {
             notice(tint: DesignTokens.Colors.statusAttention) {
                 Text("试用已结束。监测仍然免费；风扇控制需要清晏 Pro。")
             }
+        case .unavailable:
+            notice(tint: DesignTokens.Colors.statusAttention) {
+                Text(
+                    String(
+                        localized:
+                            "钥匙串暂时不允许清晏读取许可证，风扇控制已暂停。重新打开清晏后会再次读取；也可以重新粘贴许可证。"))
+            }
         case .licensed:
             EmptyView()
         }
@@ -324,6 +335,7 @@ private struct ProStatePill: View {
                 ? String(localized: "试用可用 1 天")
                 : String(localized: "试用可用 \(String(daysLeft)) 天")
         case .expired: String(localized: "试用已结束")
+        case .unavailable: String(localized: "暂时无法读取许可证")
         }
     }
 
@@ -331,7 +343,7 @@ private struct ProStatePill: View {
         switch state {
         case .licensed: DesignTokens.Colors.textSecondary
         case .trial: DesignTokens.Colors.accent
-        case .expired: DesignTokens.Colors.statusAttention
+        case .expired, .unavailable: DesignTokens.Colors.statusAttention
         }
     }
 }

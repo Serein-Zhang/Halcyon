@@ -178,6 +178,9 @@ private func makeSnapshot(power: PowerReadings) -> HardwareSnapshot {
 
 @Test func heroStatusSentencesReflectEstimateAvailability() throws {
     let chargingTime = try #require(PowerFormat.remainingTime(42))
+    let compoundTime = try #require(PowerFormat.remainingTime(95))
+    #expect(compoundTime.contains("\u{00A0}"))
+    #expect(!compoundTime.contains(" "))
     let chargingWithTime = PowerHeroPresentation.statusSentence(.charging, remainingMinutes: 42)
     let chargingWithoutTime = PowerHeroPresentation.statusSentence(.charging, remainingMinutes: nil)
     #expect(chargingWithTime.contains(chargingTime))
@@ -226,7 +229,7 @@ private func makeSnapshot(power: PowerReadings) -> HardwareSnapshot {
     #expect(presentation.statusSentence == String(localized: "已接通电源，充电已暂停"))
     #expect(
         presentation.pauseHint
-            == String(localized: "macOS 会因「优化电池充电」或电池温度暂缓充电，条件合适后自动继续。")
+            == String(localized: "macOS 会因「优化电池充电」或电池温度暂缓，稍后自动恢复。")
     )
     #expect(
         PowerHeroPresentation.statusSentence(.pluggedInNotCharging, remainingMinutes: nil)

@@ -12,7 +12,8 @@ import Testing
 /// a laptop on battery, charging, full on the adapter, critically low, a desktop without a
 /// battery, a battery whose readings are unreadable, and the first moment before any sample.
 ///
-/// `HALCYON_UI_SNAPSHOT_DIR=… HALCYON_UI_SNAPSHOT_LANGUAGE=en swift test --filter PowerPageSnapshots`
+/// `HALCYON_UI_SNAPSHOT_DIR=.build/ui-snapshots/power/zh-Hans HALCYON_UI_SNAPSHOT_LANGUAGE=zh-Hans swift test --filter PowerPageSnapshots`
+/// `HALCYON_UI_SNAPSHOT_DIR=.build/ui-snapshots/power/en HALCYON_UI_SNAPSHOT_LANGUAGE=en swift test --filter PowerPageSnapshots`
 @Suite(.serialized)
 struct PowerPageSnapshots {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
@@ -156,26 +157,34 @@ struct PowerPageSnapshots {
 
     @MainActor private static let scenarios: [Scenario] = [
         Scenario(
-            name: "discharging",
+            name: "discharging-95-minutes",
             battery: [
                 "CurrentCapacity": 64, "IsCharging": false, "ExternalConnected": false,
                 "FullyCharged": false, "Voltage": 13_191, "Amperage": -1_000,
-                "TimeRemaining": 214, "AtCriticalLevel": false, "AdapterDetails": NSNull(),
+                "TimeRemaining": 95, "AtCriticalLevel": false, "AdapterDetails": NSNull(),
             ],
             systemWatts: 14.8, adapterInputWatts: 0, batteryTemperature: 31.4),
         Scenario(
-            name: "charging",
+            name: "charging-30",
             battery: [
-                "CurrentCapacity": 41, "IsCharging": true, "ExternalConnected": true,
+                "CurrentCapacity": 30, "IsCharging": true, "ExternalConnected": true,
                 "FullyCharged": false, "Voltage": 13_191, "Amperage": 2_123,
-                "TimeRemaining": 88, "AtCriticalLevel": false,
+                "TimeRemaining": 102, "AtCriticalLevel": false,
+            ],
+            systemWatts: 27.4, adapterInputWatts: 55.4, batteryTemperature: 34.8),
+        Scenario(
+            name: "charging-80",
+            battery: [
+                "CurrentCapacity": 80, "IsCharging": true, "ExternalConnected": true,
+                "FullyCharged": false, "Voltage": 13_191, "Amperage": 2_123,
+                "TimeRemaining": 35, "AtCriticalLevel": false,
             ],
             systemWatts: 27.4, adapterInputWatts: 55.4, batteryTemperature: 34.8),
         Scenario(
             name: "full", battery: [:],
             systemWatts: 21.0, adapterInputWatts: 21.4, batteryTemperature: 30.2),
         Scenario(
-            name: "charge-paused",
+            name: "charge-paused-with-hint",
             battery: [
                 "CurrentCapacity": 80, "IsCharging": false, "ExternalConnected": true,
                 "FullyCharged": false, "Voltage": 13_191, "Amperage": 0,

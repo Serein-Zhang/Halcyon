@@ -279,6 +279,7 @@ private struct ProStatesGallery: View {
         ("trial, not started", .trial(daysLeft: 14), nil),
         ("trial, last day", .trial(daysLeft: 1), nil),
         ("expired", .expired, nil),
+        ("unavailable", .unavailable, nil),
         ("licensed", .licensed(owner: "Serein Zhang"), nil),
         (
             "licensed + deactivation error", .licensed(owner: "Serein Zhang"),

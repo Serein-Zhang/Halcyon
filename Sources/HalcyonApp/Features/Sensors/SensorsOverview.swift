@@ -193,9 +193,8 @@ struct ThermalHistoryCard: View {
                 in: window, archived: context.archived, source: source, maximumCount: 240)
             let points = unit == .celsius
                 ? celsiusPoints
-                : celsiusPoints.map {
-                    SeriesPoint(
-                        date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
+                : celsiusPoints.map { point in
+                    point.mapValue { unit.value(fromCelsius: $0) }
                 }
             let current = snapshot.map { PrimaryTemperatureDisplay.celsius($0) }
                 ?? history.latest?.temperature

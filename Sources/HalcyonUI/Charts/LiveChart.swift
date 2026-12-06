@@ -149,11 +149,11 @@ package struct LiveChart: View {
                     Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
                 }
                 Text(line.name).foregroundStyle(DesignTokens.Colors.textSecondary)
-                let value = line.points.last
-                Text(value.map { format($0.value) } ?? String(localized: "—"))
+                let value = line.latestValue
+                Text(line.legendValueText(format: format))
                     .monospacedDigit()
                     .foregroundStyle(value == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
-                    .accessibilityLabel(Text(verbatim: DesignReadout.spokenValue(value.map { format($0.value) })))
+                    .accessibilityLabel(Text(verbatim: DesignReadout.spokenValue(value.map(format))))
             }
             .font(DesignTokens.TypeSize.metadataFont)
             .fixedSize(horizontal: true, vertical: false)

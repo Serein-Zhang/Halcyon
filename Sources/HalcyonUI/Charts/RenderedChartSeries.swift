@@ -9,6 +9,8 @@ struct RenderedChartSeries: Identifiable {
     let dashed: Bool
     let coloring: ChartThresholdColoring?
     let points: [RenderedChartPoint]
+    /// Keeps the source tail's validity even when invalid points are omitted from the rendered path.
+    let latestValue: Double?
     func firstSample(in domain: ClosedRange<Date>) -> Date? {
         points.first(where: { domain.contains($0.date) })?.date
     }
@@ -17,6 +19,14 @@ struct RenderedChartSeries: Identifiable {
         _ series: [LiveChartSeries], domain: ClosedRange<Date>
     ) -> [Self] {
         return series.map { source in
+            let latestValue: Double?
+            if let latestSample = source.latestSample {
+                latestValue = latestSample.value
+            } else if let lastPoint = source.points.last, lastPoint.value.isFinite {
+                latestValue = lastPoint.value
+            } else {
+                latestValue = nil
+            }
             var points: [RenderedChartPoint] = []
             var preroll: [RenderedChartPoint] = []
             points.reserveCapacity(source.points.count)
@@ -50,7 +60,12 @@ struct RenderedChartSeries: Identifiable {
             if !points.isEmpty { points.insert(contentsOf: preroll, at: 0) }
             return Self(
                 id: source.id, name: source.name, color: source.color, dashed: source.dashed,
-                coloring: source.coloring, points: points)
+                coloring: source.coloring, points: points,
+                latestValue: latestValue)
         }
+    }
+
+    func legendValueText(format: (Double) -> String) -> String {
+        latestValue.map(format) ?? String(localized: "—")
     }
 }

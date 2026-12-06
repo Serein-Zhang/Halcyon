@@ -167,18 +167,44 @@ package struct SensorStatistics: Equatable, Sendable {
     }
 }
 
+/// The latest source sample, separate from the plotted points.
+package struct SeriesLatestSample: Equatable, Sendable {
+    package let date: Date
+    package let value: Double?
+
+    package init(date: Date, value: Double?) {
+        self.date = date
+        self.value = value.flatMap { $0.isFinite ? $0 : nil }
+    }
+}
+
 /// A plotted value. Points in different segments are separated by a gap and never joined.
 package struct SeriesPoint: Equatable, Sendable, Identifiable {
     package let date: Date
     package let value: Double
     package let segment: Int
+    package let latestSample: SeriesLatestSample?
 
     package var id: Date { date }
 
-    package init(date: Date, value: Double, segment: Int) {
+    package init(
+        date: Date, value: Double, segment: Int, latestSample: SeriesLatestSample? = nil
+    ) {
         self.date = date
         self.value = value
         self.segment = segment
+        self.latestSample = latestSample
+    }
+
+    package func withLatestSample(_ latestSample: SeriesLatestSample?) -> Self {
+        Self(date: date, value: value, segment: segment, latestSample: latestSample)
+    }
+    package func mapValue(_ transform: (Double) -> Double) -> Self {
+        let latestSample = latestSample.map {
+            SeriesLatestSample(date: $0.date, value: $0.value.map(transform))
+        }
+        return Self(
+            date: date, value: transform(value), segment: segment, latestSample: latestSample)
     }
 }
 
@@ -359,10 +385,13 @@ package struct TelemetryHistory: Sendable {
         var previous: Candidate?
         var previousHadValue = false
         var lastCoordinate: Date?
+        var latestSample: SeriesLatestSample?
         func consume(_ candidate: Candidate) {
             guard candidate.date != lastCoordinate else { return }
             lastCoordinate = candidate.date
-            guard let currentValue = value(candidate.sample), currentValue.isFinite else {
+            let candidateValue = value(candidate.sample)
+            latestSample = SeriesLatestSample(date: candidate.date, value: candidateValue)
+            guard let currentValue = candidateValue, currentValue.isFinite else {
                 previous = candidate
                 previousHadValue = false
                 return
@@ -402,7 +431,11 @@ package struct TelemetryHistory: Sendable {
                 archiveCandidate = nextArchivedCandidate()
             }
         }
-        return Self.boundedDownsample(points, maximumCount: maximumCount)
+        var result = Self.boundedDownsample(points, maximumCount: maximumCount)
+        if let latestSample, let lastIndex = result.indices.last {
+            result[lastIndex] = result[lastIndex].withLatestSample(latestSample)
+        }
+        return result
     }
     package func primaryTemperatureSeries(
         in window: TelemetryChartWindow, archived: [TelemetryArchivePoint] = [],
@@ -442,9 +475,12 @@ package struct TelemetryHistory: Sendable {
         var segment = 0
         var previousDate: Date?
         var previousHadValue = false
+        var latestSample: SeriesLatestSample?
         for sample in samples {
             defer { previousDate = sample.date }
-            guard let current = value(sample), current.isFinite else {
+            let sampleValue = value(sample)
+            latestSample = SeriesLatestSample(date: sample.date, value: sampleValue)
+            guard let current = sampleValue, current.isFinite else {
                 previousHadValue = false
                 continue
             }
@@ -454,6 +490,9 @@ package struct TelemetryHistory: Sendable {
             }
             points.append(SeriesPoint(date: sample.date, value: current, segment: segment))
             previousHadValue = true
+        }
+        if let latestSample, let lastIndex = points.indices.last {
+            points[lastIndex] = points[lastIndex].withLatestSample(latestSample)
         }
         return points
     }
@@ -495,6 +534,9 @@ package struct TelemetryHistory: Sendable {
                     date: Date(timeIntervalSinceReferenceDate: timeSum / count),
                     value: valueSum / count, segment: segment))
             start = end
+        }
+        if let latestSample = points.last?.latestSample, let lastIndex = result.indices.last {
+            result[lastIndex] = result[lastIndex].withLatestSample(latestSample)
         }
         return result
     }
