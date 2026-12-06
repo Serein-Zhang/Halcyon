@@ -176,14 +176,14 @@ private struct HelpStatusWordsCard: View {
             .padding(.vertical, DesignTokens.Spacing.x1)
         } footer: {
             HelpFootnote(
-                String(localized: "同时有多个信号时，以最严重的一项为准。「风起」后，须等异常信号全部消退并稳定 1 分钟才会回到「清晏」；确认期间显示「微澜」。"))
+                String(localized: "已知异常优先于缺测提示；多个信号按严重程度显示，危急热压力优先。风扇失败或异常交回时优先说明原因。异常消退后先显示「微澜」；关键读数齐全且无异常连续满 1 分钟，才回到「清晏」，期间缺测或异常会重置计时。"))
         }
     }
 
     private var columns: some View {
         ForEach(words) { word in
             HelpStatusWordColumn(word: word)
-                .frame(minWidth: 160, idealWidth: 180, maxWidth: .infinity, alignment: .topLeading)
+                .frame(minWidth: 220, idealWidth: 240, maxWidth: .infinity, alignment: .topLeading)
         }
     }
 }
@@ -561,7 +561,7 @@ struct HelpShortcutTable: View {
             shortcuts.contains { $0.group == group }
         }
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 280), spacing: 32, alignment: .topLeading)],
+            columns: [GridItem(.adaptive(minimum: 360), spacing: 32, alignment: .topLeading)],
             alignment: .leading, spacing: 28
         ) {
             ForEach(groups, id: \.self) { group in
@@ -639,7 +639,7 @@ private struct HelpShortcutGroup: View {
             Spacer(minLength: DesignTokens.Spacing.x2)
             trailing()
         }
-        .frame(minHeight: 34)
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
     }
 
     @ViewBuilder private func keys(for row: HelpShortcut) -> some View {

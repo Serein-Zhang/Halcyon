@@ -107,6 +107,7 @@ struct SensorDetailView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .tint(DesignTokens.Colors.accentFill)
             }
             OptionDivider()
             OptionRow {
@@ -167,6 +168,7 @@ struct SensorDetailView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .tint(DesignTokens.Colors.accentFill)
                 .disabled(alerts.isRequestingAuthorization)
             }
             OptionDivider()
@@ -184,7 +186,7 @@ struct SensorDetailView: View {
                     value: Binding(
                         get: { preferences.sensorThresholds[sensor.id] ?? 80 },
                         set: { preferences.setThreshold($0, for: sensor.id) }
-                    ), in: -20...125, step: 1
+                    ), in: -20...125, step: sensorAlertThresholdStepCelsius(for: unit)
                 )
                 .labelsHidden()
                 .accessibilityValue(
@@ -203,6 +205,13 @@ struct SensorDetailView: View {
                 .padding(.bottom, 10)
             }
         }
+    }
+}
+
+func sensorAlertThresholdStepCelsius(for unit: TemperatureUnit) -> Double {
+    switch unit {
+    case .celsius: 1
+    case .fahrenheit: 5.0 / 9.0
     }
 }
 
@@ -295,7 +304,7 @@ private struct SensorDetailHistoryCard: View {
                     Text(String(localized: "虚线为统一注意阈值 \(DisplayFormat.temperature(effectiveThreshold, unit: unit, fractionDigits: 0))，与提醒无关，曲线接近时显示。"))
                         .monitoringFootnote()
                 }
-                Text(String(localized: "单传感器原始读数只保存在内存中；长历史归档不保存这些明细。", defaultValue: "Per-sensor raw readings are kept only in memory and are not included in the long-history archive."))
+                Text(String(localized: "单传感器原始读数只保存在内存中；长历史归档不保存这些明细。"))
                     .monitoringFootnote()
             }
         }

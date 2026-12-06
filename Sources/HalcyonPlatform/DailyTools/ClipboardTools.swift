@@ -233,7 +233,7 @@ package final class ClipboardTools {
             guard pasteboard.changeCount == clearedChangeCount else {
                 throw DailyToolsPlatformError.operationFailed(Self.changedOperationReason)
             }
-            return .clipboard(.cleared)
+            return .clipboard(.clearedWithoutBackup)
         }
         let previous = try savedItems(expectedChangeCount: expectedChangeCount)
         try requireUnchangedClipboard(since: expectedChangeCount)

@@ -102,20 +102,21 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
         #expect(missing.text == initial.text && missing != initial)
         #expect(rated.lines[0][0].reading == "−20°C")
         #expect(higher.text.contains("CPU 100%"))
-        let width = StatusItemsRenderer.image(rated).size.width
-        #expect(width < StatusItemsRenderer.image(initial).size.width)
-        #expect(StatusItemsRenderer.image(higher).size.width == width)
-        #expect(StatusItemsRenderer.image(missing).size.width == width)
+        let ratedWidth = StatusItemsRenderer.image(rated).size.width
+        let initialWidth = StatusItemsRenderer.image(initial).size.width
+        #expect(ratedWidth < initialWidth)
+        #expect(StatusItemsRenderer.image(higher).size.width == initialWidth)
+        #expect(StatusItemsRenderer.image(missing).size.width == initialWidth)
 
         configuration.showUnits = false
         let unitless = StatusItemsText.make(
             nil, configuration: configuration, unit: .celsius, locale: statusLocale, previous: missing)
         #expect(unitless.text == missing.text && unitless != missing)
-        #expect(StatusItemsRenderer.image(unitless).size.width < width)
+        #expect(StatusItemsRenderer.image(unitless).size.width < initialWidth)
     }
 }
 
-@Test @MainActor func statusItemsWidthDisplaysFanOverflowInFullThenReturnsToRatedWidth() {
+@Test @MainActor func statusItemsWidthKeepsObservedMaximumAfterOverflow() {
     let configuration = StatusItemsConfiguration(items: [.init(kind: .fan)])
     func presentation(_ rpm: Double, maximum: Double? = nil, previous: StatusItemsPresentation? = nil)
         -> StatusItemsPresentation
@@ -137,7 +138,30 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
     }
     let overflowWidth = StatusItemsRenderer.image(overflow).size.width
     #expect(overflowWidth > width && overflowWidth == ceil(fullWidth))
-    #expect(StatusItemsRenderer.image(restored).size.width == width)
+    #expect(StatusItemsRenderer.image(restored).size.width == overflowWidth)
+}
+
+@Test @MainActor func statusItemsWidthReservationResetsWhenConfigurationChanges() {
+    var configuration = StatusItemsConfiguration(items: [.init(kind: .fan)])
+    func presentation(_ rpm: Double, previous: StatusItemsPresentation? = nil)
+        -> StatusItemsPresentation
+    {
+        StatusItemsText.make(
+            statusSnapshot(fans: .available([statusFan(0, rpm)])),
+            configuration: configuration, unit: .celsius, locale: statusLocale, previous: previous)
+    }
+
+    let initial = presentation(8300)
+    let initialWidth = StatusItemsRenderer.image(initial).size.width
+    let overflow = presentation(1_234_567, previous: initial)
+    let overflowWidth = StatusItemsRenderer.image(overflow).size.width
+    let returned = presentation(8300, previous: overflow)
+    #expect(overflowWidth > initialWidth)
+    #expect(StatusItemsRenderer.image(returned).size.width == overflowWidth)
+
+    configuration.showUnits = false
+    let changed = presentation(8300, previous: returned)
+    #expect(StatusItemsRenderer.image(changed).size.width < overflowWidth)
 }
 
 @Test @MainActor func statusItemsNetworkWidthCoversAllUnitsAndBothRoundingBoundaries() {

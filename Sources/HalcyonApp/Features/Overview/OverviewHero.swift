@@ -54,9 +54,7 @@ private struct OverviewHeroGlow: View {
     let fallback: Color
 
     var body: some View {
-        let snapshot = snapshotUpdates.value
-        let temperature = PrimaryTemperatureDisplay.celsius(snapshot)
-        AmbientGlow(temperature: temperature, fallback: fallback, height: 220)
+        AmbientGlow(temperature: nil, fallback: fallback, height: 220)
     }
 }
 
@@ -76,7 +74,9 @@ private struct OverviewHeroPressure: View {
                         ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
         }
         .font(DesignTokens.TypeSize.metadataFont)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("系统热压力"))
+        .accessibilityValue(Text(verbatim: DesignReadout.spokenValue(pressure?.title)))
     }
 }
 
@@ -87,9 +87,15 @@ private struct OverviewHeroTemperatureStatistics: View {
 
     var body: some View {
         let statistics = historyUpdates.value.temperatureStatistics
-        HStack(spacing: DesignTokens.Spacing.x6) {
-            sessionStatistic(String(localized: "主温度会话最低"), statistics?.minimum)
-            sessionStatistic(String(localized: "主温度会话最高"), statistics?.maximum)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignTokens.Spacing.x6) {
+                sessionStatistic(String(localized: "会话最低"), statistics?.minimum)
+                sessionStatistic(String(localized: "会话最高"), statistics?.maximum)
+            }
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                sessionStatistic(String(localized: "会话最低"), statistics?.minimum)
+                sessionStatistic(String(localized: "会话最高"), statistics?.maximum)
+            }
         }
     }
 
@@ -107,9 +113,14 @@ private struct OverviewHeroTemperatureStatistics: View {
             Text(title)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             rollingNumber
                 .alignmentGuide(.firstTextBaseline) { _ in rollingNumber.firstTextBaseline }
-                .accessibilityLabel(Text(verbatim: value))
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel(
+                    Text(verbatim: DesignReadout.spokenValue(
+                        celsius.map { DisplayFormat.temperature($0, unit: unit) })))
         }
         .accessibilityElement(children: .combine)
     }
@@ -126,20 +137,22 @@ private struct OverviewHeroGauge: View {
         let title = PrimaryTemperatureDisplay.title(snapshot)
         VStack(spacing: DesignTokens.Spacing.x1) {
             TemperatureGauge(celsius: temperature, unit: unit, fractionDigits: 1)
-                .frame(width: 120, height: 120)
+                .frame(width: 144, height: 144)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: title))
-                .accessibilityValue(Text(verbatim: DisplayFormat.temperature(temperature, unit: unit)))
+                .accessibilityValue(
+                    Text(verbatim: DesignReadout.spokenValue(
+                        temperature.map { DisplayFormat.temperature($0, unit: unit) })))
             Text(verbatim: title)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.tail)
-                .frame(width: 180)
+                .frame(width: 200)
                 .help(Text(verbatim: title))
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 180)
+        .frame(width: 200)
     }
 }

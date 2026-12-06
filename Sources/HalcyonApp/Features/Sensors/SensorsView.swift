@@ -201,6 +201,7 @@ private struct SensorsContent: View {
         return sensors.filter {
             $0.name.localizedCaseInsensitiveContains(needle)
                 || $0.source.localizedCaseInsensitiveContains(needle)
+                || $0.id.localizedCaseInsensitiveContains(needle)
         }
     }
 }
@@ -315,7 +316,7 @@ struct SensorTemperatureReadout: View {
                 ?? DesignTokens.Colors.textTertiary)
         .accessibilityValue(
             value.map { DisplayFormat.temperature($0, unit: unit) }
-                ?? String(localized: "不可用"))
+                ?? DesignReadout.unknownSpokenValue)
     }
 }
 

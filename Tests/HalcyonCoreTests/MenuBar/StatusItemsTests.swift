@@ -152,6 +152,20 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
         #expect(!result.text.contains(String(localized: "无风扇")))
     }
 }
+@Test func statusItemsAccessibilityUsesReadableTextForUnknownValues() {
+    let language = Locale(identifier: "zh-Hans")
+    let result = StatusItemsText.make(
+        nil,
+        configuration: .init(items: [.init(kind: .temperature)]),
+        unit: .celsius, locale: statusLocale, language: language)
+    let unknown = String(localized: LocalizedStringResource("暂无读数", locale: language))
+    let name = String(localized: LocalizedStringResource("主温度", locale: language))
+
+    #expect(result.text == "—")
+    #expect(result.accessibilityText == "\(name) \(unknown)")
+    #expect(!result.accessibilityText.contains("—"))
+}
+
 
 @Test func statusItemsRejectInvalidReadingsWithoutInventingZeros() {
     var system = SystemMetrics()

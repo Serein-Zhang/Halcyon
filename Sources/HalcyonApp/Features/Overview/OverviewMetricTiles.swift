@@ -83,6 +83,10 @@ private struct OverviewMetricSurface: View {
                 VStack(alignment: .leading, spacing: 0) {
                     OverviewMetricReadout(presentation: presentation)
                         .equatable()
+                    if let subtitle = presentation.subtitle {
+                        OverviewMetricOverflowSubtitle(
+                            title: presentation.title, subtitle: subtitle, action: action != nil)
+                    }
                     Spacer(minLength: DesignTokens.Spacing.x3)
                     metricSparkline(presentation: presentation, projection: projection)
                         .frame(height: 32)
@@ -160,11 +164,17 @@ private struct OverviewMetricSurface: View {
                 tint: tint, readoutColor: tint,
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10), help: nil)
         case .fanRPM:
-            let rpm = snapshot?.fanList.compactMap(\.rpm)
-                .filter { $0.isFinite && $0 >= 0 }.max()
+            let fans = snapshot?.fanList ?? []
+            let rpm = fans.compactMap { fan in
+                fan.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            }.max()
+            let subtitle =
+                fans.count > 1 && rpm != nil
+                ? String(localized: "\(fans.count) 台中最快")
+                : nil
             return OverviewMetricPresentation(
                 title: kind.title, value: rpm.map { DisplayFormat.rpmValue($0) },
-                numericValue: rpm, unit: "RPM", subtitle: nil,
+                numericValue: rpm, unit: "RPM", subtitle: subtitle,
                 tint: DesignTokens.Colors.fan1, readoutColor: nil,
                 scale: .automatic(minimumSpan: 400, floor: 0), help: fanCaption(snapshot))
         case .batteryOrPower:
@@ -274,20 +284,20 @@ private struct OverviewMetricHeader: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            header(showingSubtitle: true)
-            header(showingSubtitle: false)
+            Self.row(title: title, subtitle: subtitle, action: action)
+            Self.row(title: title, subtitle: nil, action: action)
         }
         .frame(height: 16, alignment: .leading)
         .help(subtitle ?? "")
     }
 
-    private func header(showingSubtitle: Bool) -> some View {
+    static func row(title: String, subtitle: String?, action: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
             Text(title)
                 .font(DesignTokens.TypeSize.cardTitleFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: true, vertical: false)
-            if showingSubtitle, let subtitle {
+            if let subtitle {
                 Text(subtitle)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -302,6 +312,29 @@ private struct OverviewMetricHeader: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+}
+
+/// Shows the subtitle under the reading when a narrow card cannot fit it beside the title, so
+/// qualifiers such as "Fastest of 2" are not lost. When the header fits, this renders nothing.
+private struct OverviewMetricOverflowSubtitle: View {
+    let title: String
+    let subtitle: String
+    let action: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            OverviewMetricHeader.row(title: title, subtitle: subtitle, action: action)
+                .hidden()
+                .frame(height: 0)
+            Text(subtitle)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.top, DesignTokens.Spacing.x1)
+        }
+        .accessibilityHidden(true)
     }
 }
 

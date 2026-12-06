@@ -57,9 +57,17 @@ private struct SystemPermissionRow: View {
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                     if let caption = permission.caption {
-                        Text(caption)
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        DisclosureGroup {
+                            Text(caption)
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } label: {
+                            Text(String(localized: "更多说明"))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
+                        .tint(DesignTokens.Colors.accentFill)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

@@ -49,7 +49,7 @@ struct ProCard: View {
     var body: some View {
         SettingsCard(
             String(localized: "清晏 Pro"), symbol: "key",
-            note: String(localized: "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。")
+            note: String(localized: "监测免费；风扇控制属于 Pro，试用期为 14 天，自首次选择非自动风扇模式时起算。许可证在本机离线验证。")
         ) {
             ProStatePill(state: state)
         } content: {
@@ -179,12 +179,15 @@ struct UpdateCard: View {
                         .disabled(!status.allowsAutomaticUpdates || !status.automaticallyChecks)
                 }
                 SettingsDivider()
-                SettingsRow(String(localized: "检查更新"), detail: lastCheckDetail) {
+                SettingsRow(
+                    String(localized: "检查更新"),
+                    detail: status.isChecking
+                        ? String(localized: "正在检查更新")
+                        : lastCheckDetail
+                ) {
                     HStack(spacing: 8) {
                         if status.isChecking {
-                            ProgressView()
-                                .controlSize(.small)
-                                .accessibilityHidden(true)
+                            BusyIndicator(label: String(localized: "正在检查更新"))
                         }
                         Button("立即检查", action: checkNow)
                             .buttonStyle(SoftButtonStyle())

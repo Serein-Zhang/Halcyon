@@ -8,7 +8,7 @@ import Testing
 struct MainMenuTests {
     private static let pageShortcuts: [SidebarPage: String] = [
         .overview: "1", .performance: "2", .sensors: "3", .batteryPower: "4",
-        .fanControl: "5", .sweep: "6", .dailyTools: "7", .help: "8",
+        .fanControl: "5", .sweep: "6", .dailyTools: "7",
     ]
 
     @Test func standardShortcutsAreInTheirExpectedMenus() throws {
@@ -18,6 +18,7 @@ struct MainMenuTests {
         let file = try submenu(String(localized: "文件"), in: menu.main)
         let edit = try submenu(String(localized: "编辑"), in: menu.main)
         let view = try submenu(String(localized: "视图"), in: menu.main)
+        #expect(!view.items.contains { $0.representedObject as? SidebarPage == .help })
 
         let settings = try expectShortcut(",", for: #selector(MenuCommandRecorder.showPageFromMenu(_:)), in: app)
         #expect(settings.representedObject as? SidebarPage == .settings)

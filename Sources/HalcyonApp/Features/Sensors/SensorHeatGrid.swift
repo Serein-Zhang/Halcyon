@@ -41,7 +41,7 @@ struct SensorHeatCell: View {
         let value = sensor.celsius.isFinite ? sensor.celsius : nil
         let favorite = sensorPreferences.isFavorite(sensor.id)
         let spokenValue = value.map { DisplayFormat.temperature($0, unit: unit) }
-            ?? String(localized: "不可用")
+            ?? DesignReadout.unknownSpokenValue
         Button(action: open) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .top, spacing: 4) {
@@ -74,8 +74,7 @@ struct SensorHeatCell: View {
         .buttonStyle(
             RowButtonStyle(highlightInsets: EdgeInsets(top: -6, leading: -8, bottom: -6, trailing: -8))
         )
-        .help(Text(verbatim: sensor.source.isEmpty ? sensor.name : "\(sensor.name) · \(sensor.source)"))
-        .accessibilityLabel(Text(verbatim: sensor.name))
+        .help(Text(verbatim: sensor.name))
         .accessibilityValue(
             favorite
                 ? String(localized: "\(spokenValue)，已收藏")

@@ -96,13 +96,15 @@ package struct DailyExternalDiskResult: Equatable, Identifiable, Sendable {
     }
 }
 
-/// What a clipboard action wrote. Every case is undoable while `undoClipboardChange` is ready.
+/// Result of a clipboard action. Whether it can be undone is reported separately by action availability.
 package enum DailyClipboardChange: Equatable, Sendable {
     /// `hex` is `#RRGGBB` in sRGB, already on the pasteboard.
     case pickedColor(hex: String)
     case plainText(characters: Int)
     case recognizedText(characters: Int)
     case cleared
+    /// Cleared content that carried Concealed or Transient metadata; it was not backed up.
+    case clearedWithoutBackup
 }
 
 /// A regular app `quitApplications` would ask to quit, read without changing anything.

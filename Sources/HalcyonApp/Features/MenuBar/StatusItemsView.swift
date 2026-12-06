@@ -695,35 +695,49 @@ private struct AddItemChip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        if added {
+            // A disabled button fades to 40 % and becomes unreadable, so an added kind is shown
+            // as a plain, full-contrast summary chip instead.
+            label
+                .help(String(localized: "已在菜单栏"))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(kind.title))
+                .accessibilityValue(Text("已添加"))
+        } else {
+            Button(action: action) { label }
+                .buttonStyle(PressScaleButtonStyle())
+                .onHover { inside in
+                    withAnimation(
+                        DesignTokens.Motion.animation(
+                            for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+                    ) { isHovered = inside }
+                }
+                .help(String(localized: "添加到菜单栏"))
+                .accessibilityLabel(Text("添加\(kind.title)"))
+        }
+    }
+
+    private var label: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.capsule, style: .continuous)
         let active = isHovered && !added
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: added ? "checkmark" : "plus")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(active ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
-                Text(kind.title)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(added ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+        return HStack(spacing: 5) {
+            Image(systemName: added ? "checkmark" : "plus")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(
+                    active || added ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
+            Text(kind.title)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            if added {
+                Text("已添加")
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(
-                shape.fill(active ? DesignTokens.Colors.accentSurface : DesignTokens.Colors.hoverFill)
-                    .opacity(added ? 0.48 : 1))
-            .contentShape(shape)
         }
-        .buttonStyle(PressScaleButtonStyle())
-        .disabled(added)
-        .onHover { inside in
-            withAnimation(
-                DesignTokens.Motion.animation(
-                    for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
-            ) { isHovered = inside }
-        }
-        .help(added ? String(localized: "已在菜单栏") : String(localized: "添加到菜单栏"))
-        .accessibilityLabel(Text("添加\(kind.title)"))
-        .accessibilityValue(added ? String(localized: "已在菜单栏") : "")
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(shape.fill(active ? DesignTokens.Colors.accentSurface : DesignTokens.Colors.hoverFill))
+        .contentShape(shape)
     }
 }
 

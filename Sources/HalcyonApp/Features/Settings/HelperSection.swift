@@ -55,18 +55,14 @@ struct HelperCard: View {
             switch helper {
             case .checking:
                 SettingsRow(String(localized: "正在检查后台助手")) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
+                    BusyIndicator(label: String(localized: "正在检查后台助手"))
                 }
             case .installing:
                 SettingsRow(
                     String(localized: "正在安装后台助手"),
                     detail: String(localized: "请在系统弹出的窗口中输入管理员密码。")
                 ) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
+                    BusyIndicator(label: String(localized: "正在安装后台助手"))
                 }
             case .notInstalled:
                 SettingsRow(
@@ -91,19 +87,7 @@ struct HelperCard: View {
                 SettingsDivider()
                 uninstallRow
             case .unreachable:
-                SettingsRow(
-                    String(localized: "助手没有响应"),
-                    detail: String(localized: "可在「系统设置 › 通用 › 登录项」中确认已允许清晏的后台项目，或重新安装（需要管理员密码）。")
-                ) {
-                    HStack(spacing: 8) {
-                        Button("打开登录项设置", action: openLoginItems)
-                            .buttonStyle(SoftButtonStyle())
-                        Button("重新安装…", action: install)
-                            .buttonStyle(PrimaryButtonStyle())
-                    }
-                    .fixedSize()
-                    .disabled(busy)
-                }
+                unreachableRow
                 SettingsDivider()
                 uninstallRow
             case .ready:
@@ -136,6 +120,67 @@ struct HelperCard: View {
         } message: {
             Text("风扇会交回系统自动；之后切换到非自动模式需要重新安装并输入密码。")
         }
+    }
+
+    private var unreachableRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                unreachableDescription
+                    .frame(minWidth: 280, maxWidth: .infinity, alignment: .leading)
+                unreachableActions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                unreachableDescription
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                unreachableActions
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+    }
+
+    private var unreachableDescription: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(String(localized: "助手没有响应"))
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .accessibilityHidden(true)
+            Text(
+                String(
+                    localized: "可在「系统设置 › 通用 › 登录项」中确认已允许清晏的后台项目，或重新安装（需要管理员密码）。"
+                )
+            )
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var unreachableActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                openLoginItemsButton
+                reinstallButton
+            }
+            .fixedSize()
+            VStack(alignment: .leading, spacing: 8) {
+                openLoginItemsButton
+                reinstallButton
+            }
+        }
+        .disabled(busy)
+    }
+
+    private var openLoginItemsButton: some View {
+        Button("打开登录项设置", action: openLoginItems)
+            .buttonStyle(SoftButtonStyle())
+            .fixedSize()
+    }
+
+    private var reinstallButton: some View {
+        Button("重新安装…", action: install)
+            .buttonStyle(PrimaryButtonStyle())
+            .fixedSize()
     }
 
     private var uninstallRow: some View {

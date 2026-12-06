@@ -176,7 +176,7 @@ final class DailyToolsCompactModel: ObservableObject {
         do {
             let result = try await service.perform(DailyToolActionRequest(action))
             pending = false
-            showFeedback(Self.feedback(for: result))
+            showFeedback(Self.feedback(for: action, result: result))
         } catch {
             pending = false
             requestError = error.localizedDescription
@@ -260,7 +260,9 @@ final class DailyToolsCompactModel: ObservableObject {
         }
     }
 
-    private static func feedback(for result: DailyToolActionResult) -> String {
+    private static func feedback(
+        for action: DailyToolAction, result: DailyToolActionResult
+    ) -> String {
         switch result {
         case .cancelled:
             String(localized: "已取消")
@@ -272,8 +274,12 @@ final class DailyToolsCompactModel: ObservableObject {
             String(localized: "已复制识别文字")
         case .clipboard(.cleared):
             String(localized: "剪贴板已清空")
+        case .clipboard(.clearedWithoutBackup):
+            String(localized: "剪贴板已清空")
         case .clipboardRestored:
             String(localized: "已恢复剪贴板")
+        case .completed where action == .sleepDisplay || action == .startScreenSaver:
+            String(localized: "已请求")
         case .completed, .ejectedExternalDisks, .quitApplications:
             String(localized: "已完成")
         }

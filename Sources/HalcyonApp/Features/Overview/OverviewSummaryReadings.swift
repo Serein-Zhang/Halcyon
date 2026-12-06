@@ -74,7 +74,9 @@ struct SummaryReadings: View {
                     Text(reading.label)
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(reading.label)
                     value(reading, size: 17, weight: .semibold)
                         .font(.app(.title3))
                         .lineLimit(2)
@@ -107,6 +109,9 @@ struct SummaryReadings: View {
             Text(verbatim: reading.value)
                 .monospacedDigit()
                 .foregroundStyle(color)
+                .accessibilityLabel(
+                    Text(verbatim: DesignReadout.spokenValue(
+                        reading.isUnknown ? nil : reading.value)))
         }
     }
 }
@@ -114,15 +119,29 @@ struct SummaryReadings: View {
 private struct SummaryReadingAccessibility: ViewModifier {
     let reading: SummaryReading
 
+    private var helpText: String {
+        guard let detail = reading.help, !detail.isEmpty, detail != reading.label else {
+            return reading.label
+        }
+        return "\(reading.label)\n\(detail)"
+    }
+
+    private var accessibilityLabel: String? {
+        guard let label = reading.accessibilityLabel else { return nil }
+        guard reading.isUnknown else { return label }
+        return label.replacingOccurrences(
+            of: DisplayFormat.unavailable, with: DesignReadout.unknownSpokenValue)
+    }
+
     func body(content: Content) -> some View {
-        if let label = reading.accessibilityLabel {
+        if let accessibilityLabel {
             content
-                .help(reading.help ?? "")
+                .help(helpText)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(label)
+                .accessibilityLabel(accessibilityLabel)
         } else {
             content
-                .help(reading.help ?? "")
+                .help(helpText)
                 .accessibilityElement(children: .combine)
         }
     }

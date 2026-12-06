@@ -172,6 +172,191 @@ private final class ScreenLockObserver: NSObject {
     }
 }
 
+struct ExternalDiskInfo: Decodable, Equatable, Sendable {
+    let identifier: String
+    let whole: Bool
+    let internalDisk: Bool
+    let kind: String?
+    let mediaName: String?
+    let busProtocol: String?
+    let ejectable: Bool?
+    let parentWholeDisk: String?
+    let apfsPhysicalStores: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case identifier = "DeviceIdentifier"
+        case whole = "WholeDisk"
+        case internalDisk = "Internal"
+        case kind = "VirtualOrPhysical"
+        case mediaName = "MediaName"
+        case busProtocol = "BusProtocol"
+        case ejectable = "Ejectable"
+        case parentWholeDisk = "ParentWholeDisk"
+        case apfsPhysicalStores = "APFSPhysicalStores"
+    }
+}
+
+private struct ExternalDiskAPFSPhysicalStore: Decodable {
+    let identifier: String
+
+    enum CodingKeys: String, CodingKey {
+        case identifier = "APFSPhysicalStore"
+    }
+}
+
+extension ExternalDiskInfo {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        identifier = try values.decode(String.self, forKey: .identifier)
+        whole = try values.decode(Bool.self, forKey: .whole)
+        internalDisk = try values.decode(Bool.self, forKey: .internalDisk)
+        kind = try values.decodeIfPresent(String.self, forKey: .kind)
+        mediaName = try values.decodeIfPresent(String.self, forKey: .mediaName)
+        busProtocol = try values.decodeIfPresent(String.self, forKey: .busProtocol)
+        ejectable = try values.decodeIfPresent(Bool.self, forKey: .ejectable)
+        parentWholeDisk = try values.decodeIfPresent(String.self, forKey: .parentWholeDisk)
+
+        guard values.contains(.apfsPhysicalStores) else {
+            apfsPhysicalStores = nil
+            return
+        }
+        if try values.decodeNil(forKey: .apfsPhysicalStores) {
+            apfsPhysicalStores = nil
+        } else if let storeIdentifiers = try? values.decode([String].self, forKey: .apfsPhysicalStores) {
+            apfsPhysicalStores = storeIdentifiers
+        } else {
+            apfsPhysicalStores = try values.decode(
+                [ExternalDiskAPFSPhysicalStore].self, forKey: .apfsPhysicalStores)
+                .map(\.identifier)
+        }
+    }
+}
+
+struct ExternalDiskVolumeInfo: Equatable, Sendable {
+    let mountPath: String
+    let deviceIdentifier: String
+    let name: String
+    let isBrowsable: Bool?
+    let isLocal: Bool?
+}
+
+enum ExternalDiskEjectRules {
+    enum Kind: Equatable, Sendable {
+        case physical
+        case diskImage
+    }
+
+    struct Candidate: Equatable, Sendable {
+        let rootIdentifier: String
+        let name: String
+        let kind: Kind
+    }
+
+    static func isWholeDiskIdentifier(_ identifier: String) -> Bool {
+        let components = diskIdentifierComponents(identifier)
+        return components?.count == 1
+    }
+
+    static func isDeviceIdentifier(_ identifier: String) -> Bool {
+        diskIdentifierComponents(identifier) != nil
+    }
+
+    static func isDirectVolumesMountPoint(_ path: String) -> Bool {
+        let prefix = "/Volumes/"
+        guard path.hasPrefix(prefix) else { return false }
+        let name = path.dropFirst(prefix.count)
+        return !name.isEmpty && !name.contains("/") && name != "." && name != ".."
+    }
+
+    static func physicalCandidate(
+        for disk: ExternalDiskInfo,
+        externalIdentifiers: Set<String>
+    ) -> Candidate? {
+        guard isWholeDiskIdentifier(disk.identifier),
+              externalIdentifiers.contains(disk.identifier),
+              disk.whole, !disk.internalDisk, disk.kind == "Physical"
+        else { return nil }
+
+        let name = disk.mediaName.flatMap { $0.isEmpty ? nil : $0 } ?? disk.identifier
+        return Candidate(rootIdentifier: disk.identifier, name: name, kind: .physical)
+    }
+
+    static func imageCandidates(
+        for volume: ExternalDiskVolumeInfo,
+        diskInfos: [String: ExternalDiskInfo]
+    ) -> [Candidate]? {
+        guard isDirectVolumesMountPoint(volume.mountPath),
+              volume.isBrowsable == true,
+              volume.isLocal == true,
+              !volume.name.isEmpty,
+              isDeviceIdentifier(volume.deviceIdentifier),
+              let roots = imageRoots(startingAt: volume.deviceIdentifier, diskInfos: diskInfos),
+              !roots.isEmpty
+        else { return nil }
+
+        return roots.sorted().map {
+            Candidate(rootIdentifier: $0, name: volume.name, kind: .diskImage)
+        }
+    }
+
+    static func isDiskImageRoot(_ disk: ExternalDiskInfo) -> Bool {
+        // An APFS container synthesized from an image also reports itself as a virtual disk
+        // image, but it lists physical stores; only the attached image itself has none.
+        isWholeDiskIdentifier(disk.identifier)
+            && disk.whole
+            && !disk.internalDisk
+            && disk.kind == "Virtual"
+            && disk.busProtocol == "Disk Image"
+            && disk.ejectable == true
+            && (disk.apfsPhysicalStores ?? []).isEmpty
+    }
+
+    private static func imageRoots(
+        startingAt identifier: String,
+        diskInfos: [String: ExternalDiskInfo]
+    ) -> Set<String>? {
+        var path = Set<String>()
+
+        func resolve(_ id: String, depth: Int) -> Set<String>? {
+            guard depth < 32, isDeviceIdentifier(id), !path.contains(id),
+                  let disk = diskInfos[id], disk.identifier == id
+            else { return nil }
+            path.insert(id)
+            defer { path.remove(id) }
+
+            if isDiskImageRoot(disk) { return [id] }
+
+            if let stores = disk.apfsPhysicalStores, !stores.isEmpty {
+                var roots = Set<String>()
+                for store in stores {
+                    guard let storeRoots = resolve(store, depth: depth + 1) else { return nil }
+                    roots.formUnion(storeRoots)
+                }
+                return roots.isEmpty ? nil : roots
+            }
+
+            guard !disk.whole,
+                  let parent = disk.parentWholeDisk,
+                  parent != id,
+                  isWholeDiskIdentifier(parent)
+            else { return nil }
+            return resolve(parent, depth: depth + 1)
+        }
+
+        return resolve(identifier, depth: 0)
+    }
+
+    private static func diskIdentifierComponents(_ identifier: String) -> [Substring]? {
+        guard identifier.hasPrefix("disk") else { return nil }
+        let suffix = identifier.dropFirst(4)
+        let components = suffix.split(separator: "s", omittingEmptySubsequences: false)
+        guard (components.count == 1 || components.count == 2),
+              components.allSatisfy({ component in !component.isEmpty && component.utf8.allSatisfy { (48...57).contains($0) } })
+        else { return nil }
+        return components
+    }
+}
+
 private enum ExternalDiskEjector {
     static let executable = URL(fileURLWithPath: "/usr/sbin/diskutil")
 
@@ -181,26 +366,15 @@ private enum ExternalDiskEjector {
         enum CodingKeys: String, CodingKey { case identifiers = "WholeDisks" }
     }
 
-    private struct DiskInfo: Decodable {
-        let identifier: String
-        let whole: Bool
-        let internalDisk: Bool
-        let kind: String
-        let mediaName: String?
-
-        enum CodingKeys: String, CodingKey {
-            case identifier = "DeviceIdentifier"
-            case whole = "WholeDisk"
-            case internalDisk = "Internal"
-            case kind = "VirtualOrPhysical"
-            case mediaName = "MediaName"
-        }
+    private struct MountedImageCandidate {
+        let candidate: ExternalDiskEjectRules.Candidate
+        let volume: ExternalDiskVolumeInfo
     }
 
     static func eject() async throws -> [DailyExternalDiskResult] {
         try Task.checkCancellation()
-        // A BSD name can be reused. Record the media IDs before diskutil takes its snapshot,
-        // then check the same ID again immediately before launching an eject.
+        // A BSD name can be reused. Record media IDs before diskutil takes its snapshot,
+        // then check the same ID again immediately before each eject.
         let identities = try mediaIdentities()
         let list = try await DailyToolsProcess.run(executable, arguments: ["list", "-plist", "external", "physical"])
         let identifiers: [String]
@@ -210,13 +384,18 @@ private enum ExternalDiskEjector {
             throw DailyToolsPlatformError.operationFailed(
                 String(localized: "无法读取外置物理磁盘列表：\(error.localizedDescription)"))
         }
-        guard identifiers.allSatisfy(isWholeDiskIdentifier), Set(identifiers).count == identifiers.count else {
+        guard identifiers.allSatisfy(ExternalDiskEjectRules.isWholeDiskIdentifier),
+              Set(identifiers).count == identifiers.count
+        else {
             throw DailyToolsPlatformError.operationFailed(String(localized: "系统返回了无效的整盘标识。"))
         }
         try Task.checkCancellation()
 
+        let physicalIdentifiers = Set(identifiers)
+        let images = await mountedDiskImageCandidates()
         var results: [DailyExternalDiskResult] = []
-        results.reserveCapacity(identifiers.count)
+        results.reserveCapacity(identifiers.count + images.count)
+
         for id in identifiers {
             var name = id
             let outcome: DailyExternalDiskResult.Outcome
@@ -226,19 +405,64 @@ private enum ExternalDiskEjector {
                     throw DailyToolsPlatformError.operationFailed(
                         String(localized: "无法确认磁盘身份，未尝试推出。"))
                 }
-                let device = "/dev/\(id)"
-                let inspection = try await DailyToolsProcess.run(executable, arguments: ["info", "-plist", device])
-                let info = try PropertyListDecoder().decode(DiskInfo.self, from: inspection.stdout)
-                guard info.identifier == id, info.whole, !info.internalDisk, info.kind == "Physical" else {
+                let info = try await diskInfo(forDeviceIdentifier: id)
+                guard info.identifier == id,
+                      let candidate = ExternalDiskEjectRules.physicalCandidate(
+                        for: info, externalIdentifiers: physicalIdentifiers)
+                else {
                     throw DailyToolsPlatformError.operationFailed(
                         String(localized: "无法再次确认这是外置物理整盘，未尝试推出。"))
                 }
-                if let mediaName = info.mediaName, !mediaName.isEmpty { name = mediaName }
-                _ = try await DailyToolsProcess.run(executable, arguments: ["eject", device]) {
+                name = candidate.name
+                _ = try await DailyToolsProcess.run(executable, arguments: ["eject", "/dev/\(id)"]) {
                     guard currentMediaIdentity(for: id) == expected else {
                         throw DailyToolsPlatformError.operationFailed(
                             String(localized: "磁盘已移除、更换或无法辨认，未尝试推出。"))
                     }
+                }
+                guard await isDeviceGone(id) else {
+                    throw DailyToolsPlatformError.operationFailed(
+                        String(localized: "系统报告已推出，但磁盘仍在。"))
+                }
+                outcome = .ejected
+            } catch is CancellationError {
+                if results.isEmpty { throw CancellationError() }
+                outcome = .failed(String(localized: "操作已取消，未尝试推出此磁盘。"))
+            } catch {
+                outcome = .failed(error.localizedDescription)
+            }
+            results.append(DailyExternalDiskResult(id: id, name: name, outcome: outcome))
+        }
+
+        for image in images where !physicalIdentifiers.contains(image.candidate.rootIdentifier) {
+            let id = image.candidate.rootIdentifier
+            var name = image.candidate.name
+            let outcome: DailyExternalDiskResult.Outcome
+            do {
+                try Task.checkCancellation()
+                guard let expected = identities[id] else {
+                    throw DailyToolsPlatformError.operationFailed(
+                        String(localized: "无法确认磁盘身份，未尝试推出。"))
+                }
+                guard await isCurrentImageCandidate(image) else {
+                    throw DailyToolsPlatformError.operationFailed(
+                        String(localized: "磁盘映像已卸载、变化或不再符合推出条件，未尝试推出。"))
+                }
+                let info = try await diskInfo(forDeviceIdentifier: id)
+                guard info.identifier == id, ExternalDiskEjectRules.isDiskImageRoot(info) else {
+                    throw DailyToolsPlatformError.operationFailed(
+                        String(localized: "无法再次确认这是可推出的本地磁盘映像，未尝试推出。"))
+                }
+                name = image.candidate.name
+                _ = try await DailyToolsProcess.run(executable, arguments: ["eject", "/dev/\(id)"]) {
+                    guard currentMediaIdentity(for: id) == expected else {
+                        throw DailyToolsPlatformError.operationFailed(
+                            String(localized: "磁盘已移除、更换或无法辨认，未尝试推出。"))
+                    }
+                }
+                guard await isDeviceGone(id) else {
+                    throw DailyToolsPlatformError.operationFailed(
+                        String(localized: "系统报告已推出，但磁盘仍在。"))
                 }
                 outcome = .ejected
             } catch is CancellationError {
@@ -252,10 +476,116 @@ private enum ExternalDiskEjector {
         return results
     }
 
-    private static func isWholeDiskIdentifier(_ identifier: String) -> Bool {
-        guard identifier.hasPrefix("disk") else { return false }
-        let digits = identifier.utf8.dropFirst(4)
-        return !digits.isEmpty && digits.allSatisfy { (48...57).contains($0) }
+    private static func mountedDiskImageCandidates() async -> [MountedImageCandidate] {
+        let resourceKeys: Set<URLResourceKey> = [
+            .volumeIsBrowsableKey, .volumeIsLocalKey, .volumeNameKey,
+        ]
+        let volumes = (FileManager.default.mountedVolumeURLs(
+            includingResourceValuesForKeys: Array(resourceKeys), options: []) ?? [])
+            .sorted { $0.path < $1.path }
+        var candidates: [MountedImageCandidate] = []
+        var seenRoots = Set<String>()
+
+        for url in volumes {
+            guard ExternalDiskEjectRules.isDirectVolumesMountPoint(url.path),
+                  let volume = await mountedVolumeInfo(at: url.path),
+                  let volumeDisk = try? await diskInfo(at: volume.mountPath)
+            else { continue }
+
+            let infos = await diskInfoGraph(startingAt: volumeDisk)
+            guard let imageCandidates = ExternalDiskEjectRules.imageCandidates(
+                for: volume, diskInfos: infos)
+            else { continue }
+            for candidate in imageCandidates where seenRoots.insert(candidate.rootIdentifier).inserted {
+                candidates.append(MountedImageCandidate(candidate: candidate, volume: volume))
+            }
+        }
+        return candidates
+    }
+
+    private static func mountedVolumeInfo(at path: String) async -> ExternalDiskVolumeInfo? {
+        guard ExternalDiskEjectRules.isDirectVolumesMountPoint(path) else { return nil }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        guard let values = try? url.resourceValues(forKeys: [
+            .volumeIsBrowsableKey, .volumeIsLocalKey, .volumeNameKey,
+        ]),
+              let name = values.volumeName, !name.isEmpty,
+              let isBrowsable = values.volumeIsBrowsable,
+              let isLocal = values.volumeIsLocal
+        else { return nil }
+        // Never ask diskutil about network shares or hidden mounts; they are never candidates.
+        guard isLocal, isBrowsable, let info = try? await diskInfo(at: path) else { return nil }
+        return ExternalDiskVolumeInfo(
+            mountPath: path,
+            deviceIdentifier: info.identifier,
+            name: name,
+            isBrowsable: isBrowsable,
+            isLocal: isLocal)
+    }
+
+    private static func isCurrentImageCandidate(_ image: MountedImageCandidate) async -> Bool {
+        guard let volume = await mountedVolumeInfo(at: image.volume.mountPath),
+              let volumeDisk = try? await diskInfo(at: volume.mountPath)
+        else { return false }
+        let infos = await diskInfoGraph(startingAt: volumeDisk)
+        return ExternalDiskEjectRules.imageCandidates(for: volume, diskInfos: infos)?
+            .contains { $0.rootIdentifier == image.candidate.rootIdentifier } == true
+    }
+
+    private static func diskInfoGraph(startingAt initial: ExternalDiskInfo) async -> [String: ExternalDiskInfo] {
+        var infos = [initial.identifier: initial]
+        var pending = [initial.identifier]
+        var visited = Set<String>()
+
+        while let id = pending.popLast() {
+            guard visited.insert(id).inserted, let info = infos[id],
+                  !ExternalDiskEjectRules.isDiskImageRoot(info)
+            else { continue }
+
+            let references: [String]
+            if let stores = info.apfsPhysicalStores, !stores.isEmpty {
+                references = stores
+            } else if !info.whole, let parent = info.parentWholeDisk {
+                references = [parent]
+            } else {
+                continue
+            }
+
+            for reference in references where infos[reference] == nil {
+                guard ExternalDiskEjectRules.isDeviceIdentifier(reference),
+                      let referencedInfo = try? await diskInfo(forDeviceIdentifier: reference)
+                else { continue }
+                infos[reference] = referencedInfo
+                pending.append(reference)
+            }
+        }
+        return infos
+    }
+
+    private static func diskInfo(forDeviceIdentifier identifier: String) async throws -> ExternalDiskInfo {
+        guard ExternalDiskEjectRules.isDeviceIdentifier(identifier) else {
+            throw DailyToolsPlatformError.operationFailed(String(localized: "系统返回了无效的磁盘标识。"))
+        }
+        return try await diskInfo(at: "/dev/\(identifier)")
+    }
+
+    private static func diskInfo(at path: String) async throws -> ExternalDiskInfo {
+        let output = try await DailyToolsProcess.run(executable, arguments: ["info", "-plist", path])
+        do {
+            return try PropertyListDecoder().decode(ExternalDiskInfo.self, from: output.stdout)
+        } catch {
+            throw DailyToolsPlatformError.operationFailed(
+                String(localized: "无法读取磁盘信息：\(error.localizedDescription)"))
+        }
+    }
+
+    private static func isDeviceGone(_ identifier: String) async -> Bool {
+        for attempt in 0..<20 {
+            if currentMediaIdentity(for: identifier) == nil { return true }
+            if Task.isCancelled || attempt == 19 { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
     }
 
     private static func mediaIdentities() throws -> [String: UInt64] {
@@ -274,7 +604,7 @@ private enum ExternalDiskEjector {
         while case let media = IOIteratorNext(iterator), media != 0 {
             defer { IOObjectRelease(media) }
             guard let id = IORegistryEntryCreateCFProperty(media, kIOBSDNameKey as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? String, isWholeDiskIdentifier(id) else { continue }
+                .takeRetainedValue() as? String, ExternalDiskEjectRules.isWholeDiskIdentifier(id) else { continue }
             var identity: UInt64 = 0
             if IORegistryEntryGetRegistryEntryID(media, &identity) == KERN_SUCCESS {
                 identities[id] = identity

@@ -104,7 +104,8 @@ struct MainWindowView: View {
                 max: SidebarWidthPreferences.maximum)
             .onMoveCommand { direction in
                 let pages = SidebarPage.allCases.filter { model.isVisible($0) }
-                guard let index = pages.firstIndex(of: model.selection) else { return }
+                let startingPage = focusedPage ?? model.selection
+                guard let index = pages.firstIndex(of: startingPage) else { return }
                 let next: Int
                 switch direction {
                 case .up: next = max(pages.startIndex, index - 1)
@@ -241,6 +242,7 @@ private struct SidebarBrand: View {
         let color = statusColor(level)
         let title = assessment?.title ?? String(localized: "等待采样")
         let statusLabel = String(localized: "状态：\(title)")
+        let statusHelp = statusLabel + "\n" + (assessment?.reason ?? String(localized: "等待首次有效采样"))
         let showsWord = level != .clear
         let brandName = String(localized: "清晏")
         let showsSubtitle = brandName.caseInsensitiveCompare("HALCYON") != .orderedSame
@@ -263,9 +265,7 @@ private struct SidebarBrand: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(statusLabel)
-        .help(
-            statusLabel + "\n"
-                + (assessment?.reason ?? String(localized: "等待首次有效采样")))
+        .help(statusHelp)
 
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             // Brand-only sizes: the wordmark is not a page title or a readout.
@@ -286,7 +286,7 @@ private struct SidebarBrand: View {
                         badge
                     }
                 }
-            } else {
+            } else if showsWord {
                 badge
             }
         }
@@ -300,6 +300,8 @@ private struct SidebarBrand: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("清晏 · Halcyon"))
+        .accessibilityValue(Text(statusLabel))
+        .help(statusHelp)
     }
 }
 

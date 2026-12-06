@@ -14,6 +14,13 @@ enum StatusItemsRenderer {
     }
 
     private static var sampleWidths: [SampleKey: CGFloat] = [:]
+    private struct ReservationSlot: Hashable {
+        let line: Int
+        let column: Int
+    }
+
+    private static var activeReservationContext: StatusItemsPresentation.ReservationContext?
+    private static var reservedReadingWidths: [ReservationSlot: CGFloat] = [:]
 
     private static func sampleWidth(
         _ sample: String, font: NSFont, attributes: [NSAttributedString.Key: Any]
@@ -39,6 +46,15 @@ enum StatusItemsRenderer {
     static func image(
         _ presentation: StatusItemsPresentation, brandImage: NSImage? = nil
     ) -> NSImage {
+        if let context = presentation.reservationContext {
+            if activeReservationContext != context {
+                activeReservationContext = context
+                reservedReadingWidths.removeAll(keepingCapacity: true)
+            }
+        } else {
+            activeReservationContext = nil
+            reservedReadingWidths.removeAll(keepingCapacity: true)
+        }
         let compact = presentation.lines.count > 1
         let font = compact ? compactFont : standardFont
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
@@ -59,7 +75,7 @@ enum StatusItemsRenderer {
         let logoWidth = brandImage?.size.width ?? 0
         let logoGap: CGFloat = brandImage != nil && !presentation.lines.isEmpty ? 6 : 0
         var widestLine: CGFloat = 0
-        let lines = presentation.lines.map { line in
+        let lines = presentation.lines.enumerated().map { row, line in
             var lineWidth: CGFloat = 0
             let slots = line.enumerated().map { column, part in
                 let symbol = symbols[part.symbol]
@@ -76,7 +92,9 @@ enum StatusItemsRenderer {
                         max($0, sampleWidth($1, font: font, attributes: attributes))
                     }
                 }
-                let reserved = max(template, measured)
+                let slotKey = ReservationSlot(line: row, column: column)
+                let reserved = max(template, max(measured, reservedReadingWidths[slotKey] ?? 0))
+                if presentation.reservationContext != nil { reservedReadingWidths[slotKey] = reserved }
                 let lead = (symbol == nil ? 0 : iconSize + iconGap) + label.size().width
                 let width = lead + reserved
                 lineWidth += (column == 0 ? 0 : horizontalGap) + width
