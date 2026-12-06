@@ -349,25 +349,34 @@ package final class HardwareMonitor {
     private func powerReadings(smc: Bool, battery: Bool) -> PowerReadings {
         var batteryReadings: BatteryReadings?
         var adapter: AdapterReadings?
+        var batteryPresence: BatteryPresence = .unsampled
         if battery {
             let service = IOServiceGetMatchingService(
                 kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-            if service != IO_OBJECT_NULL {
+            let serviceReading: BatteryServiceReading
+            if service == IO_OBJECT_NULL {
+                serviceReading = BatteryServiceReading.read(serviceFound: false, properties: nil)
+            } else {
                 defer { IOObjectRelease(service) }
                 var properties: Unmanaged<CFMutableDictionary>?
+                let values: [String: Any]?
                 if IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0)
-                    == KERN_SUCCESS,
-                    let values = properties?.takeRetainedValue() as? [String: Any]
+                    == KERN_SUCCESS
                 {
-                    batteryReadings = BatteryReadings.parse(values)
-                    adapter = AdapterReadings.parse(values)
+                    values = properties?.takeRetainedValue() as? [String: Any]
+                } else {
+                    values = nil
                 }
+                serviceReading = BatteryServiceReading.read(serviceFound: true, properties: values)
             }
+            batteryPresence = serviceReading.presence
+            batteryReadings = serviceReading.battery
+            adapter = serviceReading.adapter
         }
         let measured = smc ? openConnection()?.powerTelemetry(cache: &telemetryCache) : nil
         return PowerReadings(
             systemWatts: measured?.systemWatts, adapterInputWatts: measured?.adapterInputWatts,
-            battery: batteryReadings, adapter: adapter)
+            battery: batteryReadings, adapter: adapter, batteryPresence: batteryPresence)
     }
 
     private func fanReadings() -> FanReadings {

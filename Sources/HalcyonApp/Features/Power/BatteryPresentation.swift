@@ -11,7 +11,9 @@ struct BatteryPresentation: Equatable {
 
     init(_ battery: BatteryReadings?) {
         percent = Self.validPercent(battery?.chargePercent)
-        severity = BatteryLevelSeverity(percent: percent)
+        severity = BatteryLevelSeverity(
+            percent: percent,
+            atCriticalLevel: battery?.atCriticalLevel)
         chargeStatus = ChargeStatus(battery)
     }
 
@@ -26,7 +28,11 @@ struct BatteryPresentation: Equatable {
 enum BatteryLevelSeverity: Equatable {
     case critical, attention, normal, unknown
 
-    init(percent: Double?) {
+    init(percent: Double?, atCriticalLevel: Bool? = nil) {
+        if atCriticalLevel == true {
+            self = .critical
+            return
+        }
         guard let percent = BatteryPresentation.validPercent(percent) else {
             self = .unknown
             return
@@ -57,11 +63,15 @@ enum BatteryLevelSeverity: Equatable {
 }
 
 enum ChargeStatus: Equatable {
-    case charging, full, pluggedInNotCharging, onBattery, unknown
+    case charging, full, pluggedInNotCharging, pluggedInDischarging, onBattery, unknown
 
     init(_ battery: BatteryReadings?) {
         if battery?.isCharging == true {
             self = .charging
+        } else if battery?.externalConnected == true,
+            let watts = battery?.watts, watts.isFinite, watts < -0.5
+        {
+            self = .pluggedInDischarging
         } else if battery?.fullyCharged == true {
             self = .full
         } else if battery?.externalConnected == true, battery?.isCharging == false {
@@ -73,11 +83,23 @@ enum ChargeStatus: Equatable {
         }
     }
 
+    var badgeTitle: String {
+        switch self {
+        case .charging: String(localized: "正在充电")
+        case .full: String(localized: "已充满")
+        case .pluggedInNotCharging: String(localized: "充电已暂停")
+        case .pluggedInDischarging: String(localized: "电池辅助供电")
+        case .onBattery: String(localized: "使用电池")
+        case .unknown: String(localized: "状态未知")
+        }
+    }
+
     var title: String {
         switch self {
         case .charging: String(localized: "正在充电")
         case .full: String(localized: "已充满")
         case .pluggedInNotCharging: String(localized: "已接通电源，未充电")
+        case .pluggedInDischarging: String(localized: "电池辅助供电")
         case .onBattery: String(localized: "使用电池")
         case .unknown: DisplayFormat.unavailable
         }
@@ -86,7 +108,7 @@ enum ChargeStatus: Equatable {
     var remainingTimeTitle: String {
         switch self {
         case .charging: String(localized: "充满还需")
-        case .onBattery: String(localized: "可用时间")
+        case .pluggedInDischarging, .onBattery: String(localized: "可用时间")
         case .full, .pluggedInNotCharging, .unknown: String(localized: "剩余时间")
         }
     }
@@ -95,7 +117,8 @@ enum ChargeStatus: Equatable {
         switch self {
         case .charging: DesignTokens.Colors.statusNormal
         case .unknown: DesignTokens.Colors.textTertiary
-        case .full, .pluggedInNotCharging, .onBattery: DesignTokens.Colors.textPrimary
+        case .full, .pluggedInNotCharging, .pluggedInDischarging, .onBattery:
+            DesignTokens.Colors.textPrimary
         }
     }
 }

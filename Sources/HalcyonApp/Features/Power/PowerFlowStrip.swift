@@ -2,12 +2,42 @@ import HalcyonUI
 import SwiftUI
 
 struct PowerFlowStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let flow: PowerFlowPresentation
 
+    enum Arrangement: Equatable {
+        case horizontal
+        case vertical
+    }
+
+    let arrangement: Arrangement
+    let batterySymbol: String
+
+    init(
+        flow: PowerFlowPresentation,
+        arrangement: Arrangement = .horizontal,
+        batterySymbol: String = "battery.75percent"
+    ) {
+        self.flow = flow
+        self.arrangement = arrangement
+        self.batterySymbol = batterySymbol
+    }
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            horizontalFlow
-            verticalFlow
+        Group {
+            switch arrangement {
+            case .horizontal:
+                horizontalFlow
+            case .vertical:
+                verticalFlow
+            }
+        }
+        .transaction { transaction in
+            if reduceMotion {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("能量流向"))
@@ -16,19 +46,19 @@ struct PowerFlowStrip: View {
     private var horizontalFlow: some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
             if let adapterNode {
-                adapterNode.inColumn
+                adapterNode.inColumn.fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: minimumNodeWidth, maxWidth: .infinity)
                 adapterConnector
-                    .frame(minWidth: 24, maxWidth: .infinity)
+                    .frame(minWidth: Self.connectorMinimumWidth, maxWidth: .infinity)
             }
 
-            systemNode.inColumn
+            systemNode.inColumn.fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: minimumNodeWidth, maxWidth: .infinity)
 
             if let batteryNode {
                 batteryConnector
-                    .frame(minWidth: 24, maxWidth: .infinity)
-                batteryNode.inColumn
+                    .frame(minWidth: Self.connectorMinimumWidth, maxWidth: .infinity)
+                batteryNode.inColumn.fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: minimumNodeWidth, maxWidth: .infinity)
             }
         }
@@ -54,7 +84,7 @@ struct PowerFlowStrip: View {
 
     private var adapterNode: PowerFlowNode? {
         let label = String(localized: "电源适配器")
-        let help = String(localized: "SMC PDTR · 外接电源输入功率")
+        let help = String(localized: "外接电源的实时输入功率")
 
         switch flow.adapter {
         case .watts(let watts):
@@ -122,17 +152,19 @@ struct PowerFlowStrip: View {
             symbolColor: hasReading
                 ? DesignTokens.Colors.power
                 : DesignTokens.Colors.textTertiary,
-            help: String(localized: "SMC PSTR · 整机功耗"),
+            help: String(localized: "整机当前总功耗"),
             includesStatusInSpokenValue: false)
     }
 
     private var batteryNode: PowerFlowNode? {
+        let help = String(localized: "电池充放电功率（电压 × 电流）")
+
         switch flow.battery {
         case .charging(let watts):
             let value = PowerFormat.number(watts, digits: 1)
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: "battery.75percent",
+                symbol: batterySymbol,
                 value: value,
                 numericValue: value == nil ? nil : watts,
                 unit: "W",
@@ -141,12 +173,12 @@ struct PowerFlowStrip: View {
                 status: String(localized: "正在充电"),
                 statusColor: DesignTokens.Colors.statusNormal,
                 symbolColor: DesignTokens.Colors.power,
-                help: nil)
+                help: help)
         case .discharging(let watts):
             let value = PowerFormat.number(watts, digits: 1)
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: "battery.75percent",
+                symbol: batterySymbol,
                 value: value,
                 numericValue: value == nil ? nil : watts,
                 unit: "W",
@@ -155,11 +187,11 @@ struct PowerFlowStrip: View {
                 status: String(localized: "正在放电"),
                 statusColor: DesignTokens.Colors.textSecondary,
                 symbolColor: DesignTokens.Colors.power,
-                help: nil)
+                help: help)
         case .idle:
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: "battery.75percent",
+                symbol: batterySymbol,
                 value: String(localized: "未充放电"),
                 numericValue: nil,
                 unit: nil,
@@ -168,11 +200,11 @@ struct PowerFlowStrip: View {
                 status: "",
                 statusColor: DesignTokens.Colors.textSecondary,
                 symbolColor: DesignTokens.Colors.textTertiary,
-                help: nil)
+                help: help)
         case .unknown:
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: "battery.75percent",
+                symbol: batterySymbol,
                 value: nil,
                 numericValue: nil,
                 unit: nil,
@@ -181,7 +213,7 @@ struct PowerFlowStrip: View {
                 status: String(localized: "读数不可用"),
                 statusColor: DesignTokens.Colors.textTertiary,
                 symbolColor: DesignTokens.Colors.textTertiary,
-                help: nil)
+                help: help)
         case .absent:
             return nil
         }
@@ -212,9 +244,12 @@ struct PowerFlowStrip: View {
         let connectorCount = nodeCount - 1
         let itemCount = nodeCount + connectorCount
         return nodeCount * minimumNodeWidth
-            + connectorCount * 24
+            + connectorCount * Self.connectorMinimumWidth
             + max(0, itemCount - 1) * DesignTokens.Spacing.x2
     }
+
+    /// Below this the arrow reads as a glyph rather than a flow; the hero then stacks instead.
+    private static let connectorMinimumWidth: CGFloat = 48
 
     private var minimumNodeWidth: CGFloat {
         DesignTokens.TypeSize.cardReadout * 4
@@ -305,6 +340,7 @@ private struct PowerFlowNode: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: true, vertical: false)
                 .frame(height: PowerFlowStripMetrics.labelRowHeight)
             readout
             statusView
@@ -340,31 +376,44 @@ private struct PowerFlowNode: View {
         Group {
             if isPhrase, let value {
                 Text(verbatim: value)
-                    .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(valueColor)
+                    .font(.system(size: DesignTokens.TypeSize.body, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(
+                        maxWidth: .infinity,
+                        alignment: layout == .row ? .trailing : .center)
+                    .frame(
+                        height: PowerFlowStripMetrics.readoutRowHeight,
+                        alignment: .center)
             } else {
                 DesignReadout(
                     value: value,
                     numericValue: numericValue,
                     unit: unit,
                     size: DesignTokens.TypeSize.cardReadout,
-                    color: valueColor,
-                    fit: DesignReadout.Fit(alignment: layout == .row ? .trailing : .center,
-                                           minimumScale: 0.8))
+                    // No scaling: a scaling readout measures through a GeometryReader whose ideal
+                    // width collapses under fixedSize, so the value overflowed its node. At its
+                    // natural width the hero's ViewThatFits stacks the flow when it does not fit.
+                    fit: DesignReadout.Fit(alignment: layout == .row ? .trailing : .center))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(
+                        maxWidth: .infinity,
+                        alignment: layout == .row ? .trailing : .center)
+                    .frame(
+                        height: PowerFlowStripMetrics.readoutRowHeight,
+                        alignment: .bottom)
             }
         }
-        .frame(height: PowerFlowStripMetrics.readoutRowHeight, alignment: .bottom)
     }
 
     private var statusView: some View {
         Text(verbatim: status)
             .font(DesignTokens.TypeSize.metadataFont)
             .foregroundStyle(statusColor)
-            .lineLimit(2)
+            .lineLimit(1)
             .minimumScaleFactor(0.8)
+            .fixedSize(horizontal: true, vertical: false)
             .frame(
                 maxWidth: .infinity,
                 alignment: layout == .row ? .trailing : .center)
@@ -465,7 +514,7 @@ private enum PowerFlowStripMetrics {
     static let iconRowHeight = DesignTokens.TypeSize.cardReadout * 0.75
     static let labelRowHeight = DesignTokens.TypeSize.metadata + 2
     static let readoutRowHeight = DesignTokens.TypeSize.cardReadout + DesignTokens.Spacing.x2
-    static let statusRowHeight = DesignTokens.TypeSize.metadata * 2 + DesignTokens.Spacing.x1
+    static let statusRowHeight = DesignTokens.TypeSize.metadata + DesignTokens.Spacing.x1
     static let readoutCenterFromTop =
         iconRowHeight
         + DesignTokens.Spacing.x1

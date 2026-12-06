@@ -43,30 +43,43 @@ struct BatteryHealthCard: View {
                         DesignReadout(
                             label: String(localized: "容量保持率"),
                             value: projection.healthValue,
-                            numericValue: projection.presentation.healthPercent,
+                            numericValue: projection.presentation.displayedHealthPercent,
                             unit: "%",
                             size: DesignTokens.TypeSize.cardReadout,
                             color: healthColor(for: projection.level))
 
-                        LoadIntensityBar(
-                            fraction: projection.presentation.capacityFraction,
-                            tint: capacityBarTint(for: projection.level),
-                            height: 6)
+                        if let capacityFraction = projection.presentation.capacityFraction {
+                            LoadIntensityBar(
+                                fraction: capacityFraction,
+                                tint: capacityBarTint(for: projection.level),
+                                height: 6)
+                        }
 
                         let fullCharge =
-                            projection.fullChargeCapacityValue ?? DisplayFormat.unavailable
+                            projection.fullChargeCapacityValue.map { "\($0) mAh" }
+                            ?? DisplayFormat.unavailable
                         let designCapacity =
-                            projection.designCapacityValue ?? DisplayFormat.unavailable
+                            projection.designCapacityValue.map { "\($0) mAh" }
+                            ?? DisplayFormat.unavailable
                         let fullChargeSpoken =
-                            projection.fullChargeCapacityValue ?? DesignReadout.unknownSpokenValue
+                            projection.fullChargeCapacityValue.map {
+                                String(localized: "\($0) 毫安时")
+                            } ?? DesignReadout.unknownSpokenValue
                         let designCapacitySpoken =
-                            projection.designCapacityValue ?? DesignReadout.unknownSpokenValue
-                        Text(String(localized: "满充 \(fullCharge) / 设计 \(designCapacity) mAh"))
+                            projection.designCapacityValue.map {
+                                String(localized: "\($0) 毫安时")
+                            } ?? DesignReadout.unknownSpokenValue
+                        Text(String(localized: "满充容量 \(fullCharge) · 设计容量 \(designCapacity)"))
                             .font(DesignTokens.TypeSize.metadataFont)
                             .monospacedDigit()
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel(Text(String(localized: "满充容量 \(fullChargeSpoken) 毫安时，设计容量 \(designCapacitySpoken) 毫安时")))
+                            .accessibilityLabel(
+                                Text(
+                                    String(
+                                        localized:
+                                            "满充容量 \(fullChargeSpoken)，设计容量 \(designCapacitySpoken)")))
+
 
                         HairlineDivider()
 
@@ -92,7 +105,9 @@ struct BatteryHealthCard: View {
                 } footer: {
                     Text(
                         projection.presentation.hasAnyReading
-                            ? String(localized: "容量保持率按满充容量 ÷ 设计容量计算，可能与系统设置中的「最大容量」不同。")
+                            ? String(
+                                localized:
+                                    "按电池当前满充容量 ÷ 出厂设计容量计算。系统设置里的「最大容量」采用 Apple 自己的口径，两者可能相差几个百分点。")
                             : String(localized: "电池健康数据暂不可读。"))
                         .monitoringFootnote()
                 }
@@ -139,7 +154,7 @@ private struct BatteryHealthCardProjection: @preconcurrency Equatable {
             battery: snapshot?.power.battery, sensors: snapshot?.sensors ?? [])
         hasBattery = snapshot?.power.battery != nil
         level = presentation.level
-        healthValue = PowerFormat.number(presentation.healthPercent, digits: 0)
+        healthValue = PowerFormat.number(presentation.displayedHealthPercent, digits: 0)
         cycleCountValue = presentation.cycleCount.map { String($0) }
         temperatureValue = presentation.temperatureCelsius.map {
             DisplayFormat.temperatureValue($0, unit: unit)

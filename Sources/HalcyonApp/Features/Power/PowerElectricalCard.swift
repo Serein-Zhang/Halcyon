@@ -20,25 +20,24 @@ struct PowerElectricalCard: View {
                     String(localized: "电气参数"), symbol: "bolt",
                     tint: DesignTokens.Colors.power)
             } content: {
-                electricalContent(projection)
-                    .frame(
-                        maxWidth: .infinity, maxHeight: .infinity,
-                        alignment: .topLeading)
-            } footer: {
-                Text(projection.hasBattery
-                     ? String(localized: "整机功耗来自 SMC PSTR，输入功率来自 SMC PDTR；电池功率为电池电压乘以电流。")
-                     : String(localized: "整机功耗来自 SMC PSTR，输入功率来自 SMC PDTR。"))
-                    .monitoringFootnote()
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                    electricalContent(projection)
+                    Text(String(localized: "整机功耗与输入功率来自系统功耗传感器；电池功率 = 电池电压 × 电流。适配器数值是它声明的额定规格，不是实时读数。"))
+                        .monitoringFootnote()
+                }
+                .frame(
+                    maxWidth: .infinity, maxHeight: .infinity,
+                    alignment: .topLeading)
             }
         }
     }
 
     @ViewBuilder
     private func electricalContent(_ projection: PowerElectricalCardProjection) -> some View {
-        let hasAdapterDetails = projection.electrical.hasAdapterDetails
-        let hasBatteryDetails = projection.electrical.hasBatteryDetails
+        let hasAdapterColumn = projection.hasBattery || projection.electrical.hasAdapterDetails
+        let hasBatteryColumn = projection.hasBattery || projection.electrical.hasBatteryDetails
 
-        if hasAdapterDetails && hasBatteryDetails {
+        if hasAdapterColumn && hasBatteryColumn {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
                     adapterGroup(projection)
@@ -54,9 +53,9 @@ struct PowerElectricalCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        } else if hasAdapterDetails {
+        } else if hasAdapterColumn {
             adapterGroup(projection)
-        } else if hasBatteryDetails {
+        } else if hasBatteryColumn {
             batteryGroup(projection)
         }
     }
@@ -65,22 +64,29 @@ struct PowerElectricalCard: View {
         let title = String(localized: "电源适配器")
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             groupHeading(title: title, metadata: String(localized: "额定规格"))
-            readingRow(
-                label: String(localized: "额定功率"),
-                value: projection.electrical.adapterRatedWatts,
-                digits: 0, unit: "W")
-            readingRow(
-                label: String(localized: "电压"),
-                value: projection.electrical.adapterVoltage,
-                digits: 1, unit: "V")
-            readingRow(
-                label: String(localized: "电流"),
-                value: projection.electrical.adapterCurrent,
-                digits: 2, unit: "A")
+            if projection.externalConnected == false {
+                Text(String(localized: "未连接"))
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            } else {
+                readingRow(
+                    label: String(localized: "额定功率"),
+                    value: projection.electrical.adapterRatedWatts,
+                    digits: 0, unit: "W")
+                readingRow(
+                    label: String(localized: "电压"),
+                    value: projection.electrical.adapterVoltage,
+                    digits: 1, unit: "V")
+                readingRow(
+                    label: String(localized: "电流"),
+                    value: projection.electrical.adapterCurrent,
+                    digits: 2, unit: "A")
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: title))
     }
+
     private func batteryGroup(_ projection: PowerElectricalCardProjection) -> some View {
         let title = String(localized: "电池")
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
@@ -111,6 +117,7 @@ struct PowerElectricalCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
+
     private func readingRow(
         label: String, value: Double?, digits: Int, unit: String,
         signed: Bool = false, batteryCurrent: Bool = false
@@ -142,9 +149,11 @@ struct PowerElectricalCard: View {
 private struct PowerElectricalCardProjection: Equatable {
     let electrical: PowerElectricalPresentation
     let hasBattery: Bool
+    let externalConnected: Bool?
 
     init(_ snapshot: HardwareSnapshot?) {
         electrical = PowerElectricalPresentation(snapshot?.power)
         hasBattery = snapshot?.power.battery != nil
+        externalConnected = snapshot?.power.battery?.externalConnected
     }
 }

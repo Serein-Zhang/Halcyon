@@ -45,3 +45,81 @@ import Testing
     #expect(BatteryReadings.parse(["TimeRemaining": 0, "Amperage": -10])?.timeRemainingMinutes == 0)
     #expect(BatteryReadings.parse(["Amperage": NSNumber(value: UInt32(bitPattern: -1200))])?.amperage == -1.2)
 }
+
+@Test func batteryParsesDischargeTimeRemaining() throws {
+    let battery = try #require(BatteryReadings.parse([
+        "TimeRemaining": 252, "Amperage": -1200,
+        "ExternalConnected": false, "IsCharging": false,
+    ]))
+    #expect(battery.timeRemainingMinutes == 252)
+}
+
+private func realMacBookBatteryProperties() -> [String: Any] {
+    [
+        "BatteryInstalled": true, "CurrentCapacity": 100, "MaxCapacity": 100,
+        "BatteryData": [
+            "AppleRawMaxCapacity": 5906, "DesignCapacity": 6249,
+            "NominalChargeCapacity": 6058, "FullyCharged": 1,
+        ],
+        "CycleCount": 84, "Voltage": 13191, "Amperage": 0,
+        "TimeRemaining": 65535, "ExternalConnected": true, "AtCriticalLevel": false,
+        "ChargerData": ["IsCharging": 0, "NotChargingReason": 4194305],
+        "AdapterDetails": ["Watts": 100, "AdapterVoltage": 20000, "Current": 4990],
+    ]
+}
+
+@Test func batteryParsesRealMacBookTelemetry() throws {
+    let battery = try #require(BatteryReadings.parse(realMacBookBatteryProperties()))
+    #expect(battery.healthPercent.map { abs($0 - 94.5) < 0.05 } == true)
+    #expect(battery.cycleCount == 84)
+    #expect(battery.voltage == 13.191)
+    #expect(battery.timeRemainingMinutes == nil)
+    #expect(battery.atCriticalLevel == false)
+    let adapter = try #require(AdapterReadings.parse(realMacBookBatteryProperties()))
+    #expect(adapter.ratedWatts == 100)
+    #expect(adapter.voltage == 20)
+    #expect(adapter.current == 4.99)
+}
+
+@Test func batteryServiceReadDistinguishesPresenceAndReadability() throws {
+    let missingService = BatteryServiceReading.read(serviceFound: false, properties: nil)
+    #expect(missingService.presence == .absent)
+    #expect(missingService.battery == nil)
+
+    let unreadableService = BatteryServiceReading.read(serviceFound: true, properties: nil)
+    #expect(unreadableService.presence == .unreadable)
+    #expect(unreadableService.battery == nil)
+
+    let missingBattery = BatteryServiceReading.read(
+        serviceFound: true, properties: ["BatteryInstalled": false])
+    #expect(missingBattery.presence == .absent)
+    #expect(missingBattery.battery == nil)
+
+    let available = BatteryServiceReading.read(
+        serviceFound: true, properties: realMacBookBatteryProperties())
+    #expect(available.presence == .present)
+    #expect(available.battery?.cycleCount == 84)
+    #expect(available.adapter?.ratedWatts == 100)
+}
+
+@Test func adapterZeroAndNegativeValuesRemainUnknown() throws {
+    for value in [0.0, -1.0] {
+        let adapter = try #require(AdapterReadings.parse([
+            "ExternalConnected": true,
+            "AdapterDetails": ["Watts": value, "AdapterVoltage": value, "Current": value],
+        ]))
+        #expect(adapter.ratedWatts == nil)
+        #expect(adapter.voltage == nil)
+        #expect(adapter.current == nil)
+    }
+}
+
+/// Readings built without a presence (older call sites, samples taken before the battery was
+/// probed) must stay "not sampled" rather than claim a desktop Mac without a battery.
+@Test func powerReadingsWithoutPresenceStayUnsampled() throws {
+    #expect(PowerReadings().batteryPresence == .unsampled)
+    #expect(PowerReadings(systemWatts: 12, adapterInputWatts: 0).batteryPresence == .unsampled)
+    let battery = try #require(BatteryReadings.parse(realMacBookBatteryProperties()))
+    #expect(PowerReadings(battery: battery).batteryPresence == .present)
+    #expect(PowerReadings(batteryPresence: .absent).batteryPresence == .absent)
+}
