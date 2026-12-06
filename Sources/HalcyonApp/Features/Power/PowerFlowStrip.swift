@@ -12,12 +12,12 @@ struct PowerFlowStrip: View {
     }
 
     let arrangement: Arrangement
-    let batterySymbol: String
+    let batterySymbol: BatterySymbolChoice
 
     init(
         flow: PowerFlowPresentation,
         arrangement: Arrangement = .horizontal,
-        batterySymbol: String = "battery.75percent"
+        batterySymbol: BatterySymbolChoice
     ) {
         self.flow = flow
         self.arrangement = arrangement
@@ -164,7 +164,8 @@ struct PowerFlowStrip: View {
             let value = PowerFormat.number(watts, digits: 1)
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: batterySymbol,
+                symbol: batterySymbol.name,
+                batterySymbolChoice: batterySymbol,
                 value: value,
                 numericValue: value == nil ? nil : watts,
                 unit: "W",
@@ -178,7 +179,8 @@ struct PowerFlowStrip: View {
             let value = PowerFormat.number(watts, digits: 1)
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: batterySymbol,
+                symbol: batterySymbol.name,
+                batterySymbolChoice: batterySymbol,
                 value: value,
                 numericValue: value == nil ? nil : watts,
                 unit: "W",
@@ -191,7 +193,8 @@ struct PowerFlowStrip: View {
         case .idle:
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: batterySymbol,
+                symbol: batterySymbol.name,
+                batterySymbolChoice: batterySymbol,
                 value: String(localized: "未充放电"),
                 numericValue: nil,
                 unit: nil,
@@ -204,7 +207,8 @@ struct PowerFlowStrip: View {
         case .unknown:
             return PowerFlowNode(
                 label: String(localized: "电池"),
-                symbol: batterySymbol,
+                symbol: batterySymbol.name,
+                batterySymbolChoice: batterySymbol,
                 value: nil,
                 numericValue: nil,
                 unit: nil,
@@ -268,6 +272,7 @@ private struct PowerFlowNode: View {
 
     let label: String
     let symbol: String
+    let batterySymbolChoice: BatterySymbolChoice?
     let value: String?
     let numericValue: Double?
     let unit: String?
@@ -283,6 +288,7 @@ private struct PowerFlowNode: View {
     init(
         label: String,
         symbol: String,
+        batterySymbolChoice: BatterySymbolChoice? = nil,
         value: String?,
         numericValue: Double?,
         unit: String?,
@@ -297,6 +303,7 @@ private struct PowerFlowNode: View {
     ) {
         self.label = label
         self.symbol = symbol
+        self.batterySymbolChoice = batterySymbolChoice
         self.value = value
         self.numericValue = numericValue
         self.unit = unit
@@ -330,10 +337,7 @@ private struct PowerFlowNode: View {
 
     private var columnContent: some View {
         VStack(spacing: DesignTokens.Spacing.x1) {
-            Image(systemName: symbol)
-                .font(.system(size: DesignTokens.TypeSize.body, weight: .medium))
-                .foregroundStyle(symbolColor)
-                .accessibilityHidden(true)
+            symbolView
                 .frame(height: PowerFlowStripMetrics.iconRowHeight)
             Text(verbatim: label)
                 .font(DesignTokens.TypeSize.metadataFont)
@@ -351,10 +355,7 @@ private struct PowerFlowNode: View {
     private var rowContent: some View {
         HStack(spacing: DesignTokens.Spacing.x3) {
             HStack(spacing: DesignTokens.Spacing.x2) {
-                Image(systemName: symbol)
-                    .font(.system(size: DesignTokens.TypeSize.body, weight: .medium))
-                    .foregroundStyle(symbolColor)
-                    .accessibilityHidden(true)
+                symbolView
                 Text(verbatim: label)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -370,6 +371,21 @@ private struct PowerFlowNode: View {
             }
         }
         .padding(.vertical, DesignTokens.Spacing.x2)
+    }
+
+    @ViewBuilder
+    private var symbolView: some View {
+        if let batterySymbolChoice {
+            BatterySymbolIcon(
+                choice: batterySymbolChoice,
+                size: DesignTokens.TypeSize.body,
+                batteryTint: symbolColor)
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: DesignTokens.TypeSize.body, weight: .medium))
+                .foregroundStyle(symbolColor)
+                .accessibilityHidden(true)
+        }
     }
 
     private var readout: some View {
@@ -431,6 +447,7 @@ private struct PowerFlowNode: View {
         PowerFlowNode(
             label: label,
             symbol: symbol,
+            batterySymbolChoice: batterySymbolChoice,
             value: value,
             numericValue: numericValue,
             unit: unit,

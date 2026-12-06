@@ -2437,7 +2437,7 @@
 "充电已暂停" = "Charging paused";
 "此 Mac 没有内置电池，由电源直接供电。" = "This Mac has no built-in battery and runs directly on external power.";
 "暂时读不到电池信息，先只显示整机功耗。" = "Battery information isn’t available right now, so only system power is shown.";
-"macOS 会因「优化电池充电」或电池温度暂缓充电，条件合适后自动继续。" = "macOS may pause charging for Optimized Battery Charging or battery temperature, then resume when conditions allow.";
+"macOS 会因「优化电池充电」或电池温度暂缓，稍后自动恢复。" = "macOS may pause charging for Optimized Battery Charging or battery temperature, then resume automatically.";
 "已接通电源，充电已暂停" = "Connected to power, charging paused";
 "电池辅助供电" = "Battery assisting";
 "电源功率不足，电池正在补充供电" = "Adapter can’t keep up; the battery is helping.";
@@ -2468,3 +2468,7 @@
 "暂时屏蔽键盘按键；鼠标仍可用，点「停止」可提前结束，到时或退出清晏时自动解除。" = "Temporarily blocks keystrokes; the mouse still works, and you can click Stop to end it early. It also ends when the timer expires or Halcyon quits.";
 "持续工具在停止、到时或退出清晏时恢复原状；即时操作不会自动撤销，剪贴板改动可在 2 分钟内撤销。" = "Temporary tools restore the original settings when stopped, when their timer runs out, or when Halcyon quits. Quick actions are not undone automatically; clipboard changes can be undone for 2 minutes.";
 "已显示 %lld 个持续读取的键；完整列表尚未读取。" = "Showing %lld keys that are read continuously; the full list hasn’t been read yet.";
+"暂时无法读取许可证" = "License temporarily unavailable";
+"钥匙串暂时不允许清晏读取许可证，风扇控制已暂停。重新打开清晏后会再次读取；也可以重新粘贴许可证。" = "Keychain is temporarily preventing Halcyon from reading the license, so fan control is paused. Reopen Halcyon to try again, or paste the license again.";
+"暂时无法读取许可证，风扇控制已暂停。" = "Halcyon can’t read your license right now, so fan control is paused.";
+"向下滚动查看更多" = "Scroll down for more";

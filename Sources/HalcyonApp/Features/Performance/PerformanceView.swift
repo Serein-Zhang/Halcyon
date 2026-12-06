@@ -298,8 +298,12 @@ final class MonitoringHistoryWindowCache: ObservableObject {
         }
         series.removeSamples(before: window.start)
         cachedSeries[key] = series
-        return MonitoringSeriesDecimator.points(
+        var points = MonitoringSeriesDecimator.points(
             series.points, domain: window.domain, maximumPixels: maximumPixels)
+        if let latestSample = series.latestSample, let lastIndex = points.indices.last {
+            points[lastIndex] = points[lastIndex].withLatestSample(latestSample)
+        }
+        return points
     }
 }
 
@@ -312,6 +316,7 @@ private final class MonitoringCachedSeries {
     private var previousSampleDate: Date?
     private var previousHadValue = false
     private var segment = 0
+    private(set) var latestSample: SeriesLatestSample?
 
     func reset(minutes: Int, gap: TimeInterval) {
         points.removeAll(keepingCapacity: true)
@@ -321,6 +326,7 @@ private final class MonitoringCachedSeries {
         previousSampleDate = nil
         previousHadValue = false
         segment = 0
+        latestSample = nil
     }
 
     func append(
@@ -334,7 +340,9 @@ private final class MonitoringCachedSeries {
             previousSampleDate = sample.date
             lastSampleDate = sample.date
         }
-        guard let value = value(sample), value.isFinite else {
+        let sampleValue = value(sample)
+        latestSample = SeriesLatestSample(date: sample.date, value: sampleValue)
+        guard let value = sampleValue, value.isFinite else {
             previousHadValue = false
             return
         }

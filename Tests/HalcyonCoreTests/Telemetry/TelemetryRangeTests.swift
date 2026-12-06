@@ -99,6 +99,29 @@ private func snapshot(
     #expect(points.map(\.segment) == [0, 0, 0, 0, 0])
 }
 
+@Test func chartSeriesMarksMissingTailWithoutAddingANilPoint() {
+    var history = TelemetryHistory(historyMinutes: 5, intervalSeconds: 1)
+    history.record(snapshot(at: 100, chip: 70))
+    history.record(snapshot(at: 101, chip: nil))
+    let window = history.chartWindow(range: TelemetryRange(seconds: 30))
+
+    let points = history.chartSeries(in: window) { $0.temperature }
+    #expect(points.map(\.value) == [70])
+    #expect(points.last?.latestSample == SeriesLatestSample(date: date(101), value: nil))
+}
+
+@Test func chartSeriesUsesLatestValidSampleAfterAMiddleGap() {
+    var history = TelemetryHistory(historyMinutes: 5, intervalSeconds: 1)
+    history.record(snapshot(at: 100, chip: 70))
+    history.record(snapshot(at: 101, chip: nil))
+    history.record(snapshot(at: 102, chip: 72))
+    let window = history.chartWindow(range: TelemetryRange(seconds: 30))
+
+    let points = history.chartSeries(in: window) { $0.temperature }
+    #expect(points.map(\.value) == [70, 72])
+    #expect(points.last?.latestSample == SeriesLatestSample(date: date(102), value: 72))
+}
+
 @Test func chartSeriesBreaksWhenAggregatedAndRawRangesHaveALongGap() {
     var history = TelemetryHistory(historyMinutes: 2, intervalSeconds: 1)
     history.record(snapshot(at: 10_000, chip: 80))

@@ -3,5 +3,6 @@ module CSMC {
     header "SMCTelemetry.h"
     header "HIDTemperature.h"
     header "PrivilegedLaunch.h"
+    header "KeychainRead.h"
     export *
 }

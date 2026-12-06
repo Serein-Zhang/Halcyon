@@ -39,12 +39,18 @@ struct PowerHeroCard: View {
         lowPowerMode: Bool
     ) -> some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(
-                String(localized: "电池"),
-                symbol: batterySymbol(for: battery),
-                tint: battery.percent == nil
-                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.power
-            ) {
+            HStack(spacing: DesignTokens.Spacing.x2) {
+                BatterySymbolIcon(
+                    choice: batterySymbol(for: battery),
+                    size: 13,
+                    batteryTint: battery.percent == nil
+                        ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.power)
+                Text(String(localized: "电池"))
+                    .font(DesignTokens.TypeSize.cardTitleFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: DesignTokens.Spacing.x2)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: DesignTokens.Spacing.x2) {
                         batteryBadges(battery, lowPowerMode: lowPowerMode)
@@ -54,6 +60,7 @@ struct PowerHeroCard: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } content: {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: DesignTokens.Spacing.x6) {
@@ -163,21 +170,10 @@ struct PowerHeroCard: View {
         }
     }
 
-    private func batterySymbol(for battery: BatteryPresentation) -> String {
-        if battery.chargeStatus == .charging { return "battery.100percent.bolt" }
-        guard let percent = battery.percent else { return "battery.0percent" }
-        switch percent {
-        case 87.5...:
-            return "battery.100percent"
-        case 62.5..<87.5:
-            return "battery.75percent"
-        case 37.5..<62.5:
-            return "battery.50percent"
-        case 12.5..<37.5:
-            return "battery.25percent"
-        default:
-            return "battery.0percent"
-        }
+    private func batterySymbol(for battery: BatteryPresentation) -> BatterySymbolChoice {
+        BatterySymbolChoice.select(
+            percent: battery.percent,
+            chargeStatus: battery.chargeStatus)
     }
 
     private func desktopCard(

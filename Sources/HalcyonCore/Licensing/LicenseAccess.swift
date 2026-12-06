@@ -10,6 +10,10 @@ package enum ProState: Equatable, Sendable {
     /// the trial starts, which is the first attempt to control the fans.
     case trial(daysLeft: Int)
     case expired
+    /// A licence or trial record exists in the keychain but could not be read without asking the
+    /// user (typically a differently signed development build). Fan control stays off, and nothing
+    /// is written or deleted until a later read succeeds.
+    case unavailable
 }
 
 enum LicenseActivationError: LocalizedError, Equatable {
@@ -34,7 +38,7 @@ package final class ProAccess: ObservableObject {
     package var canControlFans: Bool {
         switch state {
         case .licensed, .trial: true
-        case .expired: false
+        case .expired, .unavailable: false
         }
     }
 
@@ -42,6 +46,9 @@ package final class ProAccess: ObservableObject {
     /// the first attempt), otherwise the reason to show.
     package func fanControlRefusal() -> String? {
         if requestFanControl() { return nil }
+        if state == .unavailable {
+            return String(localized: "暂时无法读取许可证，风扇控制已暂停。")
+        }
         return String(localized: "试用已结束，风扇控制需要清晏 Pro。")
     }
 
@@ -77,31 +84,37 @@ package final class ProAccess: ObservableObject {
     private let publicKey: Curve25519.Signing.PublicKey
     private let now: () -> Date
     private var license: LicensePayload?
+    /// The licence item exists but the last read of it failed; retried by `refresh()`.
+    private var licenseUnreadable = false
 
     init(storage: any LicenseStorage, publicKey: Curve25519.Signing.PublicKey, now: @escaping () -> Date) {
         self.storage = storage
         self.publicKey = publicKey
         self.now = now
         state = .trial(daysLeft: Self.trialDays)
-        license = storedLicense()
-        refresh()
+        loadStoredLicense()
+        state = currentState()
     }
 
     /// Call when the user asks for a non-automatic fan mode: starts the trial on first use and
     /// re-evaluates it. Returns `canControlFans`.
     func requestFanControl() -> Bool {
-        if license == nil {
+        if licenseUnreadable { loadStoredLicense() }
+        // While a licence may exist but cannot be read, the trial is not started either.
+        if license == nil, !licenseUnreadable {
             do {
                 if try readTrial() == nil {
                     try writeTrial(TrialRecord(used: 0, lastSeen: now()))
                 }
             } catch {
-                // An unreadable record fails closed in `refresh()`; a failed first write is retried
-                // on the next request.
+                // An unreadable record fails closed in `publishState()`; a failed first write is
+                // retried on the next request.
                 Self.log.error("trial start: \(error.localizedDescription, privacy: .public)")
             }
         }
-        refresh()
+        // No second licence read: a licence that turned readable here would otherwise skip the
+        // trial start above and report a trial that never began.
+        publishState()
         return canControlFans
     }
 
@@ -122,6 +135,7 @@ package final class ProAccess: ObservableObject {
             throw LicenseActivationError.storage(error.localizedDescription)
         }
         license = payload
+        licenseUnreadable = false
         refresh()
     }
 
@@ -131,27 +145,62 @@ package final class ProAccess: ObservableObject {
     package func deactivate() throws {
         try storage.delete(Self.licenseAccount)
         license = nil
+        licenseUnreadable = false
         refresh()
     }
 
     package func refresh() {
-        let updated = license.map { ProState.licensed(owner: $0.name) } ?? trialState()
+        if licenseUnreadable { loadStoredLicense() }
+        publishState()
+    }
+
+    private func publishState() {
+        let updated = currentState()
         if state != updated { state = updated }
     }
 
-    private func storedLicense() -> LicensePayload? {
+    private func currentState() -> ProState {
+        if let license { return .licensed(owner: license.name) }
+        return licenseUnreadable ? .unavailable : trialState()
+    }
+
+    /// A keychain read failure marks the licence unreadable rather than absent, so it is neither
+    /// replaced by a trial nor overwritten. A licence that reads but does not verify counts as absent.
+    private func loadStoredLicense() {
+        let data: Data?
         do {
-            guard let data = try storage.read(Self.licenseAccount) else { return nil }
-            return try LicenseCodec.decode(String(decoding: data, as: UTF8.self), publicKey: publicKey)
+            data = try storage.read(Self.licenseAccount)
+        } catch {
+            Self.log.error("stored licence unreadable: \(String(describing: error), privacy: .public)")
+            license = nil
+            licenseUnreadable = true
+            return
+        }
+        licenseUnreadable = false
+        guard let data else {
+            license = nil
+            return
+        }
+        do {
+            license = try LicenseCodec.decode(String(decoding: data, as: UTF8.self), publicKey: publicKey)
         } catch {
             Self.log.error("stored licence: \(String(describing: error), privacy: .public)")
-            return nil
+            license = nil
         }
     }
 
     private func trialState() -> ProState {
+        let stored: Data?
         do {
-            guard var record = try readTrial() else { return .trial(daysLeft: Self.trialDays) }
+            stored = try storage.read(Self.trialAccount)
+        } catch {
+            // Exists but cannot be read now: not known to be over, and must not restart the trial.
+            Self.log.error("trial record unreadable: \(String(describing: error), privacy: .public)")
+            return .unavailable
+        }
+        do {
+            guard let stored else { return .trial(daysLeft: Self.trialDays) }
+            var record = try JSONDecoder().decode(TrialRecord.self, from: stored)
             let current = now()
             let advance = current.timeIntervalSince(record.lastSeen)
             record.used += max(advance, 0)
@@ -167,7 +216,7 @@ package final class ProAccess: ObservableObject {
             guard remaining > 0 else { return .expired }
             return .trial(daysLeft: min(Self.trialDays, Int((remaining / 86_400).rounded(.up))))
         } catch {
-            // Fails closed: a record that exists but cannot be read must not restart the trial.
+            // Fails closed: a record that reads but does not decode must not restart the trial.
             Self.log.error("trial record: \(error.localizedDescription, privacy: .public)")
             return .expired
         }

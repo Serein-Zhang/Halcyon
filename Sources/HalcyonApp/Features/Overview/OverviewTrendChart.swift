@@ -114,17 +114,15 @@ private struct OverviewTemperatureTrend: View {
             let celsiusPoints = TelemetryHistory.series(samples, maximumGap: maximumGap) {
                 $0.temperatureSource == source ? $0.temperature : nil
             }
-            return celsiusPoints.map {
-                SeriesPoint(
-                    date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
+            return celsiusPoints.map { point in
+                point.mapValue { unit.value(fromCelsius: $0) }
             }
         }
 
         return context.history.primaryTemperatureSeries(
             in: context.window, archived: context.archived, source: source, maximumCount: 240
-        ).map {
-            SeriesPoint(
-                date: $0.date, value: unit.value(fromCelsius: $0.value), segment: $0.segment)
+        ).map { point in
+            point.mapValue { unit.value(fromCelsius: $0) }
         }
     }
 }

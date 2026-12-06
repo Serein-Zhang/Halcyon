@@ -161,4 +161,39 @@ struct MonitoringHistoryWindowCacheInvalidationTests {
         ) { $0.temperature }
         #expect(emptyPoints.isEmpty)
     }
+
+    @Test func cachedSeriesMarksTrailingMissingSampleWithoutAddingAPlotPoint() {
+        var history = TelemetryHistory(historyMinutes: 5, intervalSeconds: 1)
+        history.record(monitoringSnapshot(10, at: 0))
+        history.record(monitoringSnapshot(nil, at: 1))
+        let window = MonitoringChartWindow(
+            history: history, minutes: 5, historyLength: .sixtyMinutes)
+        let cache = MonitoringHistoryWindowCache()
+        let samples = cache.samples(in: history, for: window)
+        let points = cache.seriesPoints(
+            key: "temperature", samples: samples, window: window, gap: 2,
+            maximumPixels: 2_000) { $0.temperature }
+
+        #expect(points.map(\.value) == [10])
+        #expect(points.last?.latestSample == SeriesLatestSample(
+            date: Date(timeIntervalSinceReferenceDate: 1), value: nil))
+    }
+
+    @Test func cachedSeriesUsesLatestValidSampleAfterAMiddleGap() {
+        var history = TelemetryHistory(historyMinutes: 5, intervalSeconds: 1)
+        history.record(monitoringSnapshot(10, at: 0))
+        history.record(monitoringSnapshot(nil, at: 1))
+        history.record(monitoringSnapshot(12, at: 2))
+        let window = MonitoringChartWindow(
+            history: history, minutes: 5, historyLength: .sixtyMinutes)
+        let cache = MonitoringHistoryWindowCache()
+        let samples = cache.samples(in: history, for: window)
+        let points = cache.seriesPoints(
+            key: "temperature", samples: samples, window: window, gap: 2,
+            maximumPixels: 2_000) { $0.temperature }
+
+        #expect(points.map(\.value) == [10, 12])
+        #expect(points.last?.latestSample == SeriesLatestSample(
+            date: Date(timeIntervalSinceReferenceDate: 2), value: 12))
+    }
 }

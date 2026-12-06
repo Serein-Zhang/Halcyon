@@ -17,15 +17,21 @@ enum PowerFormat {
         return sign + DisplayFormat.number(value, fractionDigits: digits)
     }
 
-    /// "52 分钟", "4 小时", "4 小时 12 分钟"; nil when the system gave no estimate.
+    /// Formats an estimate without break opportunities between each value and its unit.
     static func remainingTime(_ minutes: Int?) -> String? {
         guard let minutes, minutes >= 0 else { return nil }
-        if minutes < 60 { return String(localized: "\(minutes) 分钟") }
-        let hours = minutes / 60
-        let remainder = minutes % 60
-        return remainder == 0
-            ? String(localized: "\(hours) 小时")
-            : String(localized: "\(hours) 小时 \(remainder) 分钟")
+        let formatted: String
+        if minutes < 60 {
+            formatted = String(localized: "\(minutes) 分钟")
+        } else {
+            let hours = minutes / 60
+            let remainder = minutes % 60
+            formatted = remainder == 0
+                ? String(localized: "\(hours) 小时")
+                : String(localized: "\(hours) 小时 \(remainder) 分钟")
+        }
+        guard formatted.contains(" ") else { return formatted }
+        return formatted.replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
     /// A finite, non-negative wattage rounded to 0.1 W; nil otherwise.
@@ -245,7 +251,7 @@ struct PowerHeroPresentation: Equatable {
             sourceNote = nil
         }
         pauseHint = battery?.chargeStatus == .pluggedInNotCharging
-            ? String(localized: "macOS 会因「优化电池充电」或电池温度暂缓充电，条件合适后自动继续。")
+            ? String(localized: "macOS 会因「优化电池充电」或电池温度暂缓，稍后自动恢复。")
             : nil
     }
 

@@ -70,7 +70,7 @@ private struct BatteryPowerSnapshotContent: View {
         ScrollView {
             PageScaffold(
                 title: String(localized: "电源"),
-                subtitle: snapshot?.model ?? String(localized: "正在读取电源信息…")
+                subtitle: snapshot?.model
             ) {
                 SegmentedControl(
                     String(localized: "时间范围"),
