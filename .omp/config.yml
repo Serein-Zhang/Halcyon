@@ -1,50 +1,6 @@
-# 主会话的模型角色、提供方顺序、后备链和启动模式跟随全局 ~/.omp/agent/config.yml。
-# 子代理按本项目约定覆盖：默认 GPT-6 Luna max + Fast（priority）；需要视觉的代理用 GPT-6.1 Terra max，不开 Fast。
+# 模型、档位、Fast 和额度备用链跟随 omp 全局配置，由 PAREON 路由表统一管理（pareon apply）。
 # 普通 `omp` 启动不恢复上一次会话。
 autoResume: false
 task:
-  # 子代理并发上限（本项目设定为 128）。
-  maxConcurrency: 128
-  agentModelOverrides:
-    # 视觉与桌面
-    automation: openai-codex/gpt-6.1-terra:max
-    desktop-reader: openai-codex/gpt-6.1-terra:max
-    halcyon-ui: openai-codex/gpt-6.1-terra:max
-    halcyon-visual: openai-codex/gpt-6.1-terra:max
-    # 主进程：需要审美的用 Opus 5.5 high，不需要审美的用 GPT-6.2 Sol high，均不开 Fast
-    halcyon-design-lead: anthropic/claude-opus-5-5:high
-    halcyon-eng-lead: openai-codex/gpt-6.2-sol:high
-    # 其余全部
-    task: openai-codex/gpt-6-luna:max
-    scout: openai-codex/gpt-6-luna:max
-    sonic: openai-codex/gpt-6-luna:max
-    background: openai-codex/gpt-6-luna:max
-    reviewer: openai-codex/gpt-6-luna:max
-    security-reviewer: openai-codex/gpt-6-luna:max
-    sharp-edges-analyzer: openai-codex/gpt-6-luna:max
-    function-analyzer: openai-codex/gpt-6-luna:max
-    adversarial-modeler: openai-codex/gpt-6-luna:max
-    data-flow-analyzer: openai-codex/gpt-6-luna:max
-    exploitability-verifier: openai-codex/gpt-6-luna:max
-    poc-builder: openai-codex/gpt-6-luna:max
-    c-review-worker: openai-codex/gpt-6-luna:max
-  agentServiceTierOverrides:
-    automation: none
-    desktop-reader: none
-    halcyon-ui: none
-    halcyon-visual: none
-    halcyon-design-lead: none
-    halcyon-eng-lead: none
-    task: priority
-    scout: priority
-    sonic: priority
-    background: priority
-    reviewer: priority
-    security-reviewer: priority
-    sharp-edges-analyzer: priority
-    function-analyzer: priority
-    adversarial-modeler: priority
-    data-flow-analyzer: priority
-    exploitability-verifier: priority
-    poc-builder: priority
-    c-review-worker: priority
+  # 子代理并发上限。2026-12-02 并发约 35 个代理、同时本机编译时电脑崩过两次；2026-12-05 起编译移到 Mac mini，用户嫌并发保守，放宽到 96。
+  maxConcurrency: 96
