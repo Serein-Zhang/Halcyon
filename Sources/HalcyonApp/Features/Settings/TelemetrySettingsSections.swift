@@ -5,6 +5,11 @@ import SwiftUI
 
 struct TelemetrySettingsSections: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
+    @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
+        .samplingInterval
+    @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard
+        .historyLength
 
     @AppStorage(SettingsKey.primaryTemperatureSource)
     private var source = PrimaryTemperatureSource.chipMaximum
@@ -17,6 +22,7 @@ struct TelemetrySettingsSections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
+            readings
             temperatureSource
             longHistory
         }
@@ -33,6 +39,64 @@ struct TelemetrySettingsSections: View {
             Text(
                 String(localized: "只清除清晏的长期遥测历史；已保存文件会移入废纸篓，不清空废纸篓，也不影响其他数据。保存开关保持不变；若仍开启，之后会继续记录。")
             )
+        }
+    }
+
+    private var readings: some View {
+        SettingsCard(
+            String(localized: "读数"), symbol: "gauge.with.dots.needle.50percent",
+            note: String(localized: "温度单位、读数刷新频率和图表可回看的时长。"),
+            details: String(
+                localized:
+                    "原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则用到的键，以及散热模块开启时收藏的键会持续读取。小组件可能保留最近一次读数摘要。"
+            )
+        ) {
+            SettingsRow(
+                String(localized: "温度单位"), detail: String(localized: "所有温度读数都按此单位显示。")
+            ) {
+                SegmentedControl(
+                    String(localized: "温度单位"),
+                    options: TemperatureUnit.allCases.map { .init($0.title, value: $0) },
+                    selection: $unit
+                )
+                .controlSize(.small)
+                .frame(
+                    minWidth: 180, idealWidth: SettingsView.choiceWidth,
+                    maxWidth: SettingsView.choiceWidth)
+            }
+            SettingsDivider()
+            SettingsRow(
+                String(localized: "采样间隔"),
+                detail: String(localized: "间隔越短读数越及时，后台开销也越大。")
+            ) {
+                SegmentedControl(
+                    String(localized: "采样间隔"),
+                    options: SamplingInterval.allCases.map { .init($0.title, value: $0) },
+                    selection: $samplingInterval
+                )
+                .controlSize(.small)
+                .frame(
+                    minWidth: 180, idealWidth: SettingsView.choiceWidth,
+                    maxWidth: SettingsView.choiceWidth)
+            }
+            SettingsDivider()
+            SettingsRow(
+                String(localized: "历史长度"),
+                detail: String(
+                    localized:
+                        "设置内存中短期原始采样的保留时长；退出后清除，与下方长期保存分开。"
+                )
+            ) {
+                SegmentedControl(
+                    String(localized: "历史长度"),
+                    options: HistoryLength.allCases.map { .init($0.title, value: $0) },
+                    selection: $historyLength
+                )
+                .controlSize(.small)
+                .frame(
+                    minWidth: 180, idealWidth: SettingsView.choiceWidth,
+                    maxWidth: SettingsView.choiceWidth)
+            }
         }
     }
 
@@ -59,33 +123,19 @@ struct TelemetrySettingsSections: View {
         SettingsCard(
             String(localized: "长期保存"),
             symbol: "clock.arrow.circlepath",
-            note: String(localized: "在本机保留汇总遥测，以查看更长时间的变化。")
+            note: String(localized: "只保存汇总数字，不保存原始传感器读数或网络地址等明细。"),
+            details: String(
+                localized:
+                    "最近 24 小时通常每分钟保存一次，之后每小时保存一次，最长可查 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，归档文件内容总量上限为 16 MiB（按逻辑文件大小计，不含文件系统额外占用）。"
+            )
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(
-                        String(localized: "只保存汇总的温度、风扇、CPU、RAM、GPU、磁盘、网络、电池和功耗数字；不保存各个原始传感器读数、网络地址等明细。")
-                    )
-                    Text(
-                        String(localized: "最近 24 小时通常每分钟保存一次，之后每小时保存一次，最长可查 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，归档文件内容总量上限为 16 MiB（按逻辑文件大小计，不含文件系统额外占用）。")
-                    )
-                    Text(
-                        String(localized: "关闭开关只停止新增记录，不会删除已保存数据；可在下方单独将其移入废纸篓。")
-                    )
-                }
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-                SettingsDivider()
-
                 SettingsRow(
                     String(localized: "保存长期历史"),
                     detail: longHistoryEnabled
                         ? (model.longHistorySaveFailed
                             ? String(localized: "保存出错，已停止新增记录。关闭后重新开启可重试，或先清除长期历史。")
-                            : String(localized: "已开启；会继续保存汇总记录。"))
+                            : String(localized: "已开启；关闭只停止新增，已保存数据仍在。"))
                         : String(localized: "已关闭；停止新增记录，已保存数据仍保留。")
                 ) {
                     Toggle("保存长期历史", isOn: $longHistoryEnabled)

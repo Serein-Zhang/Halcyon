@@ -5,16 +5,15 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-    case general, appearance, modules, menuBar, telemetry, notifications, permissions, hotkeys, fanControl, about
+    case general, modules, menuBar, telemetry, notifications, permissions, hotkeys, fanControl, about
 
     var id: Self { self }
     var title: String {
         switch self {
         case .general: String(localized: "通用")
-        case .appearance: String(localized: "外观")
         case .modules: String(localized: "模块")
         case .menuBar: String(localized: "菜单栏")
-        case .telemetry: String(localized: "温度与历史")
+        case .telemetry: String(localized: "读数与历史")
         case .notifications: String(localized: "通知")
         case .permissions: String(localized: "权限")
         case .hotkeys: String(localized: "快捷键")
@@ -26,15 +25,14 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     var symbol: String? {
         switch self {
         case .general: "gearshape"
-        case .appearance: "circle.lefthalf.filled"
         case .modules: "square.grid.2x2"
         case .menuBar: "menubar.rectangle"
+        case .telemetry: "chart.xyaxis.line"
         case .notifications: "bell"
         case .permissions: "lock.shield"
         case .hotkeys: "command"
         case .fanControl: "fanblades"
         case .about: "info.circle"
-        default: nil
         }
     }
 }
@@ -48,10 +46,6 @@ struct SettingsView: View {
     @Environment(\.turnOffDailyTools) private var turnOffDailyTools
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
-    @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
-        .samplingInterval
-    @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard
-        .historyLength
     @AppStorage(SettingsKey.highTemperatureAlertEnabled) private var alertEnabled = false
     @AppStorage(SettingsKey.highTemperatureThreshold) private var threshold = TemperatureAlertPolicy
         .defaultThresholdCelsius
@@ -106,11 +100,10 @@ struct SettingsView: View {
                         switch category {
                         case .general:
                             startup
-                            readings
-                        case .appearance: AppearanceSection()
-                        case .telemetry: TelemetrySettingsSections()
+                            AppearanceSection()
                         case .modules: modules
                         case .menuBar: MenuBarItemsSection()
+                        case .telemetry: TelemetrySettingsSections()
                         case .notifications: notifications
                         case .permissions: PermissionsSection()
                         case .hotkeys: HotkeysSection()
@@ -177,54 +170,6 @@ struct SettingsView: View {
         }
     }
 
-    private var readings: some View {
-        SettingsCard(
-            String(localized: "读数"), symbol: "gauge.with.dots.needle.50percent",
-            note: String(localized: "温度单位、读数刷新频率和图表可回看的时长。"),
-            details: String(
-                localized:
-                    "原始 SMC 温度键只在打开「散热」页时全部读取；菜单栏、提醒、风扇曲线和自动规则用到的键，以及散热模块开启时收藏的键会持续读取。小组件可能保留最近一次读数摘要。"
-            )
-        ) {
-            SettingsRow(
-                String(localized: "温度单位"), detail: String(localized: "所有温度读数都按此单位显示。")
-            ) {
-                SegmentedControl(
-                    String(localized: "温度单位"),
-                    options: TemperatureUnit.allCases.map { .init($0.title, value: $0) },
-                    selection: $unit
-                )
-                .controlSize(.small)
-                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
-            }
-            SettingsDivider()
-            SettingsRow(
-                String(localized: "采样间隔"),
-                detail: String(localized: "间隔越短读数越及时，后台开销也越大。")
-            ) {
-                SegmentedControl(
-                    String(localized: "采样间隔"),
-                    options: SamplingInterval.allCases.map { .init($0.title, value: $0) },
-                    selection: $samplingInterval
-                )
-                .controlSize(.small)
-                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
-            }
-            SettingsDivider()
-            SettingsRow(
-                String(localized: "历史长度"),
-                detail: String(localized: "原始采样在内存中保留的时长；退出后清除。")
-            ) {
-                SegmentedControl(
-                    String(localized: "历史长度"),
-                    options: HistoryLength.allCases.map { .init($0.title, value: $0) },
-                    selection: $historyLength
-                )
-                .controlSize(.small)
-                .frame(minWidth: 180, idealWidth: Self.choiceWidth, maxWidth: Self.choiceWidth)
-            }
-        }
-    }
 
     private var modules: some View {
         SettingsCard(
@@ -326,7 +271,9 @@ struct SettingsView: View {
                 .disabled(alerts.isRequestingAuthorization)
             }
             SettingsDivider()
-            SensorAlertsSection(unit: unit)
+            SensorAlertsSection(unit: unit, openModuleSettings: {
+                categorySelection.wrappedValue = .modules
+            })
             if let message = alerts.message {
                 SettingsMessage(message, tint: DesignTokens.Colors.statusAttention) {
                     Button("打开通知设置") {
@@ -385,6 +332,7 @@ private struct SensorAlertsSection: View {
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var sensorPreferences: SensorPreferences
     let unit: TemperatureUnit
+    let openModuleSettings: () -> Void
 
     var body: some View {
         let sensorsOn = model.isEnabled(.sensors)
@@ -398,16 +346,31 @@ private struct SensorAlertsSection: View {
                 }
             }
             if thresholds.isEmpty {
-                Text(
-                    sensorsOn
-                        ? String(localized: "在「散热」页打开某个传感器的详情即可设置单独的阈值；每个传感器 10 分钟内最多提醒一次。")
-                        : String(localized: "打开「散热」模块后，可为单个传感器设置单独的阈值。")
-                )
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-                .padding(.bottom, 12)
+                if sensorsOn {
+                    Text(
+                        String(
+                            localized:
+                                "在「散热」页打开某个传感器的详情即可设置单独的阈值；每个传感器 10 分钟内最多提醒一次。"
+                        )
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+                    .padding(.bottom, 12)
+                } else {
+                    SettingsMessage(
+                        String(localized: "打开「散热」模块后，可为单个传感器设置单独的阈值。"),
+                        tint: DesignTokens.Colors.textSecondary,
+                        symbol: "info.circle"
+                    ) {
+                        Button("前往模块设置", action: openModuleSettings)
+                            .buttonStyle(QuietButtonStyle(isLink: true))
+                            .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                    .padding(.bottom, 12)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(thresholds.keys.sorted(), id: \.self) { id in
@@ -513,6 +476,7 @@ private struct SensorAlertRow: View {
                 .font(DesignTokens.TypeSize.bodyFont)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(name)
             Spacer(minLength: 8)
             Text(threshold)
                 .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())

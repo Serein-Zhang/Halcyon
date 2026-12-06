@@ -21,6 +21,7 @@
 "%lld 个已标注 · %lld 个 SMC 原始键" = "%lld labeled · %lld raw SMC keys";
 "%lld 个已标注的温度传感器" = "%lld labeled temperature sensors";
 "%lld 个逻辑核心" = "Logical cores: %lld";
+"%lld 台中最快" = "Fastest of %lld";
 "%lld 小时" = "%lld hr";
 "%lld 小时 %lld 分钟" = "%lld hr %lld min";
 "%lld 秒" = "%lld sec";
@@ -67,6 +68,7 @@
 "交换已用 / 总量" = "Swap used / total";
 "仅图标" = "Icon only";
 "仍然退出" = "Quit Anyway";
+"以下权限均为可选；不授权也能使用清晏，只会缺少对应功能。清晏不会自行请求权限；需由你在系统设置中明确允许。" = "These permissions are optional. Halcyon works without them, but their corresponding features won't be available. Halcyon never requests them on its own; you decide in System Settings whether to allow each one.";
 "会话最低" = "Session low";
 "会话最高" = "Session high";
 "传感器" = "Sensors";
@@ -81,6 +83,7 @@
 "使用电池时" = "When on battery";
 "使用电池时开始，接上电源立即结束。" = "Starts on battery and ends immediately when power is connected.";
 "保存" = "Save";
+"保持唤醒、临时隐藏桌面图标和键盘清洁；也可取色、处理剪贴板、锁屏、让显示器睡眠、请求退出应用，或推出外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）。" = "Keep the Mac awake, temporarily hide desktop icons, or clean the keyboard. You can also pick colors, process the clipboard, lock the screen, sleep the display, request apps to quit, or eject external drives and disk images under /Volumes (not network shares).";
 "保持打开" = "Keep Open";
 "停用后将恢复剩余试用状态；如试用已结束，风扇控制将不可用。" = "After deactivation, any remaining trial time will apply. If the trial has ended, fan control will be unavailable.";
 "停用此 Mac 上的许可证？" = "Deactivate the license on this Mac?";
@@ -115,6 +118,8 @@
 "删除这条规则？" = "Delete this rule?";
 "删除配置" = "Delete Configuration";
 "刻度为风扇报告的最低至最高转速，标记表示控制器当前的目标转速。" = "The scale spans the fan’s reported minimum and maximum speeds; the marker shows the controller’s current target speed.";
+"前往模块设置" = "Go to Module Settings";
+"前往设置" = "Go to Settings";
 "剩余时间" = "Time remaining";
 "剪切" = "Cut";
 "动作" = "Action";
@@ -135,6 +140,7 @@
 "取消" = "Cancel";
 "取消收藏" = "Remove from favorites";
 "取消收藏 %@" = "Remove %@ from favorites";
+"只保存汇总数字，不保存原始传感器读数或网络地址等明细。" = "Only aggregated figures are saved; raw sensor readings, network addresses, and other details are not.";
 "可先在自定义区域设置每台风扇的转速，再选为规则动作。" = "Set each fan’s speed in the custom section before choosing it as a rule action.";
 "同步所有风扇" = "Sync All Fans";
 "名称来自传感器自身的描述或已公开的来源；芯片 die 传感器不是 CPU 核心温度。统计为本次启动以来的值，行内曲线为最近 5 分钟。" = "Names come from the sensors’ own descriptions or public sources; chip die sensors do not measure CPU core temperatures. Statistics cover the current session, and sparklines show the last 5 minutes.";
@@ -158,9 +164,13 @@
 "启用规则 %@" = "Enable rule %@";
 "哪些 Mac 的控制功能处于测试版？" = "Which Macs have beta fan control?";
 "唤醒后未能恢复：%@" = "Couldn’t restore control after waking: %@";
+"固定芯片温度持续达到 95 °C 达 5 秒" = "Fixed chip temperature reaches 95 °C for 5 seconds.";
+"固定芯片温度持续高于 80 °C 达 1 分钟" = "Fixed chip temperature stays above 80 °C for 1 minute.";
 "固定转速" = "Fixed Speed";
 "固态硬盘 %@" = "SSD %@";
 "图表受设置中的历史长度限制。" = "Charts are limited by the history length in Settings.";
+"在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 读数与历史」打开「保存长期历史」；默认关闭。" = "On the Cooling page, choose a preset or custom range for the primary temperature chart. To keep summarized readings after quitting Halcyon, turn on Save Long-Term History in Settings › Readings & History; it is off by default.";
+"在「设置 › 读数与历史 › 主温度来源」中选择。默认是「芯片最高温度」，也可选择 CPU 平均温度、CPU 最高温度或所有部位最高温度。温度单位、采样间隔和历史长度也在「设置 › 读数与历史」中设置。" = "Choose a source in Settings › Readings & History › Primary Temperature. The default is Highest Chip Temperature; you can also choose CPU Average, CPU Maximum, or Highest Across All Locations. Temperature units, sampling interval, and history length are also set in Settings › Readings & History.";
 "在一个地方查看温度、风扇、功耗与系统状态。无法读取的数据会显示为「—」，不会假装是零。" = "See temperature, fans, power and system status in one place. Unreadable values appear as ‘—’, never as zero.";
 "均衡" = "Balanced";
 "复制" = "Copy";
@@ -181,6 +191,8 @@
 "实际输入" = "Actual input";
 "容量为启动卷；可用容量取系统报告的「重要用途」值。速率为可读取的磁盘设备合计。" = "Capacity is for the startup volume. Available space is what macOS reports for important usage. Rates are totals across all readable disks.";
 "导出失败" = "Export failed";
+"将逐个尝试正常推出外置磁盘与 /Volumes 下的磁盘映像；不包括网络共享，也不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。" = "Halcyon tries to eject external drives and disk images mounted under /Volumes normally, one at a time. Network shares are excluded, and ejection is never forced. A disk in use may fail to eject; results are shown per disk.";
+"将逐个尝试正常推出外置磁盘和 /Volumes 下已挂载的磁盘映像；不会强制推出，也不会推出网络共享。正在使用的磁盘可能无法推出，结果会逐盘显示。" = "Safely try to eject each external disk and mounted disk image under /Volumes. Network shares are excluded; in-use disks may not eject. Nothing is force-ejected, and results are shown per disk.";
 "尚无预设。可在自定义中设定转速并存储。" = "No presets yet. Set and save fan speeds in Custom.";
 "展开或收起原始 SMC 温度键" = "Expand or collapse raw SMC temperature keys";
 "已交回系统" = "Returned to System Auto";
@@ -192,6 +204,7 @@
 "已安装，但无法连接" = "Installed, but Unreachable";
 "已安装，正在运行" = "Installed and Running";
 "已展开" = "Expanded";
+"已开启；关闭只停止新增，已保存数据仍在。" = "On. Turning this off stops new records; saved history remains.";
 "已持续 %@ / %@" = "Elapsed: %1$@ / %2$@";
 "已授权给 %@" = "Licensed to %@";
 "已接通电源，未充电" = "Plugged in, not charging";
@@ -199,9 +212,14 @@
 "已暂停" = "Paused";
 "已有同名曲线。" = "A curve with this name already exists.";
 "已有同名预设。" = "A preset with this name already exists.";
+"已添加" = "Added";
+"已清空；敏感内容不保留备份，无法撤销" = "Cleared; sensitive content isn't backed up and can't be undone.";
+"已清空；敏感内容不保留备份，无法撤销。" = "Cleared; sensitive content isn't backed up and can't be undone.";
 "已用" = "Used";
 "已用内存与总内存" = "Used and total memory";
+"已知异常优先于缺测提示；多个信号按严重程度显示，危急热压力优先。风扇失败或异常交回时优先说明原因。异常消退后先显示「微澜」；关键读数齐全且无异常连续满 1 分钟，才回到「清晏」，期间缺测或异常会重置计时。" = "Known anomalies take precedence over missing readings. The most severe signal sets the status; critical thermal pressure comes first. Fan failures and abnormal hand-backs take priority among equally severe signals. After an elevated signal clears, Ripple remains until all key readings are available and no anomaly persists for 1 minute; missing data or a new anomaly restarts the timer.";
 "已设置的传感器提醒" = "Configured Sensor Alerts";
+"已请求" = "Request sent";
 "帮助" = "Help";
 "常见问题" = "Frequently Asked Questions";
 "平均" = "Average";
@@ -263,6 +281,7 @@
 "接通电源" = "On external power";
 "接通电源时" = "When connected to power";
 "控制不可用" = "Control Unavailable";
+"推出磁盘？" = "Eject Disks?";
 "提醒阈值" = "Alert threshold";
 "搜索名称或原始键" = "Search names or raw keys";
 "摄氏 °C" = "Celsius °C";
@@ -406,6 +425,7 @@
 "正在读取风扇" = "Reading fans";
 "正在读取风扇…" = "Reading fans…";
 "正常" = "Normal";
+"正常推出外置磁盘和 /Volumes 下已挂载的磁盘映像，不强制推出。" = "Safely eject external disks and mounted disk images under /Volumes; never force-eject.";
 "此 Mac 报告了 %@ 台风扇，超出已知的机型，暂不支持风扇控制。" = "This Mac reports %@ fans, more than the known supported models. Fan control is unavailable.";
 "此 Mac 没有风扇，监测功能不受影响。" = "This Mac has no fans. Monitoring remains available.";
 "此前未能确认风扇已交回系统自动控制，重启 Mac 前不再接管风扇。" = "Returning the fans to System Auto could not be confirmed. Halcyon won’t take control again until you restart your Mac.";
@@ -455,10 +475,12 @@
 "电量" = "Charge";
 "登录时启动" = "Open at Login";
 "登录时自动打开清晏" = "Open Halcyon at Login";
+"监测免费；风扇控制属于 Pro，试用期为 14 天，自首次选择非自动风扇模式时起算。许可证在本机离线验证。" = "Monitoring is free. Fan control is a Pro feature with a 14-day trial starting when you first select a non-automatic fan mode. Licenses are verified offline on this Mac.";
 "监测免费；首次使用风扇控制时开始 14 天试用。许可证在本机离线验证。" = "Monitoring is free. Your 14-day trial starts when you first request a non-automatic fan mode. Licenses are verified offline on this Mac.";
 "监测免费；首次使用风扇控制时开始 14 天试用，之后需要清晏 Pro。" = "Monitoring is free. A 14-day trial starts when fan control is first used; Halcyon Pro is required afterward.";
 "监测永久免费。首次使用风扇控制时开始 14 天试用，试用结束后需要清晏 Pro 许可证。" = "Monitoring is free forever. A 14-day trial begins when you first use fan control; a Halcyon Pro license is required after the trial.";
 "磁盘" = "Disk";
+"磁盘映像已卸载、变化或不再符合推出条件，未尝试推出。" = "The disk image was unmounted, changed, or is no longer eligible; it was not ejected.";
 "磁盘读写历史" = "Disk Activity History";
 "秒" = "Seconds";
 "空格" = "Space";
@@ -473,6 +495,7 @@
 "粘贴" = "Paste";
 "粘贴完整的清晏 Pro 许可证。验证在本机完成，不会上传许可证。" = "Paste your complete Halcyon Pro license. Verification happens on this Mac; the license is not uploaded.";
 "系统功耗" = "System Power";
+"系统报告已推出，但磁盘仍在。" = "The system reported that the disk was ejected, but it is still present.";
 "系统报告的性能级别" = "Core types reported by macOS";
 "系统未保存快捷键设置，请重试。" = "The system did not save the shortcut settings. Please try again.";
 "系统未返回快捷键注册句柄；该快捷键不可用。" = "The system did not return a shortcut registration handle; this shortcut is unavailable.";
@@ -480,9 +503,12 @@
 "系统热压力 %@" = "Thermal Pressure %@";
 "系统热压力偏高（%@），现在只能设定接近最高的转速。" = "Thermal pressure is elevated (%@). Only speeds near the maximum can be set right now.";
 "系统热压力升高（%@），已交回系统自动" = "Thermal pressure rose (%@). Fans have returned to System Auto";
+"系统热压力未知或固定芯片温度暂不可用，且无其他已知异常时显示「微澜」，并说明缺测项" = "With no other known issue, missing system thermal pressure or fixed chip temperature shows Ripple with the missing reading named.";
 "系统热压力来自 macOS（thermalState），与温度、风扇转速是不同的量。" = "Thermal pressure comes from macOS (thermalState) and is distinct from temperature and fan speed.";
 "系统自动" = "System Auto";
 "系统自动由 macOS 调节。均衡、强劲和全速分别按风扇可用范围的 50%、75% 和 100% 计算固定目标；自定义和预设使用指定转速。曲线依据所选温度传感器计算目标，并对变化做平滑和限速。" = "System Auto lets macOS regulate the fans. Balanced, Strong and Full Speed calculate fixed targets at 50%, 75% and 100% of each fan’s available range, respectively; custom speeds and presets use specified RPM values. Curves calculate targets from a selected temperature sensor, smoothing and limiting changes.";
+"系统设置帮助" = "System Settings help";
+"系统返回了无效的磁盘标识。" = "The system returned an invalid disk identifier.";
 "级别 %lld" = "Level %lld";
 "统计为本次启动以来的值；历史仅保留设置中指定的时长。提醒阈值按摄氏度保存，不改变风扇行为。" = "Statistics cover the current session; history is retained only for the duration set in Settings. Alert thresholds are saved in Celsius and do not change fan behavior.";
 "继续" = "Continue";
@@ -560,7 +586,7 @@
 "连续 3 次读不到风扇状态、20 秒内未达到允许的目标误差、稳定后实际转速连续 5 次低于最低转速的 50%，或一分钟内再次被其他软件改动时也会交回。曲线使用的传感器连续 10 秒不可读时会交回。" = "Control also returns if fan status cannot be read for three consecutive checks, a target is not reached within its permitted tolerance in 20 seconds, actual speed remains below 50% of minimum for five consecutive checks after stabilizing, or another app changes it again within one minute. For a curve, control returns if its sensor is unreadable for 10 consecutive seconds.";
 "连续 30 秒无法读取风扇转速，请检查风扇状态。" = "Fan speed could not be read for 30 seconds. Check the fans.";
 "退出清晏" = "Quit Halcyon";
-"收起到菜单栏" = "Minimize to Menu Bar";
+"收起到菜单栏" = "Close to Menu Bar";
 "退出清晏、Mac 睡眠或芯片温度过高时，后台助手会把风扇交回系统自动。" = "The helper returns fans to System Auto when you quit Halcyon, your Mac sleeps, or the chip gets too hot.";
 "退出清晏、应用连接中断或 Mac 睡眠时，后台助手会尝试交回；睡眠唤醒后，若原连接仍在，会尝试恢复。" = "The helper tries to return control when you quit Halcyon, the app disconnects or your Mac sleeps. After waking, it tries to restore control if the original connection remains active.";
 "选择传感器" = "Select Sensor";
@@ -1350,12 +1376,10 @@
 "内存压力偏高" = "Memory pressure is elevated";
 "磁盘剩余空间低于 15%" = "Less than 15% of disk space is available";
 "处理器占用持续高于 30% 达 5 分钟" = "CPU usage stays above 30% for 5 minutes";
-"温度持续高于 80 °C 达 1 分钟" = "Temperature stays above 80 °C for 1 minute";
 "需要尽快处理" = "Needs prompt attention";
 "系统热压力较高或危急" = "Thermal pressure is serious or critical";
 "内存压力处于高位" = "Memory pressure is high";
 "磁盘剩余空间低于 5%" = "Less than 5% of disk space is available";
-"温度持续达到 95 °C 达 5 秒" = "Temperature stays at 95 °C or higher for 5 seconds";
 "传感器报告的读数。Apple 芯片以芯片 die 传感器为主温度，Intel 机型使用 TC0P；散热页列出所有可读的传感器。" = "Readings come from sensors. The primary temperature comes from the chip die sensor on Apple silicon Macs and from TC0P on Intel Macs. Thermals lists all readable sensors.";
 "macOS 对整机散热状况的判断。它与温度、风扇转速是不同的量，三者分开显示。" = "macOS’s assessment of the Mac’s overall thermal condition. Thermal pressure, temperature, and fan speed are distinct and shown separately.";
 "每台风扇当前的转速（RPM），来自 SMC；控制器的目标转速可能与它不同。" = "Each fan’s current speed (RPM), reported by the SMC. It may differ from the controller’s target speed.";
@@ -1446,6 +1470,7 @@
 
 /* 标准菜单与遗留清理 */
 "关于清晏" = "About Halcyon";
+"无法再次确认这是可推出的本地磁盘映像，未尝试推出。" = "Could not reconfirm this is an ejectable local disk image; it was not ejected.";
 "服务" = "Services";
 "隐藏其他" = "Hide Others";
 "全部显示" = "Show All";
@@ -1464,12 +1489,9 @@
 "显示器睡眠" = "Sleep Display";
 "锁定屏幕" = "Lock Screen";
 "启动屏幕保护程序" = "Start Screen Saver";
-"推出全部外置磁盘" = "Eject All External Disks";
 "让显示器进入睡眠。" = "Put the display to sleep.";
 "立即锁定屏幕。" = "Lock the screen immediately.";
 "立即启动屏幕保护程序。" = "Start the screen saver immediately.";
-"正常推出外置物理磁盘，不强制推出。" = "Safely eject external physical disks without forcing an eject.";
-"临时调整，以实际回读为准。" = "Changes are temporary; the readings macOS reports back are authoritative.";
 "正在生效" = "Active Now";
 "持续工具" = "Temporary Tools";
 "其他工具" = "Other Tools";
@@ -1482,6 +1504,7 @@
 "唤醒范围" = "Keep Awake mode";
 "隐藏时长" = "Hide duration";
 "固定时长：30 秒" = "Fixed duration: 30 seconds";
+"曲线说明：%@，最多显示 30 分钟" = "Temperature trend: %@; up to 30 minutes shown";
 "状态未知" = "Status unknown";
 "正在读取" = "Reading status";
 "未启用" = "Off";
@@ -1495,7 +1518,6 @@
 "可用" = "Available";
 "正在处理，请等待结果。" = "Running. Waiting for the result.";
 "请求已完成。" = "Request completed.";
-"没有可推出的外置磁盘。" = "No external disks to eject.";
 "%@：已推出" = "%@: Ejected";
 "%@：未推出，%@" = "%@: Not ejected: %@";
 "打开辅助功能设置" = "Open Accessibility Settings";
@@ -1505,14 +1527,12 @@
 "剩余 %lld 小时 %lld 分 %lld 秒" = "%lld hr %lld min %lld sec left";
 "剩余 %lld 分 %lld 秒" = "%lld min %lld sec left";
 "剩余 %lld 秒" = "%lld sec left";
-"推出全部外置磁盘？" = "Eject all external disks?";
-"将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。" = "Halcyon will try to safely eject each external physical disk. Disks in use may not eject and are never force-ejected. A result is shown for each disk.";
-"推出外置磁盘" = "Eject External Disks";
 "请先结束此工具，再重新启用。" = "Stop this tool before enabling it again.";
 "锁屏请求尚未结束。" = "The screen lock request is still in progress.";
 "结束时间必须晚于现在。" = "The end time must be in the future.";
 "系统未确认工具已生效。" = "macOS did not confirm that the tool took effect.";
 "清晏正在退出。" = "Halcyon is quitting.";
+"设置内存中短期原始采样的保留时长；退出后清除，与下方长期保存分开。" = "Sets how long short-term raw samples stay in memory. They are cleared on quit and are separate from long-term storage below.";
 "请先结束键盘清洁，再锁定屏幕。" = "Stop Keyboard Cleaning before locking the screen.";
 "请先结束屏幕取色，再启用键盘清洁。" = "Finish picking a screen color before starting Keyboard Cleaning.";
 "请先结束键盘清洁，再启动屏幕取色。" = "Stop Keyboard Cleaning before picking a screen color.";
@@ -1522,6 +1542,8 @@
 "无法开始保持唤醒（系统状态码 %@）。" = "Could not start Keep Awake (system status: %@).";
 "无法停止保持唤醒（系统状态码 %@）。" = "Could not stop Keep Awake (system status: %@).";
 "无法确认系统的保持唤醒状态。" = "Could not verify the Keep Awake status.";
+"读数与历史" = "Readings & History";
+"近 %@" = "Last %@";
 "键盘清洁需要设置有限的清洁时长。" = "Set a finite duration for Keyboard Cleaning.";
 "键盘清洁需要辅助功能权限。" = "Keyboard Cleaning requires Accessibility permission.";
 "键盘清洁需要输入监控权限。" = "Keyboard Cleaning requires Input Monitoring permission.";
@@ -1556,7 +1578,6 @@
 
 /* 帮助页内容核对 */
 "在「设置 › 菜单栏 › 菜单栏项目」列表中使用。" = "Use these in the Menu bar items list under Settings › Menu bar.";
-"默认全部关闭。在「设置 › 快捷键 › 全局快捷键」中录制；注册成功后可在其他应用中使用，无需辅助功能权限。折扇关闭时，风扇快捷键不生效。" = "All are off by default. Record them under Settings › Shortcuts › Global Shortcuts. Once registered, they work in other apps without Accessibility permission. Fan shortcuts have no effect when Fans is off.";
 "删除键" = "Delete Key";
 "选择相邻项目" = "Select the previous or next item";
 "移除选中的项目" = "Remove the selected item";
@@ -1565,7 +1586,6 @@
 "磁盘剩余空间为 5% 至不足 15%" = "Disk space remaining is at least 5% but below 15%";
 "系统热压力为严重或危急" = "Thermal pressure is serious or critical.";
 "内存压力为严重" = "Memory pressure is Serious";
-"同时有多个信号时，以最严重的一项为准。「风起」后，须等异常信号全部消退并稳定 1 分钟才会回到「清晏」；确认期间显示「微澜」。" = "The most severe signal takes priority. After Gusty, the status returns to Halcyon only after all warning signals have been clear for one minute. It shows Ripple while confirming stability.";
 "原生 Apple 芯片构建使用最高的有效 PMU tdie 读数，不是 CPU 核心温度；Intel 构建使用 TC0P（CPU 邻近温度）。" = "The native Apple silicon build uses the highest valid PMU tdie reading, not a CPU core temperature. The Intel build uses TC0P (CPU proximity temperature).";
 "查看 CPU 整体占用（0–100%）、逐逻辑核心占用与平均负载，以及内存压力、GPU、磁盘读写和网络速率。" = "View overall CPU usage (0–100%), usage per logical core, and load averages, along with memory pressure, GPU usage, disk reads and writes, and network speeds.";
 "温度传感器按芯片、固态硬盘、电池等分组，SMC 原始键另列。可搜索、收藏、加入菜单栏，在传感器详情里设置独立提醒，并导出 CSV。" = "Temperature sensors are grouped by chip, SSD, battery, and more. Raw SMC keys are listed separately. Search or favorite sensors, add them to the menu bar, set per-sensor alerts in the details, or export CSV.";
@@ -1839,6 +1859,7 @@
 "扫描器为限制结果树大小，把尚未展开的项目折叠为汇总项；它没有可供逐项选择的路径。" = "To keep the results compact, the scanner combines items that aren’t listed individually. This summary has no individual paths to select.";
 "为保持地图易读，当前层的较小项目被临时合并为纯展示项；可在列表展开后逐项选择。" = "Smaller items at this level share one tile to keep the map readable. Expand it in the list to select items individually.";
 "可从日常工具页的权限提示或「设置 › 权限」打开相应系统设置；清晏不会自行请求这些权限。其余工具不需要辅助功能或输入监控权限；所有日常工具都不使用风扇后台助手。" = "Open the relevant System Settings pane from the permission notice on the Everyday Tools page or from Settings › Permissions; Halcyon never requests these permissions on its own. The other tools don’t need Accessibility or Input Monitoring, and no Everyday Tool uses the fan helper.";
+"显示当前可读风扇中的最高转速；各风扇读数：%@" = "Shows the highest RPM among readable fans; readings by fan: %@";
 "清晏什么时候会请求系统权限？" = "When does Halcyon ask for system permissions?";
 "通知权限只在你打开提醒时请求。安装风扇后台助手需要的管理员授权与这些权限无关，只在首次切换到非自动风扇模式时出现。" = "Notification permission is requested only when you turn on an alert. The administrator authorization for installing the fan helper is separate from these permissions and appears only the first time you switch to a fan mode other than System Auto.";
 "下面几项权限都是可选的，不给也能正常使用清晏，只是少了对应的功能。清晏不会自行请求；点「打开系统设置」后，由你在系统设置里决定是否允许。" = "These permissions are optional. Without them Halcyon works normally and only the matching features are unavailable. Halcyon never requests them on its own: click Open System Settings and decide there whether to allow each one.";
@@ -1907,11 +1928,9 @@
 "无法调节内置屏亮度。该功能已关闭。" = "Halcyon couldn’t adjust the built-in display brightness and turned this control off.";
 "暂未恢复降温控制；清晏会继续尝试。" = "Cooling changes haven’t been undone yet. Halcyon will keep trying.";
 /* Everyday Tools (2026-12) */
-"保持唤醒、临时隐藏桌面图标、键盘清洁；也可取色、转换或识别剪贴板内容、清空剪贴板、请求退出应用，以及锁屏、让显示器睡眠或推出外置磁盘。" = "Keep your Mac awake, temporarily hide desktop icons, and clean the keyboard. You can also pick a screen color, convert or recognize clipboard content, clear the clipboard, ask apps to quit, lock the screen, put the display to sleep, or eject external disks.";
 "隐藏桌面图标会临时关闭「系统设置 › 桌面与程序坞 › 显示项目 › 在桌面上」，支持动态和视频壁纸；不移动文件，也不重启访达。" = "Hide Desktop Icons temporarily turns off System Settings › Desktop & Dock › Show Items › On Desktop. It works with dynamic and video wallpapers; it doesn’t move files or restart Finder.";
 "结束工具、到时或退出清晏时会恢复原设置；若清晏意外退出，下次打开时会自动恢复。" = "Halcyon restores the original setting when you stop the tool, its timer expires, or you quit Halcyon. If Halcyon quits unexpectedly, it restores the setting the next time you open it.";
 "如果你已在系统设置中关闭「在桌面上」，此工具会显示为不可用。" = "If you’ve already turned off On Desktop in System Settings, this tool is unavailable.";
-"菜单栏面板的「快捷工具」菜单可直接取色、处理剪贴板、启动键盘清洁、锁屏等。退出全部应用或推出全部外置磁盘需要确认，可点「更多工具…」前往日常工具页。" = "Use the Quick Tools menu in the menu bar panel to pick a screen color, work with the clipboard, start Keyboard Cleaning, or lock the screen. Quit All Apps and Eject All External Disks require confirmation. Choose More Tools… to open the Everyday Tools page.";
 "屏幕取色、剪贴板和退出应用会怎样操作？" = "How do screen color picking, clipboard actions, and quitting apps work?";
 "屏幕取色会打开放大镜；选中颜色后，#RRGGBB 会复制到剪贴板，按 Esc 可取消。" = "Pick a color with the magnifier. The #RRGGBB value is copied to the clipboard; press Esc to cancel.";
 "剪贴板转纯文本会移除格式；识别图片文字会在本机识别剪贴板图片或拷贝的图片文件，不上传；也可清空剪贴板。" = "Plain Text Clipboard removes formatting. Recognize Text in Image reads a clipboard image or copied image file on this Mac; nothing is uploaded. You can also clear the clipboard.";
@@ -1951,7 +1970,6 @@
 "已恢复剪贴板" = "Clipboard restored";
 "临时关闭系统设置里的「在桌面上显示项目」，动态和视频壁纸照常播放；不移动文件，也不重启访达。结束、到时或退出清晏时恢复原设置；清晏意外退出时，下次打开会自动恢复。" = "Temporarily turns off Show Items › On Desktop in System Settings. Dynamic and video wallpapers keep playing. No files are moved, and Finder isn’t restarted. Halcyon restores the original setting when you stop the tool, its timer expires, or you quit. If Halcyon quits unexpectedly, it restores the setting the next time you open it.";
 "暂时屏蔽键盘按键，时长可选 10 秒到 10 分钟；鼠标仍可操作，随时可点「停止」。到时自动解除，退出清晏时立即结束。" = "Blocks keystrokes for 10 seconds to 10 minutes. The mouse still works, so you can click Stop at any time. The session ends automatically when the timer expires or immediately when you quit Halcyon.";
-"持续工具在结束、到时或退出清晏时恢复；即时操作中剪贴板改动可在 2 分钟内撤销，其余不会自动撤销。" = "Temporary tools revert when you stop them, their timers expire, or you quit Halcyon. Clipboard changes from one-time actions can be undone for two minutes. Other one-time actions aren’t automatically undone.";
 "已取消，未改动剪贴板。" = "Canceled. The clipboard was not changed.";
 "已复制" = "Copied";
 "色值 %@，已复制" = "Color %@ copied";
@@ -1963,6 +1981,7 @@
 "%@：已退出" = "%@: Quit";
 "%@：仍在运行，可能在等你保存" = "%@: Still running, possibly waiting for you to save";
 "%@：系统未送达退出请求" = "%@: macOS didn’t deliver the quit request";
+"更多说明" = "More details";
 "退出全部应用？" = "Quit All Apps?";
 "现在没有需要退出的应用。" = "There are no apps to quit right now.";
 "请求退出 %lld 个应用" = "Ask %lld Apps to Quit";
@@ -1987,19 +2006,12 @@
 "系统未确认桌面项目已隐藏。" = "macOS did not confirm that desktop items were hidden.";
 "桌面项目已在系统设置中隐藏。" = "Desktop items are already hidden in System Settings.";
 /* Thermals: primary temperature and opt-in telemetry archive. */
-"温度与历史" = "Temperature & History";
-"原始采样在内存中保留的时长；退出后清除。" = "How long raw samples stay in memory. They are cleared when Halcyon quits.";
-"采样通常只留在内存中。默认关闭的长期历史仅在你开启后把汇总读数保存在本机；可在「设置 › 温度与历史」中停止保存或将已有历史移入废纸篓。启用小组件时，最近的读数、模式摘要和短期温度历史另存于本机共享容器。主动导出的 CSV 写入你选择的位置。" = "Samples normally stay in memory. Long-term history is off by default and saves aggregated readings on this Mac only when you enable it. In Settings › Temperature & History, you can stop saving or move existing history to the Trash. When widgets are enabled, recent readings, mode summaries, and short-term temperature history are saved separately in a local shared container. CSV files are written only to the location you choose when exporting.";
 "主温度来源" = "Primary temperature source";
 "选择清晏用于主温度读数的统计口径。" = "Choose how Halcyon calculates its primary temperature reading.";
 "Apple 未公开 macOS 自动调速所依据的传感器或规则。此设置只改变主温度显示和历史记录；状态词、高温提醒、风扇曲线与规则的默认温度输入，以及高温辅助仍用固定芯片温度，不影响 macOS 调速。" = "Apple has not disclosed the sensors or rules that macOS uses for automatic fan control. This setting changes only the primary temperature display and history. Status, high-temperature alerts, the default temperature input for fan curves and rules, and thermal assistance still use the fixed chip temperature. It does not affect macOS fan control.";
 "长期保存" = "Long-term history";
-"在本机保留汇总遥测，以查看更长时间的变化。" = "Keep aggregated telemetry on this Mac to view longer trends.";
-"只保存汇总的温度、风扇、CPU、RAM、GPU、磁盘、网络、电池和功耗数字；不保存各个原始传感器读数、网络地址等明细。" = "Only aggregated temperature, fan, CPU, RAM, GPU, disk, network, battery, and power figures are saved, not individual sensor readings or network addresses.";
 "最近 24 小时通常每分钟保存一次，之后每小时保存一次，最长可查 365 天。文件保存在 ~/Library/Application Support/Halcyon/TelemetryArchive/，归档文件内容总量上限为 16 MiB（按逻辑文件大小计，不含文件系统额外占用）。" = "History usually has one-minute resolution for the most recent 24 hours and one-hour resolution for older data. You can view up to 365 days. Files are stored in ~/Library/Application Support/Halcyon/TelemetryArchive/; their combined logical size is limited to 16 MiB, excluding filesystem overhead.";
-"关闭开关只停止新增记录，不会删除已保存数据；可在下方单独将其移入废纸篓。" = "Turning this off stops new records. Existing history is kept unless you move it to the Trash below.";
 "保存长期历史" = "Save long-term history";
-"已开启；会继续保存汇总记录。" = "On. Aggregated records will continue to be saved.";
 "已关闭；停止新增记录，已保存数据仍保留。" = "Off. No new records will be saved, and existing history will be kept.";
 "清除已保存历史" = "Clear saved history";
 "仅清除长期遥测历史；移入废纸篓后可在清空前恢复。" = "Only long-term telemetry is cleared. Files can be restored until the Trash is emptied.";
@@ -2039,6 +2051,7 @@
 "分钟" = "Minutes";
 "小时" = "Hours";
 "天" = "Days";
+"清晏用于监测的温度读数，可在「设置 › 读数与历史」更改来源。它与系统热压力、风扇转速是不同的量。" = "The temperature reading Halcyon uses for monitoring. Change its source in Settings › Readings & History. It is separate from thermal pressure and fan speed.";
 "请输入正整数。" = "Enter a positive whole number.";
 "范围必须在 30 秒至 365 天之间。" = "Choose a range from 30 seconds to 365 days.";
 "自定义时间范围" = "Custom Time Range";
@@ -2054,13 +2067,10 @@
 "预设范围" = "Preset Ranges";
 
 /* Help: thermal assist, temperature history, everyday tools, and permissions. */
-"清晏用于监测的温度读数，可在「设置 › 温度与历史」更改来源。它与系统热压力、风扇转速是不同的量。" = "The temperature Halcyon displays for monitoring. You can change its source in Settings › Temperature & History. It is distinct from system thermal pressure and fan speed.";
 "支持风扇控制的 Mac 可在「风扇模式」卡切换模式，并使用预设、温度曲线和自动规则。没有风扇的 Mac 也可使用「高温辅助」。" = "On a Mac that supports fan control, use the Fan Mode card to switch modes and use presets, temperature curves, and automation rules. Thermal Assist is also available on fanless Macs.";
 "怎样更改主温度来源？" = "How do I change the primary temperature source?";
-"在「设置 › 温度与历史 › 主温度来源」中选择。默认是「芯片最高温度」，也可选择 CPU 平均温度、CPU 最高温度或所有部位最高温度。" = "Go to Settings › Temperature & History › Primary temperature source. The default is Peak Chip Temperature. You can also choose Average CPU Temperature, Peak CPU Temperature, or Highest Known Component Temperature.";
 "在「散热」页的「散热概况」可查看所选来源、实际读数来源与传感器键（如有）。更改来源不影响 macOS 自动调速或折扇的风扇曲线。状态词、高温提醒和高温辅助仍使用固定芯片读数。" = "Thermal Overview on the Thermals page shows your selected source, the source of the actual reading, and its sensor key if available. Changing the source does not affect macOS automatic fan control or Halcyon’s fan curves. Status words, high-temperature alerts, and Thermal Assist still use the fixed chip reading.";
 "怎样查看更早的温度历史？" = "How do I see older temperature readings?";
-"在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 温度与历史」打开「保存长期历史」；默认关闭。" = "Choose a preset time range or enter a custom duration in the primary temperature chart on the Thermals page. To keep aggregated readings after quitting Halcyon, turn on Save long-term history in Settings › Temperature & History. It is off by default.";
 "长期历史只在本机保存汇总，最多可查看 365 天。单个传感器的原始采样只留在内存，退出后清除。" = "Long-term history stores only aggregated data on this Mac and lets you view up to 365 days. Raw samples from individual sensors stay in memory and are cleared when Halcyon quits.";
 "关闭后不再写入或显示归档，但不会删除已有文件。要清除，可在同一设置页将已保存的历史移入废纸篓。" = "Turning off long-term history stops saving and displaying archived data but does not delete existing files. You can move saved history to the Trash from the same settings page.";
 "风扇控制面向一至四台风扇的原生 Apple 芯片 Mac。Mac17,9 已在实机验证，其他符合条件的机型为测试版。Intel Mac、通过 Rosetta 运行、没有风扇或超过四台风扇的机型不能使用折扇的风扇控制。" = "Fan control is available when Halcyon runs natively on an Apple silicon Mac with one to four fans. It has been verified on a Mac17,9 and is in beta on other eligible models. Fan control is unavailable on Intel Macs, when Halcyon runs under Rosetta, or on Macs with no fans or more than four fans.";
@@ -2087,7 +2097,6 @@
 "没有可移除的长期历史；保存已关闭，不会新增记录。" = "There was no long-term history to move to the Trash. Saving is off, so no new records will be written.";
 "上一次的降温控制记录无法读取；原记录已保留，新调整保持关闭。" = "Halcyon could not read the previous thermal assistance recovery record. The original record was kept, and new adjustments remain off.";
 "状态词与高温判断按固定芯片温度。%@" = "Status word and high-temperature checks use the fixed chip temperature. %@";
-"主温度（%@）在已采样时段内的变化，最长显示 30 分钟。" = "Primary temperature (%@) over the sampled period, up to 30 minutes.";
 "主温度变化（%@）" = "Primary Temperature Trend (%@)";
 "主温度（%@） · 暂无数据" = "Primary temperature (%@) · No data yet";
 "主温度（%@） %@ · 近 %@" = "Primary temperature (%@) %@ · Last %@";
@@ -2227,6 +2236,7 @@
 "此项目目前不可清理。" = "This item can't be cleaned right now.";
 "%@ 清理选择" = "Select %@ for Cleanup";
 "大小" = "Size";
+"推出磁盘" = "Eject Disks";
 "未选中" = "Not Selected";
 "部分选中" = "Partially Selected";
 "已选中" = "Selected";
@@ -2310,6 +2320,7 @@
 "时间上限" = "Time Limit";
 "各档测量值" = "Measurements by Speed";
 "已交回校准前的风扇模式。" = "Control has returned to the fan mode used before calibration.";
+"无法读取磁盘信息：%@" = "Could not read disk information: %@";
 "本次校准已用于曲线建议，不会自动保存或应用。" = "This calibration was included in the curve recommendation. It wasn’t saved or applied automatically.";
 "风扇已交回校准前的模式。" = "Fans have returned to the mode used before calibration.";
 "重新校准" = "Calibrate Again";
@@ -2331,9 +2342,12 @@
 "根据本机的温度历史和可选校准，生成适合这台 Mac 的曲线。先预览，保存后才会出现在曲线列表中。" = "Use this Mac’s temperature history and optional calibration to create a curve for this Mac. Preview it first; it appears in your curve list only after you save it.";
 "开始调优…" = "Start Auto-Tune…";
 "尚未读取到风扇读数，暂不能进行自动调优。" = "Fan readings haven’t been collected yet, so Auto-Tune isn’t available.";
+"若系统设置列表中没有清晏，可点「+」选择它，或从访达拖入清晏。之后可在「设置 › 权限」查看和更改。" = "If Halcyon isn’t listed in System Settings, click + to select it or drag it from Finder into the list. You can review and change permissions later under Settings › Permissions.";
 "风扇曲线自动调优对比图" = "Fan curve Auto-Tune comparison chart";
 "建议曲线" = "Suggested curve";
 "建议曲线关键点：%@" = "Suggested curve key points: %@";
+"正在检查更新" = "Checking for updates";
+"温度来源：%@" = "Temperature source: %@";
 "起转" = "Start";
 "高温" = "Hot";
 "满速" = "Full Speed";
@@ -2360,6 +2374,8 @@
 "温度历史为 %@，至少需要 %@。" = "Temperature history: %@; at least %@ required.";
 "有效温度样本为 %lld 个，至少需要 %lld 个。" = "Valid temperature samples: %lld; at least %lld required.";
 "建议依据" = "Recommendation Basis";
+"符合控制条件的机型中，目前仅 Mac17,9 经过实机验证（型号标识符可在「系统信息」中查看），其余为测试版。后台助手在异常情况下会尝试交回系统自动控制。" = "Of the eligible models, only Mac17,9 has been tested on hardware so far (you can find the model identifier in System Information); the rest are in beta. The helper tries to return control to System Auto if it detects a problem.";
+"菜单栏面板的「快捷工具」菜单可直接取色、处理剪贴板、启动键盘清洁、锁屏等。退出全部应用或推出全部外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）需要确认，可点「更多工具…」前往日常工具页。" = "The menu bar panel’s Quick Tools menu can pick colors, process the clipboard, start Keyboard Cleaning, or lock the screen. Quitting all apps or ejecting external drives and disk images under /Volumes requires confirmation; network shares are excluded. Choose More Tools… to open Daily Tools.";
 "观测时长" = "Observed Duration";
 "有效温度样本" = "Valid Temperature Samples";
 "长期历史" = "Long-Term History";
@@ -2385,6 +2401,7 @@
 "更凉快" = "Cooler";
 "风扇晚一点转起来，负载时也压低转速；满速点保持在安全范围内。" = "Starts the fans later and keeps speeds lower under load, while keeping the full-speed point within safe limits.";
 "参考本机平时的温度和实测转速，兼顾安静和温度。" = "Uses this Mac’s typical temperatures and measured fan speeds to balance noise and temperature.";
+"没有可推出的外置磁盘或磁盘映像。" = "No ejectable external disks or disk images.";
 "风扇早一点转起来，负载时转得更快，换取更低的温度。" = "Starts the fans earlier and runs them faster under load for lower temperatures.";
 "读不到风扇，无法校准。" = "Can’t read any fans, so calibration can’t start.";
 "当前读不到风扇转速范围，暂时无法校准。" = "Fan speed ranges can’t be read right now, so calibration can’t start.";
@@ -2431,3 +2448,14 @@
 "充电状态暂不可读，系统估算剩余时间 %@" = "Charging status unavailable; estimated time remaining: %@";
 "充电状态暂不可读" = "Charging status unavailable";
 "点按查看内容" = "Click to view contents";
+"采样通常只留在内存中。默认关闭的长期历史仅在你开启后把汇总读数保存在本机；可在「设置 › 读数与历史」中停止保存或将已有历史移入废纸篓。启用小组件时，最近的读数、模式摘要和短期温度历史另存于本机共享容器。主动导出的 CSV 写入你选择的位置。" = "Samples normally stay in memory. Long-term history is off by default and saves aggregated readings on this Mac only when you enable it. In Settings › Readings & History, you can stop saving or move existing history to the Trash. When widgets are enabled, recent readings, mode summaries, and short-term temperature history are saved separately in a local shared container. CSV files are written only to the location you choose when exporting.";
+"风扇控制因异常交回系统自动" = "Fan control returns to System Auto after an abnormal condition.";
+"风扇控制失败" = "Fan control failed.";
+"风扇目标转速：%@" = "Fan target RPM: %@";
+"默认未设置；在「设置 › 快捷键 › 全局快捷键」中录制。注册后可在其他应用使用，无需辅助功能权限。风扇快捷键仅在折扇开启时生效。" = "Unassigned by default; record them in Settings › Shortcuts › Global Shortcuts. Once registered, they work in other apps without Accessibility access. Fan shortcuts work only while Fan Control is on.";
+"温度与风扇正常，无需处理" = "Temperatures and fans are normal.";
+"合盖、从菜单选择睡眠或电量过低时仍可能睡眠。" = "The Mac may still sleep when you close the lid, choose Sleep from the menu, or run low on battery.";
+"只隐藏桌面项目，不移动文件；停止、到时或退出清晏时恢复原设置。" = "Only desktop items are hidden; files are not moved. The original setting is restored when you stop the tool, its timer expires, or Halcyon quits.";
+"暂时屏蔽键盘按键；鼠标仍可用，点「停止」可提前结束，到时或退出清晏时自动解除。" = "Temporarily blocks keystrokes; the mouse still works, and you can click Stop to end it early. It also ends when the timer expires or Halcyon quits.";
+"持续工具在停止、到时或退出清晏时恢复原状；即时操作不会自动撤销，剪贴板改动可在 2 分钟内撤销。" = "Temporary tools restore the original settings when stopped, when their timer runs out, or when Halcyon quits. Quick actions are not undone automatically; clipboard changes can be undone for 2 minutes.";
+"已显示 %lld 个持续读取的键；完整列表尚未读取。" = "Showing %lld keys that are read continuously; the full list hasn’t been read yet.";

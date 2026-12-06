@@ -34,6 +34,8 @@ struct HelpContentTests {
         ("仅系统", "everyday-awake-desktop"),
         ("已使用的交换", "readings-memory"),
         ("容量保持率", "readings-battery-health"),
+        ("读数与历史", "readings-primary-temperature"),
+        ("/Volumes", "everyday-instant-actions"),
     ])
     func searchFindsAnswersByTheirRealTerms(query: String, questionID: String) {
         let results = HelpResults(content, query: query, enabledModules: allModules)
@@ -121,6 +123,8 @@ struct HelpContentTests {
                 item.keyEquivalentModifierMask.contains(flag) ? symbol : nil
             }.joined() + item.keyEquivalent.uppercased()
         }
+        let helpShortcut = content.shortcuts.first { $0.id == "page-help" }
+        #expect(helpShortcut?.combinations == [["⌘", "?"]])
         let helpKeys = content.shortcuts.filter {
             switch $0.group {
             case .pages, .window, .editing: true
@@ -133,6 +137,39 @@ struct HelpContentTests {
     @Test func diskQueryShowsWarningsInStatusOrder() {
         let results = HelpResults(content, query: "磁盘", enabledModules: allModules)
         #expect(results.statusWords.map(\.level) == [.attention, .elevated])
+    }
+
+    @Test func statusWordHelpDocumentsMissingReadingsAndFanControlStates() throws {
+        let attention = try #require(content.statusWords.first { $0.level == .attention })
+        let elevated = try #require(content.statusWords.first { $0.level == .elevated })
+
+        #expect(attention.signals.contains {
+            $0.contains("系统热压力未知") && $0.contains("固定芯片温度") && $0.contains("微澜")
+        })
+        #expect(attention.signals.contains("风扇控制因异常交回系统自动"))
+        #expect(attention.signals.contains("固定芯片温度持续高于 80 °C 达 1 分钟"))
+        #expect(elevated.signals.contains("风扇控制失败"))
+        #expect(elevated.signals.contains("固定芯片温度持续达到 95 °C 达 5 秒"))
+    }
+
+    @Test func readingsSettingsHelpUsesUpdatedCategory() throws {
+        let reading = try #require(content.readings.first { $0.id == "temperature" })
+        let question = try #require(content.questions.first { $0.id == "readings-primary-temperature" })
+        let answer = question.answer.joined(separator: " ")
+        #expect(reading.detail.contains("设置 › 读数与历史"))
+        #expect(answer.contains("设置 › 读数与历史"))
+        #expect(answer.contains("温度单位"))
+        #expect(answer.contains("采样间隔"))
+        #expect(answer.contains("历史长度"))
+    }
+
+    @Test func diskEjectionHelpDocumentsSupportedTargets() throws {
+        let question = try #require(content.questions.first { $0.id == "everyday-instant-actions" })
+        let answer = question.answer.joined(separator: " ")
+        #expect(answer.contains("外置磁盘"))
+        #expect(answer.contains("/Volumes"))
+        #expect(answer.contains("磁盘映像"))
+        #expect(answer.contains("网络共享"))
     }
 
     @Test func versionDisplayDoesNotInventMissingValues() {

@@ -113,7 +113,7 @@ struct HelpShortcut: Identifiable, Sendable {
             case .menuBarItems:
                 String(localized: "在「设置 › 菜单栏 › 菜单栏项目」列表中使用。")
             case .global:
-                String(localized: "默认全部关闭。在「设置 › 快捷键 › 全局快捷键」中录制；注册成功后可在其他应用中使用，无需辅助功能权限。折扇关闭时，风扇快捷键不生效。")
+                String(localized: "默认未设置；在「设置 › 快捷键 › 全局快捷键」中录制。注册后可在其他应用使用，无需辅助功能权限。风扇快捷键仅在折扇开启时生效。")
             }
         }
     }
@@ -306,20 +306,23 @@ struct HelpContent: Sendable {
                 level: .attention, title: String(localized: "微澜"),
                 summary: String(localized: "有信号值得留意"),
                 signals: [
+                    String(localized: "风扇控制因异常交回系统自动"),
                     String(localized: "系统热压力为轻度"),
                     String(localized: "内存压力为警告"),
                     String(localized: "磁盘剩余空间为 5% 至不足 15%"),
                     String(localized: "处理器占用持续高于 30% 达 5 分钟"),
-                    String(localized: "温度持续高于 80 °C 达 1 分钟"),
+                    String(localized: "固定芯片温度持续高于 80 °C 达 1 分钟"),
+                    String(localized: "系统热压力未知或固定芯片温度暂不可用，且无其他已知异常时显示「微澜」，并说明缺测项"),
                 ]),
             HelpStatusWord(
                 level: .elevated, title: String(localized: "风起"),
                 summary: String(localized: "需要尽快处理"),
                 signals: [
                     String(localized: "系统热压力为严重或危急"),
+                    String(localized: "风扇控制失败"),
                     String(localized: "内存压力为严重"),
                     String(localized: "磁盘剩余空间低于 5%"),
-                    String(localized: "温度持续达到 95 °C 达 5 秒"),
+                    String(localized: "固定芯片温度持续达到 95 °C 达 5 秒"),
                 ]),
         ]
     }
@@ -329,7 +332,7 @@ struct HelpContent: Sendable {
         [
             HelpReading(
                 id: "temperature", symbol: "thermometer.medium", title: String(localized: "主温度"),
-                detail: String(localized: "清晏用于监测的温度读数，可在「设置 › 温度与历史」更改来源。它与系统热压力、风扇转速是不同的量。")),
+                detail: String(localized: "清晏用于监测的温度读数，可在「设置 › 读数与历史」更改来源。它与系统热压力、风扇转速是不同的量。")),
             HelpReading(
                 id: "pressure", symbol: "gauge.with.dots.needle.33percent",
                 title: String(localized: "系统热压力"),
@@ -366,7 +369,7 @@ struct HelpContent: Sendable {
                 summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看，也可按应用或类别浏览。选中的项目默认移入废纸篓。")),
             HelpModuleGuide(
                 page: .dailyTools,
-                summary: String(localized: "保持唤醒、临时隐藏桌面图标、键盘清洁；也可取色、转换或识别剪贴板内容、清空剪贴板、请求退出应用，以及锁屏、让显示器睡眠或推出外置磁盘。")),
+                summary: String(localized: "保持唤醒、临时隐藏桌面图标和键盘清洁；也可取色、处理剪贴板、锁屏、让显示器睡眠、请求退出应用，或推出外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）。")),
         ]
     }
 
@@ -388,14 +391,14 @@ struct HelpContent: Sendable {
                 id: "readings-primary-temperature", topic: .readings,
                 question: String(localized: "怎样更改主温度来源？"),
                 answer: [
-                    String(localized: "在「设置 › 温度与历史 › 主温度来源」中选择。默认是「芯片最高温度」，也可选择 CPU 平均温度、CPU 最高温度或所有部位最高温度。"),
+                    String(localized: "在「设置 › 读数与历史 › 主温度来源」中选择。默认是「芯片最高温度」，也可选择 CPU 平均温度、CPU 最高温度或所有部位最高温度。温度单位、采样间隔和历史长度也在「设置 › 读数与历史」中设置。"),
                     String(localized: "在「散热」页的「散热概况」可查看所选来源、实际读数来源与传感器键（如有）。更改来源不影响 macOS 自动调速或折扇的风扇曲线。状态词、高温提醒和高温辅助仍使用固定芯片读数。"),
                 ]),
             HelpQuestion(
                 id: "readings-long-history", topic: .readings,
                 question: String(localized: "怎样查看更早的温度历史？"),
                 answer: [
-                    String(localized: "在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 温度与历史」打开「保存长期历史」；默认关闭。"),
+                    String(localized: "在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 读数与历史」打开「保存长期历史」；默认关闭。"),
                     String(localized: "长期历史只在本机保存汇总，最多可查看 365 天。单个传感器的原始采样只留在内存，退出后清除。"),
                     String(localized: "关闭后不再写入或显示归档，但不会删除已有文件。要清除，可在同一设置页将已保存的历史移入废纸篓。"),
                 ]),
@@ -497,7 +500,7 @@ struct HelpContent: Sendable {
                 question: String(localized: "如何从菜单栏或概览管理日常工具？"),
                 answer: [
                     String(localized: "菜单栏面板可直接开始或停止保持唤醒。工具生效时，面板会显示当前工具；限时工具还会显示剩余时间。点「停止」可结束当前显示的工具。"),
-                    String(localized: "菜单栏面板的「快捷工具」菜单可直接取色、处理剪贴板、启动键盘清洁、锁屏等。退出全部应用或推出全部外置磁盘需要确认，可点「更多工具…」前往日常工具页。"),
+                    String(localized: "菜单栏面板的「快捷工具」菜单可直接取色、处理剪贴板、启动键盘清洁、锁屏等。退出全部应用或推出全部外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）需要确认，可点「更多工具…」前往日常工具页。"),
                     String(localized: "有工具生效时，概览页会显示提示卡片；可从卡片停止当前工具，或打开日常工具页。"),
                     String(localized: "在「快捷指令」App 中可使用「开始保持唤醒」「停止保持唤醒」和「获取保持唤醒状态」。"),
                     String(localized: "在「设置」中关闭日常工具模块前，清晏会先尝试恢复所有生效中的工具；确认恢复后才会关闭模块。"),
@@ -510,7 +513,7 @@ struct HelpContent: Sendable {
                     String(localized: "剪贴板转纯文本会移除格式；识别图片文字会在本机识别剪贴板图片或拷贝的图片文件，不上传；也可清空剪贴板。"),
                     String(localized: "可在操作结果旁或「快捷工具」中撤销最近一次剪贴板改动。撤销备份只保留在内存中，最多 2 分钟；剪贴板出现新内容后不能撤销。标为隐藏或临时的内容不留备份。"),
                     String(localized: "「退出全部应用」只会请求确认列表里的普通应用正常退出，不包括清晏、访达或系统目录下的应用。清晏不会强制退出；是否提示保存由各应用决定。"),
-                    String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
+                    String(localized: "将逐个尝试正常推出外置磁盘与 /Volumes 下的磁盘映像；不包括网络共享，也不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"),
                 ]),
             HelpQuestion(
                 id: "everyday-permissions", topic: .everyday,
@@ -579,7 +582,7 @@ struct HelpContent: Sendable {
         shortcuts += [
             HelpShortcut(
                 id: "page-help", group: .pages, title: SidebarPage.help.title,
-                combinations: [["⌘", "8"], ["⌘", "?"]]),
+                combinations: [["⌘", "?"]]),
             HelpShortcut(
                 id: "page-settings", group: .pages, title: SidebarPage.settings.title,
                 combinations: [["⌘", ","]]),

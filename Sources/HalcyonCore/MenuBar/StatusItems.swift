@@ -192,9 +192,22 @@ package struct StatusItemsPresentation: Equatable {
         package var value: String { label + reading }
     }
 
+    /// A cache boundary for measured status-item widths. Readings may change inside this context;
+    /// changing the selected items or their formatting starts a fresh reservation.
+    package struct ReservationContext: Equatable {
+        package let items: [StatusItemsConfiguration.Item]
+        package let layout: StatusItemsConfiguration.Layout
+        package let showIcons: Bool
+        package let showUnits: Bool
+        package let unit: TemperatureUnit
+        package let localeIdentifier: String
+        package let languageIdentifier: String?
+    }
+
     package let lines: [[Part]]
     package let showIcons: Bool
     package fileprivate(set) var fanRatings: FanRatings?
+    package let reservationContext: ReservationContext?
     package var text: String {
         lines.map { $0.map(\.value).joined(separator: "  ") }.joined(separator: "\n")
     }
@@ -202,14 +215,19 @@ package struct StatusItemsPresentation: Equatable {
         lines.joined().lazy.map(\.accessibilityValue).joined(separator: ", ")
     }
 
-    package init(lines: [[Part]], showIcons: Bool) {
+    package init(
+        lines: [[Part]], showIcons: Bool, reservationContext: ReservationContext? = nil
+    ) {
         self.lines = lines
         self.showIcons = showIcons
+        self.reservationContext = reservationContext
     }
 
     /// Fan inventory changes can update cached width reservations without changing the image.
     package func hasSameImageContent(as other: Self) -> Bool {
-        guard showIcons == other.showIcons, lines.count == other.lines.count else { return false }
+        guard showIcons == other.showIcons, reservationContext == other.reservationContext,
+            lines.count == other.lines.count
+        else { return false }
         for (line, otherLine) in zip(lines, other.lines) {
             guard line.count == otherLine.count else { return false }
             for (part, otherPart) in zip(line, otherLine) {
@@ -258,7 +276,13 @@ package enum StatusItemsText {
         } else {
             lines = [parts]
         }
-        var presentation = StatusItemsPresentation(lines: lines, showIcons: configuration.showIcons)
+        var presentation = StatusItemsPresentation(
+            lines: lines, showIcons: configuration.showIcons,
+            reservationContext: .init(
+                items: configuration.items, layout: configuration.layout,
+                showIcons: configuration.showIcons, showUnits: configuration.showUnits,
+                unit: unit, localeIdentifier: locale.identifier,
+                languageIdentifier: language?.identifier))
         presentation.fanRatings = ratings
         return presentation
     }
@@ -425,9 +449,17 @@ package enum StatusItemsText {
             accessibleValue = withUnit(number, rateUnit, show: true)
             reservation = networkReservation(showUnits: showUnits, locale: locale)
         }
+        let spokenValue: String
+        if accessibleValue == DisplayFormat.unavailable {
+            var resource = LocalizedStringResource("暂无读数")
+            if let language { resource.locale = language }
+            spokenValue = String(localized: resource)
+        } else {
+            spokenValue = accessibleValue
+        }
         return StatusItemsPresentation.Part(
             symbol: item.kind.symbol, label: label, reading: reading, reservation: reservation,
-            accessibilityValue: name + " " + accessibleValue)
+            accessibilityValue: name + " " + spokenValue)
     }
 
     private static func validRPM(_ value: Double?) -> Double? {

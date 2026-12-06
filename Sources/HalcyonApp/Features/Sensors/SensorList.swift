@@ -300,8 +300,10 @@ struct RawSensorsGroup: View {
     private func statusMessage(for state: RawSMCReadState, hasNoSearchMatches: Bool) -> String {
         if hasNoSearchMatches { return String(localized: "没有匹配的原始键。") }
         return switch state {
-        case .notRequested:
+        case .notRequested where sensors.isEmpty:
             String(localized: "尚未读取 SMC 原始温度键。")
+        case .notRequested:
+            String(localized: "已显示 \(sensors.count) 个持续读取的键；完整列表尚未读取。")
         case .reading:
             String(localized: "正在读取 SMC 原始温度键…")
         case .completed where sensors.isEmpty:

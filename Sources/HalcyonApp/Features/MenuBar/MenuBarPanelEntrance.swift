@@ -57,14 +57,12 @@ struct PanelGlowEntrance: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surfaceIsActive) private var surfaceIsActive
     let statusAssessmentUpdates: SampledValue<StatusWordAssessment?>
-    let snapshotUpdates: SampledValue<HardwareSnapshot?>
     let appearanceID: Int
     @State private var visible = false
 
     var body: some View {
         PanelStatusGlow(
             statusAssessmentUpdates: statusAssessmentUpdates,
-            snapshotUpdates: snapshotUpdates,
             height: 240)
             .opacity(visible ? 1 : 0)
             .onAppear {

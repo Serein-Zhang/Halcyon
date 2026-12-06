@@ -41,10 +41,11 @@ struct OnboardingView: View {
                         .transition(DesignTokens.Motion.pageTransition(reduceMotion: reduceMotion))
                 }
                 .padding(.horizontal, DesignTokens.Spacing.pagePadding)
-                .padding(.vertical, 28)
+                .padding(.vertical, step == 3 ? 10 : 28)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .scrollIndicators(.visible)
             HairlineDivider()
             footer
         }
@@ -62,10 +63,11 @@ struct OnboardingView: View {
             Button("跳过引导", action: finish)
                 .buttonStyle(QuietButtonStyle())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .keyboardShortcut(.cancelAction)
             HStack(spacing: DesignTokens.Spacing.x2) {
                 ForEach(0..<Self.stepCount, id: \.self) { index in
                     Capsule()
-                        .fill(index == step ? DesignTokens.Colors.accent : DesignTokens.Colors.hairline)
+                        .fill(index == step ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
                         .frame(width: index == step ? 20 : 6, height: 6)
                 }
             }
@@ -92,7 +94,7 @@ struct OnboardingView: View {
     }
 
     @ViewBuilder private var content: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+        VStack(alignment: .leading, spacing: step == 3 ? DesignTokens.Spacing.x2 : DesignTokens.Spacing.x4) {
             switch step {
             case 0:
                 heading(title(of: 0), symbol: "waveform.path")
@@ -130,7 +132,7 @@ struct OnboardingView: View {
                     .font(DesignTokens.TypeSize.bodyFont)
                 Text("监测免费。首次请求非自动风扇模式时开始 14 天试用，试用结束后可在「设置 › 折扇 › 清晏 Pro」输入许可证，以继续使用风扇控制。")
                     .font(DesignTokens.TypeSize.bodyFont)
-                note("符合控制条件的机型中，仅 Mac17,9 经实机验证，其余为测试版。后台助手会在异常情况下尝试交回系统自动控制。", symbol: "info.circle")
+                note("符合控制条件的机型中，目前仅 Mac17,9 经过实机验证（型号标识符可在「系统信息」中查看），其余为测试版。后台助手在异常情况下会尝试交回系统自动控制。", symbol: "info.circle")
             case 2:
                 heading(title(of: 2), symbol: "menubar.rectangle")
                 Text("到「设置 › 菜单栏 › 菜单栏项目」选择要显示的读数，到「设置 › 快捷键 › 全局快捷键」录制快捷键。")
@@ -138,7 +140,7 @@ struct OnboardingView: View {
                 launchAtLoginCard
             case 3:
                 heading(title(of: 3), symbol: "lock.shield")
-                Text("下面几项权限都是可选的，不给也能正常使用清晏，只是少了对应的功能。清晏不会自行请求；点「打开系统设置」后，由你在系统设置里决定是否允许。")
+                Text("以下权限均为可选；不授权也能使用清晏，只会缺少对应功能。清晏不会自行请求权限；需由你在系统设置中明确允许。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 SystemPermissionsList()
                     .padding(.horizontal, DesignTokens.Spacing.cardPadding)
@@ -146,7 +148,7 @@ struct OnboardingView: View {
                     .background(
                         DesignTokens.Colors.surface,
                         in: RoundedRectangle(cornerRadius: DesignTokens.Corner.card, style: .continuous))
-                note("如果系统设置的列表里没有清晏，点「+」选择清晏，或把访达中已选中的清晏拖进列表。以后可在「设置 › 权限」中查看和更改。", symbol: "info.circle")
+                note("若系统设置列表中没有清晏，可点「+」选择它，或从访达拖入清晏。之后可在「设置 › 权限」查看和更改。", symbol: "info.circle")
             default:
                 heading(title(of: 4), symbol: "hand.raised")
                 Text("清晏不收集或上传你的硬件读数、许可证或个人数据。")
@@ -175,6 +177,7 @@ struct OnboardingView: View {
                 )
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .tint(DesignTokens.Colors.accentFill)
                 .controlSize(.small)
             }
             Text(launchAtLogin.statusText)

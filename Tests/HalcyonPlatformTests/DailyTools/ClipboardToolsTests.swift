@@ -295,7 +295,7 @@ import Testing
         protectedItem.setData(Data(), forType: marker)
         #expect(clearPasteboard.writeObjects([protectedItem]))
         let clearTools = ClipboardTools(pasteboard: clearPasteboard)
-        #expect(try clearTools.clearClipboard() == .clipboard(.cleared))
+        #expect(try clearTools.clearClipboard() == .clipboard(.clearedWithoutBackup))
         #expect(clearPasteboard.pasteboardItems?.isEmpty != false)
         #expect(
             clearTools.availability(for: .undoClipboardChange)

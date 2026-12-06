@@ -22,6 +22,16 @@ extension DailyTool {
             String(localized: "暂时屏蔽键盘按键，时长可选 10 秒到 10 分钟；鼠标仍可操作，随时可点「停止」。到时自动解除，退出清晏时立即结束。")
         }
     }
+    var compactHint: String {
+        switch self {
+        case .keepAwake:
+            String(localized: "合盖、从菜单选择睡眠或电量过低时仍可能睡眠。")
+        case .hideDesktopIcons:
+            String(localized: "只隐藏桌面项目，不移动文件；停止、到时或退出清晏时恢复原设置。")
+        case .cleanKeyboard:
+            String(localized: "暂时屏蔽键盘按键；鼠标仍可用，点「停止」可提前结束，到时或退出清晏时自动解除。")
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -84,7 +94,6 @@ struct DailyToolsContent: View {
     @State private var awakeDuration: KeepAwakeDuration = .oneHour
     @State private var desktopDuration: KeepAwakeDuration = .oneHour
     @State private var confirmation: DailyToolsConfirmation?
-    @State private var quittableApplications: [DailyQuittableApplication] = []
     @AppStorage(DailyToolsPreferences.keyboardCleaningSecondsKey)
     private var keyboardCleaningSeconds = KeyboardCleaningDuration.standard
     @FocusState private var focusedTool: DailyTool?
@@ -103,15 +112,48 @@ struct DailyToolsContent: View {
         DailyTool.allCases.contains(where: isObservedActive)
     }
 
+    private var repeatedUnavailableReasons: [String] {
+        var reasons: [String] = []
+        if model.observationError == nil {
+            reasons.append(contentsOf: DailyTool.allCases.compactMap { tool in
+                guard case .unavailable(let reason, nil)? = model.states[tool] else { return nil }
+                return reason
+            })
+        }
+        for action in DailyToolsActionGroup.allCases.flatMap(\.actions) {
+            if case .unavailable(let reason, nil) = actionAvailability(action) {
+                reasons.append(reason)
+            }
+        }
+        var counts: [String: Int] = [:]
+        for reason in reasons { counts[reason, default: 0] += 1 }
+        var seen = Set<String>()
+        return reasons.filter { counts[$0, default: 0] > 1 && seen.insert($0).inserted }
+    }
+
+    private var pageStatusWarnings: [String] {
+        var warnings: [String] = []
+        if let observationError = model.observationError {
+            warnings.append(observationError)
+        } else if model.states.isEmpty, service.availability != .ready {
+            warnings.append(service.availability.statusDetail)
+        }
+        for reason in repeatedUnavailableReasons where !warnings.contains(reason) {
+            warnings.append(reason)
+        }
+        return warnings
+    }
+
+
     var body: some View {
         ScrollView {
             PageScaffold(
                 title: String(localized: "日常工具"),
-                subtitle: String(localized: "临时调整，以实际回读为准。")
+                subtitle: String(localized: "持续工具在停止、到时或退出清晏时恢复原状；即时操作不会自动撤销，剪贴板改动可在 2 分钟内撤销。")
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    if let error = model.observationError {
-                        Label(error, systemImage: "exclamationmark.triangle")
+                    ForEach(pageStatusWarnings, id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle")
                             .font(DesignTokens.TypeSize.bodyFont)
                             .foregroundStyle(DesignTokens.Colors.statusAttention)
                             .fixedSize(horizontal: false, vertical: true)
@@ -133,10 +175,6 @@ struct DailyToolsContent: View {
                     ForEach(DailyToolsActionGroup.allCases) { group in
                         actionSection(group)
                     }
-                    Text(String(localized: "持续工具在结束、到时或退出清晏时恢复；即时操作中剪贴板改动可在 2 分钟内撤销，其余不会自动撤销。"))
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: DesignTokens.Layout.formMaxWidth, alignment: .leading)
             }
@@ -153,16 +191,16 @@ struct DailyToolsContent: View {
                             DailyToolActionRequest(.ejectExternalDisks), service: service)
                     },
                     cancel: { confirmation = nil })
-            case .quitApplications:
+            case .quitApplications(let applications):
                 DailyToolsQuitConfirmation(
-                    applications: quittableApplications,
-                    canConfirm: !quittableApplications.isEmpty
+                    applications: applications,
+                    canConfirm: !applications.isEmpty
                         && isActionAvailable(.quitApplications) && model.pendingAction == nil,
                     confirm: {
                         confirmation = nil
                         model.perform(
                             DailyToolActionRequest(
-                                .quitApplications, confirmedApplications: quittableApplications),
+                                .quitApplications, confirmedApplications: applications),
                             service: service)
                     },
                     cancel: { confirmation = nil })
@@ -184,16 +222,16 @@ struct DailyToolsContent: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(statusTitle(tool))
             }
+            .help(tool.detail)
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 if isObservedActive(tool),
                     case .active(let effect, let until)? = model.states[tool]
                 {
                     activeReadout(tool, effect: effect, until: until)
                 }
-
-                Text(tool.detail)
-                    .font(DesignTokens.TypeSize.bodyFont)
+                Text(tool.compactHint)
+                    .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -244,7 +282,8 @@ struct DailyToolsContent: View {
                     .accessibilityValue(statusTitle(tool))
                     .accessibilityHint(
                         model.pendingTools.contains(tool)
-                            ? String(localized: "请求正在处理，请等待实际回读。") : "")
+                            ? String(localized: "请求正在处理，请等待实际回读。") + " " + tool.detail
+                            : tool.detail)
                 }
             }
         }
@@ -358,14 +397,15 @@ struct DailyToolsContent: View {
     }
 
     private func stateDetail(_ tool: DailyTool) -> String? {
-        if model.observationError != nil {
-            return String(localized: "回读已中断，当前状态未知。")
-        }
+        if model.observationError != nil { return nil }
         guard let state = model.states[tool] else {
-            return service.availability == .ready ? nil : service.availability.statusDetail
+            guard service.availability != .ready else { return nil }
+            let reason = service.availability.statusDetail
+            return pageStatusWarnings.contains(reason) ? nil : reason
         }
         switch state {
-        case .unavailable(let reason, _): return reason
+        case .unavailable(let reason, let permission):
+            return permission == nil && pageStatusWarnings.contains(reason) ? nil : reason
         case .failed(let message, _): return String(localized: "操作失败：\(message)")
         case .inactive, .active: return nil
         }
@@ -424,8 +464,7 @@ struct DailyToolsContent: View {
                         case .ejectExternalDisks:
                             confirmation = .eject
                         case .quitApplications:
-                            quittableApplications = DailyQuittableApplications.current()
-                            confirmation = .quitApplications
+                            confirmation = .quitApplications(DailyQuittableApplications.current())
                         default:
                             break
                         }
@@ -470,10 +509,12 @@ struct DailyToolsContent: View {
     @ViewBuilder
     private func actionFeedback(_ action: DailyToolAction) -> some View {
         if case .unavailable(let reason, let permission) = actionAvailability(action) {
-            Label(reason, systemImage: "exclamationmark.circle")
-                .font(DesignTokens.TypeSize.bodyFont)
-                .foregroundStyle(DesignTokens.Colors.statusAttention)
-                .fixedSize(horizontal: false, vertical: true)
+            if permission != nil || !pageStatusWarnings.contains(reason) {
+                Label(reason, systemImage: "exclamationmark.circle")
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let permission, action != .lockScreen || permission == .accessibility {
                 permissionLink(permission)
             }
@@ -492,7 +533,7 @@ struct DailyToolsContent: View {
         } else if let result = actionResultForDisplay(action) {
             if canUndoClipboardChange(for: action, result: result) {
                 HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
-                    actionResult(result)
+                    actionResult(result, for: action)
                         .transition(.opacity.combined(with: .offset(y: -4)))
                     Spacer(minLength: 0)
                     Button {
@@ -512,7 +553,7 @@ struct DailyToolsContent: View {
                 }
                 .transition(.opacity.combined(with: .offset(y: -4)))
             } else {
-                actionResult(result)
+                actionResult(result, for: action)
                     .transition(.opacity.combined(with: .offset(y: -4)))
             }
         }
@@ -541,13 +582,18 @@ struct DailyToolsContent: View {
         guard action == model.lastClipboardAction,
             actionAvailability(.undoClipboardChange) == .ready
         else { return false }
+        if case .clipboard(.clearedWithoutBackup) = result { return false }
         if case .clipboard = result { return true }
         return false
     }
 
     @ViewBuilder
-    private func actionResult(_ result: DailyToolActionResult) -> some View {
+    private func actionResult(_ result: DailyToolActionResult, for action: DailyToolAction) -> some View {
         switch result {
+        case .completed where action == .sleepDisplay || action == .startScreenSaver:
+            Text(String(localized: "已请求"))
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
         case .completed:
             Text(String(localized: "请求已完成。"))
                 .font(DesignTokens.TypeSize.metadataFont)
@@ -558,7 +604,7 @@ struct DailyToolsContent: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
         case .ejectedExternalDisks(let disks):
             if disks.isEmpty {
-                Text(String(localized: "没有可推出的外置磁盘。"))
+                Text(String(localized: "没有可推出的外置磁盘或磁盘映像。"))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             } else {
@@ -584,7 +630,7 @@ struct DailyToolsContent: View {
                         .frame(width: 14, height: 14)
                         .accessibilityHidden(true)
                     Text(hex)
-                        .font(.system(size: 13, design: .monospaced))
+                        .font(DesignTokens.TypeSize.bodyFont.monospaced())
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Text(String(localized: "已复制"))
                         .font(DesignTokens.TypeSize.bodyFont)
@@ -602,6 +648,12 @@ struct DailyToolsContent: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             case .cleared:
                 Text(String(localized: "剪贴板已清空。"))
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            case .clearedWithoutBackup:
+                Text(
+                    model.actionFeedbacks[action]
+                        ?? String(localized: "已清空；敏感内容不保留备份，无法撤销。"))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
@@ -664,11 +716,16 @@ struct DailyToolsContent: View {
         .accessibilityHint(String(localized: "打开系统设置，不会自动请求权限。"))
     }
 }
-private enum DailyToolsConfirmation: String, Identifiable {
+enum DailyToolsConfirmation: Identifiable {
     case eject
-    case quitApplications
+    case quitApplications([DailyQuittableApplication])
 
-    var id: Self { self }
+    var id: String {
+        switch self {
+        case .eject: return "eject"
+        case .quitApplications: return "quitApplications"
+        }
+    }
 }
 
 private struct DailyToolsCountdown: View {
@@ -699,11 +756,11 @@ private struct DailyToolsEjectConfirmation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
-            Text(String(localized: "推出全部外置磁盘？"))
-                .font(.system(size: 15, weight: .semibold))
+            Text(String(localized: "推出磁盘？"))
+                .font(DesignTokens.TypeSize.cardTitleFont)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Text(String(localized: "将逐个尝试正常推出外置物理磁盘，不会强制推出。正在使用的磁盘可能无法推出，结果会逐盘显示。"))
+            Text(String(localized: "将逐个尝试正常推出外置磁盘和 /Volumes 下已挂载的磁盘映像；不会强制推出，也不会推出网络共享。正在使用的磁盘可能无法推出，结果会逐盘显示。"))
                 .font(DesignTokens.TypeSize.bodyFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -712,7 +769,7 @@ private struct DailyToolsEjectConfirmation: View {
                 Button(String(localized: "取消"), action: cancel)
                     .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                Button(String(localized: "推出外置磁盘"), action: confirm)
+                Button(String(localized: "推出磁盘"), action: confirm)
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!canConfirm)
             }
@@ -734,7 +791,7 @@ private struct DailyToolsQuitConfirmation: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
             Text(String(localized: "退出全部应用？"))
-                .font(.system(size: 15, weight: .semibold))
+                .font(DesignTokens.TypeSize.cardTitleFont)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .accessibilityAddTraits(.isHeader)
             Text(String(localized: "请求确认列表中的应用正常退出；是否提示保存未保存内容取决于应用，不会强制退出。"))

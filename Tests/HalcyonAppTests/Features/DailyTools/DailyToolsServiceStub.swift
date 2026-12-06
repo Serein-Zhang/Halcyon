@@ -22,8 +22,11 @@ final class DailyToolsServiceStub: DailyToolsService {
     var performError: Error?
     var beforePerform: (@MainActor (DailyToolActionRequest) async -> Void)?
     var beforeDeactivation: (@MainActor (DailyTool) async -> Void)?
+    var performResult: DailyToolActionResult = .completed
+    var actionAvailabilityProvider: (@MainActor (DailyToolAction) -> DailyToolActionAvailability)?
     var updatesReadback = true
     private(set) var requests: [Request] = []
+    private var progress = DailyToolActionProgress()
     private var subscribers: [UUID: AsyncStream<[DailyTool: DailyToolState]>.Continuation] = [:]
 
     init(states: [DailyTool: DailyToolState] = [:], availability: ModuleBackendAvailability = .ready) {
@@ -43,8 +46,10 @@ final class DailyToolsServiceStub: DailyToolsService {
         return stream
     }
 
-    var actionProgress: DailyToolActionProgress { DailyToolActionProgress() }
-    func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability { .ready }
+    var actionProgress: DailyToolActionProgress { progress }
+    func actionAvailability(_ action: DailyToolAction) -> DailyToolActionAvailability {
+        actionAvailabilityProvider?(action) ?? .ready
+    }
 
     func activate(_ effect: DailyToolEffect, until: Date?) async throws {
         requests.append(.activate(effect, until))
@@ -62,8 +67,17 @@ final class DailyToolsServiceStub: DailyToolsService {
 
     func perform(_ request: DailyToolActionRequest) async throws -> DailyToolActionResult {
         requests.append(.perform(request))
+        progress.pending = request.action
+        progress.results[request.action] = nil
+        progress.errors[request.action] = nil
         await beforePerform?(request)
-        if let performError { throw performError }
-        return .completed
+        if let performError {
+            progress.pending = nil
+            progress.errors[request.action] = performError.localizedDescription
+            throw performError
+        }
+        progress.pending = nil
+        progress.results[request.action] = performResult
+        return performResult
     }
 }

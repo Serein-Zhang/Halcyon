@@ -71,9 +71,17 @@ struct MenuBarSnapshots {
         for variant in PanelVariant.allCases {
             let fixture = try await variant.fixture()
             defer { fixture.removeDefaults() }
+            if variant == .controllingCurve {
+                let language = try SnapshotLanguage.requested()
+                var curve = try #require(fixture.state.curves.first)
+                curve.name = language == .english
+                    ? "Quiet airflow under sustained CPU load"
+                    : "持续 CPU 负载下保持安静"
+                try #require(fixture.state.saveCurve(curve))
+            }
             for appearance in FanMenuBarAppearance.allCases {
                 try appearance.render(
-                    fixture.hosted(MenuBarPanel()),
+                    hostedPanel(fixture, variant: variant),
                     to: directory.appendingPathComponent(
                         "panel-\(variant.rawValue)-\(appearance.rawValue).png"))
             }
@@ -90,9 +98,29 @@ struct MenuBarSnapshots {
         }
     }
 
+    @MainActor
+    private func hostedPanel(_ fixture: FanMenuBarFixture, variant: PanelVariant) -> some View {
+        let model = AppModel(settings: .standard)
+        var enabledModules = Set(AppModule.allCases)
+        if variant == .moduleOff { enabledModules.remove(.fanControl) }
+        model.applyModules(enabledModules)
+        model.mainWindowVisible = true
+        model.mainWindowIsOpen = true
+        model.popoverVisible = true
+        if variant != .noSample {
+            let end = fixture.state.snapshot?.sampledAt ?? Date()
+            for index in 0..<90 {
+                model.record(FanMenuBarFixture.sample(
+                    fanCount: 4, at: end.addingTimeInterval(Double(index - 89) * 2), index: index))
+            }
+        }
+        model.observeFanControl(fixture.state)
+        return fixture.hosted(MenuBarPanel().environmentObject(model))
+    }
+
 
     @Test @MainActor
-    func panelHeightStaysConstantAcrossControlStates() async throws {
+    func panelHeightAllowsFailureDetailsToWrap() async throws {
         _ = NSApplication.shared
         // Each fixture establishes its own support from an inventory first. Skipping fan sampling
         // then retains that support while every panel receives the exact same telemetry.
@@ -106,7 +134,11 @@ struct MenuBarSnapshots {
             let fixture = try await variant.fixture()
             defer { fixture.removeDefaults() }
             let height = Self.panelHeight(fixture, sample: sample)
-            #expect(height == baseline, "\(variant.rawValue) must not resize the menu bar panel")
+            if variant == .failed || variant == .unsupported {
+                #expect(height >= baseline, "\(variant.rawValue) details must not be clipped by a fixed row height")
+            } else {
+                #expect(height == baseline, "\(variant.rawValue) must not resize the panel")
+            }
         }
     }
 
@@ -247,6 +279,8 @@ struct MenuBarSnapshots {
                 fanCount: 4, at: end.addingTimeInterval(Double(index - 89) * 2), index: index))
         }
         // Synchronous, real fixture readback: the renderer need not start tasks or await updates.
+        // An active surface would start observation and reset the tools to "reading" before the
+        // stub answers, so these images capture the tools section with the trend paused.
         return fixture.hosted(
             MenuBarPanel(dailyToolsInitialStates: variant == .reading ? nil : service.currentStates)
                 .environmentObject(model)

@@ -370,5 +370,6 @@ extension View {
         labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
+        .tint(DesignTokens.Colors.accentFill)
     }
 }
