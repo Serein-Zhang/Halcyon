@@ -86,15 +86,18 @@ package struct PowerReadings: Sendable, Equatable {
     package let adapterInputWatts: Double?
     package var battery: BatteryReadings?
     package var adapter: AdapterReadings?
+    package let batteryPresence: BatteryPresence
 
     package init(
         systemWatts: Double? = nil, adapterInputWatts: Double? = nil,
-        battery: BatteryReadings? = nil, adapter: AdapterReadings? = nil
+        battery: BatteryReadings? = nil, adapter: AdapterReadings? = nil,
+        batteryPresence: BatteryPresence? = nil
     ) {
         self.systemWatts = systemWatts
         self.adapterInputWatts = adapterInputWatts
         self.battery = battery
         self.adapter = adapter
+        self.batteryPresence = batteryPresence ?? (battery != nil ? .present : .unsampled)
     }
 }
 

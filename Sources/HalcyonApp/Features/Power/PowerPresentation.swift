@@ -54,9 +54,9 @@ enum BatteryPowerFlow: Equatable {
     case discharging(Double)
     /// Less than `idleThreshold` either way: the battery is neither charging nor discharging.
     case idle
-    /// A battery is installed but its power is unreadable.
+    /// Battery presence or power is unreadable.
     case unknown
-    /// No battery is installed (or none is reported).
+    /// No battery is installed.
     case absent
 
     static let idleThreshold = 0.1
@@ -95,8 +95,120 @@ struct PowerFlowPresentation: Equatable {
                 battery = .unknown
             }
         } else {
-            adapter = input.map { .watts($0) } ?? .notApplicable
-            battery = .absent
+            if let input {
+                adapter = .watts(input)
+            } else if power?.batteryPresence == .absent {
+                adapter = .notApplicable
+            } else {
+                adapter = .unknown
+            }
+            battery = power?.batteryPresence == .absent ? .absent : .unknown
+        }
+    }
+}
+/// Summary of valid power samples over a time window. Gaps beyond `maxGap` do not contribute.
+struct PowerWindowStats: Equatable {
+    let averageWatts: Double?
+    let peakWatts: Double?
+    let energyWattHours: Double?
+
+    init(points: [(date: Date, watts: Double?)], maxGap: TimeInterval = 10) {
+        self.init(points: points[...], maxGap: maxGap)
+    }
+
+    init<Points: Collection>(points: Points, maxGap: TimeInterval = 10)
+    where Points.Element == (date: Date, watts: Double?) {
+        var previousDate: Date?
+        var isOrdered = true
+        for point in points {
+            guard point.date.timeIntervalSinceReferenceDate.isFinite else { continue }
+            if let previousDate, point.date < previousDate {
+                isOrdered = false
+                break
+            }
+            previousDate = point.date
+        }
+        if isOrdered {
+            self.init(orderedPoints: points, maxGap: maxGap)
+        } else {
+            let sorted = points.sorted {
+                let left = $0.date.timeIntervalSinceReferenceDate
+                let right = $1.date.timeIntervalSinceReferenceDate
+                guard left.isFinite else { return false }
+                guard right.isFinite else { return true }
+                return left < right
+            }
+            self.init(orderedPoints: sorted, maxGap: maxGap)
+        }
+    }
+
+    private init<Points: Sequence>(orderedPoints: Points, maxGap: TimeInterval)
+    where Points.Element == (date: Date, watts: Double?) {
+        var previous: (date: Date, watts: Double)?
+        var peak: Double?
+        var sampleCount = 0
+        var sampleMean = 0.0
+        var energyWattSeconds = 0.0
+        var sampledSeconds = 0.0
+        for point in orderedPoints {
+            guard
+                point.date.timeIntervalSinceReferenceDate.isFinite,
+                let watts = point.watts, watts.isFinite, watts >= 0
+            else {
+                previous = nil
+                continue
+            }
+            sampleCount += 1
+            sampleMean += (watts - sampleMean) / Double(sampleCount)
+            peak = max(peak ?? watts, watts)
+            if let previous {
+                let interval = point.date.timeIntervalSince(previous.date)
+                if interval.isFinite, interval > 0, interval <= maxGap {
+                    energyWattSeconds += (previous.watts / 2 + watts / 2) * interval
+                    sampledSeconds += interval
+                }
+            }
+            previous = (date: point.date, watts: watts)
+        }
+
+        guard let peak else {
+            averageWatts = nil
+            peakWatts = nil
+            energyWattHours = nil
+            return
+        }
+        let roundedPeak = (peak * 10).rounded() / 10
+        peakWatts = roundedPeak.isFinite ? roundedPeak : nil
+
+        if sampledSeconds == 0 {
+            let roundedAverage = (sampleMean * 10).rounded() / 10
+            averageWatts = roundedAverage.isFinite ? roundedAverage : nil
+            energyWattHours = nil
+            return
+        }
+        guard sampledSeconds.isFinite, energyWattSeconds.isFinite else {
+            averageWatts = nil
+            energyWattHours = nil
+            return
+        }
+        let roundedAverage = (energyWattSeconds / sampledSeconds * 10).rounded() / 10
+        averageWatts = roundedAverage.isFinite ? roundedAverage : nil
+        let roundedEnergy = (energyWattSeconds / 3600 * 100).rounded() / 100
+        energyWattHours = roundedEnergy.isFinite ? roundedEnergy : nil
+    }
+}
+
+enum PowerSourceNote: Equatable {
+    case noBattery, batteryUnreadable, batteryNotSampled
+
+    var text: String {
+        switch self {
+        case .noBattery:
+            String(localized: "此 Mac 没有内置电池，由电源直接供电。")
+        case .batteryUnreadable:
+            String(localized: "暂时读不到电池信息，先只显示整机功耗。")
+        case .batteryNotSampled:
+            String(localized: "正在读取电池信息…")
         }
     }
 }
@@ -108,6 +220,8 @@ struct PowerHeroPresentation: Equatable {
     /// One sentence about charging and time left; nil without a battery.
     let statusSentence: String?
     let flow: PowerFlowPresentation
+    let sourceNote: PowerSourceNote?
+    let pauseHint: String?
 
     init(_ snapshot: HardwareSnapshot?) {
         let reading = snapshot?.power.battery
@@ -118,6 +232,21 @@ struct PowerHeroPresentation: Equatable {
                 externalConnected: reading?.externalConnected)
         }
         flow = PowerFlowPresentation(snapshot?.power)
+        if battery == nil, let snapshot {
+            switch snapshot.power.batteryPresence {
+            case .absent:
+                sourceNote = .noBattery
+            case .unreadable, .present:
+                sourceNote = .batteryUnreadable
+            case .unsampled:
+                sourceNote = .batteryNotSampled
+            }
+        } else {
+            sourceNote = nil
+        }
+        pauseHint = battery?.chargeStatus == .pluggedInNotCharging
+            ? String(localized: "macOS 会因「优化电池充电」或电池温度暂缓充电，条件合适后自动继续。")
+            : nil
     }
 
     /// `externalConnected` only qualifies the "full" sentence; it never decides the status.
@@ -137,7 +266,12 @@ struct PowerHeroPresentation: Equatable {
                 ? String(localized: "已充满，由外接电源供电")
                 : String(localized: "已充满")
         case .pluggedInNotCharging:
-            return String(localized: "已接通电源，暂未充电")
+            return String(localized: "已接通电源，充电已暂停")
+        case .pluggedInDischarging:
+            if let time {
+                return String(localized: "电源功率不足，电池正在补充供电，预计还可使用 \(time)")
+            }
+            return String(localized: "电源功率不足，电池正在补充供电")
         case .unknown:
             // The direction is unreadable, so the estimate is shown without saying what it means.
             if let time { return String(localized: "充电状态暂不可读，系统估算剩余时间 \(time)") }
@@ -174,6 +308,9 @@ enum BatteryHealthLevel: Equatable {
 struct BatteryHealthPresentation: Equatable {
     /// Full-charge ÷ design capacity × 100; may exceed 100 on a new battery.
     let healthPercent: Double?
+    /// The whole percent the card shows, rounded once from the raw ratio (94.51 → 95) rather than
+    /// from the 0.1-rounded band value, which would round 94.5 down to 94.
+    let displayedHealthPercent: Double?
     let level: BatteryHealthLevel
     /// Full-charge ÷ design capacity clamped to 0…1 for the capacity bar; nil when unknown.
     let capacityFraction: Double?
@@ -186,9 +323,9 @@ struct BatteryHealthPresentation: Equatable {
 
     // Values are rounded near display precision so the card redraws only on visible change.
     init(battery: BatteryReadings?, sensors: [TemperatureSensor]) {
-        let health = battery?.healthPercent.flatMap {
-            $0.isFinite && $0 > 0 ? ($0 * 10).rounded() / 10 : nil
-        }
+        let rawHealth = battery?.healthPercent.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let health = rawHealth.map { ($0 * 10).rounded() / 10 }
+        displayedHealthPercent = rawHealth.map { $0.rounded() }
         healthPercent = health
         level = BatteryHealthLevel(healthPercent: health)
         capacityFraction = health.map { min(1, $0 / 100) }

@@ -1,6 +1,34 @@
 import CoreFoundation
 import Foundation
 
+package enum BatteryPresence: Sendable, Equatable {
+    case present
+    case absent
+    case unreadable
+    case unsampled
+}
+
+package struct BatteryServiceReading: Equatable, Sendable {
+    package let presence: BatteryPresence
+    package let battery: BatteryReadings?
+    package let adapter: AdapterReadings?
+
+    package static func read(serviceFound: Bool, properties: [String: Any]?) -> BatteryServiceReading {
+        guard serviceFound else {
+            return BatteryServiceReading(presence: .absent, battery: nil, adapter: nil)
+        }
+        guard let properties else {
+            return BatteryServiceReading(presence: .unreadable, battery: nil, adapter: nil)
+        }
+        guard powerBool(properties["BatteryInstalled"]) != false else {
+            return BatteryServiceReading(presence: .absent, battery: nil, adapter: nil)
+        }
+        return BatteryServiceReading(
+            presence: .present, battery: BatteryReadings.parse(properties),
+            adapter: AdapterReadings.parse(properties))
+    }
+}
+
 package struct BatteryReadings: Equatable, Sendable {
     package var chargePercent: Double?
     package var isCharging: Bool?
@@ -15,6 +43,7 @@ package struct BatteryReadings: Equatable, Sendable {
     package var watts: Double?
     package var timeRemainingMinutes: Int?
     package var notChargingReason: Int?
+    package var atCriticalLevel: Bool? = nil
 
     package static func parse(_ properties: [String: Any]) -> BatteryReadings? {
         guard powerBool(properties["BatteryInstalled"]) != false else { return nil }
@@ -61,9 +90,9 @@ package struct BatteryReadings: Equatable, Sendable {
             designCapacitymAh: design, fullChargeCapacitymAh: full,
             healthPercent: design.flatMap { d in full.map { $0 / d * 100 } },
             voltage: voltage, amperage: amperage,
-            watts: voltage.flatMap { v in amperage.map { v * $0 } },
-            timeRemainingMinutes: time,
-            notChargingReason: powerInteger(charger?["NotChargingReason"]))
+            watts: voltage.flatMap { v in amperage.map { v * $0 } }, timeRemainingMinutes: time,
+            notChargingReason: powerInteger(charger?["NotChargingReason"]),
+            atCriticalLevel: powerBool(properties["AtCriticalLevel"]))
     }
 }
 
@@ -78,9 +107,9 @@ package struct AdapterReadings: Equatable, Sendable {
             let details = properties["AdapterDetails"] as? [String: Any]
         else { return nil }
         return AdapterReadings(
-            ratedWatts: powerNumber(details["Watts"]).flatMap { $0 >= 0 ? $0 : nil },
-            voltage: powerNumber(details["AdapterVoltage"]).flatMap { $0 >= 0 ? $0 / 1000 : nil },
-            current: powerNumber(details["Current"]).flatMap { $0 >= 0 ? $0 / 1000 : nil })
+            ratedWatts: powerNumber(details["Watts"]).flatMap { $0 > 0 ? $0 : nil },
+            voltage: powerNumber(details["AdapterVoltage"]).flatMap { $0 > 0 ? $0 / 1000 : nil },
+            current: powerNumber(details["Current"]).flatMap { $0 > 0 ? $0 / 1000 : nil })
     }
 }
 

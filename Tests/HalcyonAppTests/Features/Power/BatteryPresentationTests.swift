@@ -19,6 +19,32 @@ import Testing
     #expect(BatteryLevelSeverity.attention.warningTitle != nil)
 }
 
+@Test func systemCriticalFlagOverridesPercentAndChargingStatus() throws {
+    var battery = try #require(BatteryReadings.parse(["CurrentCapacity": 25, "MaxCapacity": 100]))
+    battery.atCriticalLevel = true
+    battery.externalConnected = true
+    battery.isCharging = true
+    let chargingCritical = BatteryPresentation(battery)
+    #expect(chargingCritical.percent == 25)
+    #expect(chargingCritical.severity == .critical)
+    #expect(chargingCritical.chargeStatus == .charging)
+
+    battery.chargePercent = nil
+    let unknownPercentCritical = BatteryPresentation(battery)
+    #expect(unknownPercentCritical.percent == nil)
+    #expect(unknownPercentCritical.severity == .critical)
+    #expect(unknownPercentCritical.chargeStatus == .charging)
+}
+
+@Test func chargeStatusBadgeTitlesCoverEveryStatus() {
+    #expect(ChargeStatus.charging.badgeTitle == String(localized: "正在充电"))
+    #expect(ChargeStatus.full.badgeTitle == String(localized: "已充满"))
+    #expect(ChargeStatus.pluggedInNotCharging.badgeTitle == String(localized: "充电已暂停"))
+    #expect(ChargeStatus.pluggedInDischarging.badgeTitle == String(localized: "电池辅助供电"))
+    #expect(ChargeStatus.onBattery.badgeTitle == String(localized: "使用电池"))
+    #expect(ChargeStatus.unknown.badgeTitle == String(localized: "状态未知"))
+}
+
 @Test func fullBatteryKeepsOneHundredPercentAndNeutralReadout() throws {
     var battery = try #require(BatteryReadings.parse(["CurrentCapacity": 100, "MaxCapacity": 100]))
     battery.fullyCharged = true
@@ -95,9 +121,54 @@ import Testing
     #expect(ChargeStatus(battery) == .onBattery)
 }
 
+@Test func externalPowerDistinguishesDischargingFromPausedOrFull() throws {
+    var battery = try #require(BatteryReadings.parse(["CurrentCapacity": 50, "MaxCapacity": 100]))
+    battery.externalConnected = true
+    battery.isCharging = false
+    battery.fullyCharged = false
+    battery.watts = -12
+    #expect(ChargeStatus(battery) == .pluggedInDischarging)
+    #expect(ChargeStatus(battery).color == DesignTokens.Colors.textPrimary)
+
+    battery.isCharging = nil
+    #expect(ChargeStatus(battery) == .pluggedInDischarging)
+    battery.isCharging = false
+    battery.fullyCharged = true
+    #expect(ChargeStatus(battery) == .pluggedInDischarging)
+
+    battery.watts = -0.2
+    #expect(ChargeStatus(battery) == .full)
+    battery.fullyCharged = false
+    #expect(ChargeStatus(battery) == .pluggedInNotCharging)
+    battery.watts = -0.5
+    #expect(ChargeStatus(battery) == .pluggedInNotCharging)
+
+    battery.watts = -12
+    battery.fullyCharged = true
+    battery.isCharging = true
+    #expect(ChargeStatus(battery) == .charging)
+
+    battery.isCharging = false
+    battery.fullyCharged = false
+    battery.externalConnected = false
+    #expect(ChargeStatus(battery) == .onBattery)
+}
+
+@Test func invalidPowerDoesNotIndicateBatteryAssistance() throws {
+    var battery = try #require(BatteryReadings.parse(["CurrentCapacity": 50, "MaxCapacity": 100]))
+    battery.externalConnected = true
+    battery.isCharging = false
+    let invalid: [Double?] = [nil, .nan, .infinity, -.infinity]
+    for watts in invalid {
+        battery.watts = watts
+        #expect(ChargeStatus(battery) == .pluggedInNotCharging)
+    }
+}
+
 @Test func remainingTimeLabelFollowsChargeStatus() {
     #expect(ChargeStatus.charging.remainingTimeTitle == String(localized: "充满还需"))
     #expect(ChargeStatus.onBattery.remainingTimeTitle == String(localized: "可用时间"))
+    #expect(ChargeStatus.pluggedInDischarging.remainingTimeTitle == String(localized: "可用时间"))
     for status in [ChargeStatus.full, .pluggedInNotCharging, .unknown] {
         #expect(status.remainingTimeTitle == String(localized: "剩余时间"))
     }

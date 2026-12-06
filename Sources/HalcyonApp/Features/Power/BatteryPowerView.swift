@@ -10,6 +10,14 @@ struct BatteryPowerView: View {
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
     @AppStorage(SettingsKey.chartRange) private var chartRange = ChartRange.fifteenMinutes
+    private let lowPowerModeOverride: Bool?
+    @State private var lowPowerMode: Bool
+
+    init(lowPowerModeOverride: Bool? = nil) {
+        self.lowPowerModeOverride = lowPowerModeOverride
+        _lowPowerMode = State(
+            initialValue: lowPowerModeOverride ?? ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
 
     var body: some View {
         BatteryPowerSnapshotContent(
@@ -17,7 +25,16 @@ struct BatteryPowerView: View {
             historyUpdates: model.historyUpdates,
             unit: unit,
             historyLength: historyLength,
-            chartRange: $chartRange)
+            chartRange: $chartRange,
+            lowPowerMode: lowPowerModeOverride ?? lowPowerMode
+        )
+        .onReceive(
+            NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+                .receive(on: RunLoop.main)
+        ) { _ in
+            guard lowPowerModeOverride == nil else { return }
+            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
     }
 }
 
@@ -27,6 +44,7 @@ private struct BatteryPowerSnapshotContent: View {
     let unit: TemperatureUnit
     let historyLength: HistoryLength
     @Binding var chartRange: ChartRange
+    let lowPowerMode: Bool
     @StateObject private var historyWindowCache: MonitoringHistoryWindowCache
 
     init(
@@ -34,13 +52,15 @@ private struct BatteryPowerSnapshotContent: View {
         historyUpdates: SampledValue<TelemetryHistory>,
         unit: TemperatureUnit,
         historyLength: HistoryLength,
-        chartRange: Binding<ChartRange>
+        chartRange: Binding<ChartRange>,
+        lowPowerMode: Bool
     ) {
         _snapshotUpdates = ObservedObject(wrappedValue: snapshotUpdates)
         self.historyUpdates = historyUpdates
         self.unit = unit
         self.historyLength = historyLength
         _chartRange = chartRange
+        self.lowPowerMode = lowPowerMode
         _historyWindowCache = StateObject(
             wrappedValue: MonitoringHistoryWindowCache())
     }
@@ -68,7 +88,10 @@ private struct BatteryPowerSnapshotContent: View {
                     SampledProjection(
                         source: snapshotUpdates,
                         key: PowerPageInputs(
-                            chartRange: chartRange, historyLength: historyLength, unit: unit),
+                            chartRange: chartRange,
+                            historyLength: historyLength,
+                            unit: unit,
+                            lowPowerMode: lowPowerMode),
                         project: PowerPageLayoutState.init
                     ) { layout in
                         if layout.isLoading {
@@ -81,14 +104,15 @@ private struct BatteryPowerSnapshotContent: View {
                                 EmptyStateView(
                                     symbol: "powerplug",
                                     title: String(localized: "正在读取电源信息…"),
-                                    message: String(localized: "首次采样完成后显示电量、功耗与电池健康。"))
+                                    message: String(localized: "首次采样完成后显示电源信息。"))
                             }
                         } else {
                             VStack(
                                 alignment: .leading,
                                 spacing: DesignTokens.Spacing.cardGap)
                             {
-                                PowerHeroCard(snapshotUpdates: snapshotUpdates)
+                                PowerHeroCard(
+                                    snapshotUpdates: snapshotUpdates, lowPowerMode: lowPowerMode)
                                 PowerHistoryCard(
                                     historyUpdates: historyUpdates,
                                     historyWindowCache: historyWindowCache,
@@ -124,21 +148,34 @@ private struct PowerPageInputs: Hashable {
     let chartRange: Int
     let historyLength: Int
     let unit: String
+    let lowPowerMode: Bool
 
-    init(chartRange: ChartRange, historyLength: HistoryLength, unit: TemperatureUnit) {
+    init(
+        chartRange: ChartRange,
+        historyLength: HistoryLength,
+        unit: TemperatureUnit,
+        lowPowerMode: Bool
+    ) {
         self.chartRange = chartRange.rawValue
         self.historyLength = historyLength.rawValue
         self.unit = unit.rawValue
+        self.lowPowerMode = lowPowerMode
     }
 }
 
 private struct PowerDetailColumns: Layout {
     var spacing: CGFloat = DesignTokens.Spacing.cardGap
 
+    private var twoColumnMinimumWidth: CGFloat { 2 * 280 + spacing }
+
+    private func usesTwoColumns(width: CGFloat, subviewCount: Int) -> Bool {
+        subviewCount == 2 && width >= twoColumnMinimumWidth
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
         let width = proposal.width ?? 640
-        guard subviews.count == 2, width >= 640 else {
+        guard usesTwoColumns(width: width, subviewCount: subviews.count) else {
             let cardProposal = ProposedViewSize(width: width, height: nil)
             let cardHeights = subviews.map { $0.sizeThatFits(cardProposal).height }
             let totalHeight = cardHeights.reduce(0, +)
@@ -156,7 +193,7 @@ private struct PowerDetailColumns: Layout {
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
         guard !subviews.isEmpty else { return }
-        guard subviews.count == 2, bounds.width >= 640 else {
+        guard usesTwoColumns(width: bounds.width, subviewCount: subviews.count) else {
             let cardProposal = ProposedViewSize(width: bounds.width, height: nil)
             var y = bounds.minY
             for card in subviews {
