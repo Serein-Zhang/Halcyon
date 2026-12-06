@@ -70,6 +70,7 @@ private struct SweepDuplicatesWorkspaceContent: View {
                     Text(String(localized: "只比较内容完全相同的文件，不按文件名判断。"))
                     Text(String(localized: "跳过应用包，以及系统和资料库位置。"))
                     Text(String(localized: "硬链接指向同一份数据，不计作重复文件。"))
+                    Text(String(localized: "跳过隐藏文件与文件夹、node_modules，以及尚未下载的云端文件。"))
                 }
                 .font(DesignTokens.TypeSize.bodyFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -88,15 +89,9 @@ private struct SweepDuplicatesWorkspaceContent: View {
     }
     private var minimumSizeControl: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text(String(localized: "最小文件大小"))
-                    .font(DesignTokens.TypeSize.cardTitleFont)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                Text(String(localized: "小于此大小的文件不参与比较。"))
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(String(localized: "最小文件大小"))
+                .font(DesignTokens.TypeSize.cardTitleFont)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             SegmentedControl(
                 String(localized: "最小文件大小"),
@@ -108,6 +103,12 @@ private struct SweepDuplicatesWorkspaceContent: View {
                 selection: Binding(
                     get: { features.duplicateOptions.minimumSize },
                     set: { features.setDuplicateMinimumSize($0) }))
+                .frame(maxWidth: 360, alignment: .leading)
+
+            Text(String(localized: "小于此大小的文件不参与比较。"))
+                .font(DesignTokens.TypeSize.bodyFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -131,6 +132,19 @@ private struct SweepDuplicatesWorkspaceContent: View {
                     .buttonStyle(QuietButtonStyle())
                 }
 
+                if let scanRoot = result.root.url {
+                    Text(
+                        String(
+                            localized:
+                                "扫描范围：\(SweepFormat.displayPath(scanRoot)) · 最小文件大小：\(SweepFormat.bytes(features.duplicateOptions.minimumSize))"
+                        )
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(scanRoot.path)
+                }
                 if let fraction = progress.fraction {
                     LoadIntensityBar(
                         fraction: fraction, tint: DesignTokens.Colors.accentFill, height: 4
@@ -206,41 +220,90 @@ private struct SweepDuplicatesWorkspaceContent: View {
                         .buttonStyle(QuietButtonStyle())
                         .padding(.top, DesignTokens.Spacing.x1)
                     }
-
-                    selectionFooter(batch: batch)
-                        .padding(.top, DesignTokens.Spacing.x2)
                 }
             }
         }
     }
 
     private func emptyResult(_ report: SweepDuplicateReport) -> some View {
-        let title =
-            report.isTruncated
-            ? String(localized: "本次结果不完整")
-            : String(localized: "未发现重复内容")
+        let title = report.isCoverageComplete
+            ? String(localized: "未发现重复内容")
+            : String(localized: "扫描覆盖不完整")
         let checked = SweepFormat.count(report.filesExamined)
-        let unreadable = SweepFormat.count(report.unreadableCount)
-        let message: String
-        if report.isTruncated {
-            message = String(
-                localized: "已达到候选文件上限，当前结果可能不完整。本次检查了 \(checked) 个文件，无法读取 \(unreadable) 个。",
+        let message = report.isCoverageComplete
+            ? String(
+                localized: "本次检查了 \(checked) 个文件，没有发现内容完全相同的文件。",
                 locale: SweepFormat.pluralLocale())
-        } else {
-            message = String(
-                localized: "本次检查了 \(checked) 个文件，无法读取 \(unreadable) 个。",
+            : String(
+                localized: "在可读取的 \(checked) 个文件中未发现重复内容。",
                 locale: SweepFormat.pluralLocale())
-        }
-        let threshold = String(
-            localized: "只比较了 \(SweepFormat.bytes(features.duplicateOptions.minimumSize)) 及以上的文件。")
+        let thresholdChanged = report.options.minimumSize != features.duplicateOptions.minimumSize
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
-            EmptyStateView(
-                symbol: "doc.on.doc", title: title, message: "\(message)\n\(threshold)"
-            )
-            .frame(maxWidth: .infinity)
+            EmptyStateView(symbol: "doc.on.doc", title: title, message: message)
+                .frame(maxWidth: .infinity)
+            if !report.isCoverageComplete {
+                cautionNote(coverageDetails(report))
+                if report.permissionDeniedCount > 0 {
+                    SweepPermissionGuide(isCompact: true)
+                }
+            }
+            if thresholdChanged {
+                cautionNote(
+                    String(
+                        localized:
+                            "结果按 \(SweepFormat.bytes(report.options.minimumSize)) 以上文件查找，重新查找以应用新设置"))
+            } else {
+                Text(String(
+                    localized: "只比较了 \(SweepFormat.bytes(report.options.minimumSize)) 及以上的文件。"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             minimumSizeControl
             retryButton
         }
+    }
+
+    private func coverageDetails(_ report: SweepDuplicateReport) -> String {
+        var details: [String] = []
+        if let rootIssue = report.rootIssue {
+            let message: String
+            switch rootIssue {
+            case .excludedLocation:
+                message = String(localized: "所选扫描根位于受保护或不参与比较的位置。")
+            case .permissionDenied:
+                message = String(localized: "无法访问所选扫描根：权限被拒绝。")
+            case .unavailable:
+                message = String(localized: "所选扫描根不存在或当前不可用。")
+            case .notDirectory:
+                message = String(localized: "所选扫描根不是可读取的目录。")
+            case .unreadable:
+                message = String(localized: "无法读取所选扫描根。")
+            }
+            details.append(message)
+        }
+        if report.unreadableCount > 0 {
+            details.append(
+                String(
+                    localized: "有 \(SweepFormat.count(report.unreadableCount)) 项无法读取",
+                    locale: SweepFormat.pluralLocale()))
+        }
+        if report.permissionDeniedCount > 0 {
+            details.append(
+                String(
+                    localized: "其中 \(SweepFormat.count(report.permissionDeniedCount)) 项因权限拒绝",
+                    locale: SweepFormat.pluralLocale()))
+        }
+        if report.cloudNotDownloadedCount > 0 {
+            details.append(
+                String(
+                    localized: "有 \(SweepFormat.count(report.cloudNotDownloadedCount)) 个云端文件尚未下载，未参与比较",
+                    locale: SweepFormat.pluralLocale()))
+        }
+        if report.isTruncated {
+            details.append(String(localized: "候选文件达到上限，扫描已提前停止。"))
+        }
+        return details.joined(separator: "；")
     }
 
     private func summaryCard(
@@ -248,7 +311,13 @@ private struct SweepDuplicatesWorkspaceContent: View {
     ) -> some View {
         let readout = byteReadout(for: batch.allocatedBytes)
         return DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "查找结果"), symbol: "doc.on.doc")
+            CardHeaderRow(String(localized: "查找结果"), symbol: "doc.on.doc") {
+                Button(String(localized: "重新查找")) {
+                    features.startDuplicateScan(result: result)
+                }
+                .buttonStyle(SoftButtonStyle())
+                .disabled(model.isBusy)
+            }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
@@ -284,62 +353,26 @@ private struct SweepDuplicatesWorkspaceContent: View {
                 if report.groups.contains(where: \.mayShareStorage) {
                     cautionNote(String(localized: "部分文件可能与克隆共享存储，删除后未必释放空间。"))
                 }
-                if report.isTruncated {
-                    cautionNote(String(localized: "已达到候选文件上限，结果可能不完整。"))
-                }
-                if report.unreadableCount > 0 {
-                    cautionNote(
-                        String(
-                            localized: "有 \(SweepFormat.count(report.unreadableCount)) 个文件无法读取。",
-                            locale: SweepFormat.pluralLocale()))
+                if !report.isCoverageComplete {
+                    cautionNote(coverageDetails(report))
+                    if report.permissionDeniedCount > 0 {
+                        SweepPermissionGuide(isCompact: true)
+                    }
                 }
 
-                Text(String(localized: "按分配大小估算。移入废纸篓的文件要在清倒废纸篓后才释放空间。"))
+                let estimateNote = String(
+                    localized:
+                        "按分配大小估算；实际释放量可能不同，清倒废纸篓后才释放空间。")
+                Text(estimateNote)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .help(estimateNote)
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DesignTokens.Spacing.x2) {
-                        summaryActions(fileCount: batch.fileCount)
-                    }
-                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                        summaryActions(fileCount: batch.fileCount)
-                    }
-                }
             }
         }
     }
 
-    @ViewBuilder
-    private func summaryActions(fileCount: Int) -> some View {
-        duplicateCleanupButton(fileCount: fileCount)
-
-        Button(String(localized: "重新查找")) {
-            features.startDuplicateScan(result: result)
-        }
-        .buttonStyle(SoftButtonStyle())
-        .disabled(model.isBusy)
-    }
-
-    @ViewBuilder
-    private func duplicateCleanupButton(fileCount: Int) -> some View {
-        let isEnabled = !model.isBusy && fileCount > 0
-        let title = String(
-            localized: "移入废纸篓（\(SweepFormat.count(fileCount)) 个文件）",
-            locale: SweepFormat.pluralLocale())
-        let button = Button(title) {
-            Task { await features.runDuplicateCleanup(model: model, service: service) }
-        }
-        if isEnabled {
-            button.buttonStyle(PrimaryButtonStyle())
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            button.buttonStyle(SoftButtonStyle())
-                .disabled(true)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
 
     private func byteReadout(for bytes: Int64) -> (value: String, unit: String?) {
         let formatted = SweepFormat.bytes(bytes)
@@ -376,22 +409,6 @@ private struct SweepDuplicatesWorkspaceContent: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func selectionFooter(batch: SweepDuplicateRemovalBatch) -> some View {
-        VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x2) {
-            if batch.remainingCount > 0 {
-                remainingBatchNote(batch.remainingCount)
-            }
-            HStack(spacing: DesignTokens.Spacing.x2) {
-                if batch.fileCount > 0 {
-                    Text(String(localized: "本批分配大小：\(SweepFormat.bytes(batch.allocatedBytes))"))
-                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                duplicateCleanupButton(fileCount: batch.fileCount)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
 
     private func remainingBatchNote(_ count: Int) -> some View {
         Text(
@@ -444,7 +461,13 @@ private struct SweepDuplicatesWorkspaceContent: View {
 
     private var cleaningCard: some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "正在移入废纸篓"), symbol: "trash")
+            CardHeaderRow(String(localized: "正在移入废纸篓"), symbol: "trash") {
+                Button(String(localized: "停止")) {
+                    model.cancelBatch()
+                }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(!model.canCancelBatch)
+            }
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 if let progress = model.batchProgress, progress.total > 0 {
@@ -515,6 +538,11 @@ private struct SweepDuplicatesWorkspaceContent: View {
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
+                if outcome.failedCount > 0, outcome.errorMessage != nil {
+                    Text(String(localized: "失败原因"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
                 if let errorMessage = outcome.errorMessage {
                     Text(errorMessage)
                         .font(DesignTokens.TypeSize.metadataFont)
@@ -536,9 +564,72 @@ private struct SweepDuplicatesWorkspaceContent: View {
 
     private func stageTitle(for stage: SweepDuplicateStage) -> String {
         switch stage {
-        case .enumerating: String(localized: "1/3 收集文件")
-        case .sampling: String(localized: "2/3 比较片段")
-        case .hashing: String(localized: "3/3 校验内容")
+        case .enumerating: String(localized: "阶段 1/3 · 收集文件")
+        case .sampling: String(localized: "阶段 2/3 · 比较片段")
+        case .hashing: String(localized: "阶段 3/3 · 校验内容")
+        }
+    }
+}
+struct SweepDuplicatesActionBar: View {
+    let model: SweepViewModel
+
+    var body: some View {
+        SweepDuplicatesActionBarContent(model: model, features: model.features)
+    }
+}
+
+private struct SweepDuplicatesActionBarContent: View {
+    @ObservedObject var model: SweepViewModel
+    @ObservedObject var features: SweepFeaturesModel
+    @Environment(\.sweepService) private var service
+
+    var body: some View {
+        if case .finished = features.duplicatePhase,
+           let batch = features.duplicateRemovalBatch(model: model),
+           batch.fileCount > 0
+        {
+            HStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                        Text(String(localized: "本批分配大小"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Text(SweepFormat.bytes(batch.allocatedBytes))
+                            .font(DesignTokens.TypeSize.bodyFont.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    }
+                    HStack(spacing: DesignTokens.Spacing.x1) {
+                        Text(String(localized: "本批文件数"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        Text(SweepFormat.count(batch.fileCount))
+                            .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                }
+
+                Spacer(minLength: DesignTokens.Spacing.x2)
+
+                Button(String(localized: "移入废纸篓")) {
+                    model.startDuplicateCleanup(using: service)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(model.isBusy)
+                .help(String(localized: "移入废纸篓（⌘⌫）"))
+            }
+            .padding(.horizontal, DesignTokens.Spacing.pagePadding)
+            .padding(.vertical, DesignTokens.Spacing.x3)
+            .frame(maxWidth: DesignTokens.Layout.pageMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .background {
+                DesignTokens.Colors.floatingSurface
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(DesignTokens.Colors.hairline).frame(height: 1)
+                    }
+                    .shadow(color: DesignTokens.Colors.floatingShadow, radius: 14, x: 0, y: -4)
+                    .ignoresSafeArea(edges: .bottom)
+            }
         }
     }
 }

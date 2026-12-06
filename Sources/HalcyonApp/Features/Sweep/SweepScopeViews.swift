@@ -11,7 +11,6 @@ struct SweepIdleScopeCard: View {
     let target: SweepScanTarget
     let folder: URL?
     let availability: ModuleBackendAvailability
-    let folderError: String?
     @State private var volumeCapacity: SweepVolumeCapacity.Measurement?
 
     @Environment(\.colorSchemeContrast) private var contrast
@@ -38,17 +37,11 @@ struct SweepIdleScopeCard: View {
                         .foregroundStyle(availability.statusColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let folderError {
-                    Text(folderError)
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.statusAttention)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
 
                 HairlineDivider()
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                    Text(String(localized: "扫描与清理的边界"))
+                    Text(String(localized: "扫描范围与清理规则"))
                         .font(DesignTokens.TypeSize.cardTitleFont)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     ViewThatFits(in: .horizontal) {
@@ -106,8 +99,8 @@ struct SweepIdleScopeCard: View {
             }
 
             Text(target == .startupVolume
-                ? String(localized: "只统计启动卷，不含系统只读快照和其他挂载点。分配大小不等于 APFS 去重后的实际占用。")
-                : String(localized: "只统计文件夹内与其同卷的项目，不含其他挂载点。分配大小不等于 APFS 去重后的实际占用。"))
+                ? String(localized: "只统计启动卷，不包含系统只读快照和其他挂载点。这里显示的分配大小，不等于 APFS 去重后的实际占用。")
+                : String(localized: "只统计所选文件夹中、与其位于同一卷的项目；其他挂载点不计入。这里显示的分配大小，不等于 APFS 去重后的实际占用。"))
                 .font(DesignTokens.TypeSize.bodyFont)
                 .foregroundStyle(detailColor)
                 .fixedSize(horizontal: false, vertical: true)
@@ -126,7 +119,7 @@ struct SweepIdleScopeCard: View {
             detail: String(localized: "可以恢复；直接删除不可撤销。"))
         promise(
             "eye.slash",
-            title: String(localized: "读不到会如实标出"),
+            title: String(localized: "读不到的位置会标出来"),
             detail: String(localized: "不会把不可读位置当成空。"))
     }
 
@@ -154,6 +147,7 @@ struct SweepIdleScopeCard: View {
 struct SweepFailureCard: View {
     let message: String
     let canRetry: Bool
+    let showsPermissionGuide: Bool
     let onRetry: () -> Void
 
     var body: some View {
@@ -165,11 +159,15 @@ struct SweepFailureCard: View {
             VStack(spacing: DesignTokens.Spacing.x3) {
                 EmptyStateView(
                     symbol: "exclamationmark.triangle",
-                    title: String(localized: "扫描失败"),
+                    title: String(localized: "这次扫描没有完成"),
                     message: message)
                 Button(String(localized: "重试扫描"), action: onRetry)
                     .buttonStyle(SoftButtonStyle())
                     .disabled(!canRetry)
+                if showsPermissionGuide {
+                    HairlineDivider()
+                    SweepPermissionGuide(isCompact: true)
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -187,8 +185,8 @@ struct SweepCancelledCard: View {
             VStack(spacing: DesignTokens.Spacing.x3) {
                 EmptyStateView(
                     symbol: "stop.circle",
-                    title: String(localized: "扫描已取消"),
-                    message: String(localized: "未完成的扫描不会保留为结果。"))
+                    title: String(localized: "没有生成扫描结果"),
+                    message: String(localized: "扫描在完成前被取消。可以重新扫描。"))
                 Button(String(localized: "重新扫描"), action: onRetry)
                     .buttonStyle(SoftButtonStyle())
                     .disabled(!canRetry)
@@ -211,10 +209,10 @@ struct SweepEmptyResultCard: View {
 
     private var message: String {
         if coverage.isPermissionLimited {
-            return String(localized: "读取权限受限，无法判断这里是否为空。")
+            return String(localized: "当前账户无法读取部分位置，无法确认这里是否为空；可在下方打开系统设置，再重新扫描。")
         }
         if !isComplete {
-            return String(localized: "部分位置未读取或已跳过，无法判断这里是否为空。")
+            return String(localized: "部分位置无法读取或已跳过挂载点，结果不完整；可以重新扫描再查看。")
         }
         return String(localized: "这个位置没有可展示的子项目。")
     }
@@ -229,7 +227,7 @@ struct SweepEmptyResultCard: View {
                         symbol: isComplete ? "folder" : "questionmark.folder",
                         title: isComplete ? String(localized: "这里是空的")
                             : (coverage.isPermissionLimited
-                                ? String(localized: "部分内容无法读取") : String(localized: "内容未完全扫描")),
+                                ? String(localized: "有些位置尚未读到") : String(localized: "扫描结果不完整")),
                         message: message)
                     Button(String(localized: "重新扫描"), action: onRetry)
                         .buttonStyle(SoftButtonStyle())

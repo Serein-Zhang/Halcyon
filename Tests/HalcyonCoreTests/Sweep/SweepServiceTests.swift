@@ -348,6 +348,142 @@ func inFlightSweepConfirmationCannotSupersedeANewerRequest(replaceScan: Bool) as
     #expect(try String(contentsOf: file, encoding: .utf8) == "abc")
 }
 
+@Test func sweepPartialDirectDeletionPreservesDeletedCountInBatchResult() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let failure = SweepFailure.partialRemoval(recoveryLocation: nil)
+    let actions = fakeSweepActions(deleteImmediately: { plan, checkCancellation, report in
+        try checkCancellation()
+        report(plan.itemCount)
+        return [.partialFailure(deletedCount: 2, failure: failure)]
+    })
+    let service = makeSweepService(actions: actions)
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let folder = try #require(findSweepNode(named: "nested", in: scan.root)?.url)
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [folder])
+    let confirmation = try await service.prepareDirectDeletion(selection)
+
+    let result = try await service.clean(selection, using: .direct(confirmation)).result()
+
+    #expect(result.items == [
+        SweepBatchItemResult(url: folder, outcome: .failed(failure), partialDeletedCount: 2)
+    ])
+}
+
+@Test func missingTrashItemHasSpecificUndoFailureAndIsNotRetried() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let trashDirectory = fixture.container.appendingPathComponent(".fake-trash", isDirectory: true)
+    try FileManager.default.createDirectory(at: trashDirectory, withIntermediateDirectories: false)
+    let actions = fakeSweepActions(
+        trash: { candidate, checkCancellation in
+            try checkCancellation()
+            let trashURL = trashDirectory.appendingPathComponent(candidate.url.lastPathComponent)
+            try FileManager.default.moveItem(at: candidate.url, to: trashURL)
+            return SweepTrashRecord(
+                originalURL: candidate.url, trashURL: trashURL,
+                identity: candidate.identity, digest: candidate.digest)
+        },
+        undo: { record, checkCancellation in
+            try withoutActuallyEscaping(checkCancellation) { check in
+                try sweepFixtureFileActions.undo(record, checkCancellation: check)
+            }
+        })
+    let service = makeSweepService(actions: actions)
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let file = fixture.scope.appendingPathComponent("a.txt")
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [file])
+    let cleaned = try await service.clean(selection, using: .trash).result()
+    let receipt = try #require(cleaned.undoReceipt)
+    try FileManager.default.removeItem(at: trashDirectory.appendingPathComponent(file.lastPathComponent))
+
+    let result = try await service.undo(receipt).result()
+
+    #expect(result.items.map(\.outcome) == [.failed(.trashItemGone)])
+    #expect(result.undoReceipt == nil)
+    #expect(SweepFailure.trashItemGone.userMessage == "这些项目已不在废纸篓中，可能已被清空，无法撤销。")
+    #expect(throws: SweepFailure.undoUnavailable) { try service.undo(receipt) }
+}
+
+@Test func finderOnlyTrashBatchInvalidatesPreviousUndoReceipt() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let actions = fakeSweepActions(trash: { candidate, checkCancellation in
+        try checkCancellation()
+        return SweepTrashRecord(
+            originalURL: candidate.url,
+            trashURL: fixture.container.appendingPathComponent(".fake-trash", isDirectory: true)
+                .appendingPathComponent(candidate.url.lastPathComponent),
+            identity: candidate.identity,
+            digest: candidate.digest,
+            canUndoInApp: candidate.url.lastPathComponent == "a.txt")
+    })
+    let service = makeSweepService(actions: actions)
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let firstPath = fixture.scope.appendingPathComponent("a.txt")
+    let secondPath = fixture.scope.appendingPathComponent("b.txt")
+    let firstSelection = try await service.prepareSelection(scanID: scan.id, paths: [firstPath])
+    let firstResult = try await service.clean(firstSelection, using: .trash).result()
+    let previousReceipt = try #require(firstResult.undoReceipt)
+    let secondSelection = try await service.prepareSelection(scanID: scan.id, paths: [secondPath])
+
+    let secondResult = try await service.clean(secondSelection, using: .trash).result()
+
+    #expect(secondResult.items.map(\.outcome) == [.trashed])
+    #expect(secondResult.items.map(\.canRestoreInFinderOnly) == [true])
+    #expect(secondResult.undoReceipt == nil)
+    #expect(throws: SweepFailure.undoUnavailable) { try service.undo(previousReceipt) }
+}
+
+@Test func undoRetainsReceiptForUnverifiedNoEntryFailure() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let actions = fakeSweepActions(undo: { _, checkCancellation in
+        try checkCancellation()
+        throw SweepFailure.fileSystem(code: ENOENT)
+    })
+    let service = makeSweepService(actions: actions)
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let path = fixture.scope.appendingPathComponent("a.txt")
+    let selection = try await service.prepareSelection(scanID: scan.id, paths: [path])
+    let cleaned = try await service.clean(selection, using: .trash).result()
+    let receipt = try #require(cleaned.undoReceipt)
+
+    let failedUndo = try await service.undo(receipt).result()
+
+    #expect(failedUndo.items.map(\.outcome) == [.failed(.fileSystem(code: ENOENT))])
+    #expect(failedUndo.undoReceipt == receipt)
+    let retry = try await service.undo(receipt).result()
+    #expect(retry.items.map(\.outcome) == [.failed(.fileSystem(code: ENOENT))])
+    #expect(retry.undoReceipt == receipt)
+}
+
+@Test func consecutiveTrashBatchesKeepOnlyTheLatestUndoReceipt() async throws {
+    let fixture = try makeSweepFixture()
+    defer { fixture.remove() }
+    let service = makeSweepService(actions: fakeSweepActions())
+    let scan = try await finishedScan(service, scope: .folder(fixture.scope))
+    let paths = [
+        fixture.scope.appendingPathComponent("a.txt"),
+        fixture.scope.appendingPathComponent("b.txt"),
+        fixture.scope.appendingPathComponent("nested", isDirectory: true),
+    ]
+    var receipts: [SweepUndoReceipt] = []
+    for path in paths {
+        let selection = try await service.prepareSelection(scanID: scan.id, paths: [path])
+        let result = try await service.clean(selection, using: .trash).result()
+        receipts.append(try #require(result.undoReceipt))
+    }
+
+    #expect(throws: SweepFailure.undoUnavailable) { try service.undo(receipts[0]) }
+    #expect(throws: SweepFailure.undoUnavailable) { try service.undo(receipts[1]) }
+
+    let latestUndo = try await service.undo(receipts[2]).result()
+    #expect(latestUndo.items.map(\.url) == [paths[2]])
+    #expect(latestUndo.items.map(\.outcome) == [.restored])
+    #expect(latestUndo.undoReceipt == nil)
+}
+
 @Test func sweepTrashBatchRetainsOnlyItemsStillNeedingUndo() async throws {
     let fixture = try makeSweepFixture()
     defer { fixture.remove() }
@@ -586,9 +722,24 @@ private let sweepFixtureFileActions = SweepFileActions(
 )
 
 private func fakeSweepActions(
+    trash: @escaping @Sendable (SweepCandidate, SweepCancellationCheck) async throws -> SweepTrashRecord = {
+        candidate, checkCancellation in
+        try checkCancellation()
+        let trashURL = candidate.url.deletingLastPathComponent()
+            .appendingPathComponent(".fake-trash", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString)
+        return SweepTrashRecord(
+            originalURL: candidate.url, trashURL: trashURL,
+            identity: candidate.identity, digest: candidate.digest)
+    },
     prepareDirectDeletion: @escaping @Sendable ([SweepCandidate], SweepCancellationCheck) async throws -> SweepDirectDeletionPlan = {
         candidates, checkCancellation in
         try sweepFixtureFileActions.prepareDirectDeletion(candidates, checkCancellation: checkCancellation)
+    },
+    deleteImmediately: @escaping @Sendable (
+        SweepDirectDeletionPlan, SweepCancellationCheck, SweepBatchProgressReporter
+    ) async throws -> [SweepDirectDeletionOutcome] = { plan, checkCancellation, report in
+        try sweepFixtureFileActions.deleteImmediately(plan, checkCancellation: checkCancellation, report: report)
     },
     undo: @escaping @Sendable (SweepTrashRecord, SweepCancellationCheck) async throws -> Void = {
         _, checkCancellation in
@@ -596,19 +747,9 @@ private func fakeSweepActions(
     }
 ) -> SweepActionOperations {
     SweepActionOperations(
-        trash: { candidate, checkCancellation in
-            try checkCancellation()
-            let trashURL = candidate.url.deletingLastPathComponent()
-                .appendingPathComponent(".fake-trash", isDirectory: true)
-                .appendingPathComponent(UUID().uuidString)
-            return SweepTrashRecord(
-                originalURL: candidate.url, trashURL: trashURL,
-                identity: candidate.identity, digest: candidate.digest)
-        },
+        trash: trash,
         prepareDirectDeletion: prepareDirectDeletion,
-        deleteImmediately: { plan, checkCancellation, report in
-            try sweepFixtureFileActions.deleteImmediately(plan, checkCancellation: checkCancellation, report: report)
-        },
+        deleteImmediately: deleteImmediately,
         undo: undo)
 }
 

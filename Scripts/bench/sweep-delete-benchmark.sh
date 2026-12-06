@@ -2,10 +2,12 @@
 set -eu
 
 usage() {
-    printf 'Usage: sh Scripts/bench/sweep-delete-benchmark.sh [all|host-apfs|exfat|apfs-trash] [--quick]\n' >&2
-    printf 'Environment: SWEEP_BENCH_REPETITIONS, SWEEP_BENCH_SMALL_FILE_COUNT, SWEEP_BENCH_LARGE_FILE_MIB\n' >&2
-    printf 'Optional: SWEEP_BENCH_SHAPE=small|large|mixed, SWEEP_BENCH_METHODS=comma-separated method names\n' >&2
-    printf 'Optional: SWEEP_BENCH_EXFAT_BLOCK_SIZE=4096|8192|16384|32768|65536\n' >&2
+    printf 'Usage: sh Scripts/bench/sweep-delete-benchmark.sh [all|host-apfs|apfs|exfat|exfat-big|fat32|apfs-trash] [--quick]\n' >&2
+    printf 'Compile-only: set SWEEP_BENCH_COMPILE_DIR=/absolute/path and pass --compile-only\n' >&2
+    printf 'Prebuilt run: set SWEEP_BENCH_BINARY and SWEEP_BENCH_LIVE_TOOL to absolute executable paths\n' >&2
+    printf 'Environment: SWEEP_BENCH_REPETITIONS, SWEEP_BENCH_SMALL_FILE_COUNT, SWEEP_BENCH_SMALL_FILE_BYTES, SWEEP_BENCH_SMALL_DIRECTORY_COUNT, SWEEP_BENCH_DEEP_LEVELS\n' >&2
+    printf 'Optional: SWEEP_BENCH_SHAPE=small|large|mixed|deep, SWEEP_BENCH_METHODS=comma-separated method names\n' >&2
+    printf 'Optional: SWEEP_BENCH_EXFAT_BLOCK_SIZE=4096|8192|16384|32768|65536 or SWEEP_BENCH_EXFAT_CLUSTER_SECTORS=256\n' >&2
     exit 64
 }
 
@@ -20,10 +22,15 @@ ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)
 SELECTOR=all
 SELECTOR_SET=0
 QUICK=0
+COMPILE_ONLY=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --quick) QUICK=1 ;;
-        all|host-apfs|host|direct|exfat|apfs-trash|trash)
+        --compile-only)
+            [ "$COMPILE_ONLY" -eq 0 ] || usage
+            COMPILE_ONLY=1
+            ;;
+        all|host-apfs|host|direct|exfat|exfat-big|apfs|apfs-trash|fat32|trash)
             [ "$SELECTOR_SET" -eq 0 ] || usage
             SELECTOR_SET=1
             case "$1" in
@@ -37,24 +44,45 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+COMPILE_DIR=${SWEEP_BENCH_COMPILE_DIR:-}
+if [ "$COMPILE_ONLY" -eq 1 ]; then
+    [ "$SELECTOR_SET" -eq 0 ] && [ "$QUICK" -eq 0 ] || usage
+    case "$COMPILE_DIR" in /*) ;; *) fail 'SWEEP_BENCH_COMPILE_DIR must be an absolute path' ;; esac
+else
+    [ -z "$COMPILE_DIR" ] || fail 'SWEEP_BENCH_COMPILE_DIR requires --compile-only'
+fi
 
 if [ "$QUICK" -eq 1 ]; then
     DEFAULT_REPETITIONS=1
     DEFAULT_SMALL_FILE_COUNT=100
     DEFAULT_LARGE_FILE_MIB=1
+    DEFAULT_SMALL_DIRECTORY_COUNT=10
+    DEFAULT_DEEP_LEVELS=100
 else
     DEFAULT_REPETITIONS=3
     DEFAULT_SMALL_FILE_COUNT=100000
     DEFAULT_LARGE_FILE_MIB=32
+    DEFAULT_SMALL_DIRECTORY_COUNT=1000
+    DEFAULT_DEEP_LEVELS=10000
 fi
 REPETITIONS=${SWEEP_BENCH_REPETITIONS:-$DEFAULT_REPETITIONS}
 SMALL_FILE_COUNT=${SWEEP_BENCH_SMALL_FILE_COUNT:-$DEFAULT_SMALL_FILE_COUNT}
 LARGE_FILE_MIB=${SWEEP_BENCH_LARGE_FILE_MIB:-$DEFAULT_LARGE_FILE_MIB}
+SMALL_FILE_BYTES=${SWEEP_BENCH_SMALL_FILE_BYTES:-4096}
+SMALL_DIRECTORY_COUNT=${SWEEP_BENCH_SMALL_DIRECTORY_COUNT:-$DEFAULT_SMALL_DIRECTORY_COUNT}
+DEEP_LEVELS=${SWEEP_BENCH_DEEP_LEVELS:-$DEFAULT_DEEP_LEVELS}
 EXFAT_BLOCK_SIZE=${SWEEP_BENCH_EXFAT_BLOCK_SIZE:-}
+EXFAT_CLUSTER_SECTORS=${SWEEP_BENCH_EXFAT_CLUSTER_SECTORS:-}
+if [ "$SELECTOR" = exfat-big ] && [ -z "$EXFAT_CLUSTER_SECTORS" ]; then EXFAT_CLUSTER_SECTORS=256; fi
 case "$EXFAT_BLOCK_SIZE" in
     ''|4096|8192|16384|32768|65536) ;;
     *) fail 'SWEEP_BENCH_EXFAT_BLOCK_SIZE must be a supported byte count' ;;
 esac
+case "$EXFAT_CLUSTER_SECTORS" in
+    ''|1|2|4|8|16|32|64|128|256|512|1024|2048) ;;
+    *) fail 'SWEEP_BENCH_EXFAT_CLUSTER_SECTORS must be a supported power of two from 1 through 2048' ;;
+esac
+[ -z "$EXFAT_BLOCK_SIZE" ] || [ -z "$EXFAT_CLUSTER_SECTORS" ] || fail 'set only one ExFAT block-size option'
 
 positive_integer() {
     case "$2" in
@@ -68,6 +96,13 @@ positive_integer() {
 positive_integer SWEEP_BENCH_REPETITIONS "$REPETITIONS"
 positive_integer SWEEP_BENCH_SMALL_FILE_COUNT "$SMALL_FILE_COUNT"
 positive_integer SWEEP_BENCH_LARGE_FILE_MIB "$LARGE_FILE_MIB"
+positive_integer SWEEP_BENCH_SMALL_FILE_BYTES "$SMALL_FILE_BYTES"
+positive_integer SWEEP_BENCH_SMALL_DIRECTORY_COUNT "$SMALL_DIRECTORY_COUNT"
+positive_integer SWEEP_BENCH_DEEP_LEVELS "$DEEP_LEVELS"
+export SWEEP_BENCH_SMALL_FILE_COUNT="$SMALL_FILE_COUNT"
+export SWEEP_BENCH_SMALL_FILE_BYTES="$SMALL_FILE_BYTES"
+export SWEEP_BENCH_SMALL_DIRECTORY_COUNT="$SMALL_DIRECTORY_COUNT"
+export SWEEP_BENCH_DEEP_LEVELS="$DEEP_LEVELS"
 
 BUILD_ROOT="$ROOT/.build"
 [ ! -L "$BUILD_ROOT" ] || fail "refusing symlinked private build root: $BUILD_ROOT"
@@ -89,10 +124,13 @@ export SWEEP_BENCH_PRIVATE_ROOT="$WORK"
 
 EXFAT_MOUNT="$WORK/mnt-exfat"
 APFS_MOUNT="$WORK/mnt-apfs"
+FAT32_MOUNT="$WORK/mnt-fat32"
 EXFAT_IMAGE="$WORK/exfat.sparseimage"
 APFS_IMAGE="$WORK/apfs.sparseimage"
+FAT32_IMAGE="$WORK/fat32.sparseimage"
 EXFAT_ATTEMPTED=0
 APFS_ATTEMPTED=0
+FAT32_ATTEMPTED=0
 KEEP_WORK=0
 
 # diskutil needs a device or a mount point; df resolves an arbitrary fixture path.
@@ -162,8 +200,9 @@ cleanup_mount() {
 cleanup() {
     status=$?
     trap - 0 HUP INT TERM
-    cleanup_mount ExFAT "$EXFAT_MOUNT" "$EXFAT_ATTEMPTED" || :
+    cleanup_mount FAT32 "$FAT32_MOUNT" "$FAT32_ATTEMPTED" || :
     cleanup_mount APFS "$APFS_MOUNT" "$APFS_ATTEMPTED" || :
+    cleanup_mount ExFAT "$EXFAT_MOUNT" "$EXFAT_ATTEMPTED" || :
     if [ "$KEEP_WORK" -eq 1 ]; then
         printf 'sweep-delete-benchmark: private data retained at %s because a mount could not be safely detached\n' "$WORK" >&2
         [ "$status" -ne 0 ] || status=1
@@ -206,8 +245,8 @@ verify_volume() {
 }
 
 print_environment() {
-    printf 'sweep-delete-benchmark: macOS=%s arch=%s selector=%s repetitions=%s small_file_count=%s large_file_mib=%s private_root=%s\n' \
-        "$(sw_vers -productVersion)" "$(uname -m)" "$SELECTOR" "$REPETITIONS" "$SMALL_FILE_COUNT" "$LARGE_FILE_MIB" "$WORK" >&2
+    printf 'sweep-delete-benchmark: macOS=%s arch=%s selector=%s repetitions=%s small_file_count=%s small_file_bytes=%s small_directories=%s deep_levels=%s large_file_mib=%s exfat_cluster_sectors=%s private_root=%s\n' \
+        "$(sw_vers -productVersion)" "$(uname -m)" "$SELECTOR" "$REPETITIONS" "$SMALL_FILE_COUNT" "$SMALL_FILE_BYTES" "$SMALL_DIRECTORY_COUNT" "$DEEP_LEVELS" "$LARGE_FILE_MIB" "${EXFAT_CLUSTER_SECTORS:-default}" "$WORK" >&2
     xcrun swiftc --version >&2
 }
 
@@ -216,11 +255,19 @@ make_image() {
     filesystem=$2
     volume_name=$3
     set --
-    if [ "$filesystem" = ExFAT ] && [ -n "$EXFAT_BLOCK_SIZE" ]; then
+    if [ "$filesystem" = ExFAT ] && [ -n "$EXFAT_CLUSTER_SECTORS" ]; then
+        set -- -fsargs "-c $EXFAT_CLUSTER_SECTORS"
+        allocation_unit=$(awk -v sectors="$EXFAT_CLUSTER_SECTORS" 'BEGIN { printf "%.0f", sectors * 512 }')
+    elif [ "$filesystem" = ExFAT ] && [ -n "$EXFAT_BLOCK_SIZE" ]; then
         set -- -fsargs "-b $EXFAT_BLOCK_SIZE"
+        allocation_unit=$EXFAT_BLOCK_SIZE
+    elif [ "$filesystem" = ExFAT ]; then
+        allocation_unit=65536
+    else
+        allocation_unit=4096
     fi
     image_size_mib=$(awk -v small="$SMALL_FILE_COUNT" -v large="$LARGE_FILE_MIB" \
-        -v block="${EXFAT_BLOCK_SIZE:-65536}" \
+        -v block="$allocation_unit" \
         'BEGIN { printf "%.0f", int((small * block * 2 + 1048575) / 1048576) + large * 4 + 512 }')
     hdiutil create -type SPARSE -size "${image_size_mib}m" -fs "$filesystem" -volname "$volume_name" "$@" "$image" >&2
 }
@@ -245,13 +292,31 @@ run_benchmark() {
 }
 
 [ -f "$SCRIPT_DIR/sweep-delete-benchmark.swift" ] || fail 'missing same-directory sweep-delete-benchmark.swift'
-BENCH_BINARY="$WORK/sweep-delete-benchmark"
-print_environment
-xcrun swiftc -O -package-name Halcyon "$SCRIPT_DIR/sweep-delete-benchmark.swift" -o "$BENCH_BINARY" >&2
-
 LIVE_SOURCE="$SCRIPT_DIR/sweep-delete-benchmark-live.swift"
 LIVE_TOOL=${SWEEP_BENCH_LIVE_TOOL:-}
 ACTIONS_SOURCE=${SWEEP_BENCH_ACTIONS_SOURCE:-}
+if [ "$COMPILE_ONLY" -eq 1 ]; then
+    [ -z "$LIVE_TOOL" ] || fail 'compile-only cannot use SWEEP_BENCH_LIVE_TOOL'
+    [ ! -L "$COMPILE_DIR" ] || fail "refusing symlinked compile output directory: $COMPILE_DIR"
+    mkdir -p "$COMPILE_DIR" || fail "cannot create compile output directory: $COMPILE_DIR"
+    COMPILE_DIR=$(CDPATH='' cd -- "$COMPILE_DIR" && pwd -P) || fail 'cannot resolve compile output directory'
+    BENCH_BINARY="$COMPILE_DIR/sweep-delete"
+    LIVE_OUTPUT="$COMPILE_DIR/sweep-delete-live"
+else
+    BENCH_BINARY="$WORK/sweep-delete-benchmark"
+    LIVE_OUTPUT="$WORK/sweep-delete-benchmark-live"
+    if [ -n "${SWEEP_BENCH_BINARY:-}" ]; then
+        case "$SWEEP_BENCH_BINARY" in /*) ;; *) fail 'SWEEP_BENCH_BINARY must be an absolute executable path' ;; esac
+        [ -x "$SWEEP_BENCH_BINARY" ] || fail "SWEEP_BENCH_BINARY is not executable: $SWEEP_BENCH_BINARY"
+        BENCH_BINARY="$SWEEP_BENCH_BINARY"
+        [ -n "$LIVE_TOOL" ] || fail 'SWEEP_BENCH_BINARY requires a prebuilt SWEEP_BENCH_LIVE_TOOL'
+    fi
+fi
+print_environment
+if [ "$COMPILE_ONLY" -eq 1 ] || [ -z "${SWEEP_BENCH_BINARY:-}" ]; then
+    xcrun swiftc -O -package-name Halcyon "$SCRIPT_DIR/sweep-delete-benchmark.swift" -o "$BENCH_BINARY" >&2
+fi
+
 if [ -n "$LIVE_TOOL" ] && [ -n "$ACTIONS_SOURCE" ]; then
     fail 'set either SWEEP_BENCH_LIVE_TOOL or SWEEP_BENCH_ACTIONS_SOURCE, not both'
 fi
@@ -280,11 +345,17 @@ elif [ -f "$LIVE_SOURCE" ]; then
         set -- -DSWEEP_BENCH_PHASES "$@"
     fi
     xcrun --sdk macosx swiftc -O -whole-module-optimization -swift-version 6 -parse-as-library \
-        -package-name Halcyon "$LIVE_SOURCE" "$@" -o "$WORK/sweep-delete-benchmark-live" >&2
-    SWEEP_BENCH_LIVE_TOOL="$WORK/sweep-delete-benchmark-live"
+        -package-name Halcyon "$LIVE_SOURCE" "$@" -o "$LIVE_OUTPUT" >&2
+    SWEEP_BENCH_LIVE_TOOL="$LIVE_OUTPUT"
     export SWEEP_BENCH_LIVE_TOOL
 elif [ -n "$ACTIONS_SOURCE" ]; then
     fail 'SWEEP_BENCH_ACTIONS_SOURCE requires same-directory sweep-delete-benchmark-live.swift'
+fi
+if [ "$COMPILE_ONLY" -eq 1 ]; then
+    [ -x "$BENCH_BINARY" ] || fail "compiled benchmark binary is missing: $BENCH_BINARY"
+    [ -x "$SWEEP_BENCH_LIVE_TOOL" ] || fail "compiled live helper is missing: $SWEEP_BENCH_LIVE_TOOL"
+    printf 'compiled driver=%s live-helper=%s\n' "$BENCH_BINARY" "$SWEEP_BENCH_LIVE_TOOL" >&2
+    exit 0
 fi
 
 printf 'volume,shape,method,trial,status,visible_ms,total_ms,detail\n'
@@ -298,20 +369,39 @@ if [ "$SELECTOR" = all ] || [ "$SELECTOR" = host-apfs ]; then
     run_benchmark host-apfs "$HOST_FIXTURE_PARENT" "$REPETITIONS" direct
 fi
 
-if [ "$SELECTOR" = all ] || [ "$SELECTOR" = exfat ]; then
+if [ "$SELECTOR" = all ] || [ "$SELECTOR" = exfat ] || [ "$SELECTOR" = exfat-big ]; then
     EXFAT_ATTEMPTED=1
-    make_image "$EXFAT_IMAGE" ExFAT SweepExFAT
+    volume_label=exfat-image
+    volume_name=SweepExFAT
+    if [ -n "$EXFAT_CLUSTER_SECTORS" ]; then
+        volume_label="exfat-cluster-${EXFAT_CLUSTER_SECTORS}-image"
+        volume_name=SweepExFATCluster
+    fi
+    make_image "$EXFAT_IMAGE" ExFAT "$volume_name"
     attach_image "$EXFAT_IMAGE" "$EXFAT_MOUNT"
     mkdir -p "$EXFAT_MOUNT/fixtures"
-    verify_volume exfat-image "$EXFAT_MOUNT" "$EXFAT_MOUNT/fixtures" ExFAT "$EXFAT_MOUNT"
-    run_benchmark exfat-image "$EXFAT_MOUNT/fixtures" "$REPETITIONS" all
+    verify_volume "$volume_label" "$EXFAT_MOUNT" "$EXFAT_MOUNT/fixtures" ExFAT "$EXFAT_MOUNT"
+    run_benchmark "$volume_label" "$EXFAT_MOUNT/fixtures" "$REPETITIONS" all
 fi
 
-if [ "$SELECTOR" = all ] || [ "$SELECTOR" = apfs-trash ]; then
+if [ "$SELECTOR" = all ] || [ "$SELECTOR" = apfs ] || [ "$SELECTOR" = apfs-trash ]; then
     APFS_ATTEMPTED=1
     make_image "$APFS_IMAGE" APFS SweepAPFS
     attach_image "$APFS_IMAGE" "$APFS_MOUNT"
     mkdir -p "$APFS_MOUNT/fixtures"
-    verify_volume apfs-trash-image "$APFS_MOUNT" "$APFS_MOUNT/fixtures" APFS "$APFS_MOUNT"
-    run_benchmark apfs-trash-image "$APFS_MOUNT/fixtures" "$REPETITIONS" trash
+    verify_volume apfs-image "$APFS_MOUNT" "$APFS_MOUNT/fixtures" APFS "$APFS_MOUNT"
+    if [ "$SELECTOR" = apfs ]; then
+        run_benchmark apfs-image "$APFS_MOUNT/fixtures" "$REPETITIONS" apfs
+    else
+        run_benchmark apfs-trash-image "$APFS_MOUNT/fixtures" "$REPETITIONS" trash
+    fi
+fi
+
+if [ "$SELECTOR" = all ] || [ "$SELECTOR" = fat32 ]; then
+    FAT32_ATTEMPTED=1
+    make_image "$FAT32_IMAGE" "MS-DOS FAT32" SweepFAT32
+    attach_image "$FAT32_IMAGE" "$FAT32_MOUNT"
+    mkdir -p "$FAT32_MOUNT/fixtures"
+    verify_volume fat32-image "$FAT32_MOUNT" "$FAT32_MOUNT/fixtures" "MS-DOS FAT32" "$FAT32_MOUNT"
+    run_benchmark fat32-image "$FAT32_MOUNT/fixtures" "$REPETITIONS" fat32
 fi

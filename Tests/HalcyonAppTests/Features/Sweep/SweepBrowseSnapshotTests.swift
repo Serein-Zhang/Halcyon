@@ -13,6 +13,7 @@ struct SweepBrowseSnapshotTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderBrowseSnapshots() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"]),
@@ -50,6 +51,7 @@ struct SweepBrowseSnapshotTests {
                     }
                 }
             }
+        }
         }
     }
 

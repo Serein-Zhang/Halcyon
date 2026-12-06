@@ -108,6 +108,60 @@ import Testing
         #expect(model.lastBatchKind == .undo)
     }
 
+    @Test func finderOnlyTrashBatchClearsPreviousUndoReceipt() async throws {
+        let result = SweepFixtures.realisticResult()
+        let first = try #require(SweepFixtures.node(
+            "Users/serein/Downloads/macOS Tahoe Installer.dmg", in: result.root))
+        let second = try #require(SweepFixtures.node(
+            "Users/serein/Downloads/Project.tar.gz", in: result.root))
+        let firstURL = try #require(first.url)
+        let secondURL = try #require(second.url)
+        let previousReceipt = SweepUndoReceipt(id: UUID())
+        let base = FakeSweepService()
+        base.root = result.root
+        base.scanEvents = [.finished(result)]
+        let service = SweepReceiptSequenceService(base: base, results: [
+            SweepBatchResult(
+                items: [SweepBatchItemResult(url: firstURL, outcome: .trashed)],
+                undoReceipt: previousReceipt),
+            SweepBatchResult(
+                items: [SweepBatchItemResult(
+                    url: secondURL, outcome: .trashed, canRestoreInFinderOnly: true)],
+                undoReceipt: nil),
+        ])
+        let model = SweepViewModel()
+        await model.start(.startupVolume, service: service).value
+
+        model.setSelected(true, node: first)
+        await model.moveSelectionToTrash(using: service)
+        #expect(model.undoReceipt == previousReceipt)
+
+        model.setSelected(true, node: second)
+        await model.moveSelectionToTrash(using: service)
+        #expect(model.batchResult?.items.map(\.canRestoreInFinderOnly) == [true])
+        #expect(model.undoReceipt == nil)
+    }
+
+    @Test func actionErrorsCanBeDismissedAndClearedByTheNextOperation() async throws {
+        let model = SweepViewModel()
+        let service = FakeSweepService()
+        await scanned(model, service: service)
+        let node = try #require(SweepFixtures.node(
+            "Users/serein/Downloads/notes.txt", in: model.scanResult!.root))
+        model.setSelected(true, node: node)
+        let failingService = ControlledSweepService()
+
+        await model.moveSelectionToTrash(using: failingService)
+        #expect(model.actionError == SweepFailure.notScanned.userMessage)
+        model.dismissActionError()
+        #expect(model.actionError == nil)
+
+        await model.moveSelectionToTrash(using: failingService)
+        #expect(model.actionError == SweepFailure.notScanned.userMessage)
+        await model.moveSelectionToTrash(using: service)
+        #expect(model.actionError == nil)
+    }
+
     @Test func dismissingDirectDeletionPromptNeverCleans() async throws {
         let model = SweepViewModel()
         let service = FakeSweepService()
@@ -668,5 +722,47 @@ private final class ControlledSweepService: SweepService, @unchecked Sendable {
 
     func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
         throw SweepFailure.notScanned
+    }
+}
+private final class SweepReceiptSequenceService: SweepService, @unchecked Sendable {
+    private let base: FakeSweepService
+    private let lock = NSLock()
+    private var results: [SweepBatchResult]
+
+    var availability: ModuleBackendAvailability { base.availability }
+
+    init(base: FakeSweepService, results: [SweepBatchResult]) {
+        self.base = base
+        self.results = results
+    }
+
+    func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
+        base.scan(scope)
+    }
+
+    func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
+        try await base.prepareSelection(scanID: scanID, paths: paths)
+    }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        try await base.prepareDirectDeletion(selection)
+    }
+
+    func clean(_ selection: SweepSelection, using _: SweepCleanupMethod) throws -> SweepBatch {
+        let result = lock.withLock { () -> SweepBatchResult? in
+            guard !results.isEmpty else { return nil }
+            return results.removeFirst()
+        }
+        guard let result else { throw SweepFailure.notScanned }
+        return SweepBatch(total: result.items.count) { report in
+            for index in result.items.indices {
+                report(index + 1)
+            }
+            return result
+        }
+    }
+
+    func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
+        try base.undo(receipt)
     }
 }

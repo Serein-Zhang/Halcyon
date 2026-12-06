@@ -46,7 +46,7 @@ import Testing
         // 真实子目录里的文件照常收集；指向它的目录符号链接不跟随，所以 nested.bin 只出现一次。
         #expect(result.files.map { $0.url.lastPathComponent } == ["a-link.bin", "middle.bin", "nested.bin"])
         #expect(result.files.allSatisfy {
-            $0.url.path.hasPrefix(root.resolvingSymlinksInPath().path + "/")
+            $0.url.path.hasPrefix(sweepDuplicateStableRootPath(for: root) + "/")
         })
         #expect(!result.isTruncated)
     }
@@ -96,13 +96,15 @@ import Testing
             path: "/tmp/root/nested/Volumes/Ext/entry.bin", within: "/tmp/root"))
     }
 
-    @Test func ineligibleScanRootReturnsAnEmptyResultBeforeOpeningIt() throws {
+    @Test func ineligibleScanRootReturnsAnEmptyIncompleteResultBeforeOpeningIt() throws {
         let root = URL(fileURLWithPath: "/opt/homebrew/halcyon-nonexistent-\(UUID().uuidString)")
         let result = try #require(SweepDuplicateEnumerator.enumerate(
             root: root, options: SweepDuplicateOptions(minimumSize: 1),
             progress: { _, _ in }, isCancelled: { false }))
         #expect(result.files.isEmpty)
         #expect(result.unreadableCount == 0)
+        #expect(result.rootIssue == .excludedLocation)
+        #expect(!result.isCoverageComplete)
     }
 
     @Test func resolvedScanRootStillRejectsPackageAncestors() throws {
@@ -172,6 +174,55 @@ import Testing
             progress: { _, _ in }, isCancelled: { false }))
         #expect(result.files.isEmpty)
         #expect(result.unreadableCount == 1)
+    }
+
+    @Test func countsUnreadableDirectories() throws {
+        guard geteuid() != 0 else { return }
+        let root = try makeTemporaryRoot()
+        let unreadableDirectory = root.appendingPathComponent("unreadable-directory", isDirectory: true)
+        try makeDirectory(unreadableDirectory)
+        defer {
+            _ = unreadableDirectory.path.withCString { chmod($0, mode_t(0o700)) }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try #require(unreadableDirectory.path.withCString { chmod($0, mode_t(0)) == 0 })
+
+        let result = try #require(SweepDuplicateEnumerator.enumerate(
+            root: root, options: SweepDuplicateOptions(minimumSize: 1),
+            progress: { _, _ in }, isCancelled: { false }))
+        #expect(result.unreadableCount == 1)
+        #expect(result.permissionDeniedCount == 1)
+    }
+
+    @Test func skipsInjectedDatalessDirectoriesAndRestoresThreadPolicy() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let datalessDirectory = root.appendingPathComponent("cloud-placeholder", isDirectory: true)
+        try makeDirectory(datalessDirectory)
+        try writeFile(datalessDirectory.appendingPathComponent("large.bin"), size: 16)
+
+        var placeholderInfo = stat()
+        try #require(datalessDirectory.path.withCString { lstat($0, &placeholderInfo) == 0 })
+        let previousPolicy = Darwin.getiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        try #require(previousPolicy >= 0)
+        var observedPolicy: Int32?
+        let result = try #require(SweepDuplicateEnumerator.enumerate(
+            root: root, options: SweepDuplicateOptions(minimumSize: 1),
+            progress: { _, _ in }, isCancelled: { false },
+            isDataless: { info in
+                observedPolicy = Darwin.getiopolicy_np(
+                    IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+                return info.st_dev == placeholderInfo.st_dev
+                    && info.st_ino == placeholderInfo.st_ino
+            }))
+
+        #expect(result.files.isEmpty)
+        #expect(result.cloudNotDownloadedCount == 1)
+        #expect(!result.isCoverageComplete)
+        #expect(observedPolicy == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+        #expect(Darwin.getiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD) == previousPolicy)
     }
 
     @Test func returnsNilWhenCancelled() throws {

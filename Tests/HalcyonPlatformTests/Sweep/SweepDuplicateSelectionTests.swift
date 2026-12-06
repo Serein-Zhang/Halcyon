@@ -5,13 +5,14 @@ import Testing
 @Suite struct SweepDuplicateSelectionTests {
     @Test func recommendsFirstFileAndMarksTheRestForRemoval() {
         let keeper = selectionFile("keeper.bin", allocated: 11)
-        let second = selectionFile("second.bin", allocated: 23)
-        let third = selectionFile("third.bin", allocated: 37)
+        let second = selectionFile("keeper copy.bin", allocated: 23)
+        let third = selectionFile("keeper copy 2.bin", allocated: 37)
         let report = selectionReport(files: [keeper, second, third])
         let selection = SweepDuplicateSelection(report: report)
         let batch = selection.removalBatch(limit: .max, isRemoved: { _ in false })
 
         #expect(selection.keeper(in: "digest") == keeper.url)
+        #expect(selection.recommendationReason(in: "digest") == .copyName)
         #expect(!selection.isMarkedForRemoval(keeper.url, in: "digest"))
         #expect(selection.isMarkedForRemoval(second.url, in: "digest"))
         #expect(selection.isMarkedForRemoval(third.url, in: "digest"))
@@ -22,10 +23,61 @@ import Testing
         #expect(batch.unavailableCount == 0)
     }
 
+    @Test func ambiguousNamesAreNotPreselectedForRemoval() {
+        let project = selectionFile("Project 2024.pdf", allocated: 11)
+        let reportFile = selectionFile("Report.pdf", allocated: 23)
+        let selection = SweepDuplicateSelection(report: selectionReport(files: [project, reportFile]))
+
+        #expect(selection.recommendationReason(in: "digest") == .uncertain)
+        #expect(selection.keeper(in: "digest") == nil)
+        #expect(!selection.isMarkedForRemoval(project.url, in: "digest"))
+        #expect(!selection.isMarkedForRemoval(reportFile.url, in: "digest"))
+        #expect(selection.removalBatch(limit: .max, isRemoved: { _ in false }).fileCount == 0)
+    }
+
+    @Test func uncertainGroupShowsSelectedBytesUsingAnUnmarkedKeeper() {
+        let first = selectionFile("Project (2024).pdf", allocated: 11)
+        let keeper = selectionFile("Report.pdf", allocated: 23)
+        let third = selectionFile("Other.pdf", allocated: 37)
+        var selection = SweepDuplicateSelection(report: selectionReport(files: [first, keeper, third]))
+        #expect(selection.recommendationReason(in: "digest") == .uncertain)
+        #expect(selection.keeper(in: "digest") == nil)
+        #expect(!selection.isMarkedForRemoval(first.url, in: "digest"))
+
+        selection.setMarkedForRemoval(true, url: first.url, in: "digest")
+        selection.setMarkedForRemoval(true, url: third.url, in: "digest")
+        let batch = selection.removalBatch(limit: 1, isRemoved: { _ in false })
+        #expect(batch.groups.first?.keeper == keeper)
+        #expect(batch.groups.first?.files == [first])
+        #expect(batch.allocatedBytes == 11)
+        #expect(batch.remainingCount == 1)
+        #expect(selection.markedReclaimableBytes(in: "digest", isRemoved: { _ in false }) == 48)
+        #expect(selection.markedReclaimableBytes(in: "digest", isRemoved: { $0 == third.url }) == 11)
+        #expect(selection.markedReclaimableBytes(in: "digest", isRemoved: { $0 == keeper.url }) == 0)
+    }
+
+    @Test func markingEveryFileInAnUncertainGroupNeverRemovesTheLastCopy() {
+        let files = [
+            selectionFile("Project (2024).pdf", allocated: 11),
+            selectionFile("Report.pdf", allocated: 23),
+            selectionFile("Other.pdf", allocated: 37),
+        ]
+        var selection = SweepDuplicateSelection(report: selectionReport(files: files))
+        for file in files {
+            selection.setMarkedForRemoval(true, url: file.url, in: "digest")
+        }
+
+        let batch = selection.removalBatch(limit: .max, isRemoved: { _ in false })
+        #expect(batch.groups.isEmpty)
+        #expect(batch.fileCount == 0)
+        #expect(batch.unavailableCount == files.count)
+        #expect(selection.markedReclaimableBytes(in: "digest", isRemoved: { _ in false }) == 0)
+    }
+
     @Test func changingKeeperMarksOldKeeperAndUnmarksNewKeeper() {
         let first = selectionFile("first.bin", allocated: 10)
-        let second = selectionFile("second.bin", allocated: 20)
-        let third = selectionFile("third.bin", allocated: 30)
+        let second = selectionFile("first copy.bin", allocated: 20)
+        let third = selectionFile("first copy 2.bin", allocated: 30)
         let report = selectionReport(files: [first, second, third])
         var selection = SweepDuplicateSelection(report: report)
 
@@ -57,14 +109,14 @@ import Testing
     }
 
     @Test func unavailableGroupsAreDistinctFromFilesLeftForTheNextBatch() {
-        let firstKeeper = selectionFile("first-keeper.bin", allocated: 10)
-        let firstA = selectionFile("first-a.bin", allocated: 21)
-        let firstB = selectionFile("first-b.bin", allocated: 22)
-        let secondKeeper = selectionFile("second-keeper.bin", allocated: 11)
-        let second = selectionFile("second.bin", allocated: 23)
-        let unavailableKeeper = selectionFile("unavailable-keeper.bin", allocated: 12)
-        let unavailableA = selectionFile("unavailable-a.bin", allocated: 24)
-        let unavailableB = selectionFile("unavailable-b.bin", allocated: 25)
+        let firstKeeper = selectionFile("first.bin", allocated: 10)
+        let firstA = selectionFile("first copy.bin", allocated: 21)
+        let firstB = selectionFile("first copy 2.bin", allocated: 22)
+        let secondKeeper = selectionFile("second.bin", allocated: 11)
+        let second = selectionFile("second copy.bin", allocated: 23)
+        let unavailableKeeper = selectionFile("unavailable.bin", allocated: 12)
+        let unavailableA = selectionFile("unavailable copy.bin", allocated: 24)
+        let unavailableB = selectionFile("unavailable copy 2.bin", allocated: 25)
         let report = selectionReport(groups: [
             SweepDuplicateGroup(id: "first", size: 100, files: [firstKeeper, firstA, firstB]),
             SweepDuplicateGroup(id: "second", size: 100, files: [secondKeeper, second]),
@@ -85,9 +137,9 @@ import Testing
     }
 
     @Test func removedKeeperMakesTheWholeGroupUnavailableUntilAnotherCopyIsUnmarked() {
-        let keeper = selectionFile("keeper.bin", allocated: 10)
-        let second = selectionFile("second.bin", allocated: 20)
-        let third = selectionFile("third.bin", allocated: 30)
+        let keeper = selectionFile("a.bin", allocated: 10)
+        let second = selectionFile("a copy.bin", allocated: 20)
+        let third = selectionFile("a copy 2.bin", allocated: 30)
         let report = selectionReport(files: [keeper, second, third])
         var selection = SweepDuplicateSelection(report: report)
         let alreadyRemoved: (URL) -> Bool = { $0 == keeper.url }
@@ -106,9 +158,9 @@ import Testing
     }
 
     @Test func repositoryCopiesAreNotAutomaticallySelectedButCanBeSelectedManually() {
-        let keeper = selectionFile("keeper.bin", allocated: 11)
-        let repositoryCopy = selectionFile("repo/copy.bin", allocated: 23, isInGitWorkTree: true)
-        let outsideCopy = selectionFile("outside/copy.bin", allocated: 37)
+        let keeper = selectionFile("a.bin", allocated: 11)
+        let repositoryCopy = selectionFile("a copy.bin", allocated: 23, isInGitWorkTree: true)
+        let outsideCopy = selectionFile("a copy 2.bin", allocated: 37)
         let report = selectionReport(files: [keeper, repositoryCopy, outsideCopy])
         var selection = SweepDuplicateSelection(report: report)
 
@@ -124,9 +176,9 @@ import Testing
     }
 
     @Test func replacingARepositoryKeeperDoesNotAutomaticallyMarkItForRemoval() {
-        let repositoryKeeper = selectionFile("repo/keeper.bin", allocated: 11, isInGitWorkTree: true)
-        let replacementKeeper = selectionFile("outside/replacement.bin", allocated: 23)
-        let duplicate = selectionFile("outside/duplicate.bin", allocated: 37)
+        let repositoryKeeper = selectionFile("repo/a.bin", allocated: 11, isInGitWorkTree: true)
+        let replacementKeeper = selectionFile("outside/a copy.bin", allocated: 23)
+        let duplicate = selectionFile("outside/a copy 2.bin", allocated: 37)
         let report = selectionReport(files: [repositoryKeeper, replacementKeeper, duplicate])
         var selection = SweepDuplicateSelection(report: report)
 
@@ -141,8 +193,8 @@ import Testing
 
     @Test func removalBatchSaturatesAllocatedByteOverflow() {
         let keeper = selectionFile("keeper.bin", allocated: 1)
-        let second = selectionFile("second.bin", allocated: .max)
-        let third = selectionFile("third.bin", allocated: 1)
+        let second = selectionFile("keeper copy.bin", allocated: .max)
+        let third = selectionFile("keeper copy 2.bin", allocated: 1)
         let report = selectionReport(files: [keeper, second, third])
         let selection = SweepDuplicateSelection(report: report)
 

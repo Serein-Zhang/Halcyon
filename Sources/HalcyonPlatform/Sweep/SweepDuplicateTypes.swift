@@ -131,21 +131,45 @@ package struct SweepDuplicateProgress: Equatable, Sendable {
     }
 }
 
+package enum SweepDuplicateRootIssue: Equatable, Sendable {
+    case excludedLocation
+    case permissionDenied
+    case unavailable
+    case notDirectory
+    case unreadable
+}
+
 /// 枚举阶段的产物。
 package struct SweepDuplicateEnumeration: Sendable {
     /// 已按 (device, inode) 去重：同一 inode 的硬链接只保留遍历顺序中的第一条。
     package let files: [SweepDuplicateFile]
     package let filesExamined: Int
     package let unreadableCount: Int
+    package let permissionDeniedCount: Int
+    package let cloudNotDownloadedCount: Int
+    package let rootIssue: SweepDuplicateRootIssue?
     package let isTruncated: Bool
 
-    package init(files: [SweepDuplicateFile], filesExamined: Int, unreadableCount: Int, isTruncated: Bool) {
+    package init(
+        files: [SweepDuplicateFile], filesExamined: Int, unreadableCount: Int,
+        isTruncated: Bool, permissionDeniedCount: Int = 0, cloudNotDownloadedCount: Int = 0,
+        rootIssue: SweepDuplicateRootIssue? = nil
+    ) {
         self.files = files
         self.filesExamined = filesExamined
         self.unreadableCount = unreadableCount
+        self.permissionDeniedCount = permissionDeniedCount
+        self.cloudNotDownloadedCount = cloudNotDownloadedCount
+        self.rootIssue = rootIssue
         self.isTruncated = isTruncated
     }
+
+    package var isCoverageComplete: Bool {
+        rootIssue == nil && unreadableCount == 0 && permissionDeniedCount == 0
+            && cloudNotDownloadedCount == 0 && !isTruncated
+    }
 }
+
 
 /// 哈希阶段的产物：全量内容哈希相同的文件集合（未排序保留项）。
 package struct SweepDuplicateHashedSet: Equatable, Sendable {
@@ -161,10 +185,14 @@ package struct SweepDuplicateHashedSet: Equatable, Sendable {
 package struct SweepDuplicateHashing: Sendable {
     package let sets: [SweepDuplicateHashedSet]
     package let unreadableCount: Int
+    package let permissionDeniedCount: Int
 
-    package init(sets: [SweepDuplicateHashedSet], unreadableCount: Int) {
+    package init(
+        sets: [SweepDuplicateHashedSet], unreadableCount: Int, permissionDeniedCount: Int = 0
+    ) {
         self.sets = sets
         self.unreadableCount = unreadableCount
+        self.permissionDeniedCount = permissionDeniedCount
     }
 }
 
@@ -176,12 +204,17 @@ package struct SweepDuplicateReport: Equatable, Sendable {
     package let filesExamined: Int
     package let candidateFiles: Int
     package let unreadableCount: Int
+    package let permissionDeniedCount: Int
+    package let cloudNotDownloadedCount: Int
+    package let rootIssue: SweepDuplicateRootIssue?
     package let isTruncated: Bool
     package let duration: Duration
 
     package init(
         root: URL, options: SweepDuplicateOptions, groups: [SweepDuplicateGroup], filesExamined: Int,
-        candidateFiles: Int, unreadableCount: Int, isTruncated: Bool, duration: Duration
+        candidateFiles: Int, unreadableCount: Int, isTruncated: Bool, duration: Duration,
+        permissionDeniedCount: Int = 0, cloudNotDownloadedCount: Int = 0,
+        rootIssue: SweepDuplicateRootIssue? = nil
     ) {
         self.root = root
         self.options = options
@@ -189,8 +222,16 @@ package struct SweepDuplicateReport: Equatable, Sendable {
         self.filesExamined = filesExamined
         self.candidateFiles = candidateFiles
         self.unreadableCount = unreadableCount
+        self.permissionDeniedCount = permissionDeniedCount
+        self.cloudNotDownloadedCount = cloudNotDownloadedCount
+        self.rootIssue = rootIssue
         self.isTruncated = isTruncated
         self.duration = duration
+    }
+
+    package var isCoverageComplete: Bool {
+        rootIssue == nil && unreadableCount == 0 && permissionDeniedCount == 0
+            && cloudNotDownloadedCount == 0 && !isTruncated
     }
 
     package var reclaimableBytes: Int64 {

@@ -1,35 +1,89 @@
 import Darwin
 import Foundation
 
+private func sweepDuplicateRealPath(_ path: String) -> String? {
+    guard let pointer = path.withCString({ realpath($0, nil) }) else { return nil }
+    defer { free(pointer) }
+    return String(cString: pointer)
+}
+
+/// 为 `/private/tmp` 别名返回 Data 卷稳定路径，避免 no-follow 清理落到 `/tmp` 符号链接。
+func sweepDuplicateStableRootPath(for root: URL) -> String {
+    let requestedPath = root.path
+    let dataPrefix = SweepClassification.dataPath + "/"
+    if requestedPath == SweepClassification.dataPath || requestedPath.hasPrefix(dataPrefix) {
+        return requestedPath
+    }
+    guard let canonicalPath = sweepDuplicateRealPath(requestedPath) else { return requestedPath }
+    guard canonicalPath == "/private/tmp" || canonicalPath.hasPrefix("/private/tmp/") else {
+        return root.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    let dataPath = SweepClassification.dataPath + canonicalPath
+    let dataURL = URL(fileURLWithPath: dataPath, isDirectory: true)
+    guard dataURL.standardizedFileURL.path == dataPath,
+          sweepDuplicateRealPath(dataPath) == dataPath else {
+        return canonicalPath
+    }
+
+    var canonicalInfo = stat()
+    var dataInfo = stat()
+    guard lstat(canonicalPath, &canonicalInfo) == 0,
+          lstat(dataPath, &dataInfo) == 0,
+          canonicalInfo.st_mode & S_IFMT == S_IFDIR,
+          dataInfo.st_mode & S_IFMT == S_IFDIR,
+          canonicalInfo.st_dev == dataInfo.st_dev,
+          canonicalInfo.st_ino == dataInfo.st_ino else {
+        return canonicalPath
+    }
+    return dataPath
+}
+
 extension SweepCandidate {
     /// 重查普通文件身份，并构造仅允许移入废纸篓的候选项。
     package static func duplicate(_ file: SweepDuplicateFile, scanRoot: URL) throws -> SweepCandidate {
-        let requestedRootPath = scanRoot.standardizedFileURL.path
-        let rootPath = scanRoot.resolvingSymlinksInPath().standardizedFileURL.path
-        let requestedFileURL = file.url.standardizedFileURL
-        let requestedFilePath = requestedFileURL.path
-        let resolvedParentPath = requestedFileURL.deletingLastPathComponent()
-            .resolvingSymlinksInPath().standardizedFileURL.path
-        let resolvedFilePath = (resolvedParentPath == "/" ? "/" : resolvedParentPath + "/")
-            + requestedFileURL.lastPathComponent
-        let requestedRootPrefix = requestedRootPath == "/" ? "/" : requestedRootPath + "/"
-        let expectedFilePath: String
-        if requestedFilePath.hasPrefix(requestedRootPrefix) {
-            let relativePath = requestedFilePath.dropFirst(requestedRootPrefix.count)
-            expectedFilePath = (rootPath == "/" ? "/" : rootPath + "/") + relativePath
+        let requestedRootPath = scanRoot.path
+        let rootPath = sweepDuplicateStableRootPath(for: scanRoot)
+        let requestedFilePath = file.url.standardizedFileURL.path
+        let rootPrefix = rootPath == "/" ? "/" : rootPath + "/"
+        let relativePath: Substring
+        if requestedFilePath.hasPrefix(rootPrefix) {
+            relativePath = requestedFilePath.dropFirst(rootPrefix.count)
         } else {
-            expectedFilePath = requestedFilePath
+            let requestedRootPath = scanRoot.standardizedFileURL.path
+            let requestedRootPrefix = requestedRootPath == "/" ? "/" : requestedRootPath + "/"
+            guard requestedFilePath.hasPrefix(requestedRootPrefix) else {
+                throw SweepFailure.protectedLocation
+            }
+            relativePath = requestedFilePath.dropFirst(requestedRootPrefix.count)
         }
-        guard resolvedFilePath == expectedFilePath,
-              SweepDuplicateEligibility.isEligibleFile(path: resolvedFilePath, within: rootPath) else {
+        let stableFilePath = (rootPath == "/" ? "/" : rootPath + "/") + relativePath
+        let stableFileURL = URL(fileURLWithPath: stableFilePath)
+        let parentURL = stableFileURL.deletingLastPathComponent()
+        let resolvedParentPath: String
+        if rootPath == SweepClassification.dataPath
+            || rootPath.hasPrefix(SweepClassification.dataPath + "/") {
+            guard let path = sweepDuplicateRealPath(parentURL.path) else {
+                throw SweepFailure.protectedLocation
+            }
+            resolvedParentPath = path
+        } else {
+            resolvedParentPath = parentURL.resolvingSymlinksInPath().standardizedFileURL.path
+        }
+        let resolvedFilePath = (resolvedParentPath == "/" ? "/" : resolvedParentPath + "/")
+            + stableFileURL.lastPathComponent
+        let isEligible = SweepDuplicateEligibility.isEligibleFile(path: resolvedFilePath, within: rootPath)
+        guard resolvedFilePath == stableFilePath, isEligible else {
             throw SweepFailure.protectedLocation
         }
 
         var rootInfo = stat()
         var resolvedRootInfo = stat()
-        guard lstat(requestedRootPath, &rootInfo) == 0,
+        let requestedRootStatus = lstat(requestedRootPath, &rootInfo)
+        let resolvedRootStatus = lstat(rootPath, &resolvedRootInfo)
+        guard requestedRootStatus == 0,
               rootInfo.st_mode & S_IFMT == S_IFDIR,
-              lstat(rootPath, &resolvedRootInfo) == 0,
+              resolvedRootStatus == 0,
               resolvedRootInfo.st_mode & S_IFMT == S_IFDIR,
               resolvedRootInfo.st_dev == rootInfo.st_dev,
               resolvedRootInfo.st_ino == rootInfo.st_ino,
@@ -38,7 +92,7 @@ extension SweepCandidate {
         }
 
         var info = stat()
-        guard lstat(requestedFilePath, &info) == 0 else { throw SweepFailure.changedSinceScan }
+        guard lstat(stableFilePath, &info) == 0 else { throw SweepFailure.changedSinceScan }
         let identity = SweepIdentity(info)
         guard identity.isRegular,
               identity.device == file.device,
@@ -53,7 +107,7 @@ extension SweepCandidate {
             throw SweepFailure.changedSinceScan
         }
 
-        let fileDescriptor = requestedFilePath.withCString {
+        let fileDescriptor = stableFilePath.withCString {
             open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard fileDescriptor >= 0 else { throw SweepFailure.changedSinceScan }
@@ -79,7 +133,7 @@ extension SweepCandidate {
             throw SweepFailure.changedSinceScan
         }
         return SweepCandidate(
-            url: file.url,
+            url: stableFileURL,
             usage: identity.usage,
             identity: identity,
             digest: nil,

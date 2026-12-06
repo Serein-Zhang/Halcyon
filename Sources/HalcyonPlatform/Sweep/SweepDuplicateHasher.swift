@@ -47,6 +47,7 @@ package enum SweepDuplicateHasher {
 
         guard !isCancelled() else { return nil }
         var unreadableCount = 0
+        var permissionDeniedCount = 0
         var fullDigestRecords: [DigestRecord] = []
         var sampledRecords: [DigestRecord] = []
 
@@ -69,8 +70,9 @@ package enum SweepDuplicateHasher {
                     fullDigestRecords.append(DigestRecord(file: file, digest: digest))
                 case let .sampled(file, digest):
                     sampledRecords.append(DigestRecord(file: file, digest: digest))
-                case .unreadable:
+                case let .unreadable(permissionDenied):
                     unreadableCount += 1
+                    if permissionDenied { permissionDeniedCount += 1 }
                 case .cancelled:
                     return nil
                 }
@@ -105,8 +107,9 @@ package enum SweepDuplicateHasher {
                 switch outcome {
                 case let .hashed(file, digest):
                     fullDigestRecords.append(DigestRecord(file: file, digest: digest))
-                case .unreadable:
+                case let .unreadable(permissionDenied):
                     unreadableCount += 1
+                    if permissionDenied { permissionDeniedCount += 1 }
                 case .cancelled:
                     return nil
                 }
@@ -135,7 +138,9 @@ package enum SweepDuplicateHasher {
             sets.append(SweepDuplicateHashedSet(digest: key.digest, files: ordered))
         }
 
-        return SweepDuplicateHashing(sets: sets, unreadableCount: unreadableCount)
+        return SweepDuplicateHashing(
+            sets: sets, unreadableCount: unreadableCount,
+            permissionDeniedCount: permissionDeniedCount)
     }
 
     private static func sample(
@@ -143,16 +148,23 @@ package enum SweepDuplicateHasher {
         isCancelled: @Sendable () -> Bool
     ) -> SampleOutcome {
         guard !isCancelled() else { return .cancelled }
+        guard let previousPolicy = disableDatalessMaterialization() else {
+            reporter.finishFile()
+            return .unreadable(permissionDenied: false)
+        }
+        defer { restoreDatalessMaterialization(previousPolicy) }
+        errno = 0
         let descriptor = openForReading(job.file.url)
+        let openError = errno
         guard descriptor >= 0 else {
             reporter.finishFile()
-            return .unreadable
+            return .unreadable(permissionDenied: isPermissionDenied(openError))
         }
         defer { Darwin.close(descriptor) }
         _ = Darwin.fcntl(descriptor, F_NOCACHE, 1)
         guard let initial = snapshot(descriptor), initial.matches(job.file) else {
             reporter.finishFile()
-            return .unreadable
+            return .unreadable(permissionDenied: false)
         }
 
         var hasher = SHA256()
@@ -169,7 +181,8 @@ package enum SweepDuplicateHasher {
             )
             guard first == .complete else {
                 if first != .cancelled { reporter.finishFile() }
-                return first == .cancelled ? .cancelled : .unreadable
+                return first == .cancelled
+                    ? .cancelled : .unreadable(permissionDenied: first == .permissionDenied)
             }
             result = readRange(
                 descriptor, file: job.file, version: initial, offset: job.file.size - sampleSize,
@@ -180,7 +193,8 @@ package enum SweepDuplicateHasher {
 
         guard result == .complete else {
             if result != .cancelled { reporter.finishFile() }
-            return result == .cancelled ? .cancelled : .unreadable
+            return result == .cancelled
+                ? .cancelled : .unreadable(permissionDenied: result == .permissionDenied)
         }
         reporter.finishFile()
         let digest = hexString(hasher.finalize())
@@ -192,16 +206,23 @@ package enum SweepDuplicateHasher {
         isCancelled: @Sendable () -> Bool
     ) -> HashOutcome {
         guard !isCancelled() else { return .cancelled }
+        guard let previousPolicy = disableDatalessMaterialization() else {
+            reporter.finishFile()
+            return .unreadable(permissionDenied: false)
+        }
+        defer { restoreDatalessMaterialization(previousPolicy) }
+        errno = 0
         let descriptor = openForReading(file.url)
+        let openError = errno
         guard descriptor >= 0 else {
             reporter.finishFile()
-            return .unreadable
+            return .unreadable(permissionDenied: isPermissionDenied(openError))
         }
         defer { Darwin.close(descriptor) }
         _ = Darwin.fcntl(descriptor, F_NOCACHE, 1)
         guard let initial = snapshot(descriptor), initial.matches(file) else {
             reporter.finishFile()
-            return .unreadable
+            return .unreadable(permissionDenied: false)
         }
 
         var hasher = SHA256()
@@ -211,7 +232,8 @@ package enum SweepDuplicateHasher {
         )
         guard result == .complete else {
             if result != .cancelled { reporter.finishFile() }
-            return result == .cancelled ? .cancelled : .unreadable
+            return result == .cancelled
+                ? .cancelled : .unreadable(permissionDenied: result == .permissionDenied)
         }
         reporter.finishFile()
         return .hashed(file, hexString(hasher.finalize()))
@@ -236,12 +258,12 @@ package enum SweepDuplicateHasher {
             let bytesRead = Darwin.pread(descriptor, baseAddress, amount, off_t(offset + completed))
             let readError = bytesRead < 0 ? errno : 0
             if bytesRead > 0 { reporter.didRead(Int64(bytesRead)) }
-
-            guard let after = snapshot(descriptor), after == version, after.matches(file) else {
-                return .unreadable
-            }
             if bytesRead < 0 {
                 if readError == EINTR { continue }
+                return isPermissionDenied(readError) ? .permissionDenied : .unreadable
+            }
+
+            guard let after = snapshot(descriptor), after == version, after.matches(file) else {
                 return .unreadable
             }
             guard bytesRead > 0 else { return .unreadable }
@@ -250,6 +272,10 @@ package enum SweepDuplicateHasher {
             completed += Int64(bytesRead)
         }
         return .complete
+    }
+
+    private static func isPermissionDenied(_ errorCode: Int32) -> Bool {
+        errorCode == EACCES || errorCode == EPERM
     }
 
     private static func parallelMap<Job: Sendable, Output: Sendable>(
@@ -279,10 +305,27 @@ package enum SweepDuplicateHasher {
         return FileSnapshot(info)
     }
 
+    private static func disableDatalessMaterialization() -> Int32? {
+        let previousPolicy = Darwin.getiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        guard previousPolicy >= 0,
+              Darwin.setiopolicy_np(
+                IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD,
+                IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+            return nil
+        }
+        return previousPolicy
+    }
+
+    private static func restoreDatalessMaterialization(_ policy: Int32) {
+        _ = Darwin.setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, policy)
+    }
+
     private static func openForReading(_ url: URL) -> Int32 {
         url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return -1 }
-            return Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            return Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         }
     }
 
@@ -333,19 +376,20 @@ private struct SampleJob: Sendable {
 private enum SampleOutcome: Sendable {
     case full(SweepDuplicateFile, String)
     case sampled(SweepDuplicateFile, String)
-    case unreadable
+    case unreadable(permissionDenied: Bool)
     case cancelled
 }
 
 private enum HashOutcome: Sendable {
     case hashed(SweepDuplicateFile, String)
-    case unreadable
+    case unreadable(permissionDenied: Bool)
     case cancelled
 }
 
 private enum ReadResult: Equatable {
     case complete
     case unreadable
+    case permissionDenied
     case cancelled
 }
 

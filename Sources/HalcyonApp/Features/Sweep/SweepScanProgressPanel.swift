@@ -24,28 +24,28 @@ struct SweepScanProgressPanel: View {
     private var stageDescription: String {
         switch stage {
         case .shallow:
-            String(localized: "正在建立目录轮廓…")
+            String(localized: "正在读取文件夹结构…")
         case .deep:
-            String(localized: "目录轮廓已就绪，可以浏览；正在补全大小…")
+            String(localized: "文件夹结构已读好，可以先浏览；正在计算项目大小…")
         }
     }
     private var stageIndicatorAccessibilityLabel: String {
         switch stage {
         case .shallow:
-            String(localized: "当前阶段：① 目录轮廓")
+            String(localized: "当前阶段：① 读取文件夹结构")
         case .deep:
-            String(localized: "当前阶段：② 补全大小")
+            String(localized: "当前阶段：② 计算项目大小")
         }
     }
 
     private var stageIndicator: some View {
         HStack(spacing: DesignTokens.Spacing.x6) {
             stageStep(
-                title: String(localized: "① 目录轮廓"),
+                title: String(localized: "① 读取文件夹结构"),
                 isCurrent: stage == .shallow,
                 isComplete: stage == .deep)
             stageStep(
-                title: String(localized: "② 补全大小"),
+                title: String(localized: "② 计算项目大小"),
                 isCurrent: stage == .deep,
                 isComplete: false)
         }
@@ -85,7 +85,7 @@ struct SweepScanProgressPanel: View {
             CardHeaderRow(String(localized: "正在扫描"), symbol: "magnifyingglass") {
                 if cachedAt != nil {
                     StatusCapsule(
-                        title: String(localized: "上次结果"),
+                        title: String(localized: "上次扫描结果"),
                         color: DesignTokens.Colors.textSecondary)
                 }
             }
@@ -115,7 +115,7 @@ struct SweepScanProgressPanel: View {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                     elapsedTime
                     if let focusedDirectory {
-                        Text(String(localized: "优先扫描：\(SweepFormat.displayPath(focusedDirectory))"))
+                        Text(String(localized: "正在优先扫描：\(SweepFormat.displayPath(focusedDirectory))"))
                             .font(DesignTokens.TypeSize.metadataFont)
                             .foregroundStyle(metadataColor)
                     }
@@ -133,7 +133,7 @@ struct SweepScanProgressPanel: View {
                             .foregroundStyle(metadataColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(String(localized: "完成前不能清理；取消扫描不会保留部分结果。"))
+                    Text(String(localized: "扫描完成后才能清理；中途取消不会保留这次扫描的部分结果。"))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(metadataColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -168,7 +168,7 @@ struct SweepScanProgressPanel: View {
         let date = cachedAt.formatted(
             date: Calendar.current.isDateInToday(cachedAt) ? .omitted : .abbreviated,
             time: .shortened)
-        return String(localized: "上次扫描于 \(date)。这些大小可能已经过时，只供查看；本次扫描完成后才能选择和清理。")
+        return String(localized: "当前显示的是上次扫描结果（\(date)）；大小可能已有变化。扫描完成前只能查看，不能选择或清理。")
     }
 
     @ViewBuilder

@@ -39,6 +39,7 @@ struct SweepOperationPanel: View {
             && receipt != nil && receipt == model.undoReceipt
             && !recoverySummary.allTrashedItemsRequireFinderRestore
         let hasUnfinished = hasUnfinishedItems(in: result)
+        let partiallyDeletedCount = result.items.compactMap(\.partialDeletedCount).reduce(0, +)
 
         return HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
             Image(systemName: hasUnfinished ? "exclamationmark.triangle.fill" : completionSymbol)
@@ -55,6 +56,16 @@ struct SweepOperationPanel: View {
                     .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if partiallyDeletedCount > 0 {
+                    Text(
+                        String(
+                            localized: "部分清理中已删除 \(partiallyDeletedCount) 项；其余项目尚未清理",
+                            locale: SweepFormat.pluralLocale())
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 if hasUndo, model.lastBatchKind == .trash, !model.isBusy {
                     let count =
                         recoverySummary.trashedItemCount - recoverySummary.finderOnlyRestoreCount
@@ -198,7 +209,7 @@ struct SweepOperationPanel: View {
     private func completionSize(for result: SweepBatchResult) -> String {
         let completed = result.items.filter { isCompleted($0.outcome) }
         var total: Int64 = 0
-        var hasLowerBound = false
+        var hasLowerBound = result.items.contains { $0.partialDeletedCount != nil }
         var knownCount = 0
         for item in completed {
             guard let selected = model.lastBatchItems[item.url], let usage = selected.usage else {

@@ -116,7 +116,7 @@ struct SweepGroupingExplorer: View {
                     reduceMotion
                         ? nil
                         : DesignTokens.Motion.animation(for: .standard, reduceMotion: false),
-                    value: result.groups.map(\.id))
+                    value: result.groupIDs)
             }
             Text(String(localized: "只汇总展示树中可见的最大归属节点；归入「其余项目」的部分不计入。"))
                 .font(DesignTokens.TypeSize.metadataFont)
@@ -126,6 +126,75 @@ struct SweepGroupingExplorer: View {
         }
     }
 }
+struct SweepGroupRowSelectionSummary {
+    let hasSelectable: Bool
+    let hasSelected: Bool
+    let firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+}
+
+@MainActor
+final class SweepGroupRowSelectionSummaryCache: ObservableObject {
+    private struct InputKey: Equatable {
+        let groupID: SweepGroup.Key
+        let scanID: UUID?
+        let resultTreeRevision: Int
+        let selectedPaths: Set<URL>
+        let removedPaths: Set<URL>
+    }
+
+    @Published private(set) var summary: SweepGroupRowSelectionSummary
+    private var inputKey: InputKey
+
+    init(group: SweepGroup, model: SweepViewModel) {
+        inputKey = Self.inputKey(group: group, model: model)
+        summary = Self.makeSummary(group: group, model: model)
+    }
+
+    func refresh(group: SweepGroup, model: SweepViewModel) {
+        let nextKey = Self.inputKey(group: group, model: model)
+        guard nextKey != inputKey else { return }
+        inputKey = nextKey
+        summary = Self.makeSummary(group: group, model: model)
+    }
+
+    private static func inputKey(group: SweepGroup, model: SweepViewModel) -> InputKey {
+        InputKey(
+            groupID: group.id, scanID: model.scanResult?.id,
+            resultTreeRevision: model.resultTreeRevision,
+            selectedPaths: model.selectedPaths, removedPaths: model.removedPaths)
+    }
+
+    private static func makeSummary(
+        group: SweepGroup, model: SweepViewModel
+    ) -> SweepGroupRowSelectionSummary {
+        let hasBasketItems = !model.selectedPaths.isEmpty
+        var hasSelectable = false
+        var hasSelected = false
+        var firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+        for node in group.nodes {
+            let state = model.selectionState(for: node)
+            switch state {
+            case .selectable:
+                hasSelectable = true
+                if hasSelected || !hasBasketItems {
+                    return SweepGroupRowSelectionSummary(
+                        hasSelectable: true, hasSelected: hasSelected, firstUnavailable: nil)
+                }
+            case .selected:
+                hasSelected = true
+                if hasSelectable {
+                    return SweepGroupRowSelectionSummary(
+                        hasSelectable: true, hasSelected: true, firstUnavailable: nil)
+                }
+            case .coveredByAncestor, .removed, .limitReached, .unavailable:
+                if firstUnavailable == nil { firstUnavailable = (node, state) }
+            }
+        }
+        return SweepGroupRowSelectionSummary(
+            hasSelectable: hasSelectable, hasSelected: hasSelected, firstUnavailable: firstUnavailable)
+    }
+}
+
 struct SweepGroupRow: View {
     let group: SweepGroup
     @ObservedObject var model: SweepViewModel
@@ -139,41 +208,26 @@ struct SweepGroupRow: View {
     let onHoverChange: (Bool) -> Void
     @State private var isHovering = false
 
-    private var selectionSummary: (
-        hasSelectable: Bool,
-        hasSelected: Bool,
-        firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
-    ) {
-        let hasBasketItems = !model.selectedPaths.isEmpty
-        var hasSelectable = false
-        var hasSelected = false
-        var firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
-        for node in group.nodes {
-            let state = model.selectionState(for: node)
-            switch state {
-            case .selectable:
-                hasSelectable = true
-                if hasSelected || !hasBasketItems { return (true, hasSelected, nil) }
-            case .selected:
-                hasSelected = true
-                if hasSelectable { return (true, true, nil) }
-            case .coveredByAncestor, .removed, .limitReached, .unavailable:
-                if firstUnavailable == nil { firstUnavailable = (node, state) }
-            }
-        }
-        return (hasSelectable, hasSelected, firstUnavailable)
-    }
+    @StateObject private var selectionSummaryCache: SweepGroupRowSelectionSummaryCache
 
-    private var duplicateNames: Set<String> {
-        var seen: Set<String> = []
-        var duplicates: Set<String> = []
-        for node in group.nodes where !seen.insert(node.displayName).inserted {
-            duplicates.insert(node.displayName)
-        }
-        return duplicates
+    init(
+        group: SweepGroup, model: SweepViewModel, referenceAllocated: Int64?, largestShare: Double?,
+        isExpanded: Binding<Bool>, tint: Color, isHighlighted: Bool,
+        onHoverChange: @escaping (Bool) -> Void
+    ) {
+        self.group = group
+        self.model = model
+        self.referenceAllocated = referenceAllocated
+        self.largestShare = largestShare
+        _isExpanded = isExpanded
+        self.tint = tint
+        self.isHighlighted = isHighlighted
+        self.onHoverChange = onHoverChange
+        _selectionSummaryCache = StateObject(
+            wrappedValue: SweepGroupRowSelectionSummaryCache(group: group, model: model))
     }
     var body: some View {
-        let selection = selectionSummary
+        let selection = selectionSummaryCache.summary
         let allSelected = selection.hasSelected && !selection.hasSelectable
         let partiallySelected = selection.hasSelected && selection.hasSelectable
         let groupUnavailableTitle = !selection.hasSelectable && !selection.hasSelected
@@ -194,6 +248,10 @@ struct SweepGroupRow: View {
             of: formattedSize == nil ? nil : group.allocated,
             in: referenceAllocated)
         let groupShareLabel = SweepRowMetrics.shareText(groupShare)
+        let groupMetadata = [
+            String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()),
+            groupUnavailableTitle
+        ].compactMap { $0 }.joined(separator: " · ")
         let selectionControlTitle = groupUnavailableTitle
             ?? (allSelected ? String(localized: "移出清理选择") : String(localized: "全选可清理项"))
         VStack(spacing: DesignTokens.Spacing.x1) {
@@ -239,14 +297,15 @@ struct SweepGroupRow: View {
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                            Text(String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()))
+                            Text(groupMetadata)
                                 .font(DesignTokens.TypeSize.metadataFont)
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if let groupSafety {
+                        if let groupSafety,
+                           !(group.isProtectedReadOnly && groupUnavailableTitle != nil) {
                             SweepSafetyBadge(safety: groupSafety, isCompact: true)
                                 .frame(width: 18)
                         } else {
@@ -258,9 +317,7 @@ struct SweepGroupRow: View {
                         Text(groupSizeLabel)
                             .font(SweepRowMetrics.sizeFont)
                             .foregroundStyle(groupSizeLabel == "—"
-                                ? (contrast == .increased
-                                    ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
-                                : DesignTokens.Colors.textPrimary)
+                                ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                             .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
@@ -269,8 +326,7 @@ struct SweepGroupRow: View {
                         VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
                             Text(groupShareLabel ?? "—")
                                 .font(SweepRowMetrics.shareFont)
-                                .foregroundStyle(groupShareLabel == nil
-                                    ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
                             SweepShareBar(share: groupShare, largest: largestShare, tint: tint)
                         }
                         .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
@@ -316,12 +372,24 @@ struct SweepGroupRow: View {
                         SweepNodeRow(
                             node: node, model: model, referenceAllocated: referenceAllocated,
                             onHoverChange: onHoverChange,
-                            showsLocationHint: duplicateNames.contains(node.displayName))
+                            showsLocationHint: group.duplicateNames.contains(node.displayName))
                     }
                 }
                 .padding(.leading, 14)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
+        }
+        .onChange(of: model.selectedPaths) { _ in
+            selectionSummaryCache.refresh(group: group, model: model)
+        }
+        .onChange(of: model.removedPaths) { _ in
+            selectionSummaryCache.refresh(group: group, model: model)
+        }
+        .onChange(of: model.resultTreeRevision) { _ in
+            selectionSummaryCache.refresh(group: group, model: model)
+        }
+        .onChange(of: model.scanResult?.id) { _ in
+            selectionSummaryCache.refresh(group: group, model: model)
         }
     }
 

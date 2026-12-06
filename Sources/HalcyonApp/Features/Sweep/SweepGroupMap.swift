@@ -389,9 +389,13 @@ private struct SweepGroupTile: View {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
                     } else if isExpanded {
-                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
+                        shape.strokeBorder(
+                            DesignTokens.Colors.textPrimary.opacity(contrast == .increased ? 0.90 : 0.62),
+                            lineWidth: 2)
                     } else if isHighlighted {
-                        shape.strokeBorder(tint, lineWidth: 1.5)
+                        shape.strokeBorder(
+                            DesignTokens.Colors.textPrimary.opacity(contrast == .increased ? 0.90 : 0.62),
+                            lineWidth: 1.5)
                             .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
                     }
                 }
@@ -548,9 +552,13 @@ private struct SweepGroupRestTile: View {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
                     } else if isExpanded {
-                        shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
+                        shape.strokeBorder(
+                            DesignTokens.Colors.textPrimary.opacity(contrast == .increased ? 0.90 : 0.62),
+                            lineWidth: 2)
                     } else if isHighlighted {
-                        shape.strokeBorder(DesignTokens.Colors.textSecondary, lineWidth: 1.5)
+                        shape.strokeBorder(
+                            DesignTokens.Colors.textPrimary.opacity(contrast == .increased ? 0.90 : 0.62),
+                            lineWidth: 1.5)
                             .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
                     }
                 }

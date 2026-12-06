@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import HalcyonCore
 import HalcyonPlatform
 import HalcyonUI
@@ -249,6 +250,69 @@ private struct SweepBreadcrumbs: View {
 }
 
 
+private enum SweepExpansionFailurePresentation: Equatable {
+    case permissionDenied
+    case missingLocation
+    case changedSinceScan
+    case notInCurrentScan
+    case unsupported
+    case unknown
+
+    static func from(
+        failure: SweepFailure?, kind: SweepViewModel.ExpansionErrorKind?
+    ) -> Self {
+        if kind == .unsupported { return .unsupported }
+        if kind == .unknown { return .unknown }
+        guard let failure else { return .unknown }
+
+        switch failure {
+        case .permissionDenied:
+            return .permissionDenied
+        case .changedSinceScan:
+            return .changedSinceScan
+        case .notScanned:
+            return .notInCurrentScan
+        case .fileSystem(let code) where code == EACCES || code == EPERM:
+            return .permissionDenied
+        case .fileSystem(let code) where code == ENOENT || code == ENOTDIR:
+            return .missingLocation
+        default:
+            return .unknown
+        }
+    }
+
+    var reason: String {
+        switch self {
+        case .permissionDenied:
+            String(localized: "当前没有权限读取这个文件夹。")
+        case .missingLocation:
+            String(localized: "此位置已不存在或已不再是文件夹。")
+        case .changedSinceScan:
+            String(localized: "此位置自扫描后已发生变化。")
+        case .notInCurrentScan:
+            String(localized: "此位置不在当前扫描结果中。")
+        case .unsupported:
+            String(localized: "当前扫描服务不支持展开此文件夹。")
+        case .unknown:
+            String(localized: "未能读取这个文件夹。")
+        }
+    }
+
+    var nextStep: String {
+        switch self {
+        case .permissionDenied:
+            String(localized: "在完全磁盘访问设置中允许清晏后重新扫描。")
+        case .missingLocation, .changedSinceScan, .notInCurrentScan:
+            String(localized: "请重新扫描此位置后再试。")
+        case .unsupported:
+            String(localized: "请返回上层，或改用支持展开的扫描服务。")
+        case .unknown:
+            String(localized: "可以重试展开，或返回上层。")
+        }
+    }
+}
+
+
 private struct SweepSpaceExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
@@ -257,15 +321,32 @@ private struct SweepSpaceExplorer: View {
     private var isPreview: Bool { model.isScanning }
     @Environment(\.sweepService) private var service
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let minimumMapWidth: CGFloat = 360
+    private static let maximumMapWidth: CGFloat = 720
+    /// Leaves room for a useful title column alongside the fixed size and share columns.
+    private static let minimumListWidth: CGFloat = 440
     @State private var width: CGFloat = 0
     @State private var mapSize: CGSize = .zero
     @State private var revealRestRequest = 0
     @State private var mapSnapshot: SweepMapSnapshot?
 
     private var node: SweepNode { model.currentNode ?? root }
-    private var isWide: Bool { width >= 720 }
+    private var isWide: Bool {
+        width >= Self.minimumMapWidth + Self.minimumListWidth + DesignTokens.Spacing.x4
+    }
     private var mapHeight: CGFloat { isWide ? 420 : 320 }
-    private var listWidth: CGFloat { min(360, max(300, width * 0.36)) }
+    private var mapWidth: CGFloat {
+        let availableWidth = width - DesignTokens.Spacing.x4
+        let proportionalWidth = availableWidth * 0.52
+        return min(
+            Self.maximumMapWidth,
+            max(
+                Self.minimumMapWidth,
+                min(proportionalWidth, availableWidth - Self.minimumListWidth)))
+    }
+    private var listWidth: CGFloat {
+        width - mapWidth - DesignTokens.Spacing.x4
+    }
     private var showsContents: Bool {
         !model.isExpandingDirectory && model.expansionError == nil
     }
@@ -326,7 +407,11 @@ private struct SweepSpaceExplorer: View {
                     if showsContents { list(level: level, snapshot: snapshot, isCompact: false) }
                 }
             }
-            if showsContents { SweepCategoryLegend(level: level) }
+            if showsContents, let snapshot,
+               snapshot.key.levelID == level.id,
+               snapshot.key.path == model.path.map(\.id) {
+                SweepCategoryLegend(categoryBreakdown: snapshot.categoryBreakdown)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -364,6 +449,7 @@ private struct SweepSpaceExplorer: View {
         if let snapshot, snapshot.key.levelID == level.id, snapshot.key.path == model.path.map(\.id) {
             SweepLevelList(
                 level: level, layout: snapshot.levelLayout, model: model, hues: snapshot.hues,
+                largestShare: snapshot.largestVisibleShare, snapshotKey: snapshot.key,
                 pointer: $pointer, revealRestRequest: revealRestRequest, isCompact: isCompact,
                 isPreview: isPreview, allowsNavigation: true, allowsSelection: !isPreview)
         } else {
@@ -387,7 +473,9 @@ private struct SweepSpaceExplorer: View {
                 .buttonStyle(QuietButtonStyle())
                 .controlSize(.small)
             }
-        } else if let error = model.expansionError {
+        } else if model.expansionError != nil {
+            let failure = SweepExpansionFailurePresentation.from(
+                failure: model.expansionFailure, kind: model.expansionErrorKind)
             HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(DesignTokens.Colors.statusAttention)
@@ -396,17 +484,51 @@ private struct SweepSpaceExplorer: View {
                     Text(String(localized: "无法展开此文件夹"))
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Text(error)
+                    Text(failure.reason)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(failure.nextStep)
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: DesignTokens.Spacing.x3) {
+                        Button(String(localized: "重试展开")) {
+                            _ = model.retryDirectoryExpansion(using: service)
+                        }
+                        .buttonStyle(QuietButtonStyle(isLink: true))
+                        .frame(minHeight: 28)
+                        if model.canGoBack {
+                            Button(String(localized: "返回上层")) {
+                                let fromKeyboard = NSApp.currentEvent?.type == .keyDown
+                                withAnimation(DesignTokens.Motion.animation(
+                                    for: .standard, reduceMotion: reduceMotion))
+                                {
+                                    pointer = model.goBack().map {
+                                        SweepMapPointer(
+                                            node: $0,
+                                            source: fromKeyboard ? .keyboard : .pointer)
+                                    }
+                                }
+                            }
+                            .buttonStyle(QuietButtonStyle(isLink: true))
+                            .frame(minHeight: 28)
+                        }
+                    }
+                    .padding(.top, DesignTokens.Spacing.x1)
+                    if failure == .permissionDenied {
+                        Button {
+                            SystemPermission.fullDiskAccess.openSettings()
+                        } label: {
+                            Label(
+                                String(localized: "打开完全磁盘访问设置"),
+                                systemImage: "arrow.up.forward.square")
+                        }
+                        .buttonStyle(QuietButtonStyle(isLink: true))
+                        .frame(minHeight: 28)
+                    }
                 }
-                Spacer(minLength: DesignTokens.Spacing.x2)
-                Button(String(localized: "重试展开")) {
-                    _ = model.retryDirectoryExpansion(using: service)
-                }
-                .buttonStyle(QuietButtonStyle())
-                .controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -574,11 +696,11 @@ private struct SweepExplorerHelpPopover: View {
 /// Categories are named only where the scanner recognised one, as quiet chips with glyphs rather
 /// than colours so they never compete with the map hues.
 private struct SweepCategoryLegend: View {
-    let level: SweepNode
+    let categoryBreakdown: [SweepMapSnapshot.CategorySummary]
 
     var body: some View {
-        let breakdown = SweepGrouping.categoryBreakdown(of: level).filter { $0.category != .other }
-        if !breakdown.isEmpty {
+        let categories = categoryBreakdown.filter { $0.category != .other }
+        if !categories.isEmpty {
             SweepFlowLayout(spacing: DesignTokens.Spacing.x1, lineSpacing: DesignTokens.Spacing.x1) {
                 Text(String(localized: "已识别"))
                     .font(DesignTokens.TypeSize.metadataFont)
@@ -586,28 +708,22 @@ private struct SweepCategoryLegend: View {
                     .padding(.trailing, DesignTokens.Spacing.x1)
                     .frame(height: 22)
                     .fixedSize()
-                ForEach(breakdown.indices, id: \.self) { index in
-                    let item = breakdown[index]
-                    let hasUnknown = level.children.contains {
-                        $0.kind != .aggregate && $0.category == item.category && $0.usage == nil
-                    }
-                    let lowerBound = hasUnknown || level.children.contains {
-                        $0.kind != .aggregate && $0.category == item.category && !$0.isComplete
-                    }
-                    let isUnknown = item.allocated == 0 && hasUnknown
-                    let size = isUnknown ? "—" : SweepFormat.bytes(item.allocated)
+                ForEach(categories.indices, id: \.self) { index in
+                    let item = categories[index]
+                    let isUnknown = item.allocated == nil
+                    let size = item.allocated.map { SweepFormat.bytes($0) } ?? "—"
                     HStack(spacing: DesignTokens.Spacing.x1) {
                         Image(systemName: item.category.symbol)
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Text(item.category.title)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Text(!isUnknown && lowerBound ? "≥ \(size)" : size)
+                        Text(!isUnknown && item.isLowerBound ? "≥ \(size)" : size)
                             .monospacedDigit()
                             .fontWeight(.medium)
                             .foregroundStyle(isUnknown ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
                             .accessibilityLabel(isUnknown ? String(localized: "未知大小")
-                                : (lowerBound ? String(localized: "至少 \(size)") : size))
+                                : (item.isLowerBound ? String(localized: "至少 \(size)") : size))
                     }
                     .font(DesignTokens.TypeSize.metadataFont)
                     .padding(.horizontal, DesignTokens.Spacing.x2)

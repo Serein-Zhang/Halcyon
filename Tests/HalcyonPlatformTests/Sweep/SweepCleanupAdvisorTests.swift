@@ -95,7 +95,9 @@ import Testing
             fileDates: { url in
                 let ageInDays = url.lastPathComponent == "large-old.bin" ? 91 : 31
                 return scanTime.addingTimeInterval(-TimeInterval(ageInDays) * 24 * 60 * 60)
-            })
+            },
+            isDataless: { _ in false },
+            candidateSafetyOverride: { _ in true })
 
         #expect(Set(suggestions.map(\.category)) == Set(SweepCleanupSuggestion.Category.allCases))
         #expect(suggestions.allSatisfy { !$0.nodes.isEmpty && $0.expectedFreedBytes != nil })
@@ -144,7 +146,8 @@ import Testing
         ])
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: home, now: now, fileDates: { _ in nil })
+            in: root, home: home, now: now, fileDates: { _ in nil }, isDataless: { _ in false },
+            candidateSafetyOverride: { _ in true })
 
         #expect(suggestions.isEmpty)
     }
@@ -157,7 +160,8 @@ import Testing
         ])
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: firmlinkHome, now: now, fileDates: { _ in nil })
+            in: root, home: firmlinkHome, now: now, fileDates: { _ in nil },
+            isDataless: { _ in false }, candidateSafetyOverride: { _ in true })
 
         #expect(suggestions.map(\.category) == [.pipCache])
         #expect(suggestions[0].urls == [URL(fileURLWithPath: pipPath, isDirectory: true)])
@@ -175,10 +179,12 @@ import Testing
             home: home,
             now: now,
             fileDates: { _ in nil },
+            isDataless: { _ in false },
             isCancelled: {
                 cancellationChecks += 1
                 return cancellationChecks >= 4
-            })
+            },
+            candidateSafetyOverride: { _ in true })
 
         #expect(suggestions.isEmpty)
     }
@@ -202,7 +208,8 @@ import Testing
         ]
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: home, now: now, fileDates: { dates[$0.path] })
+            in: root, home: home, now: now, fileDates: { dates[$0.path] },
+            isDataless: { _ in false }, candidateSafetyOverride: { _ in true })
 
         #expect(suggestions.map(\.category) == [.oldInstaller])
         #expect(suggestions[0].urls == [URL(fileURLWithPath: oldPath)])
@@ -233,7 +240,8 @@ import Testing
         ])
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: home, now: now, fileDates: { _ in nil })
+            in: root, home: home, now: now, fileDates: { _ in nil },
+            isDataless: { _ in false }, candidateSafetyOverride: { _ in true })
         let archiveSuggestion = suggestions.first(where: { $0.category == .extractedArchive })
 
         #expect(archiveSuggestion?.urls == [
@@ -242,6 +250,205 @@ import Testing
         ])
         #expect(archiveSuggestion?.expectedFreedBytes == 240 * megabyte)
     }
+    @Test func recommendsOnlyRegularFilesAsArchivesAndInstallers() {
+        let archivePath = "/Users/test/Downloads/bar.zip"
+        let installerPath = "/Users/test/Downloads/setup.dmg"
+        let downloads = folder("/Users/test/Downloads", children: [
+            folder("/Users/test/Downloads/foo", allocated: 1 * megabyte),
+            folder("/Users/test/Downloads/foo.zip", allocated: 60 * megabyte),
+            folder("/Users/test/Downloads/bar", allocated: 1 * megabyte),
+            file(archivePath, allocated: 60 * megabyte),
+            folder("/Users/test/Downloads/setup.pkg", allocated: 60 * megabyte),
+            package("/Users/test/Downloads/package-installer.pkg", allocated: 60 * megabyte),
+            file(installerPath, allocated: 60 * megabyte),
+        ])
+        let root = folder("/", children: [
+            folder("/Users", children: [folder("/Users/test", children: [downloads])]),
+        ])
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: home, now: now,
+            fileDates: { _ in now.addingTimeInterval(-31 * 24 * 60 * 60) },
+            isDataless: { _ in false },
+            candidateSafetyOverride: { _ in true })
+
+        #expect(suggestions.first(where: { $0.category == .extractedArchive })?.urls == [
+            URL(fileURLWithPath: archivePath),
+        ])
+        #expect(suggestions.first(where: { $0.category == .oldInstaller })?.urls == [
+            URL(fileURLWithPath: installerPath),
+        ])
+    }
+
+    @Test func doesNotRecommendDatalessDownloadPlaceholders() {
+        let placeholderPath = "/Users/test/Downloads/cloud-installer.dmg"
+        let downloads = folder("/Users/test/Downloads", children: [
+            file(placeholderPath, allocated: 60 * megabyte),
+        ])
+        let root = folder("/", children: [
+            folder("/Users", children: [folder("/Users/test", children: [downloads])]),
+        ])
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: home, now: now,
+            fileDates: { _ in now.addingTimeInterval(-31 * 24 * 60 * 60) },
+            isDataless: { $0.path == placeholderPath },
+            candidateSafetyOverride: { _ in true })
+
+        #expect(suggestions.isEmpty)
+    }
+
+    @Test func doesNotRecommendPrivateLibraryData() {
+        let downloadsPath = "/Users/test/Downloads"
+        let ordinaryFolderPath = "\(downloadsPath)/old-files"
+        let downloads = folder(downloadsPath, children: [
+            folder(ordinaryFolderPath, allocated: 600 * megabyte),
+        ])
+        let caches = folder("/Users/test/Library/Caches", children: [
+            folder("/Users/test/Library/Caches/RunningApp", allocated: 100 * megabyte,
+                   safety: .protectedReadOnly, protectionReason: .runningApplication),
+            folder("/Users/test/Library/Caches/ExampleApp", allocated: 60 * megabyte),
+        ])
+        let appSupportPath = "/Users/test/Library/Application Support"
+        let addressBook = folder(
+            "\(appSupportPath)/AddressBook", allocated: 600 * megabyte,
+            safety: .resetsApplicationState)
+        let containersRootPath = "/Users/test/Library/Containers"
+        let containerBasePath = "\(containersRootPath)/com.example"
+        let containerDataPath = "\(containerBasePath)/Data"
+        let containerData = folder("\(containerDataPath)/Library", children: [
+            folder("\(containerDataPath)/Library/Caches", allocated: 600 * megabyte),
+            folder("\(containerDataPath)/Library/Application Support", allocated: 600 * megabyte),
+        ])
+        let containers = folder(containersRootPath, children: [
+            folder(containerBasePath, children: [folder(containerDataPath, children: [
+                containerData,
+            ])]),
+        ])
+        let library = folder("/Users/test/Library", children: [
+            caches,
+            folder("/Users/test/Library/Mail", allocated: 600 * megabyte,
+                   safety: .protectedReadOnly),
+            folder(appSupportPath, children: [addressBook]),
+            containers,
+        ])
+        let photos = folder("/Users/test/Pictures", children: [
+            package("/Users/test/Pictures/Photos Library.photoslibrary", allocated: 600 * megabyte),
+        ])
+        let user = folder("/Users/test", children: [downloads, library, photos])
+        let root = folder("/", children: [folder("/Users", children: [user])])
+        let dates = [
+            ordinaryFolderPath: now.addingTimeInterval(-91 * 24 * 60 * 60),
+        ]
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: home, now: now,
+            fileDates: { dates[$0.path] },
+            isDataless: { _ in false },
+            candidateSafetyOverride: { _ in true })
+
+        #expect(suggestions.flatMap(\.urls) == [
+            URL(fileURLWithPath: "/Users/test/Library/Caches/ExampleApp", isDirectory: true),
+            URL(fileURLWithPath: ordinaryFolderPath, isDirectory: true),
+        ])
+    }
+
+    @Test func normalizesPhysicalDataVolumeRootBeforeCheckingCacheCandidates() {
+        let dataRoot = "/System/Volumes/Data"
+        let homePath = dataRoot + "/Users/Halcyon-SweepRoot-\(UUID().uuidString)"
+        let cachePath = homePath + "/Library/Caches"
+        let candidatePath = cachePath + "/ExampleApp"
+        let caches = folder(cachePath, children: [folder(candidatePath, allocated: 60 * megabyte)])
+        let library = folder(homePath + "/Library", children: [caches])
+        let homeNode = folder(homePath, children: [library])
+        let root = folder(dataRoot, children: [folder(dataRoot + "/Users", children: [homeNode])])
+
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: URL(fileURLWithPath: homePath, isDirectory: true), now: now,
+            fileDates: { _ in nil }, isDataless: { _ in false })
+
+        #expect(suggestions.map(\.category) == [.applicationCache])
+        #expect(suggestions.first?.urls == [URL(fileURLWithPath: candidatePath, isDirectory: true)])
+    }
+
+
+    @Test func doesNotRecommendAggregatedFoldersContainingDeepGitMarkers() throws {
+        let rootURL = try makeCleanupTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let homeURL = rootURL.appendingPathComponent("home", isDirectory: true)
+        let downloadsURL = homeURL.appendingPathComponent("Downloads", isDirectory: true)
+        let candidateURL = downloadsURL.appendingPathComponent("old-project", isDirectory: true)
+        let gitMarkerURL = candidateURL
+            .appendingPathComponent("source/dependencies/repository/.git", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: gitMarkerURL, withIntermediateDirectories: true)
+
+        let downloads = folder(downloadsURL.path, children: [
+            folder(candidateURL.path, allocated: 600 * megabyte),
+        ])
+        let root = folder(rootURL.path, children: [
+            folder(homeURL.path, children: [downloads]),
+        ])
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: homeURL, now: now,
+            fileDates: { _ in now.addingTimeInterval(-91 * 24 * 60 * 60) },
+            isDataless: { _ in false })
+
+        #expect(suggestions.isEmpty)
+    }
+
+    @Test func doesNotRecommendCandidatesBelowHiddenGitMarkers() throws {
+        let rootURL = try makeCleanupTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let homeURL = rootURL.appendingPathComponent("home", isDirectory: true)
+        let downloadsURL = homeURL.appendingPathComponent("Downloads", isDirectory: true)
+        let candidateURL = downloadsURL.appendingPathComponent("old-files", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: downloadsURL.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: candidateURL, withIntermediateDirectories: true)
+
+        let downloads = folder(downloadsURL.path, children: [
+            folder(candidateURL.path, allocated: 600 * megabyte),
+        ])
+        let root = folder(rootURL.path, children: [
+            folder(homeURL.path, children: [downloads]),
+        ])
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: homeURL, now: now,
+            fileDates: { _ in now.addingTimeInterval(-91 * 24 * 60 * 60) },
+            isDataless: { _ in false })
+
+        #expect(suggestions.isEmpty)
+    }
+
+    @Test func doesNotRecommendFoldersContainingDatalessItems() throws {
+        let rootURL = try makeCleanupTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let homeURL = rootURL.appendingPathComponent("home", isDirectory: true)
+        let downloadsURL = homeURL.appendingPathComponent("Downloads", isDirectory: true)
+        let candidateURL = downloadsURL.appendingPathComponent("old-folder", isDirectory: true)
+        let nestedFolderURL = candidateURL.appendingPathComponent("nested", isDirectory: true)
+        let datalessURL = nestedFolderURL.appendingPathComponent("cloud-item.bin")
+        try FileManager.default.createDirectory(
+            at: nestedFolderURL, withIntermediateDirectories: true)
+        try Data([0x01]).write(to: datalessURL)
+
+        let downloads = folder(downloadsURL.path, children: [
+            folder(candidateURL.path, allocated: 600 * megabyte),
+        ])
+        let root = folder(rootURL.path, children: [
+            folder(homeURL.path, children: [downloads]),
+        ])
+        let suggestions = SweepCleanupAdvisor.suggestions(
+            in: root, home: homeURL, now: now,
+            fileDates: { _ in now.addingTimeInterval(-91 * 24 * 60 * 60) },
+            isDataless: { $0 == datalessURL })
+
+        #expect(suggestions.isEmpty)
+    }
+
     @Test func matchesOnlyTheExactBrowserCacheLocationsWithoutOverlappingAncestors() {
         let cachesPath = "/Users/test/Library/Caches"
         let exactNames = [
@@ -274,7 +481,8 @@ import Testing
         ])
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: home, now: now, fileDates: { _ in nil })
+            in: root, home: home, now: now, fileDates: { _ in nil },
+            isDataless: { _ in false }, candidateSafetyOverride: { _ in true })
         let browserCache = suggestions.first(where: { $0.category == .browserCache })
 
         #expect(Set(browserCache?.urls.map(\.path) ?? []) == Set(exactNames.map { "\(cachesPath)/\($0)" }))
@@ -316,7 +524,8 @@ import Testing
         ]
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: home, now: now, fileDates: { dates[$0.path] })
+            in: root, home: home, now: now, fileDates: { dates[$0.path] },
+            isDataless: { _ in false }, candidateSafetyOverride: { _ in true })
         let largeDownloads = suggestions.first(where: { $0.category == .largeOldDownload })
 
         #expect(Set(largeDownloads?.urls.map(\.path) ?? []) == Set([largeFilePath, largeFolderPath]))
@@ -344,11 +553,12 @@ import Testing
         ])
 
         let suggestions = SweepCleanupAdvisor.suggestions(
-            in: root, home: home, now: now, fileDates: { _ in nil })
+            in: root, home: home, now: now, fileDates: { _ in nil },
+            isDataless: { _ in false }, candidateSafetyOverride: { _ in true })
         let archives = suggestions.first(where: { $0.category == .xcodeArchives })
 
         #expect(archives?.urls == [URL(fileURLWithPath: archivesPath, isDirectory: true)])
-        #expect(archives?.reason.contains("dSYM") == true)
+        #expect(archives?.reason.contains("崩溃问题") == true)
     }
 
 }
@@ -390,4 +600,12 @@ private func makeNode(
         id: .item(url), name: url.lastPathComponent, kind: kind, usage: usage,
         isComplete: isComplete, children: children, category: .cache, safety: safety,
         protectionReason: protectionReason)
+}
+
+private func makeCleanupTemporaryRoot() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "sweep-cleanup-advisor-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    return root
 }

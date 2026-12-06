@@ -33,6 +33,20 @@ import Testing
 
         try expectDuplicateFiles(in: fixture, areInGitWorkTree: false)
     }
+    @Test func reportsIneligibleRootAsIncompleteCoverage() {
+        let root = URL(fileURLWithPath: "/opt/homebrew/halcyon-nonexistent-\(UUID().uuidString)")
+        let report = SweepDuplicateScanner.scan(
+            root: root,
+            home: root,
+            options: SweepDuplicateOptions(minimumSize: 1),
+            progress: { _ in },
+            isCancelled: { false }
+        )
+
+        #expect(report?.groups.isEmpty == true)
+        #expect(report?.rootIssue == .excludedLocation)
+        #expect(report?.isCoverageComplete == false)
+    }
 }
 
 private struct SweepDuplicateFixture {
@@ -107,5 +121,7 @@ private func expectDuplicateFiles(
     #expect(group.files.count == 2)
     #expect(Set(group.files.map(\.inode)).count == 2)
     #expect(group.files.allSatisfy { $0.isInGitWorkTree == expectedMarker })
-    #expect(group.recommendedKeeper.url == fixture.documentsCopy.standardizedFileURL)
+    #expect(group.recommendedKeeper.url == URL(
+        fileURLWithPath: sweepDuplicateStableRootPath(for: fixture.scanRoot)
+            + "/Documents/original.bin"))
 }

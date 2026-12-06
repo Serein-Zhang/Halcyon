@@ -4,6 +4,35 @@ import Foundation
 import HalcyonCore
 import HalcyonPlatform
 
+// SweepGrouping is compiled without the SwiftUI presentation file, so provide
+// its localized category-title dependency for this standalone benchmark.
+extension SweepCategory {
+    var title: String {
+        switch self {
+        case .cache: String(localized: "缓存文件")
+        case .log: String(localized: "日志")
+        case .application: String(localized: "应用程序")
+        case .applicationData: String(localized: "应用数据")
+        case .developerArtifact: String(localized: "开发产物")
+        case .download: String(localized: "下载项")
+        case .largeFile: String(localized: "大文件")
+        case .other: String(localized: "其他")
+        }
+    }
+}
+
+// The standalone benchmark also excludes SweepPresentation.swift.
+extension SweepNode {
+    var displayName: String {
+        if case .aggregate = id {
+            guard let directItemCount, directItemCount > 0 else { return "其余项目" }
+            return "其余 \(directItemCount) 项"
+        }
+        return name.isEmpty ? "未命名项目" : name
+    }
+}
+
+
 @main
 struct SweepServiceBenchmark {
     private static let dataPath = "/System/Volumes/Data"
@@ -155,6 +184,7 @@ struct SweepServiceBenchmark {
             + "index_input=\(indexInput) prior_pid=\(priorPID.map { String($0) } ?? "none") "
             + "index_scope=private_output_only system_snapshot_index=not_applicable_read_only")
 
+        var componentReports: [ScanReport] = []
         var overallScanNanoseconds: UInt64 = 0
         var overallItems: UInt64 = 0
         var overallProgress: UInt64 = 0
@@ -170,6 +200,9 @@ struct SweepServiceBenchmark {
                                            focusTarget: focusTarget,
                                            focusDelayMilliseconds: focusDelayMilliseconds)
             overallScanNanoseconds += report.finishedAt - report.startedAt
+            if environment["SWEEP_BENCH_UI_DATA"] == "1" {
+                componentReports.append(report)
+            }
             overallItems += UInt64(report.items)
             overallComplete = overallComplete && report.complete
             overallProgress += UInt64(report.progress.count)
@@ -189,6 +222,12 @@ struct SweepServiceBenchmark {
                 overallLogicalBytes = nil
             }
             report.emit(for: component, round: mode, busyMilliseconds: mainBusyMilliseconds)
+        }
+        if environment["SWEEP_BENCH_UI_DATA"] == "1" {
+            guard scopeName == "--startup-group" else {
+                throw Failure("SWEEP_BENCH_UI_DATA=1 requires --startup-group")
+            }
+            try benchmarkUIData(componentReports)
         }
         let overallPeakRSSBytes = peakRSSBytes()
         let totals = [
@@ -288,8 +327,13 @@ struct SweepServiceBenchmark {
         let stageValues = timings.snapshot()
         let verify = stageValues.first { $0.stage == "index_verify" }
         let maxRSS = peakRSSBytes()
+        if ProcessInfo.processInfo.environment["SWEEP_BENCH_UI_DATA"] == "1",
+           component.name == "data" {
+            try await benchmarkDeepExpansion(service: service, result: result)
+        }
         return ScanReport(
             startedAt: start, finishedAt: finishedAt, streamEndedAt: streamEndedAt,
+            root: result.root,
             items: result.root.itemCount, allocatedBytes: result.root.usage?.allocated,
             logicalBytes: result.root.usage?.logical, complete: result.root.isComplete,
             permissionDenied: result.coverage.permissionDenied,
@@ -467,6 +511,7 @@ struct SweepServiceBenchmark {
         let startedAt: UInt64
         let finishedAt: UInt64
         let streamEndedAt: UInt64
+        let root: SweepNode
         let items: Int
         let allocatedBytes: Int64?
         let logicalBytes: Int64?
@@ -594,6 +639,359 @@ struct SweepServiceBenchmark {
         let size = Int32(MemoryLayout<proc_taskinfo>.size)
         guard proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
         return UInt64(info.pti_resident_size)
+    }
+
+    /// Mirrors SweepViewModel.setSelected's basket update; excludes Combine publication and layout.
+    private static let selectionLimit = 1_024
+
+    private struct BenchmarkSelectedItem {
+        let id: URL
+        let name: String
+        let usage: SweepUsage?
+        let isComplete: Bool
+        let safety: SweepSafety
+        let category: SweepCategory
+        let owner: SweepOwner?
+        let isTrashOnly: Bool
+
+        init(_ node: SweepNode, url: URL) {
+            id = url
+            name = node.name
+            usage = node.usage
+            isComplete = node.isComplete
+            safety = node.safety
+            category = node.category
+            owner = node.owner
+            isTrashOnly = node.isTrashOnly
+        }
+    }
+
+    private struct BenchmarkBasket {
+        var paths: Set<URL> = []
+        var items: [BenchmarkSelectedItem] = []
+        var keys: Set<String> = []
+    }
+
+    private static func benchmarkDeepExpansion(
+        service: LiveSweepService, result: SweepScanResult
+    ) async throws {
+        guard let target = deepestExpansionTarget(in: result.root) else {
+            Swift.print("ui_deep_expand unavailable= no_complete_deep_folder_with_children")
+            return
+        }
+        var samples: [UInt64] = []
+        for sample in 1...3 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let branch = try await service.expandDirectory(scanID: result.id, node: target.node)
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            samples.append(elapsed)
+            Swift.print("ui_deep_expand sample=\(sample) depth=\(target.depth) "
+                + "path=\(target.node.url?.path.debugDescription ?? "none") "
+                + "elapsed_ms=\(milliseconds(elapsed)) children=\(branch.root.children.count) "
+                + "items=\(branch.root.itemCount)")
+        }
+        Swift.print("ui_deep_expand_summary samples=\(samples.count) "
+            + "median_ms=\(milliseconds(median(samples)))")
+    }
+
+    private static func deepestExpansionTarget(
+        in root: SweepNode
+    ) -> (node: SweepNode, depth: Int)? {
+        var stack = root.children.reversed().map { (node: $0, depth: 1) }
+        var target: (node: SweepNode, depth: Int)?
+        while let (node, depth) = stack.popLast() {
+            guard node.kind != .aggregate else { continue }
+            if node.kind == .folder, depth >= 2, node.children.isEmpty,
+               node.itemCount > 1, node.canClean,
+               target.map({ depth > $0.depth }) ?? true {
+                target = (node, depth)
+            }
+            for child in node.children.reversed() {
+                stack.append((child, depth + 1))
+            }
+        }
+        return target
+    }
+
+    private static func benchmarkUIData(_ reports: [ScanReport]) throws {
+        var itemCount = 0
+        for report in reports {
+            let sum = itemCount.addingReportingOverflow(report.items)
+            itemCount = sum.overflow ? .max : sum.partialValue
+        }
+        let root = SweepNode(
+            id: .aggregate(parent: URL(fileURLWithPath: "/")),
+            name: "startup-group", kind: .folder, usage: nil,
+            isComplete: reports.allSatisfy(\.complete), itemCount: itemCount,
+            children: reports.map(\.root), safety: .protectedReadOnly)
+        Swift.print("ui_data_input components=\(reports.map { $0.root.name }.joined(separator: ",")) "
+            + "items=\(itemCount) complete=\(root.isComplete)")
+
+        for (name, mode) in [("owner", SweepGroupingMode.owner), ("category", .category)] {
+            var samples: [UInt64] = []
+            var groupCount = 0
+            var memberCount = 0
+            for sample in 1...3 {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let result = SweepGrouping.compute(root: root, mode: mode)
+                let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                samples.append(elapsed)
+                groupCount = result.groups.count
+                memberCount = result.groups.reduce(0) { $0 + $1.nodes.count }
+                Swift.print("ui_group sample=\(sample) mode=\(name) elapsed_ms=\(milliseconds(elapsed)) "
+                    + "groups=\(groupCount) members=\(memberCount) mapped_groups=\(result.map.measuredCount)")
+            }
+            Swift.print("ui_group_summary mode=\(name) samples=\(samples.count) "
+                + "median_ms=\(milliseconds(median(samples))) groups=\(groupCount) members=\(memberCount)")
+        }
+
+        let candidates = selectableFiles(in: root, limit: selectionLimit)
+        Swift.print("ui_selection_input candidate_files=\(candidates.count) limit=\(selectionLimit) "
+            + "algorithm=mirrors_SweepViewModel.setSelected")
+        if let node = candidates.first {
+            let cycles = 1_000
+            var selectSamples: [UInt64] = []
+            for sample in 1...3 {
+                var basket = BenchmarkBasket()
+                let start = DispatchTime.now().uptimeNanoseconds
+                for _ in 0..<cycles {
+                    updateSelection(true, nodes: [node], basket: &basket)
+                    updateSelection(false, nodes: [node], basket: &basket)
+                }
+                let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                selectSamples.append(elapsed / UInt64(cycles * 2))
+                Swift.print("ui_selection_single sample=\(sample) cycles=\(cycles) "
+                    + "ns_per_toggle=\(selectSamples.last!) final_selected=\(basket.paths.count)")
+            }
+            Swift.print("ui_selection_single_summary median_ns_per_toggle=\(median(selectSamples))")
+        } else {
+            Swift.print("ui_selection_single unavailable=no_selectable_file_nodes")
+        }
+        if !candidates.isEmpty {
+            var selectSamples: [UInt64] = []
+            var deselectSamples: [UInt64] = []
+            for sample in 1...3 {
+                var basket = BenchmarkBasket()
+                let start = DispatchTime.now().uptimeNanoseconds
+                updateSelection(true, nodes: candidates, basket: &basket)
+                let selectedAt = DispatchTime.now().uptimeNanoseconds
+                updateSelection(false, nodes: candidates, basket: &basket)
+                let finishedAt = DispatchTime.now().uptimeNanoseconds
+                selectSamples.append(selectedAt - start)
+                deselectSamples.append(finishedAt - selectedAt)
+                Swift.print("ui_selection_batch sample=\(sample) candidate_files=\(candidates.count) "
+                    + "select_ms=\(milliseconds(selectSamples.last!)) "
+                    + "deselect_ms=\(milliseconds(deselectSamples.last!)) final_selected=\(basket.paths.count)")
+            }
+            Swift.print("ui_selection_batch_summary candidate_files=\(candidates.count) "
+                + "select_median_ms=\(milliseconds(median(selectSamples))) "
+                + "deselect_median_ms=\(milliseconds(median(deselectSamples)))")
+        } else {
+            Swift.print("ui_selection_batch unavailable=no_selectable_file_nodes")
+        }
+        guard let dataRoot = reports.first(where: { $0.root.url?.path == dataPath })?.root else {
+            throw Failure("startup-group UI data pass did not include the Data volume")
+        }
+        benchmarkCleanupSuggestions(in: dataRoot)
+        try benchmarkDuplicateScanning()
+    }
+
+    private static func benchmarkCleanupSuggestions(in root: SweepNode) {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let now = Date()
+        let fileDates: @Sendable (URL) -> Date? = { url in
+            var information = stat()
+            let status = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+                guard let path else { return -1 }
+                return Darwin.lstat(path, &information)
+            }
+            guard status == 0 else { return nil }
+            return Date(
+                timeIntervalSince1970: TimeInterval(information.st_mtimespec.tv_sec)
+                    + TimeInterval(information.st_mtimespec.tv_nsec) / 1_000_000_000)
+        }
+        let isDataless: @Sendable (URL) -> Bool? = { url in
+            var information = stat()
+            let status = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+                guard let path else { return -1 }
+                return Darwin.lstat(path, &information)
+            }
+            guard status == 0 else { return nil }
+            return UInt32(information.st_flags) & UInt32(SF_DATALESS) != 0
+        }
+
+        var samples: [UInt64] = []
+        Swift.print("ui_smart_clean_suggestion_begin")
+        fflush(stdout)
+        for sample in 1...3 {
+            let start = DispatchTime.now().uptimeNanoseconds
+#if SWEEP_BENCH_LEGACY_CLEANUP_ADVISOR
+            let suggestions = SweepCleanupAdvisor.suggestions(
+                in: root, home: home, now: now, fileDates: fileDates, isCancelled: { false })
+#else
+            let suggestions = SweepCleanupAdvisor.suggestions(
+                in: root, home: home, now: now, fileDates: fileDates,
+                isDataless: isDataless, isCancelled: { false })
+#endif
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            samples.append(elapsed)
+            let nodeCount = suggestions.reduce(0) { $0 + $1.nodes.count }
+            let categories = suggestions.map { $0.category.rawValue }.sorted().joined(separator: ",")
+            Swift.print("ui_smart_clean_suggestion sample=\(sample) elapsed_ms=\(milliseconds(elapsed)) "
+                + "suggestions=\(suggestions.count) nodes=\(nodeCount) categories=\(categories)")
+        }
+        Swift.print("ui_smart_clean_suggestion_end")
+        fflush(stdout)
+        Swift.print("ui_smart_clean_suggestion_summary samples=\(samples.count) "
+            + "median_ms=\(milliseconds(median(samples)))")
+    }
+
+    private static func benchmarkDuplicateScanning() throws {
+        let fileManager = FileManager.default
+        let root = try makeDuplicateFixture()
+        var fixtureRemoved = false
+        defer {
+            if !fixtureRemoved { try? fileManager.removeItem(at: root) }
+        }
+
+        Swift.print("ui_duplicate_fixture files=20000 small_files=19984 duplicate_files=16 expected_groups=8 "
+            + "root=\(root.path.debugDescription)")
+        var samples: [UInt64] = []
+        for sample in 1...3 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            guard let report = SweepDuplicateScanner.scan(
+                root: root, home: fileManager.homeDirectoryForCurrentUser,
+                options: SweepDuplicateOptions(), progress: { _ in }, isCancelled: { false }) else {
+                throw Failure("duplicate fixture scan was cancelled")
+            }
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            guard report.filesExamined == 20_000,
+                  report.candidateFiles == 16, report.groups.count == 8, !report.isTruncated else {
+                throw Failure("duplicate fixture results differ from its expected 20000 files, 16 candidates and 8 groups")
+            }
+            samples.append(elapsed)
+            Swift.print("ui_duplicate_scan sample=\(sample) elapsed_ms=\(milliseconds(elapsed)) "
+                + "files_examined=\(report.filesExamined) candidates=\(report.candidateFiles) "
+                + "groups=\(report.groups.count) truncated=\(report.isTruncated)")
+        }
+        try fileManager.removeItem(at: root)
+        fixtureRemoved = true
+        guard !fileManager.fileExists(atPath: root.path) else {
+            throw Failure("duplicate fixture remained after cleanup")
+        }
+        Swift.print("ui_duplicate_fixture_cleanup=removed")
+        Swift.print("ui_duplicate_scan_summary samples=\(samples.count) "
+            + "median_ms=\(milliseconds(median(samples)))")
+    }
+
+    private static func makeDuplicateFixture() throws -> URL {
+        let fileManager = FileManager.default
+        let root = URL(
+            fileURLWithPath: "/private/tmp/halcyon-SweepResume.ScanAfter-duplicates-\(UUID().uuidString)",
+            isDirectory: true)
+        try fileManager.createDirectory(
+            at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            var directories: [URL] = []
+            directories.reserveCapacity(100)
+            for index in 0..<100 {
+                let directory = root.appendingPathComponent(
+                    String(format: "dir-%03d", index), isDirectory: true)
+                try fileManager.createDirectory(
+                    at: directory, withIntermediateDirectories: false,
+                    attributes: [.posixPermissions: 0o700])
+                directories.append(directory)
+            }
+
+            let smallPayload = Data(repeating: 0x5a, count: 4 * 1_024)
+            for index in 0..<19_984 {
+                let directory = directories[index % directories.count]
+                let file = directory.appendingPathComponent(String(format: "small-%05d.bin", index))
+                try smallPayload.write(to: file)
+            }
+
+            for group in 0..<8 {
+                let payload = Data(repeating: UInt8(group + 1), count: 1_060_000)
+                for copy in 0..<2 {
+                    let directory = directories[(group * 2 + copy) % directories.count]
+                    let file = directory.appendingPathComponent(
+                        String(format: "duplicate-g%02d-c%d.bin", group, copy))
+                    try payload.write(to: file)
+                }
+            }
+            return root
+        } catch {
+            try? fileManager.removeItem(at: root)
+            throw error
+        }
+    }
+
+    private static func selectableFiles(in root: SweepNode, limit: Int) -> [SweepNode] {
+        var nodes: [SweepNode] = []
+        var stack = root.children.reversed().map { $0 }
+        while let node = stack.popLast(), nodes.count < limit {
+            guard node.kind != .aggregate else { continue }
+            if (node.kind == .file || node.kind == .symbolicLink), node.canClean {
+                nodes.append(node)
+                continue
+            }
+            for child in node.children.reversed() { stack.append(child) }
+        }
+        return nodes
+    }
+
+    private static func updateSelection(
+        _ selected: Bool, nodes: [SweepNode], basket: inout BenchmarkBasket
+    ) {
+        var updated = basket
+        var changed = false
+        for node in nodes {
+            guard let url = node.url, node.canClean else { continue }
+            if selected {
+                guard updated.paths.count < selectionLimit, !updated.paths.contains(url),
+                      !hasAncestor(in: updated.keys, of: url) else { continue }
+                let key = pathKey(url)
+                if node.kind == .folder {
+                    let prefix = key.hasSuffix("/") ? key : key + "/"
+                    let keys = updated.keys.filter { $0.hasPrefix(prefix) }
+                    if !keys.isEmpty {
+                        updated.items.removeAll { item in
+                            guard keys.contains(pathKey(item.id)) else { return false }
+                            updated.paths.remove(item.id)
+                            return true
+                        }
+                        updated.keys.subtract(keys)
+                    }
+                }
+                updated.paths.insert(url)
+                updated.keys.insert(key)
+                updated.items.append(BenchmarkSelectedItem(node, url: url))
+            } else {
+                guard updated.paths.remove(url) != nil else { continue }
+                updated.keys.remove(pathKey(url))
+                updated.items.removeAll { $0.id == url }
+            }
+            changed = true
+        }
+        if changed { basket = updated }
+    }
+
+    private static func pathKey(_ url: URL) -> String {
+        url.standardizedFileURL.path
+    }
+
+    private static func hasAncestor(in paths: Set<String>, of url: URL) -> Bool {
+        guard !paths.isEmpty else { return false }
+        let path = pathKey(url)
+        if path != "/", paths.contains("/") { return true }
+        for boundary in path.indices.dropFirst() where path[boundary] == "/" {
+            if paths.contains(String(path[..<boundary])) { return true }
+        }
+        return false
+    }
+
+    private static func median(_ samples: [UInt64]) -> UInt64 {
+        samples.sorted()[samples.count / 2]
     }
 
     private static func milliseconds(_ nanoseconds: UInt64) -> String {

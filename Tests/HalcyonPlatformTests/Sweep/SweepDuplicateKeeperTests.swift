@@ -12,6 +12,7 @@ import Testing
         let ranked = SweepDuplicateKeeper.ranked([download, document], home: home)
 
         #expect(ranked.first?.url == document.url)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: ranked, home: home) == .betterLocation)
     }
 
     @Test func prefersOriginalNameOverCopyAndNumberedSuffix() {
@@ -22,6 +23,7 @@ import Testing
         let ranked = SweepDuplicateKeeper.ranked([copy, numberedCopy, original], home: home)
 
         #expect(ranked.first?.url == original.url)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: ranked, home: home) == .copyName)
     }
 
     @Test func prefersEarlierFileInTheSameLocation() {
@@ -31,6 +33,7 @@ import Testing
         let ranked = SweepDuplicateKeeper.ranked([laterLexicalPath, earlierLexicalPath], home: home)
 
         #expect(ranked.first?.url == earlierLexicalPath.url)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: ranked, home: home) == .uncertain)
     }
 
     @Test func resolvesOtherwiseTiedFilesByStablePathOrder() {
@@ -42,6 +45,76 @@ import Testing
 
         #expect(forward.map(\.url) == [earlierPath.url, laterPath.url])
         #expect(reverse.map(\.url) == [earlierPath.url, laterPath.url])
+        #expect(SweepDuplicateKeeper.recommendationReason(for: forward, home: home) == .uncertain)
+    }
+
+    @Test func yearSuffixDoesNotMakeAnArbitraryNameLookLikeACopy() {
+        for name in ["Project 2024.pdf", "Project (2024).pdf", "Project(2024).pdf"] {
+            let project = duplicateFile("/Users/test/Archive/\(name)")
+            let report = duplicateFile("/Users/test/Archive/Report.pdf")
+            let ranked = SweepDuplicateKeeper.ranked([project, report], home: home)
+
+            #expect(SweepDuplicateKeeper.recommendationReason(for: ranked, home: home) == .uncertain)
+        }
+    }
+
+    @Test func recognizesCopySuffixesAndRequiresAMatchingBaseForNumberedNames() {
+        let original = duplicateFile("/Users/test/Archive/a.pdf")
+        let copyNames = ["a 2.pdf", "a copy.pdf", "a (1).pdf", "a(1).pdf", "a 副本.pdf"]
+        for copyName in copyNames {
+            let copy = duplicateFile("/Users/test/Archive/\(copyName)")
+            let ranked = SweepDuplicateKeeper.ranked([copy, original], home: home)
+
+            #expect(ranked.first?.url == original.url)
+            #expect(SweepDuplicateKeeper.recommendationReason(for: ranked, home: home) == .copyName)
+        }
+
+        for (copyName, baseName) in [
+            ("a copy 2.pdf", "a copy.pdf"),
+            ("a copy (2).pdf", "a copy.pdf"),
+            ("a 副本 2.pdf", "a 副本.pdf"),
+        ] {
+            let copy = duplicateFile("/Users/test/Archive/\(copyName)")
+            let base = duplicateFile("/Users/test/Archive/\(baseName)")
+            let withoutBase = SweepDuplicateKeeper.ranked([copy, original], home: home)
+            #expect(SweepDuplicateKeeper.recommendationReason(for: withoutBase, home: home) == .uncertain)
+            let withBase = SweepDuplicateKeeper.ranked([copy, base, original], home: home)
+            #expect(withBase.first?.url == original.url)
+            #expect(SweepDuplicateKeeper.recommendationReason(for: withBase, home: home) == .copyName)
+        }
+
+        let hyphenated = duplicateFile("/Users/test/Archive/a-1.pdf")
+        let hyphenatedRanked = SweepDuplicateKeeper.ranked([original, hyphenated], home: home)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: hyphenatedRanked, home: home) == .uncertain)
+
+        let unrelatedNumbers = [
+            duplicateFile("/Users/test/Archive/a 2.pdf"),
+            duplicateFile("/Users/test/Archive/a 3.pdf"),
+        ]
+        let unrelatedRanked = SweepDuplicateKeeper.ranked(unrelatedNumbers, home: home)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: unrelatedRanked, home: home) == .uncertain)
+
+        let extensionMismatch = [
+            duplicateFile("/Users/test/Archive/a.pdf"),
+            duplicateFile("/Users/test/Archive/a 2.png"),
+        ]
+        let mismatchedRanked = SweepDuplicateKeeper.ranked(extensionMismatch, home: home)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: mismatchedRanked, home: home) == .uncertain)
+
+        let parenthesizedExtensionMismatch = [
+            duplicateFile("/Users/test/Archive/a.pdf"),
+            duplicateFile("/Users/test/Archive/a (1).png"),
+        ]
+        let parenthesizedRanked = SweepDuplicateKeeper.ranked(parenthesizedExtensionMismatch, home: home)
+        #expect(SweepDuplicateKeeper.recommendationReason(for: parenthesizedRanked, home: home) == .uncertain)
+
+        let namedCopyWithoutBase = [
+            duplicateFile("/Users/test/Archive/a copy.pdf"),
+            duplicateFile("/Users/test/Archive/report.pdf"),
+        ]
+        let namedCopyRanked = SweepDuplicateKeeper.ranked(namedCopyWithoutBase, home: home)
+        #expect(namedCopyRanked.first?.url.lastPathComponent == "report.pdf")
+        #expect(SweepDuplicateKeeper.recommendationReason(for: namedCopyRanked, home: home) == .copyName)
     }
 
     @Test func scansDuplicateGroupsAndIgnoresHardLinksAsSeparateCopies() throws {
