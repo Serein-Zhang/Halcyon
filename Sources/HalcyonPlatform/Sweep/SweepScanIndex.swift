@@ -11,7 +11,7 @@ package final class SweepScanIndexStore: @unchecked Sendable {
 
     private static let filename = "recent"
     private static let temporary = "recent.new"
-    private static let format: UInt8 = 3
+    private static let format: UInt8 = 5
     private static let headerSize = 1 + SHA256Digest.byteCount
     private static let maxFileSize = 24 * 1_024 * 1_024
 
@@ -50,12 +50,14 @@ package final class SweepScanIndexStore: @unchecked Sendable {
     package func waitForPendingWrites() { writer.sync {} }
 
     func begin(path: String, root: SweepIdentity, fd: Int32, allowingReuse: Bool,
-               collectingShards: Bool = true, preview: (SweepNode, Date) -> Void) -> SweepIndexSession {
+               collectingShards: Bool = true, hasFullDiskAccess: Bool = false,
+               preview: (SweepNode, Date) -> Void) -> SweepIndexSession {
         let current = lock.withLock {
             revision &+= 1
             return revision
         }
-        guard let (scope, eligible) = Scope.read(path: path, root: root, fd: fd, token: volumeToken),
+        guard let (scope, eligible) = Scope.read(path: path, root: root, fd: fd, token: volumeToken,
+                                                 hasFullDiskAccess: hasFullDiskAccess),
               let device = Int32(exactly: scope.device) else { return SweepIndexSession() }
         let loaded = allowingReuse ? load(scope: scope, includingShards: collectingShards) : nil
         if let loaded { preview(loaded.root, loaded.envelope.date) }
@@ -69,7 +71,8 @@ package final class SweepScanIndexStore: @unchecked Sendable {
                 guard check >= 0 else { return false }
                 defer { close(check) }
                 guard let actual = try? SweepIdentity.read(check), root.sameObject(as: actual),
-                      let (now, local) = Scope.read(path: path, root: actual, fd: check, token: volumeToken)
+                      let (now, local) = Scope.read(path: path, root: actual, fd: check, token: volumeToken,
+                                                   hasFullDiskAccess: hasFullDiskAccess)
                 else { return false }
                 return local && scope.matches(now)
             }, save: { [self] result, shards, cursor in
@@ -242,12 +245,14 @@ package final class SweepScanIndexStore: @unchecked Sendable {
         let uuid: UUID
         let fsid0, fsid1: Int32
         let device, inode, generation, birthSeconds, birthNanos: Int64
+        let hasFullDiskAccess: Bool
 
         func matches(_ other: Self) -> Bool {
             uuid == other.uuid && fsid0 == other.fsid0 && fsid1 == other.fsid1
                 && device == other.device && inode == other.inode && generation == other.generation
                 && birthSeconds == other.birthSeconds && birthNanos == other.birthNanos
                 && path.utf8.elementsEqual(other.path.utf8)
+                && hasFullDiskAccess == other.hasFullDiskAccess
         }
 
         private struct VolumeUUID {
@@ -255,7 +260,8 @@ package final class SweepScanIndexStore: @unchecked Sendable {
             var value: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         }
 
-        static func read(path: String, root: SweepIdentity, fd: Int32, token: (UUID) -> UUID) -> (scope: Self, eligible: Bool)? {
+        static func read(path: String, root: SweepIdentity, fd: Int32, token: (UUID) -> UUID,
+                         hasFullDiskAccess: Bool) -> (scope: Self, eligible: Bool)? {
             guard root.isDirectory, root.device != 0, root.inode != 0, root.birthSeconds > 0,
                   let actual = try? SweepIdentity.read(fd), root.sameObject(as: actual) else { return nil }
             var fileSystem = statfs()
@@ -263,7 +269,8 @@ package final class SweepScanIndexStore: @unchecked Sendable {
                   let uuid = volumeUUID(fd, fileSystem: &fileSystem, device: root.device) else { return nil }
             let scope = Self(path: path, uuid: token(uuid), fsid0: fileSystem.f_fsid.val.0, fsid1: fileSystem.f_fsid.val.1,
                              device: root.device, inode: root.inode,
-                             generation: root.generation, birthSeconds: root.birthSeconds, birthNanos: root.birthNanos)
+                             generation: root.generation, birthSeconds: root.birthSeconds, birthNanos: root.birthNanos,
+                             hasFullDiskAccess: hasFullDiskAccess)
             let isAPFS = withUnsafeBytes(of: &fileSystem.f_fstypename) { name in
                 strncmp(name.baseAddress!.assumingMemoryBound(to: CChar.self), "apfs", 5) == 0
             }

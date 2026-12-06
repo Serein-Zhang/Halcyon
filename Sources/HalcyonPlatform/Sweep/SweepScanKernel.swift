@@ -30,6 +30,7 @@ struct SweepScanKernel: Sendable {
     var control: SweepScanControl? = nil
     var hardLinkLimit = 65_536
     var physicalRootPath: String? = nil
+    var privacy: SweepScanPrivacy? = nil
 
     struct Summary: Sendable {
         var items = 0

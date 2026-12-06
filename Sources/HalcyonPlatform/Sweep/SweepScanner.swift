@@ -20,6 +20,7 @@ package struct SweepScanner: Sendable {
     private let workerCount: Int?
     private let directoryOpened: (@Sendable (String) -> Void)?
     private let hardLinkLimit: Int
+    private let scanPrivacy: SweepScanPrivacy?
 
     package init(runningBundlePaths: [String], indexStore: SweepScanIndexStore? = nil) {
         self.init(applications: SweepRunningApplications(paths: runningBundlePaths), indexStore: indexStore)
@@ -28,7 +29,7 @@ package struct SweepScanner: Sendable {
     init(applications: SweepRunningApplications, indexStore: SweepScanIndexStore? = nil,
          pendingApplicationPaths: [String]? = nil, timings: (@Sendable (SweepScanTiming) -> Void)? = nil,
          workerCount: Int? = nil, directoryOpened: (@Sendable (String) -> Void)? = nil,
-         hardLinkLimit: Int = 65_536) {
+         hardLinkLimit: Int = 65_536, scanPrivacy: SweepScanPrivacy? = nil) {
         self.applications = applications
         self.indexStore = indexStore
         self.pendingApplicationPaths = pendingApplicationPaths
@@ -36,6 +37,7 @@ package struct SweepScanner: Sendable {
         self.workerCount = workerCount
         self.directoryOpened = directoryOpened
         self.hardLinkLimit = hardLinkLimit
+        self.scanPrivacy = scanPrivacy
     }
 
     package static func live() async -> Self {
@@ -73,6 +75,7 @@ package struct SweepScanner: Sendable {
         progress: @escaping (SweepScanProgress) -> Void
     ) throws -> SweepInventory {
         try Task.checkCancellation()
+        let scanPrivacy = self.scanPrivacy ?? .live
         var stageStart = timings.map { _ in DispatchTime.now().uptimeNanoseconds }
         let requested: URL
         switch scope {
@@ -83,12 +86,12 @@ package struct SweepScanner: Sendable {
             requested = URL(fileURLWithPath: access(data, F_OK) == 0 ? data : "/", isDirectory: true)
         }
         guard requested.isFileURL else { throw SweepFailure.invalidScope }
+        let scanURL = target?.url ?? requested
+        var requestedPath = scanURL.standardizedFileURL.path
+        while requestedPath.count > 1 && requestedPath.last == "/" { requestedPath.removeLast() }
+        guard !scanPrivacy.blocks(requestedPath) else { throw SweepFailure.permissionDenied }
         let accessed = requested.startAccessingSecurityScopedResource()
         defer { if accessed { requested.stopAccessingSecurityScopedResource() } }
-        let scanURL = target?.url ?? requested
-
-        var requestedPath = scanURL.path
-        while requestedPath.count > 1 && requestedPath.last == "/" { requestedPath.removeLast() }
         var original = stat()
         if lstat(requestedPath, &original) != 0 {
             if target != nil, errno == ENOENT || errno == ENOTDIR { throw SweepFailure.changedSinceScan }
@@ -100,6 +103,7 @@ package struct SweepScanner: Sendable {
         guard let resolved = realpath(requestedPath, nil) else { throw sweepErrno(errno) }
         defer { free(resolved) }
         guard let path = String(validatingCString: resolved) else { throw SweepFailure.invalidScope }
+        guard !scanPrivacy.blocks(path) else { throw SweepFailure.permissionDenied }
         let fd = open(resolved, sweepAbsoluteDirectoryFlags)
         guard fd >= 0 else { throw sweepErrno(errno) }
         defer { close(fd) }
@@ -120,7 +124,8 @@ package struct SweepScanner: Sendable {
         mark("open_scope", &stageStart)
         let session = (target == nil ? indexStore : nil)?.begin(
             path: path, root: identity, fd: fd, allowingReuse: allowingReuse,
-            collectingShards: path != "/" && path != SweepClassification.dataPath
+            collectingShards: path != "/" && path != SweepClassification.dataPath,
+            hasFullDiskAccess: scanPrivacy.hasFullDiskAccess
         ) { snapshot, date in
             progress(SweepScanProgress(usage: .zero, items: 0, partialRoot: snapshot, cachedAt: date, currentPath: path))
         }
@@ -151,7 +156,8 @@ package struct SweepScanner: Sendable {
                 || Self.insidePackage(path) || rootIsPackage,
             indexReader: session?.reader, collectShards: session?.cachesSubtrees == true,
             digestRoot: target != nil, directoryOpened: directoryOpened,
-            control: target == nil ? SweepScanControl.current : nil, hardLinkLimit: hardLinkLimit)
+            control: target == nil ? SweepScanControl.current : nil, hardLinkLimit: hardLinkLimit,
+            privacy: scanPrivacy)
         var kernelStart = timings == nil ? nil : DispatchTime.now().uptimeNanoseconds
         let walked = try kernel.walk(name: rootName, ancestorRestricted: ancestorRestricted,
                                      checking: { try Task.checkCancellation() }, report: { snapshot in
@@ -183,7 +189,8 @@ package struct SweepScanner: Sendable {
         if !verified {
             try Task.checkCancellation()
             return try SweepScanner(applications: ready.applications, indexStore: indexStore, timings: timings,
-                                    workerCount: workerCount, directoryOpened: directoryOpened, hardLinkLimit: hardLinkLimit)
+                                    workerCount: workerCount, directoryOpened: directoryOpened,
+                                    hardLinkLimit: hardLinkLimit, scanPrivacy: scanPrivacy)
                 .scan(scope, allowingReuse: false, target: target, publisher: publisher,
                       deferIndexWrite: deferIndexWrite, progress: progress)
         }

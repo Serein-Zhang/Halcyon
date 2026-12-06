@@ -998,6 +998,7 @@
 "此项目所在的卷为只读，无法完成此操作。" = "This item is on a read-only volume, so this action can’t be completed.";
 "文件操作失败（错误代码：%lld）。" = "File operation failed (error code: %lld).";
 "没有权限访问此位置。" = "You don’t have permission to access this location.";
+"macOS 阻止清晏读取废纸篓，项目未恢复。" = "macOS blocked Halcyon from reading the Trash, so the items were not restored.";
 "项目不在最近一次扫描结果中，请重新扫描。" = "This item is not in the latest scan results. Scan again.";
 "项目自扫描后已发生变化，请重新扫描。" = "This item has changed since the scan. Scan again.";
 "不能清理受保护的位置。" = "Protected locations cannot be cleaned.";
@@ -1037,6 +1038,8 @@
 "系统保护目录只展示，不可清理。" = "System-protected locations are shown but can’t be cleaned.";
 "清理默认移入废纸篓，可撤销。" = "Cleanup moves items to the Trash by default, so you can undo it.";
 "完全磁盘访问只扩大可读范围；无权读取的位置会如实标出，不会当作空。" = "Full Disk Access lets Sweep read more locations. Unreadable locations are marked, not counted as empty.";
+"macOS 阻止清晏直接恢复这些项目。它们仍在废纸篓中。请在访达选中项目，再选择“放回原处”；如果未自动选中，请从程序坞打开废纸篓并按文件名查找。" = "macOS blocks Halcyon from restoring these items directly. They are still in the Trash. In Finder, select the items, then choose “Put Back”. If they aren’t selected automatically, open the Trash from the Dock and search for them by file name.";
+"在访达中放回" = "Put Back in Finder";
 "打开完全磁盘访问设置" = "Open Full Disk Access Settings";
 "扫描进行中" = "Scan in progress";
 "已发现项目" = "Items Found";

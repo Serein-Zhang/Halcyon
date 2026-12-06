@@ -164,6 +164,7 @@ package enum SweepFailure: Error, Equatable, Sendable {
     case trashUnavailable
     case destinationOccupied
     case trashItemGone
+    case trashAccessDenied(location: URL)
     case undoUnavailable
     case partialRemoval(recoveryLocation: URL?)
     case recoveryRequired(location: URL)

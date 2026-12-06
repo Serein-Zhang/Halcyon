@@ -550,6 +550,8 @@ private struct SweepDuplicatesWorkspaceContent: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                SweepTrashRecoveryGuide(locations: outcome.trashAccessDeniedLocations)
+
                 if canUndo {
                     Button(String(localized: "撤销")) {
                         Task { await features.undoDuplicateCleanup(model: model, service: service) }

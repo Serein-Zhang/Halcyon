@@ -118,6 +118,12 @@ package struct SweepBatchItemResult: Equatable, Sendable {
 package struct SweepBatchResult: Equatable, Sendable {
     package let items: [SweepBatchItemResult]
     package let undoReceipt: SweepUndoReceipt?
+    package var trashAccessDeniedLocations: [URL] {
+        items.compactMap { item in
+            guard case .failed(.trashAccessDenied(let location)) = item.outcome else { return nil }
+            return location
+        }
+    }
 
     init(items: [SweepBatchItemResult], undoReceipt: SweepUndoReceipt?) {
         self.items = items
@@ -136,6 +142,8 @@ extension SweepFailure {
             String(localized: "文件操作失败（错误代码：\(code)）。")
         case .permissionDenied:
             String(localized: "没有权限访问此位置。")
+        case .trashAccessDenied:
+            String(localized: "macOS 阻止清晏读取废纸篓，项目未恢复。")
         case .notScanned:
             String(localized: "项目不在最近一次扫描结果中，请重新扫描。")
         case .changedSinceScan:

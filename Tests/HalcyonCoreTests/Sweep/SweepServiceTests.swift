@@ -484,14 +484,25 @@ func inFlightSweepConfirmationCannotSupersedeANewerRequest(replaceScan: Bool) as
     #expect(latestUndo.undoReceipt == nil)
 }
 
-@Test func sweepTrashBatchRetainsOnlyItemsStillNeedingUndo() async throws {
+@Test func sweepTrashBatchRetainsReceiptAndReportsDeniedTrashLocationForRetry() async throws {
     let fixture = try makeSweepFixture()
     defer { fixture.remove() }
+    let trashDirectory = fixture.container.appendingPathComponent(".fake-trash", isDirectory: true)
+    let deniedTrashURL = trashDirectory.appendingPathComponent("a.txt")
     let failurePlan = SweepUndoFailurePlan()
-    let actions = fakeSweepActions(undo: { _, checkCancellation in
-        try checkCancellation()
-        try await failurePlan.attempt()
-    })
+    let actions = fakeSweepActions(
+        trash: { candidate, checkCancellation in
+            try checkCancellation()
+            let trashURL = trashDirectory.appendingPathComponent(candidate.url.lastPathComponent)
+            return SweepTrashRecord(
+                originalURL: candidate.url, trashURL: trashURL,
+                identity: candidate.identity, digest: candidate.digest)
+        },
+        undo: { record, checkCancellation in
+            try checkCancellation()
+            try await failurePlan.attempt(
+                failure: .trashAccessDenied(location: record.trashURL))
+        })
     let service = makeSweepService(actions: actions)
     let scan = try await finishedScan(service, scope: .folder(fixture.scope))
     let urls = [
@@ -505,7 +516,11 @@ func inFlightSweepConfirmationCannotSupersedeANewerRequest(replaceScan: Bool) as
     let receipt = try #require(cleaned.undoReceipt)
 
     let firstUndo = try await service.undo(receipt).result()
-    #expect(firstUndo.items.map(\.outcome) == [.failed(.destinationOccupied), .restored])
+    #expect(firstUndo.items.map(\.outcome) == [
+        .failed(.trashAccessDenied(location: deniedTrashURL)), .restored,
+    ])
+    #expect(firstUndo.items[0].outcome != .restored)
+    #expect(firstUndo.trashAccessDeniedLocations == [deniedTrashURL])
     let pendingReceipt = try #require(firstUndo.undoReceipt)
     #expect(pendingReceipt == receipt)
 
@@ -513,6 +528,7 @@ func inFlightSweepConfirmationCannotSupersedeANewerRequest(replaceScan: Bool) as
     #expect(retry.items.count == 1)
     #expect(retry.items[0].url == cleaned.items[0].url)
     #expect(retry.items[0].outcome == .restored)
+    #expect(retry.trashAccessDeniedLocations.isEmpty)
     #expect(retry.undoReceipt == nil)
 
     var failure: SweepFailure?
@@ -825,10 +841,10 @@ private actor SweepTestBarrier {
 private actor SweepUndoFailurePlan {
     private var failuresRemaining = 1
 
-    func attempt() throws {
+    func attempt(failure: SweepFailure) throws {
         if failuresRemaining > 0 {
             failuresRemaining -= 1
-            throw SweepFailure.destinationOccupied
+            throw failure
         }
     }
 }

@@ -27,6 +27,8 @@ struct SweepWorkspaceOutcome: Equatable {
     let errorMessage: String?
     /// 本次批次的撤销凭据；只有它仍是拂尘最近一次批次时才能撤销。
     let undoReceipt: SweepUndoReceipt?
+    /// 撤销时因废纸篓访问权限而未能恢复的来源位置。
+    var trashAccessDeniedLocations: [URL] = []
 }
 
 /// 智能清理与重复内容的状态，挂在 `SweepViewModel.features` 上，切换工作区时不丢失。
@@ -157,11 +159,19 @@ extension SweepFeaturesModel {
         let items = model.batchResult?.items ?? []
         let unrestored = items.filter { $0.outcome != .restored }.count
         if model.actionError == nil, unrestored == 0, model.batchResult != nil { return nil }
+        let trashAccessDeniedLocations =
+            model.batchResult?.trashAccessDeniedLocations ?? []
+        let allUnrestoredItemsAreTrashAccessDenied =
+            unrestored > 0 && trashAccessDeniedLocations.count == unrestored
         return SweepWorkspaceOutcome(
             trashedCount: unrestored, failedCount: unrestored, skippedCount: 0,
             reclaimedBytes: outcome.reclaimedBytes,
-            errorMessage: model.actionError ?? String(localized: "部分项目没能恢复，可以再试一次撤销，或在废纸篓中手动放回。"),
-            undoReceipt: model.undoReceipt)
+            errorMessage: model.actionError
+                ?? (allUnrestoredItemsAreTrashAccessDenied
+                    ? nil
+                    : String(localized: "部分项目没能恢复，可以再试一次撤销，或在废纸篓中手动放回。")),
+            undoReceipt: model.undoReceipt,
+            trashAccessDeniedLocations: trashAccessDeniedLocations)
     }
 
     private func restore(_ items: [SweepViewModel.SelectedItem], into model: SweepViewModel) {
