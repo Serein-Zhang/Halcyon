@@ -99,13 +99,19 @@ package enum SweepItemOutcome: Equatable, Sendable {
 package struct SweepBatchItemResult: Equatable, Sendable {
     package let url: URL
     package let outcome: SweepItemOutcome
+    /// Entries removed from a selected tree before direct deletion stopped; nil means none or unknown.
+    package let partialDeletedCount: Int?
     /// A successful system Trash move with no safe in-app restore on this volume.
     package let canRestoreInFinderOnly: Bool
 
-    init(url: URL, outcome: SweepItemOutcome, canRestoreInFinderOnly: Bool = false) {
+    init(
+        url: URL, outcome: SweepItemOutcome, canRestoreInFinderOnly: Bool = false,
+        partialDeletedCount: Int? = nil
+    ) {
         self.url = url
         self.outcome = outcome
         self.canRestoreInFinderOnly = canRestoreInFinderOnly
+        self.partialDeletedCount = partialDeletedCount
     }
 }
 
@@ -124,6 +130,8 @@ extension SweepFailure {
         switch self {
         case .invalidScope:
             String(localized: "所选位置无法扫描。")
+        case .fileSystem(let code) where code == EROFS:
+            String(localized: "此项目所在的卷为只读，无法完成此操作。")
         case .fileSystem(let code):
             String(localized: "文件操作失败（错误代码：\(code)）。")
         case .permissionDenied:
@@ -148,6 +156,8 @@ extension SweepFailure {
             String(localized: "此磁盘没有可用的废纸篓，无法移入废纸篓。")
         case .destinationOccupied:
             String(localized: "原位置已被其他项目占用，无法恢复。")
+        case .trashItemGone:
+            String(localized: "这些项目已不在废纸篓中，可能已被清空，无法撤销。")
         case .undoUnavailable:
             String(localized: "恢复凭据已失效或已使用。")
         case .partialRemoval(let recoveryLocation):

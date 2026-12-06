@@ -27,11 +27,21 @@ struct SweepMapSnapshot: Equatable, Sendable {
         let nested: [SweepNode.ID: Preview]
     }
 
+    struct CategorySummary: Equatable, Sendable {
+        let category: SweepCategory
+        let allocated: Int64?
+        let hasUnknownSize: Bool
+        let isLowerBound: Bool
+    }
+
     let key: Key
     let levelLayout: SweepLevelLayout
     let tiles: [SweepMapTile]
     let hues: [SweepNode.ID: Int]
     let previews: [SweepNode.ID: Preview]
+    let categoryBreakdown: [CategorySummary]
+    let largestVisibleShare: Double?
+
 
     static func make(
         root: SweepNode,
@@ -61,11 +71,48 @@ struct SweepMapSnapshot: Equatable, Sendable {
             }
             previews[tile.id] = Preview(rect: rect, tiles: previewTiles, nested: nested)
         }
+        let categoryBreakdown = Self.makeCategoryBreakdown(for: level)
+        let largestVisibleShare = Self.largestVisibleShare(
+            in: levelLayout.mapItems, referenceAllocated: level.allocated)
         return Self(
             key: Key(
                 rootID: root.id, levelID: level.id, path: path.map(\.id), size: size, source: source),
-            levelLayout: levelLayout, tiles: tiles, hues: hues, previews: previews)
+            levelLayout: levelLayout, tiles: tiles, hues: hues, previews: previews,
+            categoryBreakdown: categoryBreakdown, largestVisibleShare: largestVisibleShare)
     }
+    private static func makeCategoryBreakdown(for level: SweepNode) -> [CategorySummary] {
+        var categoriesWithUnknownSize: Set<SweepCategory> = []
+        var incompleteCategories: Set<SweepCategory> = []
+        for child in level.children where child.kind != .aggregate {
+            if child.usage == nil {
+                categoriesWithUnknownSize.insert(child.category)
+            }
+            if !child.isComplete {
+                incompleteCategories.insert(child.category)
+            }
+        }
+        return SweepGrouping.categoryBreakdown(of: level).map { item in
+            let hasUnknownSize = categoriesWithUnknownSize.contains(item.category)
+            return CategorySummary(
+                category: item.category, allocated: item.allocated,
+                hasUnknownSize: hasUnknownSize,
+                isLowerBound: hasUnknownSize || incompleteCategories.contains(item.category))
+        }
+    }
+
+    private static func largestVisibleShare(
+        in nodes: [SweepNode], referenceAllocated: Int64?
+    ) -> Double? {
+        var largest: Double?
+        for node in nodes {
+            guard let share = SweepRowMetrics.share(of: node.allocated, in: referenceAllocated) else {
+                continue
+            }
+            largest = max(largest ?? share, share)
+        }
+        return largest
+    }
+
     /// A compact one-line header leaves enough room for a useful second-level map.
     static func nestedPreviewRect(in size: CGSize) -> CGRect? {
         guard size.width >= SweepTileGeometry.nestedPreviewMinimumTileWidth,

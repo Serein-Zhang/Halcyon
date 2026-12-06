@@ -730,6 +730,9 @@ private func createCompressedFixture(at url: URL) throws -> SweepIdentity {
         try fixture.file(first, contents: "shared bytes")
         #expect(link(first.path, second.path) == 0)
         #expect(link(first.path, external.path) == 0)
+        for index in 0..<128 {
+            try fixture.file(folder.appendingPathComponent("independent-\(index).txt"))
+        }
         var before = stat()
         #expect(lstat(external.path, &before) == 0)
         let candidate = try fixture.candidate(at: folder)
@@ -739,6 +742,7 @@ private func createCompressedFixture(at url: URL) throws -> SweepIdentity {
         var after = stat()
         #expect(lstat(external.path, &after) == 0)
         #expect(result.failure == nil)
+        #expect(result.deletedCount == 131)
         #expect(try String(contentsOf: external, encoding: .utf8) == "shared bytes")
         #expect(before.st_dev == after.st_dev)
         #expect(before.st_ino == after.st_ino)
@@ -1209,6 +1213,87 @@ private func createCompressedFixture(at url: URL) throws -> SweepIdentity {
         #expect(result.deletedCount == 2)
         #expect(result.failure == .partialRemoval(recoveryLocation: folder))
         #expect(try String(contentsOf: added, encoding: .utf8) == "must survive")
+    }
+
+    @Test func parallelDirectRemovalReportsCompletedUnlinksAndPreservesUnscannedEntries() throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("parallel-direct-removal")
+        guard try isLocalAPFS(folder) else { return }
+        let fileCount = 128
+        for index in 0..<fileCount {
+            try fixture.file(folder.appendingPathComponent("item-\(index).txt"))
+        }
+        let candidate = try fixture.candidate(at: folder)
+        let added = folder.appendingPathComponent("unscanned.txt")
+        let addedDuringRemoval = OneShotMutation()
+        let checkCancellation: @Sendable () throws -> Void = {
+            let remaining = try FileManager.default.contentsOfDirectory(atPath: folder.path).count
+            if remaining < fileCount {
+                addedDuringRemoval.run {
+                    guard FileManager.default.createFile(
+                        atPath: added.path, contents: Data("unscanned".utf8)
+                    ) else { throw FixtureError.candidateNotFound }
+                }
+            }
+        }
+        let actions = fixtureActions(exclusiveRenameOverride: false)
+
+        let result = try actions.deleteImmediately(
+            candidate, checkCancellation: checkCancellation,
+            beforeRemoval: {}
+        )
+
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(addedDuringRemoval.wasRun, "The unscanned entry must be introduced after unlinking starts.")
+        #expect(addedDuringRemoval.failureDescription == nil)
+        #expect(result.deletedCount > 0)
+        #expect(result.failure == SweepFailure.partialRemoval(recoveryLocation: folder))
+        #expect(result.deletedCount + remaining.count == fileCount + 1)
+        #expect(remaining.contains(added.lastPathComponent))
+        #expect(try String(contentsOf: added, encoding: .utf8) == "unscanned")
+    }
+
+    @Test func parallelDirectRemovalCancellationPreservesUnclaimedEntries() async throws {
+        let fixture = try SweepFixture()
+        let folder = try fixture.directory("parallel-cancel")
+        guard try isLocalAPFS(folder) else { return }
+        let fileCount = 128
+        for index in 0..<fileCount {
+            try fixture.file(folder.appendingPathComponent("item-\(index).txt"))
+        }
+        let candidate = try fixture.candidate(at: folder)
+        let actions = fixtureActions(exclusiveRenameOverride: false)
+        let removalStarted = OSAllocatedUnfairLock(initialState: false)
+        let cancellationRequested = OSAllocatedUnfairLock(initialState: false)
+        let taskRef = OSAllocatedUnfairLock<Task<SweepDirectDeletionResult, any Error>?>(initialState: nil)
+        let taskReady = DispatchSemaphore(value: 0)
+
+        let task = Task.detached {
+            try actions.deleteImmediately(candidate, checkCancellation: {
+                if removalStarted.withLock({ $0 }),
+                   !cancellationRequested.withLock({ $0 }),
+                   try FileManager.default.contentsOfDirectory(atPath: folder.path).count < fileCount {
+                    cancellationRequested.withLock { $0 = true }
+                    taskRef.withLock { $0?.cancel() }
+                }
+                try Task<Never, Never>.checkCancellation()
+            }, beforeRemoval: {
+                removalStarted.withLock { $0 = true }
+                taskReady.wait()
+            })
+        }
+        taskRef.withLock { $0 = task }
+        taskReady.signal()
+        let result = try await task.value
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+
+        #expect(cancellationRequested.withLock { $0 })
+        #expect(result.failure == .partialRemoval(recoveryLocation: folder))
+        #expect(result.deletedCount > 0 && result.deletedCount < fileCount)
+        #expect(result.deletedCount + remaining.count == fileCount)
+        for name in remaining {
+            #expect(try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) == "fixture")
+        }
     }
 
     @Test func preservesTrashRecordWhenOnlyFinderCanRestoreIt() throws {

@@ -25,6 +25,9 @@ struct SweepDuplicateGroupRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HairlineDivider()
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        columnHeadings
+                            .padding(.top, DesignTokens.Spacing.x2)
+                            .padding(.bottom, DesignTokens.Spacing.x1)
                         ForEach(group.files) { file in
                             fileRow(file)
                             if file.id != group.files.last?.id {
@@ -40,18 +43,33 @@ struct SweepDuplicateGroupRow: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-            Image(nsImage: SweepDuplicateFileIconCache.icon(
-                forExtension: keeperURL.pathExtension))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
+            if let keeperURL {
+                Image(nsImage: SweepDuplicateFileIconCache.icon(
+                    forExtension: keeperURL.pathExtension))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
+            }
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
-                    Text(keeperURL.lastPathComponent)
+                    Text(keeperURL?.lastPathComponent ?? String(localized: "未选择保留项"))
                         .font(DesignTokens.TypeSize.cardTitleFont)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if keeperURL == nil, recommendationReason == .uncertain {
+                    Text(recommendationText(for: .uncertain))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -80,7 +98,7 @@ struct SweepDuplicateGroupRow: View {
             .accessibilityElement(children: .combine)
 
             VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
-                Text(String(localized: "本组可回收"))
+                Text(String(localized: "本组已选"))
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                 Text(SweepFormat.bytes(markedReclaimableBytes))
@@ -88,7 +106,7 @@ struct SweepDuplicateGroupRow: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .fixedSize()
-                    .accessibilityLabel(String(localized: "本组可回收大小"))
+                    .accessibilityLabel(String(localized: "本组已选分配大小"))
             }
             .accessibilityElement(children: .combine)
 
@@ -111,9 +129,26 @@ struct SweepDuplicateGroupRow: View {
                     : String(localized: "展开重复内容"))
         }
     }
+    private var columnHeadings: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+            Text(String(localized: "保留"))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: Self.keeperColumnWidth, alignment: .center)
+                .frame(width: Self.keeperColumnWidth, alignment: .center)
+            Text(String(localized: "位置"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(String(localized: "修改日期"))
+                .frame(width: Self.dateColumnWidth, alignment: .trailing)
+            Text(String(localized: "清理"))
+                .frame(width: Self.cleanupColumnWidth, alignment: .trailing)
+        }
+        .font(DesignTokens.TypeSize.metadataFont)
+        .foregroundStyle(DesignTokens.Colors.textTertiary)
+        .accessibilityElement(children: .combine)
+    }
 
     private var recommendationMark: some View {
-        Text(String(localized: "推荐"))
+        Text(String(localized: "推荐保留"))
             .font(DesignTokens.TypeSize.metadataFont)
             .foregroundStyle(DesignTokens.Colors.accentText)
             .fixedSize(horizontal: true, vertical: false)
@@ -129,10 +164,12 @@ struct SweepDuplicateGroupRow: View {
     private func fileRow(_ file: SweepDuplicateFile) -> some View {
         let fileName = file.url.lastPathComponent
         let isKeeper = keeperURL == file.url
+        let recommendationReason = features.duplicateSelection?.recommendationReason(in: group.id)
         let isRecommended = group.recommendedKeeper.url == file.url
+            && (recommendationReason.map { $0 != .uncertain } ?? false)
         let isMarked = features.duplicateSelection?.isMarkedForRemoval(file.url, in: group.id) ?? false
         let isRemoved = model.isRemoved(file.url)
-        let modifiedDate = file.modified.formatted(Self.shortDateFormat)
+        let modifiedDate = file.modified.formatted(.dateTime.year().month().day())
         let displayPath = SweepFormat.displayPath(file.url)
 
         return HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
@@ -142,16 +179,13 @@ struct SweepDuplicateGroupRow: View {
                 Image(systemName: isKeeper ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(isKeeper ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: Self.keeperColumnWidth, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(QuietButtonStyle(isLink: !isKeeper))
             .disabled(model.isBusy || isRemoved || features.duplicateSelection == nil)
-            .help(
-                isKeeper
-                    ? String(localized: "当前保留项")
-                    : String(localized: "设为保留项"))
-            .accessibilityLabel(String(localized: "设为保留项 \(fileName)"))
+            .help(String(localized: "保留这份"))
+            .accessibilityLabel(String(localized: "保留这份 \(fileName)"))
             .accessibilityValue(
                 isRemoved
                     ? String(localized: "已移入废纸篓")
@@ -159,7 +193,7 @@ struct SweepDuplicateGroupRow: View {
                         ? String(localized: "当前保留项")
                         : String(localized: "未选为保留项"))
             .accessibilityHint(
-                String(localized: "设为保留项后，本文件不再移除；原保留项仅在不位于 Git 仓库时会自动标记为移除。"))
+                String(localized: "选择保留这份后，此文件不会加入清理；原保留项仅在不位于 Git 仓库时会自动加入清理。"))
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
@@ -178,63 +212,76 @@ struct SweepDuplicateGroupRow: View {
                     }
                 }
 
+                if let recommendationReason,
+                   isRecommended || (isKeeper && recommendationReason == .uncertain) {
+                    Text(recommendationText(for: recommendationReason))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
                     Text(displayPath)
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(1)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
+                        .help(file.url.path)
                         .accessibilityLabel(String(localized: "完整路径"))
-                        .accessibilityValue(displayPath)
-
-                    Spacer(minLength: DesignTokens.Spacing.x2)
+                        .accessibilityValue(file.url.path)
 
                     Text(modifiedDate)
-                        .font(DesignTokens.TypeSize.metadataFont)
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                        .frame(width: Self.dateColumnWidth, alignment: .trailing)
                         .accessibilityLabel(String(localized: "修改日期"))
                         .accessibilityValue(modifiedDate)
+
+                    Group {
+                        if isRemoved {
+                            Text(String(localized: "已移入废纸篓"))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .accessibilityLabel(String(localized: "已移入废纸篓 \(fileName)"))
+                        } else if isKeeper {
+                            Text(String(localized: "保留"))
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .accessibilityHidden(true)
+                        } else {
+                            Button {
+                                features.setDuplicateMarkedForRemoval(
+                                    !isMarked, url: file.url, in: group.id)
+                            } label: {
+                                HStack(spacing: DesignTokens.Spacing.x1) {
+                                    SweepSelectionMark(isSelected: isMarked)
+                                    Text(String(localized: "加入清理"))
+                                }
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(
+                                    isMarked
+                                        ? DesignTokens.Colors.accentText
+                                        : DesignTokens.Colors.textSecondary)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(QuietButtonStyle(isLink: true))
+                            .disabled(model.isBusy || features.duplicateSelection == nil)
+                            .accessibilityLabel(String(localized: "加入清理 \(fileName)"))
+                            .accessibilityValue(
+                                isMarked
+                                    ? String(localized: "已勾选加入清理")
+                                    : String(localized: "未勾选加入清理"))
+                            .accessibilityHint(String(localized: "点击切换该文件是否加入清理"))
+                        }
+                    }
+                    .frame(width: Self.cleanupColumnWidth, alignment: .trailing)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if isRemoved {
-                Text(String(localized: "已移入废纸篓"))
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel(String(localized: "已移入废纸篓 \(fileName)"))
-            } else if isKeeper {
-                StatusCapsule(
-                    title: String(localized: "保留"),
-                    color: DesignTokens.Colors.textSecondary)
-                    .accessibilityHidden(true)
-            } else {
-                Button {
-                    features.setDuplicateMarkedForRemoval(!isMarked, url: file.url, in: group.id)
-                } label: {
-                    HStack(spacing: DesignTokens.Spacing.x1) {
-                        Image(systemName: isMarked ? "checkmark.square.fill" : "square")
-                            .accessibilityHidden(true)
-                        Text(isMarked
-                            ? String(localized: "移入废纸篓")
-                            : String(localized: "不移除"))
-                    }
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(isMarked ? DesignTokens.Colors.accentText : DesignTokens.Colors.textSecondary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(QuietButtonStyle(isLink: true))
-                .disabled(model.isBusy || features.duplicateSelection == nil)
-                .accessibilityLabel(removalAccessibilityLabel(fileName: fileName, isMarked: isMarked))
-                .accessibilityValue(
-                    isMarked
-                        ? String(localized: "已勾选移除")
-                        : String(localized: "未勾选移除"))
-                .accessibilityHint(String(localized: "点击切换该文件是否移入废纸篓"))
-            }
         }
         .padding(.vertical, DesignTokens.Spacing.x2)
         .contentShape(Rectangle())
@@ -248,30 +295,37 @@ struct SweepDuplicateGroupRow: View {
         }
     }
 
-    private var keeperURL: URL {
-        features.duplicateSelection?.keeper(in: group.id) ?? group.recommendedKeeper.url
+    private var keeperURL: URL? {
+        features.duplicateSelection?.keeper(in: group.id)
+    }
+
+    private var recommendationReason: SweepDuplicateRecommendationReason? {
+        features.duplicateSelection?.recommendationReason(in: group.id)
+    }
+
+    private func recommendationText(for reason: SweepDuplicateRecommendationReason) -> String {
+        switch reason {
+        case .copyName:
+            return String(localized: "其余是副本命名")
+        case .betterLocation:
+            return String(localized: "此位置更适合保留")
+        case .uncertain:
+            return String(localized: "未自动勾选：无法判断哪份是原件")
+        }
     }
 
     private var markedReclaimableBytes: Int64 {
-        guard let selection = features.duplicateSelection else { return 0 }
-        var total: Int64 = 0
-        for file in group.files where
-            file.url != keeperURL && selection.isMarkedForRemoval(file.url, in: group.id)
-                && !model.isRemoved(file.url)
-        {
-            let (sum, overflow) = total.addingReportingOverflow(file.allocated)
-            total = overflow ? .max : sum
-        }
-        return total
+        features.duplicateSelection?.markedReclaimableBytes(in: group.id, isRemoved: model.isRemoved) ?? 0
     }
 
-    private func removalAccessibilityLabel(fileName: String, isMarked: Bool) -> String {
-        isMarked
-            ? String(localized: "移入废纸篓 \(fileName)")
-            : String(localized: "不移除 \(fileName)")
+    private static var keeperColumnWidth: CGFloat {
+        let title = String(localized: "保留") as NSString
+        let font = NSFont.systemFont(ofSize: DesignTokens.TypeSize.metadata, weight: .medium)
+        return max(24, ceil(title.size(withAttributes: [.font: font]).width))
     }
+    private static let dateColumnWidth: CGFloat = 112
+    private static let cleanupColumnWidth: CGFloat = 120
 
-    private static let shortDateFormat = Date.FormatStyle(date: .numeric, time: .omitted)
 }
 
 @MainActor

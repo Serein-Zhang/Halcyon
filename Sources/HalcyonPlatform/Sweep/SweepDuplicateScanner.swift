@@ -77,16 +77,22 @@ package enum SweepDuplicateScanner {
             return $0.id < $1.id
         }
 
-        let (unreadableCount, overflow) = enumeration.unreadableCount.addingReportingOverflow(hashing.unreadableCount)
+        let (unreadableCount, unreadableOverflow) =
+            enumeration.unreadableCount.addingReportingOverflow(hashing.unreadableCount)
+        let (permissionDeniedCount, permissionOverflow) =
+            enumeration.permissionDeniedCount.addingReportingOverflow(hashing.permissionDeniedCount)
         return SweepDuplicateReport(
             root: root,
             options: options,
             groups: groups,
             filesExamined: enumeration.filesExamined,
             candidateFiles: candidateCount,
-            unreadableCount: overflow ? .max : unreadableCount,
+            unreadableCount: unreadableOverflow ? .max : unreadableCount,
             isTruncated: enumeration.isTruncated,
-            duration: start.duration(to: clock.now)
+            duration: start.duration(to: clock.now),
+            permissionDeniedCount: permissionOverflow ? .max : permissionDeniedCount,
+            cloudNotDownloadedCount: enumeration.cloudNotDownloadedCount,
+            rootIssue: enumeration.rootIssue
         )
     }
 }

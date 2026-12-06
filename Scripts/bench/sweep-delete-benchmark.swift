@@ -5,6 +5,8 @@ import Foundation
 enum BenchmarkMode: String {
     case direct
     case all
+    case apfs
+    case fat32
     case trash
 }
 
@@ -12,9 +14,10 @@ enum FixtureShape: String, CaseIterable {
     case small
     case large
     case mixed
+    case deep
 
-    var smallFiles: Bool { self != .large }
-    var largeFiles: Bool { self != .small }
+    var smallFiles: Bool { self == .small || self == .mixed }
+    var largeFiles: Bool { self == .large || self == .mixed }
 }
 
 struct Configuration {
@@ -22,6 +25,9 @@ struct Configuration {
     let fixtureParent: URL
     let repetitions: Int
     let smallFileCount: Int
+    let smallFileBytes: Int
+    let smallDirectoryCount: Int
+    let deepLevels: Int
     let largeFileMiB: Int
     let mode: BenchmarkMode
     let mountRoot: URL?
@@ -106,7 +112,7 @@ func parseArguments() throws -> Configuration {
     let arguments = CommandLine.arguments
     guard arguments.count == 7 else {
         throw BenchmarkFailure.message(
-            "usage: sweep-delete-benchmark <volume-label> <fixture-parent> <repetitions> <small-file-count> <large-file-mib> <direct|all|trash>"
+            "usage: sweep-delete-benchmark <volume-label> <fixture-parent> <repetitions> <small-file-count> <large-file-mib> <direct|all|apfs|fat32|trash>"
         )
     }
 
@@ -142,7 +148,7 @@ func parseArguments() throws -> Configuration {
             throw BenchmarkFailure.message("direct mode fixture-parent must stay on the host volume")
         }
         mountRoot = nil
-    case .all, .trash:
+    case .all, .trash, .apfs, .fat32:
         let mountPath = try mountPath(for: parentInfo)
         let canonicalMount = try canonicalExistingDirectory(mountPath)
         guard canonicalMount != canonicalParent,
@@ -160,12 +166,21 @@ func parseArguments() throws -> Configuration {
         guard !sameFilesystem(mountInfo, outsideInfo) else {
             throw BenchmarkFailure.message("detected mount root is not a separate volume")
         }
-        let expectedType = mode == .all ? "exfat" : "apfs"
+        let expectedType: String
+        switch mode {
+        case .all: expectedType = "exfat"
+        case .apfs, .trash: expectedType = "apfs"
+        case .fat32: expectedType = "msdos"
+        case .direct: throw BenchmarkFailure.message("direct mode is not an image volume")
+        }
         guard fileSystemType(mountInfo) == expectedType else {
             throw BenchmarkFailure.message("\(mode.rawValue) mode requires a \(expectedType) image volume")
         }
         mountRoot = URL(fileURLWithPath: canonicalMount, isDirectory: true)
     }
+    let smallFileBytes = try parseBenchmarkEnvironmentInteger("SWEEP_BENCH_SMALL_FILE_BYTES", defaultValue: 4096, maximum: 1_048_576)
+    let smallDirectoryCount = try parseBenchmarkEnvironmentInteger("SWEEP_BENCH_SMALL_DIRECTORY_COUNT", defaultValue: 1000, maximum: 100_000)
+    let deepLevels = try parseBenchmarkEnvironmentInteger("SWEEP_BENCH_DEEP_LEVELS", defaultValue: 10_000, maximum: 10_000)
 
     let liveToolPath = ProcessInfo.processInfo.environment["SWEEP_BENCH_LIVE_TOOL"]
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -175,6 +190,9 @@ func parseArguments() throws -> Configuration {
         fixtureParent: URL(fileURLWithPath: canonicalParent, isDirectory: true),
         repetitions: repetitions,
         smallFileCount: smallCount,
+        smallFileBytes: smallFileBytes,
+        smallDirectoryCount: smallDirectoryCount,
+        deepLevels: deepLevels,
         largeFileMiB: largeMiB,
         mode: mode,
         mountRoot: mountRoot,
@@ -182,6 +200,13 @@ func parseArguments() throws -> Configuration {
     )
 }
 
+func parseBenchmarkEnvironmentInteger(_ name: String, defaultValue: Int, maximum: Int) throws -> Int {
+    let rawValue = ProcessInfo.processInfo.environment[name] ?? String(defaultValue)
+    guard let value = Int(rawValue), value > 0, value <= maximum else {
+        throw BenchmarkFailure.message("\(name) must be between 1 and \(maximum)")
+    }
+    return value
+}
 func canonicalExistingDirectory(_ path: String) throws -> String {
     var info = stat()
     let result = path.withCString { lstat($0, &info) }
@@ -297,31 +322,53 @@ func createFixture(shape: FixtureShape, at fixture: URL, config: Configuration) 
     )
 
     if shape.smallFiles {
-        let groupCount = 4
-        var lastPackage = Array(repeating: -1, count: groupCount)
-        var packagePaths = Array(repeating: "", count: groupCount)
+        let groupCount = min(config.smallDirectoryCount, config.smallFileCount)
         let fixturePath = fixture.path
-        let payload = Data(("Halcyon Sweep benchmark small file\n" + String(repeating: "x", count: 96)).utf8)
+        let payload = Data(repeating: 0x78, count: config.smallFileBytes)
+        var directoryPaths: [String] = []
+        directoryPaths.reserveCapacity(groupCount)
+        for directoryIndex in 0..<groupCount {
+            let path = "\(fixturePath)/dir-\(String(format: "%04d", directoryIndex))"
+            try FileManager.default.createDirectory(
+                atPath: path,
+                withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700]
+            )
+            directoryPaths.append(path)
+        }
         for index in 0..<config.smallFileCount {
-            let group = index % groupCount
+            let directoryIndex = index % groupCount
             let ordinal = index / groupCount
-            let package = ordinal / 128
-            let file = ordinal % 128
-            if lastPackage[group] != package {
-                let packagePath = "\(fixturePath)/\(String(format: "group-%02d", group))/node_modules/\(String(format: "pkg-%05d", package))/node_modules/deps"
-                try FileManager.default.createDirectory(
-                    atPath: packagePath,
-                    withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700]
-                )
-                packagePaths[group] = packagePath
-                lastPackage[group] = package
-            }
-            let filePath = "\(packagePaths[group])/asset-\(file).js"
+            let filePath = "\(directoryPaths[directoryIndex])/asset-\(String(format: "%05d", ordinal)).bin"
             try writeNewFile(at: filePath, data: payload)
         }
     }
 
+    if shape == .deep {
+        let chainDepth = min(config.deepLevels, 94)
+        let sideDirectoryCount = config.deepLevels - chainDepth
+        let branchBase = sideDirectoryCount / chainDepth
+        let branchRemainder = sideDirectoryCount % chainDepth
+        var directory = open(fixture.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw BenchmarkFailure.posix(errno, "open-deep-root", fixture.path) }
+        defer { close(directory) }
+        for level in 0..<chainDepth {
+            let branchCount = branchBase + (level < branchRemainder ? 1 : 0)
+            for branchIndex in 0..<branchCount {
+                let branchName = "b\(branchIndex)"
+                guard branchName.withCString({ mkdirat(directory, $0, 0o700) }) == 0 else {
+                    throw BenchmarkFailure.posix(errno, "mkdirat-deep-branch", branchName)
+                }
+            }
+            guard "d".withCString({ mkdirat(directory, $0, 0o700) }) == 0 else {
+                throw BenchmarkFailure.posix(errno, "mkdirat-deep-chain", "d")
+            }
+            let child = "d".withCString { openat(directory, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            guard child >= 0 else { throw BenchmarkFailure.posix(errno, "openat-deep-chain", "d") }
+            close(directory)
+            directory = child
+        }
+    }
     if shape.largeFiles {
         let fileCount = shape == .large ? 2 : 1
         let buffer = Data(repeating: 0xA5, count: 1024 * 1024)
@@ -917,7 +964,7 @@ func methods(for mode: BenchmarkMode, includeLiveTool: Bool) -> [String] {
             "/bin/rm -rf",
             "rename+background"
         ]
-    case .all:
+    case .all, .apfs, .fat32:
         result = [
             "FileManager.removeItem",
             "removefile.REMOVEFILE_RECURSIVE",
@@ -951,8 +998,16 @@ func run() throws {
     guard !sampleMethods.isEmpty else { return }
     let shapes: [FixtureShape]
     if let name = environment["SWEEP_BENCH_SHAPE"] {
-        guard let shape = FixtureShape(rawValue: name) else { throw BenchmarkFailure.message("invalid SWEEP_BENCH_SHAPE") }
-        shapes = [shape]
+        let requestedShapes = name.split(separator: ",")
+        guard !requestedShapes.isEmpty else { throw BenchmarkFailure.message("invalid SWEEP_BENCH_SHAPE") }
+        var selectedShapes: [FixtureShape] = []
+        for name in requestedShapes {
+            guard let shape = FixtureShape(rawValue: String(name)) else {
+                throw BenchmarkFailure.message("invalid SWEEP_BENCH_SHAPE")
+            }
+            selectedShapes.append(shape)
+        }
+        shapes = selectedShapes
     } else {
         shapes = FixtureShape.allCases
     }

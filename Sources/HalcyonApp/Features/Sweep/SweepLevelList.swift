@@ -10,6 +10,8 @@ struct SweepLevelList: View {
     let layout: SweepLevelLayout
     @ObservedObject var model: SweepViewModel
     let hues: [SweepNode.ID: Int]
+    let largestShare: Double?
+    let snapshotKey: SweepMapSnapshot.Key
     @Binding var pointer: SweepMapPointer?
     let revealRestRequest: Int
     let isCompact: Bool
@@ -22,18 +24,12 @@ struct SweepLevelList: View {
     @State private var contentFrame = CGRect.zero
     @State private var pageScrollTarget: RowID?
     @State private var pageScrollRequest = 0
+    @State private var visibleRowCount = 100
+    @State private var visibleRestChildCount = 100
 
     private var restExpanded: Bool { expandedRestLevel == level.id }
-    private var largestVisibleShare: Double? {
-        var largest: Double?
-        for node in layout.mapItems {
-            guard let share = SweepRowMetrics.share(of: node.allocated, in: level.allocated) else {
-                continue
-            }
-            largest = max(largest ?? share, share)
-        }
-        return largest
-    }
+
+    private static let rowsPerPage = 100
 
     private enum RowID: Hashable {
         case item(SweepNode.ID)
@@ -68,6 +64,11 @@ struct SweepLevelList: View {
                 expandedRestLevel = level.id
                 scroll(to: .item(rest.id), proxy: proxy)
             }
+            .onChange(of: snapshotKey) { _ in
+                visibleRowCount = Self.rowsPerPage
+                visibleRestChildCount = Self.rowsPerPage
+            }
+
             .onChange(of: restExpanded) { expanded in
                 guard expanded, let target = pointer, target.source == .keyboard,
                       let rest = layout.rest, target.node == rest.id,
@@ -106,28 +107,21 @@ struct SweepLevelList: View {
     }
 
     private var rows: some View {
-        Group {
-            if isCompact {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    rowContents
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    rowContents
-                }
-            }
+        LazyVStack(alignment: .leading, spacing: 2) {
+            rowContents
         }
         .animation(
             isPreview ? nil : SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion),
-            value: layout.rowMotionKey)
+            value: layout.rowMotionKey.count)
         .animation(
             isPreview ? nil : SweepMapMotion.geometryAnimation(reduceMotion: reduceMotion),
             value: restExpanded)
     }
 
+
     @ViewBuilder
     private var rowContents: some View {
-        let largestShare = largestVisibleShare
+        let rows = SweepLevelRows(layout: layout)
 
         if !layout.mapItems.isEmpty || !layout.undrawn.isEmpty {
             columnHeader
@@ -140,20 +134,35 @@ struct SweepLevelList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DesignTokens.Spacing.x2)
         }
-        ForEach(SweepLevelRows(layout: layout), id: \.id) { node in
+        ForEach(rows.prefix(visibleRowCount), id: \.id) { node in
             row(node, largestShare: largestShare)
                 .transition(rowTransition)
                 .id(RowID.item(node.id))
                 .background { pageAnchor(for: .item(node.id)) }
             if node.id == layout.rest?.id && restExpanded {
-                ForEach(node.children) { child in
+                ForEach(node.children.prefix(visibleRestChildCount)) { child in
                     row(child, foldedInto: node.id, largestShare: largestShare)
                         .transition(rowTransition)
                         .padding(.leading, DesignTokens.Spacing.x3)
                         .id(RowID.folded(child.id))
                         .background { pageAnchor(for: .folded(child.id)) }
                 }
+                if node.children.count > visibleRestChildCount {
+                    Button(String(localized: "显示更多")) {
+                        visibleRestChildCount = min(
+                            node.children.count, visibleRestChildCount + Self.rowsPerPage)
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .controlSize(.small)
+                }
             }
+        }
+        if rows.count > visibleRowCount {
+            Button(String(localized: "显示更多")) {
+                visibleRowCount = min(rows.count, visibleRowCount + Self.rowsPerPage)
+            }
+            .buttonStyle(QuietButtonStyle())
+            .controlSize(.small)
         }
     }
 

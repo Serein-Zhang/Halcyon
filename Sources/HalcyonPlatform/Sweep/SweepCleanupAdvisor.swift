@@ -1,3 +1,5 @@
+import Darwin
+import Darwin.sys.vnode
 import Foundation
 
 package struct SweepCleanupSuggestion: Identifiable, Equatable, Sendable {
@@ -62,28 +64,28 @@ package struct SweepCleanupSuggestion: Identifiable, Equatable, Sendable {
         package var reason: String {
             switch self {
             case .applicationCache:
-                String(localized: "应用通常会在需要时重新生成缓存；首次加载可能变慢。")
+                String(localized: "应用通常会按需重新生成缓存；首次加载可能慢一些。")
             case .logs:
-                String(localized: "系统和应用会继续记录新日志；清理后无法找回旧记录。")
+                String(localized: "系统和应用会继续记录新日志，旧日志不会重建。")
             case .xcodeDerivedData:
-                String(localized: "Xcode 可重新生成构建数据；之后的首次构建可能较慢。")
+                String(localized: "Xcode 通常会按需重新生成构建临时文件；首次构建可能慢一些。")
             case .simulatorCache:
-                String(localized: "模拟器缓存可重新生成；之后可能需要重新准备模拟器数据。")
+                String(localized: "模拟器通常会按需重新生成缓存数据；之后启动或测试可能会慢一些。")
             case .iosDeviceSupport:
-                String(localized: "Xcode 可能需要再次下载设备调试支持文件。")
+                String(localized: "连接设备时，Xcode 可能需要重新下载对应的支持文件。")
             case .npmCache, .pipCache, .homebrewCache, .gradleCache, .cargoCache,
                  .goCache, .cocoaPodsCache, .yarnCache, .pnpmCache:
-                String(localized: "包管理器可能需要重新下载或编译依赖项。")
+                String(localized: "开发工具通常会按需重新下载或整理依赖；下次安装或构建可能要多等一会儿。")
             case .extractedArchive:
-                String(localized: "旁边有同名文件夹；压缩包仍可能是备份，请先确认内容。")
+                String(localized: "旁边有同名文件夹；压缩包可能仍是备份，请先确认。")
             case .oldInstaller:
-                String(localized: "修改时间已超过 30 天；仅凭时间无法判断是否仍需要它。")
+                String(localized: "已超过 30 天；重装应用时可能需要重新下载。")
             case .browserCache:
-                String(localized: "浏览器会自动重建缓存；清理后网页首次打开可能变慢，不影响书签、密码与历史记录。")
+                String(localized: "浏览器通常会按需重新生成缓存；清理后网页首次打开可能变慢，不影响书签、密码与历史记录。")
             case .largeOldDownload:
-                String(localized: "文件或文件夹至少 500 MB 且超过 90 天未修改；请先确认仍不需要。")
+                String(localized: "已超过 90 天未修改；请先确认内容。")
             case .xcodeArchives:
-                String(localized: "归档含有 dSYM；符号化已发布版本的崩溃报告需要它。")
+                String(localized: "这些归档可能用于排查已发布应用的崩溃问题；删除后，相关报告可能无法对应到具体代码。")
             }
         }
     }
@@ -125,13 +127,30 @@ package enum SweepCleanupAdvisor {
         let category: SweepCleanupSuggestion.Category
     }
 
+    private enum GitMarkerStatus {
+        case absent
+        case present
+        case unreadable
+    }
+
+    private struct SafetyDirectoryFrame {
+        let descriptor: Int32
+        let path: String
+        let depth: Int
+    }
+
+    private static let maximumSafetyEntries = 20_000
+    private static let maximumSafetyDepth = 12
+
     /// 只引用扫描树中实际存在且可清理的节点。时间读取由调用方注入，便于避免遍历时做文件系统 I/O。
     package static func suggestions(
         in root: SweepNode,
         home: URL,
         now: Date,
         fileDates: @Sendable (URL) -> Date?,
-        isCancelled: () -> Bool = { false }
+        isDataless: @Sendable (URL) -> Bool?,
+        isCancelled: () -> Bool = { false },
+        candidateSafetyOverride: (@Sendable (URL) -> Bool?)? = nil
     ) -> [SweepCleanupSuggestion] {
         guard !isCancelled() else { return [] }
         let homePath = normalizedPath(home)
@@ -233,13 +252,38 @@ package enum SweepCleanupAdvisor {
             }
             pending.append(contentsOf: node.children)
         }
+        guard let scanRootPath = root.url.map(normalizedPath) else { return [] }
+        var gitMarkerCache: [String: GitMarkerStatus] = [:]
 
         var grouped: [SweepCleanupSuggestion.Category: [SweepNode]] = [:]
         var includedPaths: Set<String> = []
         var pathsWithIncludedDescendants: Set<String> = []
 
         func include(_ node: SweepNode, path: String, category: SweepCleanupSuggestion.Category) {
-            guard node.canClean, node.usage != nil else { return }
+            guard node.canClean, node.usage != nil, let url = node.url else { return }
+            let isDirectory: Bool
+            if case .folder = node.kind {
+                isDirectory = true
+            } else {
+                isDirectory = false
+            }
+            guard let isSafe = withDatalessMaterializationDisabled({
+                let gitIsSafe: Bool
+                if let candidateSafetyOverride {
+                    gitIsSafe = candidateSafetyOverride(url) == true
+                } else {
+                    gitIsSafe = isSafeCandidatePath(
+                        path, scanRootPath: scanRootPath, isDirectory: isDirectory,
+                        gitMarkerCache: &gitMarkerCache)
+                }
+                guard gitIsSafe else { return false }
+                if isDirectory, !isKnownCacheCategory(category), candidateSafetyOverride == nil {
+                    guard directoryContentsAreSafe(
+                        at: url, isDataless: isDataless, isCancelled: isCancelled)
+                    else { return false }
+                }
+                return isDataless(url) == false
+            }), isSafe else { return }
             var ancestor = parentPath(of: path)
             while let parent = ancestor {
                 if includedPaths.contains(parent) { return }
@@ -300,7 +344,7 @@ package enum SweepCleanupAdvisor {
         var claimedDownloadPaths: Set<String> = []
         for node in downloads {
             guard !isCancelled() else { return [] }
-            guard node.canClean, node.usage != nil, let url = node.url else { continue }
+            guard node.kind == .file, node.canClean, node.usage != nil, let url = node.url else { continue }
             let path = normalizedPath(url)
             if let basename = extractedArchiveBasename(node.name),
                extractedFolderNames.contains(normalizedFilename(basename))
@@ -374,6 +418,191 @@ package enum SweepCleanupAdvisor {
         return total
     }
 
+    private static func withDatalessMaterializationDisabled<Value>(
+        _ operation: () -> Value
+    ) -> Value? {
+        let previousPolicy = Darwin.getiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        guard previousPolicy >= 0,
+              Darwin.setiopolicy_np(
+                IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD,
+                IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+            return nil
+        }
+        defer {
+            _ = Darwin.setiopolicy_np(
+                IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, previousPolicy)
+        }
+        return operation()
+    }
+
+    private static func isKnownCacheCategory(_ category: SweepCleanupSuggestion.Category) -> Bool {
+        switch category {
+        case .applicationCache, .xcodeDerivedData, .simulatorCache, .iosDeviceSupport,
+             .npmCache, .pipCache, .homebrewCache, .gradleCache, .cargoCache, .goCache,
+             .cocoaPodsCache, .yarnCache, .pnpmCache, .browserCache:
+            true
+        case .logs, .extractedArchive, .oldInstaller, .largeOldDownload, .xcodeArchives:
+            false
+        }
+    }
+
+    private static func isSafeCandidatePath(
+        _ path: String,
+        scanRootPath: String,
+        isDirectory: Bool,
+        gitMarkerCache: inout [String: GitMarkerStatus]
+    ) -> Bool {
+        guard isPath(path, within: scanRootPath) else { return false }
+        let candidateDirectory = isDirectory ? path : parentPath(of: path)
+        guard let candidateDirectory, isPath(candidateDirectory, within: scanRootPath) else {
+            return false
+        }
+
+        var directoryPath = candidateDirectory
+        while true {
+            switch gitMarkerStatus(in: directoryPath, cache: &gitMarkerCache) {
+            case .present, .unreadable:
+                return false
+            case .absent:
+                break
+            }
+            if directoryPath == scanRootPath { return true }
+            guard let parent = parentPath(of: directoryPath),
+                  isPath(parent, within: scanRootPath) else {
+                return false
+            }
+            directoryPath = parent
+        }
+    }
+
+    private static func gitMarkerStatus(
+        in directoryPath: String,
+        cache: inout [String: GitMarkerStatus]
+    ) -> GitMarkerStatus {
+        if let status = cache[directoryPath] { return status }
+        let markerPath = directoryPath == "/" ? "/.git" : directoryPath + "/.git"
+        var markerInfo = stat()
+        let status: GitMarkerStatus
+        if markerPath.withCString({
+            fstatat(AT_FDCWD, $0, &markerInfo, AT_SYMLINK_NOFOLLOW)
+        }) == 0 {
+            status = .present
+        } else if errno == ENOENT {
+            status = .absent
+        } else {
+            status = .unreadable
+        }
+        cache[directoryPath] = status
+        return status
+    }
+
+    private static func isPath(_ path: String, within root: String) -> Bool {
+        path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
+    }
+
+    private static func directoryContentsAreSafe(
+        at url: URL,
+        isDataless: @Sendable (URL) -> Bool?,
+        isCancelled: () -> Bool
+    ) -> Bool {
+        guard !isCancelled() else { return false }
+        let rootPath = normalizedPath(url)
+        let rootDescriptor = rootPath.withCString {
+            open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard rootDescriptor >= 0 else { return false }
+        var rootInfo = stat()
+        var resolvedRootInfo = stat()
+        guard fstat(rootDescriptor, &rootInfo) == 0,
+              lstat(rootPath, &resolvedRootInfo) == 0,
+              rootInfo.st_mode & S_IFMT == S_IFDIR,
+              resolvedRootInfo.st_mode & S_IFMT == S_IFDIR,
+              rootInfo.st_dev == resolvedRootInfo.st_dev,
+              rootInfo.st_ino == resolvedRootInfo.st_ino else {
+            _ = close(rootDescriptor)
+            return false
+        }
+
+        var pending = [SafetyDirectoryFrame(
+            descriptor: rootDescriptor, path: rootPath, depth: 0)]
+        defer {
+            for frame in pending { _ = close(frame.descriptor) }
+        }
+        let rootDevice = rootInfo.st_dev
+        var entriesExamined = 0
+        while let frame = pending.popLast() {
+            defer { _ = close(frame.descriptor) }
+            guard !isCancelled(),
+                  let names = safetyDirectoryNames(
+                    frame.descriptor, maximumEntries: maximumSafetyEntries - entriesExamined) else {
+                return false
+            }
+            for name in names {
+                guard !isCancelled() else { return false }
+                entriesExamined += 1
+                guard entriesExamined <= maximumSafetyEntries, name != ".git" else {
+                    return false
+                }
+                var observed = stat()
+                guard name.withCString({
+                    fstatat(frame.descriptor, $0, &observed, AT_SYMLINK_NOFOLLOW)
+                }) == 0 else {
+                    return false
+                }
+                let entryPath = frame.path == "/" ? "/" + name : frame.path + "/" + name
+                guard isDataless(URL(fileURLWithPath: entryPath)) == false else { return false }
+                guard observed.st_mode & S_IFMT == S_IFDIR else { continue }
+                guard frame.depth < maximumSafetyDepth else { return false }
+
+                let childDescriptor = name.withCString {
+                    openat(frame.descriptor, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                }
+                guard childDescriptor >= 0 else { return false }
+                var openedDirectory = stat()
+                guard fstat(childDescriptor, &openedDirectory) == 0,
+                      openedDirectory.st_mode & S_IFMT == S_IFDIR,
+                      openedDirectory.st_dev == observed.st_dev,
+                      openedDirectory.st_ino == observed.st_ino,
+                      openedDirectory.st_dev == rootDevice else {
+                    _ = close(childDescriptor)
+                    return false
+                }
+                pending.append(SafetyDirectoryFrame(
+                    descriptor: childDescriptor, path: entryPath, depth: frame.depth + 1))
+            }
+        }
+        return true
+    }
+
+    private static func safetyDirectoryNames(
+        _ descriptor: Int32, maximumEntries: Int
+    ) -> [String]? {
+        let duplicate = dup(descriptor)
+        guard duplicate >= 0 else { return nil }
+        guard let directory = fdopendir(duplicate) else {
+            _ = close(duplicate)
+            return nil
+        }
+        defer { _ = closedir(directory) }
+
+        var names: [String] = []
+        while true {
+            errno = 0
+            guard let entry = readdir(directory) else {
+                return errno == 0 ? names : nil
+            }
+            let length = Int(entry.pointee.d_namlen)
+            let bytes = withUnsafeBytes(of: &entry.pointee.d_name) {
+                Array($0.prefix(length))
+            }
+            if bytes == [46] || bytes == [46, 46] { continue }
+            guard let name = String(bytes: bytes, encoding: .utf8) else { return nil }
+            guard names.count < maximumEntries else { return nil }
+            names.append(name)
+        }
+    }
+
     private static func managerCacheCategory(named name: String) -> SweepCleanupSuggestion.Category? {
         switch name.lowercased() {
         case "npm": .npmCache
@@ -420,8 +649,10 @@ package enum SweepCleanupAdvisor {
 
     private static func normalizedPath(_ path: String) -> String {
         let dataRoot = "/System/Volumes/Data"
-        guard path.hasPrefix(dataRoot + "/") else { return path }
-        return String(path.dropFirst(dataRoot.count))
+        guard path == dataRoot || path.hasPrefix(dataRoot + "/") else { return path }
+        // The physical Data-volume root backs the user-visible root path.
+        let logicalPath = String(path.dropFirst(dataRoot.count))
+        return logicalPath.isEmpty ? "/" : logicalPath
     }
 
     private static func subpath(_ root: String, _ components: String...) -> String {

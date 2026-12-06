@@ -140,6 +140,20 @@ struct SweepBasketBar: View {
                 .accessibilityLabel("已选项目")
             }
         }
+        .background {
+            if model.canCleanSelection {
+                Button {
+                    Task { await model.moveSelectionToTrash(using: service) }
+                } label: {
+                    Text(String(localized: "移入废纸篓"))
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     private func selectionReadout(totals: SelectionTotals, resetsStateCount: Int) -> some View {
@@ -232,6 +246,7 @@ struct SweepBasketBar: View {
                 Task { await model.moveSelectionToTrash(using: service) }
             }
             .buttonStyle(PrimaryButtonStyle())
+            .help(String(localized: "移入废纸篓（⌘⌫）"))
         }
         .fixedSize(horizontal: true, vertical: false)
         .disabled(!model.canCleanSelection)
@@ -323,11 +338,21 @@ struct SweepBasketBar: View {
                     Text("不会自动改为直接删除。")
                 }
             }
+            Spacer(minLength: DesignTokens.Spacing.x2)
+            Button {
+                model.dismissActionError()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(QuietButtonStyle())
+            .accessibilityLabel(String(localized: "关闭操作结果"))
         }
         .font(DesignTokens.TypeSize.metadataFont)
         .foregroundStyle(DesignTokens.Colors.statusAttention)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
     }
 }
 

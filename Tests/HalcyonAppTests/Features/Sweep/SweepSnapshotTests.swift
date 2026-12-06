@@ -13,6 +13,7 @@ struct SweepSnapshotTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderSweepStates() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]),
@@ -158,68 +159,88 @@ struct SweepSnapshotTests {
                 width: 900, height: 470, appearance: appearance, service: running.service,
                 to: directory.appendingPathComponent("sweep-pointer-running-\(name).png"))
         }
+        }
     }
 
     /// The expansion and map-only aggregate states can be rendered without the full snapshot batch.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderSpecialSweepStates() async throws {
-        let environment = ProcessInfo.processInfo.environment
-        let directory = URL(
-            fileURLWithPath: try #require(environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_DIR"]),
-            isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        _ = NSApplication.shared
+        try await SweepSnapshotRenderIsolation.withLock {
+            let environment = ProcessInfo.processInfo.environment
+            let directory = URL(
+                fileURLWithPath: try #require(environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_DIR"]),
+                isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let availableStates = [
-            "directory-expanding", "directory-expansion-failed", "other-aggregate-explanation",
-        ]
-        let requestedStates = environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_STATES"].map {
-            Set($0.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) })
-        } ?? Set(availableStates)
-        let unknownStates = requestedStates.subtracting(availableStates)
-        #expect(unknownStates.isEmpty, "未知快照状态：\(unknownStates.sorted())")
-        let stateNames = availableStates.filter(requestedStates.contains)
-        #expect(!stateNames.isEmpty, "至少选择一个快照状态")
+            let availableStates = [
+                "directory-expanding", "directory-expansion-failed", "other-aggregate-explanation",
+                "folder-selection-failed", "scan-permission-denied", "direct-deletion-partial",
+                "undo-item-gone",
+            ]
+            let requestedStates = environment["HALCYON_SWEEP_SPECIAL_SNAPSHOT_STATES"].map {
+                Set($0.split(separator: ",").map {
+                    String($0).trimmingCharacters(in: .whitespacesAndNewlines)
+                })
+            } ?? Set(availableStates)
+            let unknownStates = requestedStates.subtracting(availableStates)
+            #expect(unknownStates.isEmpty, "未知快照状态：\(unknownStates.sorted())")
+            let stateNames = availableStates.filter(requestedStates.contains)
+            #expect(!stateNames.isEmpty, "至少选择一个快照状态")
 
-        let appearances: [(name: String, appearance: NSAppearance.Name)] = [
-            ("light", .aqua), ("dark", .darkAqua),
-        ]
-        for appearance in appearances {
-            for stateName in stateNames {
-                if stateName == "other-aggregate-explanation" {
-                    let level = SweepFixtures.clutteredDownloadsResult().root
-                    let layout = SweepMapCompaction.layout(for: level, in: CGSize(width: 280, height: 200))
-                    let rest = try #require(layout.rest)
-                    let selectionState: SweepViewModel.NodeSelectionState = .unavailable(.aggregate)
-                    let scannerSummary = try #require(level.children.first { $0.kind == .aggregate })
-                    let aggregates = [scannerSummary, rest]
-                    let tooltip = VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                        ForEach(aggregates.indices, id: \.self) { index in
-                            let node = aggregates[index]
-                            SweepMapTooltip(
-                                node: node, color: DesignTokens.Colors.textTertiary,
-                                referenceAllocated: level.allocated, selectionState: selectionState,
-                                explanation: SweepSelectionExplanation.reason(for: node, state: selectionState))
+            let appearances: [(name: String, appearance: NSAppearance.Name)] = [
+                ("light", .aqua), ("dark", .darkAqua),
+            ]
+            for language in SnapshotLanguage.allCases {
+                let languageSuffix = language.rawValue == "en" ? "-en" : ""
+                try await language.rendering {
+                    for appearance in appearances {
+                        for stateName in stateNames {
+                            if stateName == "other-aggregate-explanation" {
+                                let level = SweepFixtures.clutteredDownloadsResult().root
+                                let layout = SweepMapCompaction.layout(
+                                    for: level, in: CGSize(width: 280, height: 200))
+                                let rest = try #require(layout.rest)
+                                let selectionState: SweepViewModel.NodeSelectionState =
+                                    .unavailable(.aggregate)
+                                let scannerSummary = try #require(
+                                    level.children.first { $0.kind == .aggregate })
+                                let aggregates = [scannerSummary, rest]
+                                let tooltip = VStack(
+                                    alignment: .leading, spacing: DesignTokens.Spacing.x2
+                                ) {
+                                    ForEach(aggregates.indices, id: \.self) { index in
+                                        let node = aggregates[index]
+                                        SweepMapTooltip(
+                                            node: node, color: DesignTokens.Colors.textTertiary,
+                                            referenceAllocated: level.allocated,
+                                            selectionState: selectionState,
+                                            explanation: SweepSelectionExplanation.reason(
+                                                for: node, state: selectionState))
+                                    }
+                                }
+                                .frame(width: 300)
+                                .padding(DesignTokens.Spacing.x3)
+                                try Self.render(
+                                    tooltip, width: 340, height: 460,
+                                    appearance: appearance.appearance,
+                                    service: FakeSweepService(),
+                                    to: directory.appendingPathComponent(
+                                        "sweep-\(stateName)\(languageSuffix)-\(appearance.name).png"))
+                                continue
+                            }
+
+                            let fixture = try await Self.makeState(named: stateName)
+                            try Self.render(
+                                Self.snapshotView(named: stateName, model: fixture.model),
+                                width: 900, height: 1500, appearance: appearance.appearance,
+                                service: fixture.service,
+                                to: directory.appendingPathComponent(
+                                    "sweep-\(stateName)\(languageSuffix)-\(appearance.name).png"))
+                            await Self.finishIfNeeded(fixture)
                         }
                     }
-                    .frame(width: 300)
-                    .padding(DesignTokens.Spacing.x3)
-                    try Self.render(
-                        tooltip, width: 340, height: 280, appearance: appearance.appearance,
-                        service: FakeSweepService(),
-                        to: directory.appendingPathComponent(
-                            "sweep-\(stateName)-\(appearance.name).png"))
-                    continue
                 }
-
-                let fixture = try await Self.makeState(named: stateName)
-                try Self.render(
-                    Self.snapshotView(named: stateName, model: fixture.model),
-                    width: 900, height: 1500, appearance: appearance.appearance,
-                    service: fixture.service,
-                    to: directory.appendingPathComponent("sweep-\(stateName)-\(appearance.name).png"))
-                await Self.finishIfNeeded(fixture)
             }
         }
     }
@@ -230,6 +251,7 @@ struct SweepSnapshotTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderBrowseShowcase() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         let base = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"]),
@@ -246,7 +268,10 @@ struct SweepSnapshotTests {
                             let fixture = try await Self.makeState(named: stateName)
                             try await Self.renderSettled(
                                 Self.snapshotView(named: stateName, model: fixture.model),
-                                width: width, height: 1500, appearance: appearance,
+                                width: width,
+                                height: stateName == "results-suggestions" && suffix == "-narrow"
+                                    ? 2_000 : 1_500,
+                                appearance: appearance,
                                 service: fixture.service,
                                 to: directory.appendingPathComponent("browse-\(stateName)-\(name)\(suffix).png"))
                             await Self.finishIfNeeded(fixture)
@@ -263,6 +288,7 @@ struct SweepSnapshotTests {
                 }
             }
         }
+        }
     }
 
 
@@ -273,17 +299,18 @@ struct SweepSnapshotTests {
     ) -> some View {
         let level = model.currentNode ?? root
         let mapSize = CGSize(width: 504, height: 400)
-        let layout = SweepMapCompaction.layout(for: level, in: mapSize)
-        let hues = SweepMapPalette.hueIndices(
-            for: level.children, startingAt: SweepMapPalette.offset(root: root, path: model.path))
+        let snapshot = SweepMapSnapshot.make(
+            root: root, level: level, size: mapSize, path: model.path)
         return HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
             SweepTreemapView(
                 root: root, model: model, pointer: .constant(pointer),
                 allowsNavigation: true, allowsSelection: true)
                 .frame(width: mapSize.width, height: mapSize.height)
             SweepLevelList(
-                level: level, layout: layout, model: model, hues: hues, pointer: .constant(pointer),
-                revealRestRequest: 0, isCompact: true, allowsNavigation: true, allowsSelection: true)
+                level: level, layout: snapshot.levelLayout, model: model, hues: snapshot.hues,
+                largestShare: snapshot.largestVisibleShare, snapshotKey: snapshot.key,
+                pointer: .constant(pointer), revealRestRequest: 0, isCompact: true,
+                allowsNavigation: true, allowsSelection: true)
                 .frame(width: 300, height: mapSize.height)
         }
         .padding(DesignTokens.Spacing.cardPadding)
@@ -293,6 +320,12 @@ struct SweepSnapshotTests {
     }
     @MainActor
     private static func snapshotView(named stateName: String, model: SweepViewModel) -> AnyView {
+        if stateName == "folder-selection-failed" {
+            return AnyView(
+                SweepNoticeBanner(
+                    message: CocoaError(.fileReadNoPermission).localizedDescription,
+                    onDismiss: {}))
+        }
         if stateName == "scanning-cached" {
             return AnyView(SweepView(model: model).environment(\.locale, Locale(identifier: "zh-Hans")))
         }
@@ -305,6 +338,7 @@ struct SweepSnapshotTests {
         && ProcessInfo.processInfo.environment["HALCYON_SWEEP_REAL_SCAN"] != nil))
     @MainActor
     func renderRealScan() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         let environment = ProcessInfo.processInfo.environment
         let directory = URL(fileURLWithPath: try #require(environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         let folder = URL(fileURLWithPath: try #require(environment["HALCYON_SWEEP_REAL_SCAN"]), isDirectory: true)
@@ -343,6 +377,7 @@ struct SweepSnapshotTests {
                 model.go(toDepth: -1)
             }
         }
+        }
     }
 
     @MainActor
@@ -354,7 +389,7 @@ struct SweepSnapshotTests {
 
         let service = FakeSweepService()
         switch name {
-        case "idle-ready":
+        case "idle-ready", "folder-selection-failed":
             return RenderFixture(model: model, service: service)
         case "scanning", "scanning-preview", "scanning-browse", "scanning-cached", "cancelled":
             service.holdsScanOpen = true
@@ -401,14 +436,16 @@ struct SweepSnapshotTests {
             // Suggestions live in the smart-clean workspace, not on the browse page.
             model.workspace = .smartClean
             return RenderFixture(model: model, service: service)
-        case "failed":
+        case "failed", "scan-permission-denied":
             service.scanEvents = [.progress(SweepFixtures.progress)]
-            service.scanFailure = SweepFailure.invalidScope
+            service.scanFailure = name == "failed"
+                ? SweepFailure.invalidScope : SweepFailure.permissionDenied
             let task = model.start(.startupVolume, service: service)
             await task.value
             return RenderFixture(model: model, service: service)
         case "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep",
-             "results-trash-only", "results-running", "cleaned-partial", "empty":
+             "results-trash-only", "results-running", "cleaned-partial", "direct-deletion-partial",
+             "undo-item-gone", "empty":
             var result = SweepFixtures.realisticResult(
                 markSlackTrashOnly: name == "results-trash-only",
                 markWeChatRunning: name == "results-running")
@@ -484,6 +521,39 @@ struct SweepSnapshotTests {
                     return .trashed
                 }
                 await model.moveSelectionToTrash(using: service)
+            case "direct-deletion-partial":
+                Self.drillToLibrary(model, root: result.root)
+                let partialURL = SweepFixtures.url("Users/serein/Library/Caches/Google")
+                Self.select(
+                    [
+                        "Users/serein/Library/Caches/Google",
+                        "Users/serein/Library/Caches/com.spotify.client",
+                        "Users/serein/Library/Caches/Homebrew",
+                    ], model: model, root: result.root)
+                service.cleanOutcomes = { url in
+                    if url == partialURL {
+                        return .failed(
+                            .partialRemoval(
+                                recoveryLocation: SweepFixtures.url(".build/recovery/DerivedData")))
+                    }
+                    return .deleted
+                }
+                service.partialDeletedCounts = { url in
+                    url == partialURL ? 12 : nil
+                }
+                await model.requestDirectDeletion(using: service)
+                if let task = model.confirmDirectDeletion(using: service) {
+                    await task.value
+                } else {
+                    Issue.record("未能创建直接删除部分完成的结果卡")
+                }
+            case "undo-item-gone":
+                Self.drillToLibrary(model, root: result.root)
+                Self.select(
+                    ["Users/serein/Library/Caches/Homebrew"], model: model, root: result.root)
+                await model.moveSelectionToTrash(using: service)
+                service.undoOutcome = .failed(.trashItemGone)
+                await model.undo(using: service)
             default:
                 break
             }

@@ -13,6 +13,7 @@ struct SweepWorkspaceSnapshotTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_WORKSPACE_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderWorkspaceSnapshots() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_SWEEP_WORKSPACE_SNAPSHOT_DIR"]),
@@ -40,11 +41,13 @@ struct SweepWorkspaceSnapshotTests {
                 }
             }
         }
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_DUPLICATES_BATCH_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderBatchedDuplicateSnapshots() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_SWEEP_DUPLICATES_BATCH_SNAPSHOT_DIR"]),
@@ -72,11 +75,13 @@ struct SweepWorkspaceSnapshotTests {
                 }
             }
         }
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_DUPLICATE_SCROLL_BENCHMARK"] == "1"))
     @MainActor
     func measureDuplicateWorkspaceScrolling() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
         _ = NSApplication.shared
         let fixture = try await Self.makeFixture()
         let groups = Self.batchedDuplicateGroups(count: 1_641)
@@ -145,6 +150,7 @@ struct SweepWorkspaceSnapshotTests {
             "重复项滚动探针：报告 \(groups.count) 组（分页上限 100），\(sortedTimes.count) 个样本，"
                 + "滚动布局耗时 p50=\(String(format: "%.3f", p50)) ms、"
                 + "p95=\(String(format: "%.3f", p95)) ms；不是实机 FPS，不捕获或发布截图。")
+        }
     }
 
     @MainActor
@@ -243,8 +249,32 @@ struct SweepWorkspaceSnapshotTests {
             smartCleanNodes: [cache, derivedData, installer])
     }
 
+    /// 与 `SweepView` 一样把工作区自己的底部操作条挂在下边缘，截图能看到完整的操作区。
     @MainActor
     private static func workspaceView(
+        for state: WorkspaceSnapshot, fixture: SweepWorkspaceFixture,
+        duplicateGroups: [SweepDuplicateGroup]? = nil
+    ) -> AnyView {
+        let content = workspaceContent(
+            for: state, fixture: fixture, duplicateGroups: duplicateGroups)
+        let model = fixture.model
+        switch state {
+        case .smartEmpty, .smartAnalyzing, .smartResults:
+            return AnyView(
+                content.safeAreaInset(edge: .bottom) {
+                    SweepSmartCleanActionBar(
+                        model: model, features: model.features, service: fixture.service)
+                })
+        case .duplicateIdle, .duplicateScanning, .duplicateEmpty, .duplicateResults:
+            return AnyView(
+                content.safeAreaInset(edge: .bottom) {
+                    SweepDuplicatesActionBar(model: model)
+                })
+        }
+    }
+
+    @MainActor
+    private static func workspaceContent(
         for state: WorkspaceSnapshot, fixture: SweepWorkspaceFixture,
         duplicateGroups: [SweepDuplicateGroup]? = nil
     ) -> AnyView {
@@ -265,10 +295,10 @@ struct SweepWorkspaceSnapshotTests {
         case .smartEmpty:
             features.smartCleanPhase = .ready
             features.smartCleanPlan = SweepSmartCleanPlan(suggestions: [])
-            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result))
+            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result, onBrowse: {}))
         case .smartAnalyzing:
             features.smartCleanPhase = .analyzing
-            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result))
+            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result, onBrowse: {}))
         case .smartResults:
             let categories: [SweepCleanupSuggestion.Category] = [
                 .applicationCache, .xcodeDerivedData, .oldInstaller,
@@ -285,7 +315,7 @@ struct SweepWorkspaceSnapshotTests {
             }
             features.smartCleanPhase = .ready
             features.smartCleanPlan = SweepSmartCleanPlan(suggestions: suggestions)
-            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result))
+            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result, onBrowse: {}))
         case .duplicateIdle:
             return AnyView(SweepDuplicatesWorkspace(model: model, result: fixture.result))
         case .duplicateScanning:

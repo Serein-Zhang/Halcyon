@@ -8,14 +8,18 @@ struct SweepSmartCleanWorkspace: View {
     @Environment(\.sweepService) private var service
     private let result: SweepScanResult
 
-    init(model: SweepViewModel, result: SweepScanResult) {
+    init(model: SweepViewModel, result: SweepScanResult, onBrowse: @escaping () -> Void) {
         self.model = model
         self.result = result
+        self.onBrowse = onBrowse
     }
+
+    private let onBrowse: () -> Void
 
     var body: some View {
         SweepSmartCleanWorkspaceContent(
-            model: model, features: model.features, result: result, service: service)
+            model: model, features: model.features, result: result, service: service,
+            onBrowse: onBrowse)
     }
 }
 
@@ -24,32 +28,83 @@ private struct SweepSmartCleanWorkspaceContent: View {
     @ObservedObject var features: SweepFeaturesModel
     let result: SweepScanResult
     let service: any SweepService
+    let onBrowse: () -> Void
 
     private var selectedTotals: SweepSmartCleanPlan.Totals? {
         features.smartCleanPlan?.selectedTotals(isRemoved: { model.isRemoved($0) })
     }
 
     private var hasSuggestions: Bool {
-        features.smartCleanPlan?.suggestions.isEmpty == false
+        features.smartCleanPlan?.suggestions.contains { suggestion in
+            suggestion.nodes.contains { node in
+                guard let url = node.url else { return false }
+                return !model.isRemoved(url)
+            }
+        } == true
     }
 
-    private var canRunSmartClean: Bool {
-        (selectedTotals?.count ?? 0) > 0
-            && !model.isBusy
-            && features.smartCleanPhase != .cleaning
+    private var allSuggestionsCleaned: Bool {
+        guard let suggestions = features.smartCleanPlan?.suggestions, !suggestions.isEmpty else {
+            return false
+        }
+        return suggestions.allSatisfy { suggestion in
+            !suggestion.nodes.isEmpty && suggestion.nodes.allSatisfy { node in
+                guard let url = node.url else { return false }
+                return model.isRemoved(url)
+            }
+        }
     }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
             if let outcome = features.smartCleanOutcome {
                 outcomeCard(outcome)
             }
-            summaryCard
+            if hasSuggestions {
+                summaryCard
+            }
             phaseContent
         }
         .task(id: features.smartCleanSource(for: model)) {
             guard model.scanResult?.id == result.id else { return }
             features.refreshSmartClean(model: model)
+        }
+    }
+    private var summaryCard: some View {
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "智能清理"), symbol: "sparkles")
+        } content: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    DesignReadout(
+                        label: String(localized: "已选分配大小"), value: displayedSize,
+                        size: 44
+                    )
+                    .monospacedDigit()
+                    Text(selectedSummaryNote)
+                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                Text(
+                    String(
+                        localized:
+                            "分配大小为估算；清空废纸篓后才释放，快照或共用文件也可能影响实际释放量。")
+                )
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if result.coverage.isPermissionLimited {
+                    Text(
+                        String(
+                            localized:
+                                "部分位置因权限暂时无法读取；以上建议仅针对已读取的位置。")
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
@@ -74,98 +129,6 @@ private struct SweepSmartCleanWorkspaceContent: View {
             locale: SweepFormat.pluralLocale())
     }
 
-    private var selectedActionSummary: String? {
-        guard let totals = selectedTotals else { return nil }
-        let selectedSize: String
-        if totals.count == 0 || (totals.isLowerBound && totals.allocated == 0) {
-            selectedSize = "—"
-        } else {
-            let formattedSize = SweepFormat.bytes(totals.allocated)
-            selectedSize = totals.isLowerBound ? "≥ \(formattedSize)" : formattedSize
-        }
-        return String(
-            localized: "已勾选 \(selectedSize) · \(smartCleanItemCount(totals.count))",
-            locale: SweepFormat.pluralLocale())
-    }
-
-    @ViewBuilder
-    private var smartCleanButton: some View {
-        if canRunSmartClean {
-            Button(action: runSmartClean) {
-                Label(String(localized: "移入废纸篓"), systemImage: "trash")
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .accessibilityLabel(String(localized: "移入废纸篓"))
-            .accessibilityHint(
-                String(localized: "只处理仍可清理的已勾选项目；文件会先移入废纸篓。"))
-        } else {
-            Button(action: runSmartClean) {
-                Label(String(localized: "移入废纸篓"), systemImage: "trash")
-                    .opacity(0)
-            }
-            .buttonStyle(SoftButtonStyle())
-            .disabled(true)
-            .overlay {
-                Label(String(localized: "移入废纸篓"), systemImage: "trash")
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityHidden(true)
-            }
-            .accessibilityLabel(String(localized: "移入废纸篓"))
-            .accessibilityHint(
-                String(localized: "只处理仍可清理的已勾选项目；文件会先移入废纸篓。"))
-        }
-    }
-
-    private var summaryCard: some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "智能清理"), symbol: "sparkles")
-        } content: {
-            HStack(alignment: .center, spacing: DesignTokens.Spacing.x4) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                    DesignReadout(
-                        label: String(localized: "已勾选可回收大小"), value: displayedSize,
-                        size: 44)
-                    Text(selectedSummaryNote)
-                        .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                Spacer(minLength: DesignTokens.Spacing.x2)
-                smartCleanButton
-            }
-        } footer: {
-            Text(
-                String(
-                    localized: "按分配大小计。移入废纸篓的项目要在清倒废纸篓后才释放空间；APFS 快照或共享数据可能使实际释放更少。")
-            )
-            .font(DesignTokens.TypeSize.metadataFont)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func runSmartClean() {
-        guard canRunSmartClean else { return }
-        Task { await features.runSmartClean(model: model, service: service) }
-    }
-
-    @ViewBuilder
-    private var selectedActionRow: some View {
-        if hasSuggestions, let selectedActionSummary {
-            HStack(spacing: DesignTokens.Spacing.x2) {
-                Text(selectedActionSummary)
-                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: DesignTokens.Spacing.x2)
-                smartCleanButton
-            }
-            .padding(.horizontal, DesignTokens.Spacing.x2)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-
     @ViewBuilder
     private var phaseContent: some View {
         switch features.smartCleanPhase {
@@ -174,11 +137,10 @@ private struct SweepSmartCleanWorkspaceContent: View {
         case .ready:
             if hasSuggestions {
                 tierSections
+            } else if allSuggestionsCleaned {
+                allSuggestionsCleanedState
             } else {
-                EmptyStateView(
-                    symbol: "sparkles",
-                    title: String(localized: "暂时没有智能清理建议"),
-                    message: String(localized: "当前扫描中没有符合安全规则的建议项目。"))
+                noSuggestionsState
             }
         case .cleaning:
             cleaningProgress
@@ -188,14 +150,54 @@ private struct SweepSmartCleanWorkspaceContent: View {
         }
     }
 
+
+    private var allSuggestionsCleanedState: some View {
+        EmptyStateView(
+            symbol: "checkmark.circle",
+            title: String(localized: "本次建议已全部移入废纸篓"),
+            message: String(localized: "清倒废纸篓后才会释放空间；重新扫描后会按当前内容更新建议。"))
+    }
+
+    @ViewBuilder
+    private var noSuggestionsState: some View {
+        DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "智能清理"), symbol: "sparkles")
+        } content: {
+            VStack(spacing: DesignTokens.Spacing.x3) {
+                EmptyStateView(
+                    symbol: result.coverage.isPermissionLimited ? "hand.raised" : "sparkles",
+                    title: String(localized: "这次扫描没有符合规则的清理建议"),
+                    message: String(
+                        localized:
+                            "已检查应用缓存、日志、Xcode DerivedData、模拟器与 iOS DeviceSupport、npm、pip、Homebrew、Gradle、Cargo、Go、CocoaPods、Yarn、pnpm 缓存、可能已解压的压缩包、较旧安装包、浏览器缓存、大型旧下载与 Xcode 归档。")
+                )
+                if result.coverage.isPermissionLimited {
+                    Text(
+                        String(
+                            localized:
+                                "部分位置因权限暂时无法读取；以上结果仅适用于已读取的位置。")
+                    )
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    .fixedSize(horizontal: false, vertical: true)
+                    SweepPermissionGuide(isCompact: true)
+                }
+                Button(action: onBrowse) {
+                    Label(String(localized: "去浏览"), systemImage: "folder")
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+        }
+    }
+
     private var analysisStatus: some View {
         DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "正在分析清理建议"), symbol: "sparkles")
+            CardHeaderRow(String(localized: "正在整理清理建议"), symbol: "sparkles")
         } content: {
             HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-                BusyIndicator(label: String(localized: "正在分析清理建议"))
+                BusyIndicator(label: String(localized: "正在整理清理建议"))
                     .padding(.top, DesignTokens.Spacing.x1)
-                Text(String(localized: "正在按安全等级整理可清理项目。"))
+                Text(String(localized: "正在检查哪些项目适合清理。"))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -212,7 +214,6 @@ private struct SweepSmartCleanWorkspaceContent: View {
                         SweepSmartCleanTierSection(tier: tier, model: model, features: features)
                     }
                 }
-                selectedActionRow
             }
         }
     }
@@ -325,5 +326,124 @@ private struct SweepSmartCleanWorkspaceContent: View {
                 .accessibilityLabel(String(localized: "关闭操作结果"))
             }
         }
+    }
+}
+struct SweepSmartCleanActionBar: View {
+    @ObservedObject var model: SweepViewModel
+    @ObservedObject var features: SweepFeaturesModel
+    let service: any SweepService
+
+    private var selectedTotals: SweepSmartCleanPlan.Totals? {
+        features.smartCleanPlan?.selectedTotals(isRemoved: { model.isRemoved($0) })
+    }
+
+    private var hasSuggestions: Bool {
+        features.smartCleanPlan?.suggestions.contains { suggestion in
+            suggestion.nodes.contains { node in
+                guard let url = node.url else { return false }
+                return node.canClean && !model.isRemoved(url)
+            }
+        } == true
+    }
+
+    private var canRunSmartClean: Bool {
+        (selectedTotals?.count ?? 0) > 0
+            && !model.isBusy
+            && features.smartCleanPhase == .ready
+    }
+
+    private var selectedSize: String? {
+        guard let totals = selectedTotals, totals.count > 0 else { return nil }
+        if totals.isLowerBound && totals.allocated == 0 {
+            return String(localized: "部分项目大小未知")
+        }
+        let formattedSize = SweepFormat.bytes(totals.allocated)
+        return totals.isLowerBound ? "≥ \(formattedSize)" : formattedSize
+    }
+
+    var body: some View {
+        if features.smartCleanPhase == .ready, hasSuggestions {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                if let totals = selectedTotals, totals.count > 0, let selectedSize {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
+                            selectionReadout(totals: totals, size: selectedSize)
+                            Spacer(minLength: DesignTokens.Spacing.x2)
+                            primaryActionButton
+                        }
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                            selectionReadout(totals: totals, size: selectedSize)
+                            primaryActionButton
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        }
+                } else {
+                    Text(String(localized: "勾选要清理的建议"))
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .background {
+                if canRunSmartClean {
+                    Button(action: runSmartClean) {
+                        Text(String(localized: "移入废纸篓"))
+                    }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, DesignTokens.Spacing.pagePadding)
+            .padding(.vertical, DesignTokens.Spacing.x3)
+            .frame(maxWidth: DesignTokens.Layout.pageMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .background {
+                DesignTokens.Colors.floatingSurface
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(DesignTokens.Colors.hairline).frame(height: 1)
+                    }
+                    .shadow(color: DesignTokens.Colors.floatingShadow, radius: 14, x: 0, y: -4)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+    }
+
+    private func selectionReadout(
+        totals: SweepSmartCleanPlan.Totals, size: String
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+            Text(String(localized: "已选"))
+            Text(smartCleanItemCount(totals.count))
+            Text(verbatim: "·")
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            Text(size)
+        }
+        .font(.system(size: 20, weight: .semibold).monospacedDigit())
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var primaryActionButton: some View {
+        Button(action: runSmartClean) {
+            HStack(spacing: DesignTokens.Spacing.x2) {
+                Label(String(localized: "移入废纸篓"), systemImage: "trash")
+                Text(verbatim: "⌘⌫")
+                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        .disabled(!canRunSmartClean)
+        .accessibilityLabel(String(localized: "移入废纸篓"))
+        .accessibilityHint(String(localized: "快捷键 Command-Delete"))
+    }
+
+    private func runSmartClean() {
+        guard canRunSmartClean else { return }
+        Task { await features.runSmartClean(model: model, service: service) }
     }
 }

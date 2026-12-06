@@ -255,6 +255,26 @@ import Testing
         #expect(!rest.displayName.contains(SweepFormat.count(43_500)))
     }
 
+    @Test @MainActor func foldedAggregateIsUnavailableWithoutBeingMarkedProtected() async throws {
+        let level = folder(at: parentURL, usage: 100_002, children: [
+            file("large", usage: 100_000), file("small-a", usage: 1), file("small-b", usage: 1),
+        ])
+        let layout = SweepMapCompaction.layout(for: level, in: compactSize)
+        let rest = try #require(layout.rest)
+        let model = SweepViewModel()
+        let service = FakeSweepService()
+        service.scanEvents = [.finished(SweepFixtures.result())]
+        await model.start(.startupVolume, service: service).value
+
+        #expect(rest.safety == .safe)
+        #expect(model.selectionState(for: rest) == .unavailable(.aggregate))
+        let tile = SweepMapTile(node: rest, rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let command = SweepMapKeyboard.command(
+            for: .toggle, pointer: SweepMapPointer(node: rest.id, source: .keyboard),
+            tiles: [tile], canGoBack: false, state: model.selectionState(for:))
+        #expect(command == .explain(SweepSelectionExplanation(kind: .foldedRest)))
+    }
+
     @Test func aggregateWithoutKnownDirectCountUsesGenericDisplayName() {
         let aggregate = scannerAggregate(usage: 100, count: 43_500)
 
@@ -291,5 +311,91 @@ import Testing
         #expect(!preview.highlights(otherID))
         #expect(SweepMapPointer(node: childID, source: .keyboard).highlights(childID))
         #expect(SweepMapPointer(node: childID, source: .list).highlights(childID))
+    }
+    @Test func tooltipPlacementPrefersSpaceBelowTheFocusedTileHeader() {
+        let bounds = CGRect(x: 0, y: 0, width: 640, height: 400)
+        let target = CGRect(x: 200, y: 100, width: 240, height: 240)
+        let titleBand = CGRect(x: 200, y: 100, width: 240, height: 48)
+        let selectionMark = CGRect(x: 414, y: 100, width: 26, height: 27)
+
+        let frame = SweepMapTooltipPlacement.frame(
+            tooltipSize: CGSize(width: 180, height: 90),
+            mapBounds: bounds, targetFrame: target, location: nil,
+            titleBand: titleBand, selectionMark: selectionMark)
+
+        #expect(frame == CGRect(x: 230, y: 156, width: 180, height: 90))
+        #expect(bounds.insetBy(dx: 8, dy: 8).contains(frame))
+        #expect(!frame.intersects(titleBand))
+        #expect(!frame.intersects(selectionMark))
+    }
+
+    @Test func tooltipPlacementFlipsUpWhenDownWouldLeaveTheMap() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 220)
+        let target = CGRect(x: 180, y: 30, width: 180, height: 170)
+        let titleBand = CGRect(x: 180, y: 30, width: 180, height: 20)
+        let selectionMark = CGRect(x: 334, y: 30, width: 26, height: 27)
+
+        let frame = SweepMapTooltipPlacement.frame(
+            tooltipSize: CGSize(width: 160, height: 90),
+            mapBounds: bounds, targetFrame: target, location: CGPoint(x: 210, y: 170),
+            titleBand: titleBand, selectionMark: selectionMark)
+
+        #expect(frame == CGRect(x: 224, y: 66, width: 160, height: 90))
+        #expect(bounds.insetBy(dx: 8, dy: 8).contains(frame))
+        #expect(!frame.intersects(titleBand))
+        #expect(!frame.intersects(selectionMark))
+    }
+
+    @Test func tooltipPlacementTriesRightThenLeftAfterVerticalOptionsFail() {
+        let bounds = CGRect(x: 0, y: 0, width: 500, height: 200)
+        let target = CGRect(x: 160, y: 70, width: 80, height: 60)
+        let size = CGSize(width: 160, height: 150)
+
+        let right = SweepMapTooltipPlacement.frame(
+            tooltipSize: size, mapBounds: bounds, targetFrame: target, location: CGPoint(x: 200, y: 100))
+        let left = SweepMapTooltipPlacement.frame(
+            tooltipSize: size, mapBounds: bounds, targetFrame: target, location: CGPoint(x: 450, y: 100))
+
+        #expect(right == CGRect(x: 218, y: 25, width: 160, height: 150))
+        #expect(left == CGRect(x: 272, y: 25, width: 160, height: 150))
+        #expect(bounds.insetBy(dx: 8, dy: 8).contains(right))
+        #expect(bounds.insetBy(dx: 8, dy: 8).contains(left))
+    }
+
+
+    @Test func tooltipPlacementPrefersClearNeighborTitleOverDefaultBelowPosition() {
+        let bounds = CGRect(x: 0, y: 0, width: 640, height: 400)
+        let target = CGRect(x: 200, y: 100, width: 240, height: 240)
+        let titleBand = CGRect(x: 200, y: 100, width: 240, height: 48)
+        let selectionMark = CGRect(x: 414, y: 100, width: 26, height: 27)
+        let neighborTitle = CGRect(x: 230, y: 156, width: 180, height: 24)
+
+        let frame = SweepMapTooltipPlacement.frame(
+            tooltipSize: CGSize(width: 180, height: 90),
+            mapBounds: bounds, targetFrame: target, location: nil,
+            titleBand: titleBand, selectionMark: selectionMark,
+            neighborTitleBands: [neighborTitle])
+
+        #expect(frame == CGRect(x: 448, y: 175, width: 180, height: 90))
+        #expect(bounds.insetBy(dx: 8, dy: 8).contains(frame))
+        #expect(!frame.intersects(titleBand))
+        #expect(!frame.intersects(selectionMark))
+        #expect(!frame.intersects(neighborTitle))
+    }
+
+    @Test func tooltipPlacementAllowsSmallControlledOverlapWhenNoClearSpaceExists() {
+        let bounds = CGRect(x: 0, y: 0, width: 180, height: 160)
+        let target = CGRect(x: 50, y: 50, width: 80, height: 60)
+        let targetTitle = CGRect(x: 80, y: 50, width: 10, height: 10)
+        let neighborTitle = CGRect(x: 8, y: 138, width: 150, height: 10)
+
+        let frame = SweepMapTooltipPlacement.frame(
+            tooltipSize: CGSize(width: 150, height: 130),
+            mapBounds: bounds, targetFrame: target, location: nil,
+            titleBand: targetTitle, neighborTitleBands: [neighborTitle])
+
+        #expect(bounds.insetBy(dx: 8, dy: 8).contains(frame))
+        #expect(frame.intersects(targetTitle))
+        #expect(!frame.intersects(neighborTitle))
     }
 }

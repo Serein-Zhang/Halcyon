@@ -1,3 +1,5 @@
+import Darwin
+import Darwin.sys.vnode
 import Foundation
 
 package enum SweepDuplicateEligibility {
@@ -69,6 +71,10 @@ package enum SweepDuplicateEligibility {
             if skipsDirectory(named: String(component), path: directoryPath) { return false }
         }
         return true
+    }
+
+    package static func isDataless(_ info: stat) -> Bool {
+        UInt32(info.st_flags) & UInt32(SF_DATALESS) != 0
     }
 
     private static func components(of path: String) -> [Substring]? {

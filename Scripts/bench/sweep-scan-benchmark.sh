@@ -21,6 +21,8 @@ usage:
   sweep-scan-benchmark.sh du OUTPUT SCOPE [allocated|apparent]
   sweep-scan-benchmark.sh compare OUTPUT BASELINE.jsonl PRODUCT.jsonl
   sweep-scan-benchmark.sh cleanup OUTPUT
+sweep-startup-baseline.sh runs the full-volume cold/warm series and UI data-layer
+measurements. Set SWEEP_BENCH_REPEATS to 3 or more (default: 3).
 
 compile prints a private OUTPUT under $TMPDIR on the internal startup Data
 volume. Reuse it for separate cold/warm processes; OS caches are not flushed.
@@ -42,6 +44,9 @@ service sources and their shared capability types, with no dependency fetch.
 service consumes the real LiveSweepService event stream; cold/warm use only
 private indexes in OUTPUT. Its folder scopes must be on startup Data.
 Set SWEEP_BENCH_NODE_SNAPSHOT=1 for scan ... plain to write an optional JSONL
+Set SWEEP_BENCH_UI_DATA=1 with service plain --startup-group to measure the
+actual SweepGrouping computation, selected-node basket updates, and a deep
+directory expansion from the completed full-volume scan result.
 node snapshot in OUTPUT after the measured walk. compare reads two such files,
 compares real paths keyed by physical-volume ID, and reports live count/size
 changes without treating added or removed paths as parse failures.
@@ -161,9 +166,12 @@ compile() {
         set --
         if [ "${SWEEP_BENCH_HAS_SCAN_STAGE:-0}" = 1 ]; then set -- "$@" -DSWEEP_BENCH_HAS_SCAN_STAGE; fi
         if [ "${SWEEP_BENCH_JOURNAL_DIAGNOSTICS:-0}" = 1 ]; then set -- "$@" -DSWEEP_BENCH_JOURNAL_DIAGNOSTICS; fi
+        if [ "${SWEEP_BENCH_LEGACY_CLEANUP_ADVISOR:-0}" = 1 ]; then set -- "$@" -DSWEEP_BENCH_LEGACY_CLEANUP_ADVISOR; fi
         xcrun --no-cache swiftc -O -swift-version 6 -package-name Halcyon -parse-as-library \
             -module-cache-path "$WORK/module-cache" -I "$WORK" "$@" \
-            "$SCRIPT_DIR/sweep-service-benchmark.swift" "$WORK/HalcyonCore.o" "$WORK/HalcyonPlatform.o" -o "$BINARY"
+            "$SCRIPT_DIR/sweep-service-benchmark.swift" \
+            "$sources/HalcyonApp/Features/Sweep/SweepGrouping.swift" \
+            "$WORK/HalcyonCore.o" "$WORK/HalcyonPlatform.o" -o "$BINARY"
         return
     fi
     if [ "$command" = parallel-compile ]; then

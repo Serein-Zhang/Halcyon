@@ -181,11 +181,13 @@ extension SweepFeaturesModel {
 
     /// 仅将复核并注册接受的重复文件节点交给清理服务；每批最多使用清理服务的注册上限。
     func runDuplicateCleanup(model: SweepViewModel, service: any SweepService) async {
+        guard !Task.isCancelled else { return }
         guard case .finished = duplicatePhase,
-              !model.isBusy,
               let scanID = duplicateResultID,
-              model.scanResult?.id == scanID,
-              let batch = duplicateRemovalBatch(model: model) else { return }
+              model.scanResult?.id == scanID else { return }
+        guard let operationID = model.beginWorkspaceOperation() else { return }
+        defer { model.endWorkspaceOperation(operationID) }
+        guard let batch = duplicateRemovalBatch(model: model) else { return }
 
         let initialSkipped = batch.unavailableCount
         let plannedCount = batch.fileCount
@@ -211,6 +213,10 @@ extension SweepFeaturesModel {
             mailbox.cancel()
             verificationTask.cancel()
         }
+        guard !Task.isCancelled else {
+            duplicatePhase = .finished
+            return
+        }
         guard duplicateResultID == scanID, model.scanResult?.id == scanID else { return }
         guard let verified else {
             duplicatePhase = .finished
@@ -232,33 +238,118 @@ extension SweepFeaturesModel {
 
         do {
             let accepted = try await service.registerDuplicateCandidates(scanID: scanID, files: verified)
+            guard !Task.isCancelled else {
+                duplicatePhase = .finished
+                return
+            }
             guard duplicateResultID == scanID, model.scanResult?.id == scanID else { return }
             let acceptedFiles = verified.filter { accepted.contains($0.url) }
-            let skippedBeforeCleanup = skippedBeforeRegistration + verified.count - acceptedFiles.count
-
+            let skippedBeforeKeeperCheck = skippedBeforeRegistration + verified.count - acceptedFiles.count
             guard !acceptedFiles.isEmpty else {
                 duplicateOutcome = SweepWorkspaceOutcome(
-                    trashedCount: 0, failedCount: 0, skippedCount: skippedBeforeCleanup,
+                    trashedCount: 0, failedCount: 0, skippedCount: skippedBeforeKeeperCheck,
                     reclaimedBytes: 0, errorMessage: changedMessage, undoReceipt: nil)
                 duplicatePhase = .finished
                 return
             }
 
-            let cleanup = await moveToTrash(acceptedFiles.map(\.node), model: model, service: service)
+            let acceptedURLs = Set(acceptedFiles.map(\.url))
+            let acceptedGroups = batch.groups.compactMap { group -> (
+                groupID: String, keeper: SweepDuplicateFile, files: [SweepDuplicateFile]
+            )? in
+                let files = group.files.filter { acceptedURLs.contains($0.url) }
+                return files.isEmpty ? nil : (groupID: group.groupID, keeper: group.keeper, files: files)
+            }
+            let keeperTask = Task.detached(priority: .userInitiated) {
+                SweepDuplicateVerifier.verifyKeepers(
+                    acceptedGroups, options: options, isCancelled: { mailbox.isCancelled })
+            }
+            let readyFiles = await withTaskCancellationHandler {
+                await keeperTask.value
+            } onCancel: {
+                mailbox.cancel()
+                keeperTask.cancel()
+            }
+            guard !Task.isCancelled else {
+                duplicatePhase = .finished
+                return
+            }
             guard duplicateResultID == scanID, model.scanResult?.id == scanID else { return }
-            if let cleanup {
+            guard let readyFiles else {
+                duplicatePhase = .finished
+                return
+            }
+            let skippedKeepers = acceptedFiles.count - readyFiles.count
+            let skippedBeforeCleanup = skippedBeforeKeeperCheck + skippedKeepers
+            let latestChangedMessage = skippedKeepers > 0
+                ? String(localized: "部分保留项已改变或无法读取，相关文件已跳过。可以重新查找后再清理。")
+                : changedMessage
+            guard !readyFiles.isEmpty else {
+                duplicateOutcome = SweepWorkspaceOutcome(
+                    trashedCount: 0, failedCount: 0, skippedCount: skippedBeforeCleanup,
+                    reclaimedBytes: 0, errorMessage: latestChangedMessage, undoReceipt: nil)
+                duplicatePhase = .finished
+                return
+            }
+
+            let cleanupResult = await model.cleanWorkspaceNodes(
+                readyFiles.map(\.node), using: service, operationID: operationID)
+            guard !Task.isCancelled else {
+                duplicatePhase = .finished
+                return
+            }
+            guard duplicateResultID == scanID, model.scanResult?.id == scanID else { return }
+            if let cleanupResult {
+                let sizes = Dictionary(
+                    readyFiles.compactMap { item in
+                        item.node.url.map { ($0, item.node.usage?.allocated ?? 0) }
+                    },
+                    uniquingKeysWith: { first, _ in first })
+                let selectedURLs = Set(sizes.keys)
+                var trashedCount = 0
+                var failedCount = 0
+                var reclaimedBytes: Int64 = 0
+                var seenFailureMessages: Set<String> = []
+                var failureMessages: [String] = []
+                for item in cleanupResult.items where selectedURLs.contains(item.url) {
+                    switch item.outcome {
+                    case .trashed, .deleted:
+                        trashedCount += 1
+                        let (sum, overflow) = reclaimedBytes.addingReportingOverflow(sizes[item.url] ?? 0)
+                        reclaimedBytes = overflow ? .max : sum
+                    case .failed(let failure):
+                        failedCount += 1
+                        if seenFailureMessages.insert(failure.userMessage).inserted {
+                            failureMessages.append(failure.userMessage)
+                        }
+                    case .notStarted:
+                        failedCount += 1
+                    case .restored:
+                        break
+                    }
+                }
+                var errorMessages = failureMessages
+                if let actionError = model.actionError, !errorMessages.contains(actionError) {
+                    errorMessages.insert(actionError, at: 0)
+                }
+                let cleanup = SweepWorkspaceOutcome(
+                    trashedCount: trashedCount, failedCount: failedCount, skippedCount: 0,
+                    reclaimedBytes: reclaimedBytes,
+                    errorMessage: errorMessages.isEmpty ? nil : errorMessages.joined(separator: "\n"),
+                    undoReceipt: cleanupResult.undoReceipt)
                 duplicateOutcome = SweepWorkspaceOutcome(
                     trashedCount: cleanup.trashedCount,
                     failedCount: cleanup.failedCount,
                     skippedCount: skippedBeforeCleanup + cleanup.skippedCount,
                     reclaimedBytes: cleanup.reclaimedBytes,
-                    errorMessage: cleanup.errorMessage ?? changedMessage,
+                    errorMessage: cleanup.errorMessage ?? latestChangedMessage,
                     undoReceipt: cleanup.undoReceipt)
             } else {
                 duplicateOutcome = SweepWorkspaceOutcome(
                     trashedCount: 0, failedCount: 0,
-                    skippedCount: skippedBeforeCleanup + acceptedFiles.count,
-                    reclaimedBytes: 0, errorMessage: changedMessage, undoReceipt: nil)
+                    skippedCount: skippedBeforeCleanup + (model.actionError == nil ? readyFiles.count : 0),
+                    reclaimedBytes: 0, errorMessage: model.actionError ?? latestChangedMessage,
+                    undoReceipt: nil)
             }
             duplicatePhase = .finished
         } catch {

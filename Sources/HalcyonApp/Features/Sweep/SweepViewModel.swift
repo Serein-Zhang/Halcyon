@@ -108,7 +108,23 @@ final class SweepViewModel: ObservableObject {
     var selectedPaths: Set<URL> { basket.paths }
     var selectedItems: [SelectedItem] { basket.items }
     @Published private(set) var path: [SweepNode] = []
-    @Published private(set) var expansionError: String?
+    enum ExpansionErrorKind: Equatable {
+        case unsupported
+        case unknown
+    }
+    @Published private(set) var expansionErrorKind: ExpansionErrorKind?
+    @Published private(set) var expansionFailure: SweepFailure?
+    var expansionError: String? {
+        if let expansionErrorKind {
+            switch expansionErrorKind {
+            case .unsupported:
+                return String(localized: "当前扫描服务不支持展开此文件夹。")
+            case .unknown:
+                return String(localized: "未能读取这个文件夹。")
+            }
+        }
+        return expansionFailure?.userMessage
+    }
     @Published private var expansionTarget: SweepNode.ID?
     @Published private(set) var removedPaths: Set<URL> = []
     @Published private(set) var lastBatchKind: BatchKind?
@@ -136,6 +152,9 @@ final class SweepViewModel: ObservableObject {
     private var expandedDirectories: Set<SweepNode.ID> = []
     private var requestID: UUID?
     private var activeBatch: SweepBatch?
+    private var duplicateCleanupTask: Task<Void, Never>?
+    private var duplicateCleanupTaskID: UUID?
+    private var workspaceOperationID: UUID?
     private var removedPathKeys: Set<String> = []
     private var discardsScanAfterBatch = false
 
@@ -184,7 +203,7 @@ final class SweepViewModel: ObservableObject {
     var canDeleteDirectly: Bool {
         canCleanSelection && !selectedItems.contains(where: \.isTrashOnly)
     }
-    var canCancelBatch: Bool { activeBatch != nil }
+    var canCancelBatch: Bool { activeBatch != nil || duplicateCleanupTask != nil }
     @discardableResult
     func start(_ scope: SweepScope, service: any SweepService) -> Task<Void, Never> {
         guard canStartScan else { return Task {} }
@@ -203,7 +222,8 @@ final class SweepViewModel: ObservableObject {
         path = []
         explorerMode = .space
         expandedDirectories.removeAll()
-        expansionError = nil
+        expansionFailure = nil
+        expansionErrorKind = nil
         removedPaths = []
         removedPathKeys.removeAll()
         lastBatchKind = nil
@@ -304,9 +324,13 @@ final class SweepViewModel: ObservableObject {
     func discardSession() {
         if isOperating {
             discardsScanAfterBatch = true
+            if activeBatch == nil { duplicateCleanupTask?.cancel() }
             return
         }
         discardsScanAfterBatch = false
+        duplicateCleanupTask?.cancel()
+        duplicateCleanupTask = nil
+        duplicateCleanupTaskID = nil
         features.smartCleanTask?.cancel()
         features.duplicateTask?.cancel()
         features = SweepFeaturesModel()
@@ -330,7 +354,8 @@ final class SweepViewModel: ObservableObject {
         basket = Basket()
         path = []
         expandedDirectories.removeAll()
-        expansionError = nil
+        expansionFailure = nil
+        expansionErrorKind = nil
         removedPaths = []
         removedPathKeys.removeAll()
         pendingDirectDeletion = nil
@@ -369,7 +394,10 @@ final class SweepViewModel: ObservableObject {
             child.kind == .folder, let url = child.url, !isRemoved(url)
         else { return nil }
         path.append(child)
-        if expansionError != nil { expansionError = nil }
+        if expansionError != nil {
+            expansionFailure = nil
+            expansionErrorKind = nil
+        }
         if isScanning {
             setScanFocus(url)
             return nil
@@ -388,10 +416,12 @@ final class SweepViewModel: ObservableObject {
     {
         guard let resultID = scanResult?.id else { return nil }
         guard let service else {
-            expansionError = String(localized: "当前扫描服务不支持展开此文件夹。")
+            expansionFailure = nil
+            expansionErrorKind = .unsupported
             return nil
         }
-        expansionError = nil
+        expansionFailure = nil
+        expansionErrorKind = nil
         expansionTarget = node.id
         let trail = path.map(\.id)
         let work = Task { [weak self] in
@@ -415,9 +445,16 @@ final class SweepViewModel: ObservableObject {
                 if Task.isCancelled || error is CancellationError {
                     path.removeLast()
                 } else if (error as? CocoaError)?.code == .featureUnsupported {
-                    expansionError = String(localized: "当前扫描服务不支持展开此文件夹。")
+                    expansionFailure = nil
+                    expansionErrorKind = .unsupported
                 } else {
-                    expansionError = userMessage(for: error)
+                    if let failure = error as? SweepFailure {
+                        expansionFailure = failure
+                        expansionErrorKind = nil
+                    } else {
+                        expansionFailure = nil
+                        expansionErrorKind = .unknown
+                    }
                 }
             }
         }
@@ -493,7 +530,10 @@ final class SweepViewModel: ObservableObject {
 
     private func cancelExpansionForNavigation() {
         expansionTask?.cancel()
-        if expansionError != nil { expansionError = nil }
+        if expansionError != nil {
+            expansionFailure = nil
+            expansionErrorKind = nil
+        }
     }
 
     func selectionState(for node: SweepNode) -> NodeSelectionState {
@@ -571,6 +611,21 @@ final class SweepViewModel: ObservableObject {
     func dismissBatchResult() {
         batchResult = nil
         lastBatchItems = [:]
+    }
+
+    func dismissActionError() { actionError = nil }
+    func beginWorkspaceOperation() -> UUID? {
+        guard !isBusy, !isScanning, workspaceOperationID == nil else { return nil }
+        let operationID = UUID()
+        workspaceOperationID = operationID
+        actionError = nil
+        isOperating = true
+        return operationID
+    }
+    func endWorkspaceOperation(_ operationID: UUID) {
+        guard workspaceOperationID == operationID else { return }
+        workspaceOperationID = nil
+        isOperating = false
     }
 
     func moveSelectionToTrash(using service: any SweepService) async {
@@ -653,9 +708,62 @@ final class SweepViewModel: ObservableObject {
             actionError = userMessage(for: error)
         }
     }
-    func cancelBatch() { activeBatch?.cancel() }
+    @discardableResult
+    func startDuplicateCleanup(using service: any SweepService) -> Task<Void, Never>? {
+        guard duplicateCleanupTask == nil else { return nil }
+        let taskID = UUID()
+        duplicateCleanupTaskID = taskID
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.duplicateCleanupTaskID == taskID {
+                    self.duplicateCleanupTask = nil
+                    self.duplicateCleanupTaskID = nil
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await self.features.runDuplicateCleanup(model: self, service: service)
+        }
+        duplicateCleanupTask = task
+        return task
+    }
 
-    private func execute(_ batch: SweepBatch, restoring: Bool = false) async {
+    func cancelBatch() {
+        if let activeBatch {
+            activeBatch.cancel()
+        } else {
+            duplicateCleanupTask?.cancel()
+        }
+    }
+    func cleanWorkspaceNodes(
+        _ nodes: [SweepNode], using service: any SweepService, operationID: UUID
+    ) async -> SweepBatchResult? {
+        guard workspaceOperationID == operationID, let scanID = scanResult?.id else { return nil }
+        let paths = Set(nodes.compactMap(\.url))
+        guard !paths.isEmpty else { return nil }
+        actionError = nil
+        batchResult = nil
+        lastBatchKind = .trash
+        lastBatchItems = Dictionary(uniqueKeysWithValues: nodes.compactMap { node in
+            guard let url = node.url else { return nil }
+            return (url, Self.selectedItem(node, url: url))
+        })
+        do {
+            let selection = try await service.prepareSelection(scanID: scanID, paths: paths)
+            guard !Task.isCancelled, workspaceOperationID == operationID,
+                  scanResult?.id == scanID else { return nil }
+            await execute(try service.clean(selection, using: .trash), clearSelection: false)
+            return batchResult
+        } catch {
+            actionError = userMessage(for: error)
+            return nil
+        }
+    }
+
+
+    private func execute(
+        _ batch: SweepBatch, restoring: Bool = false, clearSelection: Bool = true
+    ) async {
         activeBatch = batch
         batchProgress = nil
         let progressStream = batch.progress
@@ -674,7 +782,7 @@ final class SweepViewModel: ObservableObject {
             batchResult = result
             if let receipt = result.undoReceipt {
                 undoReceipt = receipt
-            } else if restoring {
+            } else if restoring || result.items.contains(where: { $0.outcome == .trashed }) {
                 undoReceipt = nil
             }
             for item in result.items {
@@ -689,7 +797,7 @@ final class SweepViewModel: ObservableObject {
                     break
                 }
             }
-            basket = Basket()
+            if clearSelection { basket = Basket() }
         } catch {
             actionError = userMessage(for: error)
         }

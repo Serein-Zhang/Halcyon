@@ -17,6 +17,7 @@ struct SweepGroup: Identifiable, Sendable {
     let owner: SweepOwner?
     let category: SweepCategory?
     let nodes: [SweepNode]
+    let duplicateNames: Set<String>
     let allocated: Int64
     let isLowerBound: Bool
     let unknownCount: Int
@@ -43,6 +44,7 @@ struct SweepGroupMapInput: Sendable {
 
 struct SweepGroupingResult: Sendable {
     let groups: [SweepGroup]
+    let groupIDs: [SweepGroup.Key]
     let map: SweepGroupMapInput
 }
 
@@ -115,18 +117,31 @@ enum SweepGrouping {
         groups.sort(by: groupOrder)
         guard !isCancelled() else { return nil }
         guard let map = makeMapInput(for: groups, isCancelled: isCancelled) else { return nil }
-        return SweepGroupingResult(groups: groups, map: map)
+        let groupIDs = groups.map(\.id)
+        return SweepGroupingResult(groups: groups, groupIDs: groupIDs, map: map)
     }
 
-    static func categoryBreakdown(of node: SweepNode) -> [(category: SweepCategory, allocated: Int64)] {
+    static func categoryBreakdown(of node: SweepNode) -> [(category: SweepCategory, allocated: Int64?)] {
+        var categories: Set<SweepCategory> = []
         var totals: [SweepCategory: Int64] = [:]
         for child in node.children where child.kind != .aggregate {
+            categories.insert(child.category)
             guard let amount = child.usage?.allocated else { continue }
             let (sum, overflow) = totals[child.category, default: 0].addingReportingOverflow(amount)
             totals[child.category] = overflow ? .max : sum
         }
-        return totals.map { (category: $0.key, allocated: $0.value) }
-            .sorted { $0.allocated == $1.allocated ? $0.category.title < $1.category.title : $0.allocated > $1.allocated }
+        return categories.map { (category: $0, allocated: totals[$0]) }.sorted { left, right in
+            switch (left.allocated, right.allocated) {
+            case let (leftAmount?, rightAmount?) where leftAmount != rightAmount:
+                return leftAmount > rightAmount
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            default:
+                return left.category.title < right.category.title
+            }
+        }
     }
 
     private struct WalkFrame {
@@ -183,7 +198,15 @@ enum SweepGrouping {
         var hasResetApplicationState = false
         var hasIncompleteNodes = false
         var isProtectedReadOnly = !sorted.isEmpty
-        for node in sorted {
+        var seenDisplayNames: Set<String> = []
+        var duplicateNames: Set<String> = []
+        seenDisplayNames.reserveCapacity(sorted.count)
+        for (index, node) in sorted.enumerated() {
+            if index & 63 == 0, isCancelled() { return nil }
+            let displayName = node.displayName
+            if !seenDisplayNames.insert(displayName).inserted {
+                duplicateNames.insert(displayName)
+            }
             let (next, overflow) = total.addingReportingOverflow(node.usage?.allocated ?? 0)
             total = overflow ? .max : next
             unknownCount += node.usage == nil ? 1 : 0
@@ -194,6 +217,7 @@ enum SweepGrouping {
         }
         return SweepGroup(
             id: id, title: title, owner: owner, category: category, nodes: sorted,
+            duplicateNames: duplicateNames,
             allocated: total, isLowerBound: hasLowerBound, unknownCount: unknownCount,
             hasResetApplicationState: hasResetApplicationState,
             hasIncompleteNodes: hasIncompleteNodes, isProtectedReadOnly: isProtectedReadOnly)

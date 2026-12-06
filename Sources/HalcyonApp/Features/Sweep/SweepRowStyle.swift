@@ -29,6 +29,13 @@ enum SweepRowMetrics {
         return share.formatted(.percent.precision(.fractionLength(0)))
     }
 }
+
+/// Keeps disabled rows readable; their status is conveyed by explicit icons and copy.
+struct SweepNodeRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
 /// A compact comparison bar for the share column, normalized to the largest visible sibling.
 struct SweepShareBar: View {
     let share: Double?

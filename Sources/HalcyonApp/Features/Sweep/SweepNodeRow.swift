@@ -25,6 +25,8 @@ struct SweepNodeRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovering = false
+    @State private var quickLookURL: URL?
+    @FocusState private var isKeyboardFocused: Bool
 
     private var selectionState: SweepViewModel.NodeSelectionState {
         allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
@@ -95,9 +97,7 @@ struct SweepNodeRow: View {
                         if !metadataLine.isEmpty {
                             Text(metadataLine)
                                 .font(DesignTokens.TypeSize.metadataFont)
-                                .foregroundStyle(contrast == .increased
-                                    ? DesignTokens.Colors.textSecondary
-                                    : DesignTokens.Colors.textTertiary)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -120,9 +120,7 @@ struct SweepNodeRow: View {
                     Text(sizeLabel.text)
                         .font(SweepRowMetrics.sizeFont)
                         .foregroundStyle(sizeLabel.isUnknown
-                            ? (contrast == .increased
-                                ? DesignTokens.Colors.textSecondary
-                                : DesignTokens.Colors.textTertiary)
+                            ? DesignTokens.Colors.textSecondary
                             : DesignTokens.Colors.textPrimary)
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
@@ -131,9 +129,7 @@ struct SweepNodeRow: View {
                     VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
                         Text(shareText)
                             .font(SweepRowMetrics.shareFont)
-                            .foregroundStyle(contrast == .increased
-                                ? DesignTokens.Colors.textSecondary
-                                : DesignTokens.Colors.textTertiary)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                         SweepShareBar(share: share, largest: largestShare, tint: rowTint)
                     }
                     .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
@@ -149,17 +145,18 @@ struct SweepNodeRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SweepNodeRowButtonStyle())
             .frame(maxWidth: .infinity)
+            .focused($isKeyboardFocused)
             .disabled(!canActivateRow)
             .accessibilityLabel(node.displayName)
             .accessibilityValue(accessibilityValue)
             .accessibilityHint(Text(rowHint))
-            .help(explanationText)
+            .help(rowHelp(explanation: explanation, explanationText: explanationText))
         }
         .padding(.horizontal, DesignTokens.Spacing.x1)
         .frame(maxWidth: .infinity)
-        .frame(height: isCompact ? SweepRowMetrics.compactHeight : SweepRowMetrics.regularHeight)
+        .frame(minHeight: isCompact ? SweepRowMetrics.compactHeight : SweepRowMetrics.regularHeight)
         .background {
             RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                 .fill(isHovering || isHighlighted
@@ -174,7 +171,10 @@ struct SweepNodeRow: View {
                 for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
                 isHovering = hovering
             }
-            onHoverChange?(hovering)
+            onHoverChange?(hovering || isKeyboardFocused)
+        }
+        .onChange(of: isKeyboardFocused) { focused in
+            onHoverChange?(focused || isHovering)
         }
         .contextMenu {
             let menuState = self.selectionState
@@ -202,6 +202,13 @@ struct SweepNodeRow: View {
             default:
                 EmptyView()
             }
+            if node.kind != .aggregate, let url = node.url {
+                Button {
+                    quickLookURL = url
+                } label: {
+                    Label(String(localized: "快速查看"), systemImage: "eye")
+                }
+            }
             if allowsNavigation, let url = node.url {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -210,6 +217,8 @@ struct SweepNodeRow: View {
                 }
             }
         }
+        .modifier(SweepQuickLookPreviewModifier(
+            activeURL: $quickLookURL, targetURL: quickLookTargetURL))
     }
 
 
@@ -300,7 +309,7 @@ struct SweepNodeRow: View {
             }
         } else {
             Text(node.displayName)
-                .lineLimit(1)
+                .lineLimit(2)
                 .truncationMode(node.nameTruncation)
         }
     }
@@ -352,6 +361,16 @@ struct SweepNodeRow: View {
         if node.isDrillable, allowsNavigation { return String(localized: "进入此文件夹") }
         if explanation != nil { return explanationText }
         return isSelected ? String(localized: "取消清理选择") : String(localized: "切换清理选择")
+    }
+    private var quickLookTargetURL: URL? {
+        guard isHovering || isKeyboardFocused, node.kind != .aggregate else { return nil }
+        return node.url
+    }
+
+    /// 悬停提示写完整路径（名称可能被截断）；不可选时先写原因。
+    private func rowHelp(explanation: SweepSelectionExplanation?, explanationText: String) -> String {
+        guard let path = node.url?.path else { return explanationText }
+        return explanation == nil ? path : "\(explanationText)\n\(path)"
     }
 
     private var canNavigateNow: Bool {

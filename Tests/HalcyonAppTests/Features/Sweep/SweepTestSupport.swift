@@ -16,6 +16,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var expand: (@Sendable (UUID, SweepNode) async throws -> SweepScanResult)?
     var clearScanIndexFailure: Error?
     var cleanOutcomes: ((URL) -> SweepItemOutcome)?
+    var partialDeletedCounts: ((URL) -> Int?)?
     var duplicateRegistration: ((Int, UUID, [SweepDuplicateFile]) throws -> Set<URL>)?
     var finderOnlyRestore: ((URL) -> Bool)?
     var undoOutcome: SweepItemOutcome = .restored
@@ -109,6 +110,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
         lock.withLock { _cleanCalls.append((selection, method)) }
         let outcome = cleanOutcomes
+        let partialDeletedCounts = self.partialDeletedCounts
         let isFinderOnlyRestore = finderOnlyRestore
         let items = selection.paths.sorted { $0.path < $1.path }.map { url -> SweepBatchItemResult in
             let value: SweepItemOutcome
@@ -122,7 +124,8 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             return SweepBatchItemResult(
                 url: url,
                 outcome: value,
-                canRestoreInFinderOnly: isFinderOnlyRestore?(url) ?? false)
+                canRestoreInFinderOnly: isFinderOnlyRestore?(url) ?? false,
+                partialDeletedCount: partialDeletedCounts?(url))
         }
         let receipt: SweepUndoReceipt?
         if case .trash = method {
@@ -560,5 +563,43 @@ enum SweepFixtures {
             if let match = node(relative, in: child) { return match }
         }
         return nil
+    }
+}
+private actor SweepSnapshotRenderGate {
+    private var isLocked = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        guard isLocked else {
+            isLocked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        guard !waiters.isEmpty else {
+            isLocked = false
+            return
+        }
+        waiters.removeFirst().resume()
+    }
+}
+
+enum SweepSnapshotRenderIsolation {
+    private static let gate = SweepSnapshotRenderGate()
+
+    @MainActor
+    static func withLock(_ operation: @MainActor () async throws -> Void) async throws {
+        await gate.acquire()
+        do {
+            try await operation()
+            await gate.release()
+        } catch {
+            await gate.release()
+            throw error
+        }
     }
 }

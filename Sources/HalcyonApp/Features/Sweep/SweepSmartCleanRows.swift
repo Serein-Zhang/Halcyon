@@ -36,49 +36,9 @@ struct SweepSmartCleanTierSection: View {
             }
 
             DesignCard(hoverable: false) {
-                HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-                    SweepSmartCleanCheckbox(
-                        mark: mark,
-                        label: String(localized: "\(tier.title) 全部选择"),
-                        isDisabled: model.isBusy || !hasSelectableNodes
-                    ) {
-                        features.setSmartCleanSelected(mark != .all, tier: tier)
-                    }
-                    Text(String(localized: "全选本层"))
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.top, DesignTokens.Spacing.x1)
-                        .accessibilityHidden(true)
-                    HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-                        Image(systemName: tier.symbol)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(iconTint)
-                            .padding(.top, DesignTokens.Spacing.x1)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                            Text(tier.title)
-                                .font(DesignTokens.TypeSize.cardTitleFont)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(tier.summary)
-                                .font(DesignTokens.TypeSize.bodyFont)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Text(
-                        String(
-                            localized:
-                                "本层 \(totalSize.text) · \(smartCleanItemCount(totals.count))",
-                            locale: SweepFormat.pluralLocale())
-                    )
-                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-                .padding(.horizontal, DesignTokens.Spacing.x2)
+                tierHeader(
+                    mark: mark, totals: totals, totalSize: totalSize,
+                    hasSelectableNodes: hasSelectableNodes)
             } content: {
                 if suggestions.isEmpty {
                     Text(String(localized: "当前结果中没有符合该层级的建议。"))
@@ -97,6 +57,70 @@ struct SweepSmartCleanTierSection: View {
                 }
             }
         }
+    }
+    private func tierHeader(
+        mark: SweepSmartCleanPlan.Mark,
+        totals: SweepSmartCleanPlan.Totals,
+        totalSize: SweepSmartCleanTotalSize,
+        hasSelectableNodes: Bool
+    ) -> some View {
+        let selectionLabel = mark == .all
+            ? String(localized: "取消选择")
+            : String(localized: "选择本组")
+        let title = HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: tier.symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(iconTint)
+                .accessibilityHidden(true)
+            Text(tier.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        let totalReadout = HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+            Text(String(localized: "本组"))
+            Text(totalSize.text)
+            Text(verbatim: "·")
+                .accessibilityHidden(true)
+            Text(smartCleanItemCount(totals.count))
+        }
+        .font(.system(size: 13).monospacedDigit())
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .fixedSize(horizontal: true, vertical: false)
+        let groupSelection = SweepSmartCleanCheckbox(
+            mark: mark,
+            label: selectionLabel,
+            isDisabled: model.isBusy || !hasSelectableNodes,
+            visibleLabel: selectionLabel
+        ) {
+            features.setSmartCleanSelected(mark != .all, tier: tier)
+        }
+
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
+                    title
+                    Spacer(minLength: DesignTokens.Spacing.x2)
+                    VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
+                        totalReadout
+                        groupSelection
+                    }
+                }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    title
+                    totalReadout
+                    groupSelection
+                }
+            }
+            Text(tier.summary)
+                .font(.system(size: 13))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x2)
+        .padding(.vertical, DesignTokens.Spacing.x2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -351,6 +375,7 @@ private struct SweepSmartCleanCheckbox: View {
     let mark: SweepSmartCleanPlan.Mark
     let label: String
     let isDisabled: Bool
+    var visibleLabel: String? = nil
     let action: () -> Void
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -381,23 +406,34 @@ private struct SweepSmartCleanCheckbox: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(fill)
-                    .overlay {
-                        Circle().strokeBorder(
-                            mark == .none ? DesignTokens.Colors.textTertiary : Color.clear,
-                            lineWidth: contrast == .increased ? 2 : 1)
+            HStack(spacing: DesignTokens.Spacing.x1) {
+                ZStack {
+                    Circle()
+                        .fill(fill)
+                        .overlay {
+                            Circle().strokeBorder(
+                                mark == .none ? DesignTokens.Colors.textTertiary : Color.clear,
+                                lineWidth: contrast == .increased ? 2 : 1)
+                        }
+                    if mark != .none {
+                        Image(systemName: mark == .some ? "minus" : "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(foreground)
+                            .accessibilityHidden(true)
                     }
-                if mark != .none {
-                    Image(systemName: mark == .some ? "minus" : "checkmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(foreground)
-                        .accessibilityHidden(true)
+                }
+                .frame(width: 18, height: 18)
+                .frame(width: 28, height: 28)
+                if let visibleLabel {
+                    Text(visibleLabel)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(
+                            isDisabled ? DesignTokens.Colors.textTertiary
+                                : mark == .none ? DesignTokens.Colors.textSecondary
+                                    : DesignTokens.Colors.accentText)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .frame(width: 18, height: 18)
-            .frame(width: 28, height: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

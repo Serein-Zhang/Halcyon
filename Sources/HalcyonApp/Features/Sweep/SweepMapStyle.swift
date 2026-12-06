@@ -333,18 +333,18 @@ struct SweepMapTile: Identifiable, Equatable, Sendable {
 
 
 enum SweepMapTone {
-    /// Increased contrast strengthens the fills while keeping primary labels above 4.5:1.
+    /// Increased contrast strengthens the fills while retaining readable primary and metadata text.
     private static func contrastIncrease(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Double {
         guard contrast == .increased else { return 0 }
         return scheme == .dark ? 0.04 : 0.14
     }
 
     static func fill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.40 : 0.42) + contrastIncrease(scheme, contrast)
+        (scheme == .dark ? 0.28 : 0.40) + contrastIncrease(scheme, contrast)
     }
 
     static func hoverFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.41 : 0.54) + contrastIncrease(scheme, contrast)
+        (scheme == .dark ? 0.30 : 0.44) + contrastIncrease(scheme, contrast)
     }
 
     static func frameFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
@@ -355,9 +355,9 @@ enum SweepMapTone {
         0.10 + contrastIncrease(scheme, contrast)
     }
 
-    /// Preview tints leave room for the caller's hover overlay and retain readable labels.
+    /// Preview tints leave room for the pointed fill and retain readable labels.
     static func previewFill(_ index: Int, _ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        let steps = scheme == .dark ? (0.35, 0.27, 0.31) : (0.48, 0.36, 0.42)
+        let steps = scheme == .dark ? (0.27, 0.23, 0.25) : (0.42, 0.35, 0.39)
         let base: Double = switch ((index % 3) + 3) % 3 {
         case 0: steps.0
         case 1: steps.1
@@ -411,9 +411,14 @@ enum SweepMapMotion {
             insertion: insertion.animation(animation),
             removal: .opacity.animation(animation))
     }
+    static func hoverAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: false)
+    }
+
     static func hoverTransition(reduceMotion: Bool) -> AnyTransition {
-        .asymmetric(
-            insertion: .opacity.animation(DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: reduceMotion)),
-            removal: .opacity.animation(DesignTokens.Motion.animation(for: .hoverOut, reduceMotion: reduceMotion)))
+        guard !reduceMotion else { return .identity }
+        return .asymmetric(
+            insertion: .opacity.animation(DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: false)),
+            removal: .opacity.animation(DesignTokens.Motion.animation(for: .hoverOut, reduceMotion: false)))
     }
 }

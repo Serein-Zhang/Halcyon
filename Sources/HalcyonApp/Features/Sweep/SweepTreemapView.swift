@@ -2,6 +2,7 @@ import AppKit
 import HalcyonCore
 import HalcyonPlatform
 import HalcyonUI
+import QuickLook
 import SwiftUI
 
 /// The map is one keyboard stop; its tiles and the adjacent list share one pointer.
@@ -31,6 +32,7 @@ struct SweepTreemapView: View {
     @State private var explanationGeneration = 0
     @State private var navigationSnapshots: [SweepNode.ID: SweepMapNavigationSnapshot] = [:]
     @State private var pendingKeyboardItem: SweepNode.ID?
+    @State private var quickLookURL: URL?
     @State private var hasRevealedInitialMap = false
 
     private var node: SweepNode { model.currentNode ?? root }
@@ -115,6 +117,8 @@ struct SweepTreemapView: View {
             .modifier(SweepMapKeyboardHandling { key in
                 perform(key, snapshot: renderedSnapshot)
             })
+            .modifier(SweepQuickLookPreviewModifier(
+                activeURL: $quickLookURL, targetURL: quickLookTarget(in: renderedSnapshot)))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -270,24 +274,148 @@ struct SweepTreemapView: View {
 
     private func tooltipTarget(
         for pointer: SweepMapPointer, snapshot: SweepMapSnapshot
-    ) -> (node: SweepNode, frame: CGRect, color: Color, isPreview: Bool)? {
+    ) -> (
+        node: SweepNode, frame: CGRect, color: Color, isPreview: Bool,
+        titleBand: CGRect?, selectionMark: CGRect?
+    )? {
         guard let tile = snapshot.tiles.first(where: { $0.id == pointer.node }) else { return nil }
         let frame = SweepTileGeometry.visualFrame(of: tile.rect)
         let color = snapshot.hues[tile.id].map(SweepMapPalette.hue) ?? DesignTokens.Colors.textTertiary
+        let preview = snapshot.preview(for: tile.id)
         if let childID = pointer.child {
-            if let preview = snapshot.preview(for: tile.id),
-               let child = preview.tiles.first(where: { $0.id == childID }) {
+            if let preview, let child = preview.tiles.first(where: { $0.id == childID }) {
                 let childFrame = SweepTileGeometry.visualFrame(of: child.rect)
                     .offsetBy(dx: frame.minX + preview.rect.minX, dy: frame.minY + preview.rect.minY)
                 return (
                     child.node, childFrame,
-                    SweepMapPalette.isNeutral(child.node) ? DesignTokens.Colors.textTertiary : color, true)
+                    SweepMapPalette.isNeutral(child.node) ? DesignTokens.Colors.textTertiary : color,
+                    true,
+                    tooltipTitleBand(in: childFrame, height: preview.nested[child.id]?.rect.minY),
+                    tooltipSelectionMark(in: childFrame, minimumSize: CGSize(width: 34, height: 22)))
             }
             if let child = tile.node.children.first(where: { $0.id == childID }) {
-                return (child, frame, color, false)
+                return (
+                    child, frame, color, false,
+                    tooltipTitleBand(in: frame, height: preview?.rect.minY),
+                    tooltipSelectionMark(in: frame, minimumSize: CGSize(width: 40, height: 28)))
             }
         }
-        return (tile.node, frame, color, false)
+        return (
+            tile.node, frame, color, false,
+            tooltipTitleBand(in: frame, height: preview?.rect.minY),
+            tooltipSelectionMark(in: frame, minimumSize: CGSize(width: 40, height: 28)))
+    }
+
+    private func tooltipTitleBand(in frame: CGRect, height: CGFloat?) -> CGRect? {
+        let titleHeight: CGFloat
+        if let height, height > 0 {
+            titleHeight = min(frame.height, height)
+        } else {
+            let prominence = SweepTileLabel.prominence(for: frame.size)
+            let fontSize: CGFloat
+            switch prominence {
+            case .standard: fontSize = 12
+            case .large: fontSize = 14
+            case .hero: fontSize = 17
+            }
+            let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+            let lineHeight = ceil(font.ascender - font.descender + font.leading)
+            let padding: CGFloat = prominence == .standard ? SweepTileLabel.padding : 10
+            titleHeight = min(frame.height, padding * 2 + lineHeight * 2)
+        }
+        guard titleHeight > 0 else { return nil }
+        return CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: titleHeight)
+    }
+
+    private func tooltipSelectionMark(in frame: CGRect, minimumSize: CGSize) -> CGRect? {
+        guard frame.width >= minimumSize.width, frame.height >= minimumSize.height else { return nil }
+        let width = min(frame.width, SweepTileLabel.badgeReserve + 6)
+        let height = min(frame.height, SweepTileLabel.badgeHeight + 5)
+        return CGRect(x: frame.maxX - width, y: frame.minY, width: width, height: height)
+    }
+
+
+    private func tooltipNeighborTitleBands(
+        for pointer: SweepMapPointer, in snapshot: SweepMapSnapshot
+    ) -> [CGRect] {
+        var titleBands: [CGRect] = []
+        let excludedIDs = Set([pointer.node, pointer.child].compactMap { $0 })
+        appendTooltipTitleBands(
+            in: snapshot.tiles, previews: snapshot.previews, origin: .zero,
+            excluding: excludedIDs, into: &titleBands)
+        return titleBands
+    }
+
+    private func appendTooltipTitleBands(
+        in tiles: [SweepMapTile],
+        previews: [SweepNode.ID: SweepMapSnapshot.Preview],
+        origin: CGPoint,
+        excluding excludedIDs: Set<SweepNode.ID>,
+        into titleBands: inout [CGRect]
+    ) {
+        for tile in tiles {
+            let frame = SweepTileGeometry.visualFrame(of: tile.rect)
+                .offsetBy(dx: origin.x, dy: origin.y)
+            if !excludedIDs.contains(tile.id),
+               let titleBand = tooltipNeighborTitleBand(for: tile.node, in: frame) {
+                titleBands.append(titleBand)
+            }
+            guard let preview = previews[tile.id] else { continue }
+            appendTooltipTitleBands(
+                in: preview.tiles, previews: preview.nested,
+                origin: CGPoint(
+                    x: frame.minX + preview.rect.minX,
+                    y: frame.minY + preview.rect.minY),
+                excluding: excludedIDs, into: &titleBands)
+        }
+    }
+
+    private func tooltipNeighborTitleBand(for node: SweepNode, in frame: CGRect) -> CGRect? {
+        let showsBadge = frame.width >= 40 && frame.height >= 28
+        let reservesBadge: Bool
+        switch selectionState(for: node) {
+        case .selectable, .selected, .coveredByAncestor, .unavailable(.protected), .unavailable(.incomplete):
+            reservesBadge = true
+        case .removed, .limitReached, .unavailable(.aggregate), .unavailable(.preview):
+            reservesBadge = false
+        }
+        let label = SweepTileLabel.layout(
+            for: frame.size,
+            selectionMark: showsBadge && reservesBadge,
+            warningMark: showsBadge && node.safety == .resetsApplicationState,
+            name: SweepTileLabel.tileName(for: node), hasOwner: node.owner != nil)
+        guard label.content != .none else { return nil }
+
+        let prominence = SweepTileLabel.prominence(for: frame.size)
+        let fontSize: CGFloat
+        if label.content == .nameAndSize {
+            switch prominence {
+            case .standard: fontSize = 12
+            case .large: fontSize = 14
+            case .hero: fontSize = 17
+            }
+        } else {
+            fontSize = 11
+        }
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        let padding: CGFloat = prominence == .standard ? SweepTileLabel.padding : 10
+        let badgeOffset: CGFloat = label.clearance == .top ? SweepTileLabel.badgeHeight - 4 : 0
+        let minY = frame.minY + padding + badgeOffset
+        let height = min(max(0, frame.maxY - minY), lineHeight * 2)
+        guard height > 0 else { return nil }
+        return CGRect(x: frame.minX, y: minY, width: frame.width, height: height)
+    }
+
+    private func quickLookTarget(in snapshot: SweepMapSnapshot?) -> URL? {
+        guard let pointer,
+              pointer.source != .list,
+              pointer.source != .keyboard || mapFocused,
+              let snapshot,
+              let target = tooltipTarget(for: pointer, snapshot: snapshot),
+              target.node.kind != .aggregate
+        else { return nil }
+        return target.node.url
     }
 
     private func transition(in bounds: CGRect) -> AnyTransition {
@@ -354,7 +482,8 @@ struct SweepTreemapView: View {
             previews: renderedSnapshot.previews, level: level, size: bounds.size,
             model: model, pointer: pointer, keyboardFocused: mapFocused,
             isPreview: isPreview, isPreviewSnapshot: isPreviewSnapshot,
-            allowsNavigation: allowsNavigation, allowsSelection: allowsSelection, activate: activate)
+            allowsNavigation: allowsNavigation, allowsSelection: allowsSelection,
+            activate: activate, quickLook: { url in quickLookURL = url })
             .id(level.id)
             .transition(transition(in: bounds))
             .scaleEffect(initialScale, anchor: .center)
@@ -366,8 +495,10 @@ struct SweepTreemapView: View {
                    let target = tooltipTarget(for: pointer, snapshot: renderedSnapshot) {
                     SweepMapFloatingTooltip(
                         location: pointerLocation, pointer: pointer, node: target.node,
-                        color: target.color, targetFrame: target.frame, bounds: bounds,
-                        referenceAllocated: level.allocated,
+                        color: target.color, targetFrame: target.frame,
+                        titleBandFrame: target.titleBand, selectionMarkFrame: target.selectionMark,
+                        neighborTitleBands: tooltipNeighborTitleBands(for: pointer, in: renderedSnapshot),
+                        bounds: bounds, referenceAllocated: level.allocated,
                         selectionState: selectionState(for: target.node),
                         explanation: explanationPointer == pointer ? explanation : nil,
                         isPreview: target.isPreview)
@@ -497,34 +628,67 @@ private final class SweepMapPointerLocation: ObservableObject {
     @Published var value: CGPoint?
 }
 
+struct SweepQuickLookPreviewModifier: ViewModifier {
+    @Binding var activeURL: URL?
+    let targetURL: URL?
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if let targetURL {
+                    Button {
+                        activeURL = targetURL
+                    } label: {
+                        Text(String(localized: "快速查看"))
+                    }
+                    .keyboardShortcut("y", modifiers: .command)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                }
+            }
+            .quickLookPreview($activeURL)
+    }
+}
+
 private struct SweepMapFloatingTooltip: View {
     @ObservedObject var location: SweepMapPointerLocation
     let pointer: SweepMapPointer
     let node: SweepNode
     let color: Color
     let targetFrame: CGRect
+    let titleBandFrame: CGRect?
+    let selectionMarkFrame: CGRect?
+    let neighborTitleBands: [CGRect]
     let bounds: CGRect
     let referenceAllocated: Int64?
     let selectionState: SweepViewModel.NodeSelectionState
     let explanation: SweepSelectionExplanation?
     let isPreview: Bool
     var body: some View {
-        SweepMapTooltipLayout(pointer: pointer, location: location.value, targetFrame: targetFrame) {
+        SweepMapTooltipLayout(
+            pointer: pointer, location: location.value, targetFrame: targetFrame,
+            titleBandFrame: titleBandFrame, selectionMarkFrame: selectionMarkFrame,
+            neighborTitleBands: neighborTitleBands) {
             SweepMapTooltip(
                 node: node, color: color, referenceAllocated: referenceAllocated,
-                selectionState: selectionState, explanation: explanation, isPreview: isPreview)
+                selectionState: selectionState, explanation: explanation,
+                isPreview: isPreview, maximumHeight: max(0, bounds.height - 16))
                 .frame(width: max(0, min(280, bounds.width - 16)))
-                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
     }
 }
 
-/// Measures before placement, so the first rendered frame already flips a full-height tooltip.
+/// Measures before placement, so the first rendered frame already fits near the pointed tile.
 private struct SweepMapTooltipLayout: Layout {
     let pointer: SweepMapPointer
     let location: CGPoint?
     let targetFrame: CGRect
+    let titleBandFrame: CGRect?
+    let selectionMarkFrame: CGRect?
+    let neighborTitleBands: [CGRect]
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
@@ -533,26 +697,14 @@ private struct SweepMapTooltipLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let tooltip = subviews.first else { return }
         let width = max(0, min(280, bounds.width - 16))
-        let tooltipProposal = ProposedViewSize(width: width, height: nil)
+        let tooltipProposal = ProposedViewSize(width: width, height: max(0, bounds.height - 16))
         let size = tooltip.sizeThatFits(tooltipProposal)
-        let x: CGFloat
-        let y: CGFloat
-        if pointer.source == .pointer, let location {
-            x = location.x + 14 + size.width <= bounds.width - 8
-                ? location.x + 14 : location.x - 14 - size.width
-            y = location.y + 18 + size.height <= bounds.height - 8
-                ? location.y + 18 : location.y - 18 - size.height
-        } else {
-            x = targetFrame.maxX + 8 + size.width <= bounds.width - 8
-                ? targetFrame.maxX + 8 : targetFrame.minX - 8 - size.width
-            let centered = targetFrame.midY - size.height / 2
-            y = centered + size.height <= bounds.height - 8
-                ? centered : targetFrame.minY - 8 - size.height
-        }
-        let origin = CGPoint(
-            x: bounds.minX + min(max(8, x), max(8, bounds.width - size.width - 8)),
-            y: bounds.minY + min(max(8, y), max(8, bounds.height - size.height - 8)))
-        tooltip.place(at: origin, anchor: .topLeading, proposal: tooltipProposal)
+        let placement = SweepMapTooltipPlacement.frame(
+            tooltipSize: size, mapBounds: bounds, targetFrame: targetFrame,
+            location: pointer.source == .pointer ? location : nil,
+            titleBand: titleBandFrame, selectionMark: selectionMarkFrame,
+            neighborTitleBands: neighborTitleBands)
+        tooltip.place(at: placement.origin, anchor: .topLeading, proposal: tooltipProposal)
     }
 }
 
@@ -615,6 +767,7 @@ private struct SweepTreemapLevel: View {
     let allowsNavigation: Bool
     let allowsSelection: Bool
     let activate: (SweepNode) -> Void
+    let quickLook: (URL) -> Void
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -625,7 +778,7 @@ private struct SweepTreemapLevel: View {
                     keyboardFocused: keyboardFocused, isPreview: isPreview,
                     isPreviewSnapshot: isPreviewSnapshot,
                     allowsNavigation: allowsNavigation, allowsSelection: allowsSelection,
-                    activate: activate)
+                    activate: activate, quickLook: quickLook)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -645,6 +798,7 @@ private struct SweepTreemapAnimatedTile: View {
     let allowsNavigation: Bool
     let allowsSelection: Bool
     let activate: (SweepNode) -> Void
+    let quickLook: (URL) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -654,7 +808,7 @@ private struct SweepTreemapAnimatedTile: View {
             preview: preview, model: model, pointer: pointer,
             keyboardFocused: keyboardFocused, isPreview: isPreview,
             allowsNavigation: allowsNavigation, allowsSelection: allowsSelection,
-            activate: activate)
+            activate: activate, quickLook: quickLook)
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY)
             .animation(
@@ -678,6 +832,7 @@ private struct SweepTreemapTile: View {
     let allowsNavigation: Bool
     let allowsSelection: Bool
     let activate: (SweepNode) -> Void
+    let quickLook: (URL) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -688,6 +843,9 @@ private struct SweepTreemapTile: View {
     private var sizeLabel: SweepSizeLabel { SweepFormat.size(node.usage, isComplete: node.isComplete) }
     private var isPointed: Bool { pointer?.highlights(node.id) == true }
     private var pointedChild: SweepNode.ID? { isPointed ? pointer?.child : nil }
+    private var hasKeyboardFocus: Bool {
+        isPointed && pointer?.source == .keyboard && keyboardFocused
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -717,6 +875,15 @@ private struct SweepTreemapTile: View {
                         compact: size.width < 49)
                         .padding(size.width < 49 ? 1 : 5)
                         .accessibilityHidden(true)
+                }
+            }
+        }
+        .contextMenu {
+            if node.kind != .aggregate, let url = node.url {
+                Button {
+                    quickLook(url)
+                } label: {
+                    Label(String(localized: "快速查看"), systemImage: "eye")
                 }
             }
         }
@@ -772,11 +939,6 @@ private struct SweepTreemapTile: View {
             }
         }
         .clipShape(shape)
-.overlay {
-            if isSelected {
-                shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.14 : 0.06))
-            }
-        }
         .overlay {
             if case .aggregate = node.kind {
                 shape.inset(by: 1).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
@@ -789,18 +951,29 @@ private struct SweepTreemapTile: View {
             }
         }
         .overlay {
-            if isPointed, pointer?.source == .keyboard, keyboardFocused {
-                shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
+            if isPointed, (pointer?.source != .keyboard || !keyboardFocused),
+               (pointedChild == nil || node.kind == .aggregate) {
+                shape.inset(by: isSelected ? 3 : 0).strokeBorder(
+                    DesignTokens.Colors.textPrimary.opacity(contrast == .increased ? 0.90 : 0.62),
+                    lineWidth: 1)
                     .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
-            } else if isSelected {
-                shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
+            }
+        }
+        .overlay {
+            if isSelected {
+                shape.inset(by: hasKeyboardFocus ? DesignTokens.Focus.ringWidth + 2 : 0)
+                    .strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
                     .transition(SweepMapMotion.selectionMarkTransition(reduceMotion: reduceMotion))
-            } else if isPointed, pointedChild == nil || node.kind == .aggregate {
-                shape.strokeBorder(strokeColor, lineWidth: 1.5)
+            }
+        }
+        .overlay {
+            if hasKeyboardFocus {
+                shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
                     .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
             }
         }
         .contentShape(shape)
+        .animation(SweepMapMotion.hoverAnimation(reduceMotion: reduceMotion), value: isPointed)
     }
 
     private var strokeColor: Color {
@@ -1123,14 +1296,10 @@ private struct SweepTreemapPreview: View {
                 let state = selectionState(for: tile.node)
                 let selected = state == .selected
                 let covered = state == .coveredByAncestor
+                let isHovered = pointedChild == tile.id
                 ZStack(alignment: .topLeading) {
                     shape.fill(DesignTokens.Colors.surface)
                     shape.fill(fill(for: tile.node, index: entry.offset))
-                    if selected {
-                        shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.14 : 0.06))
-                    } else if covered {
-                        shape.fill(DesignTokens.Colors.accentFill.opacity(contrast == .increased ? 0.18 : 0.10))
-                    }
                     if tile.node.safety == .protectedReadOnly, !SweepMapPalette.isNeutral(tile.node) {
                         SweepHatch().stroke(
                             DesignTokens.Colors.surface.opacity(SweepMapTone.hatch(colorScheme, contrast: contrast)),
@@ -1179,6 +1348,14 @@ private struct SweepTreemapPreview: View {
                     }
                 }
                 .overlay {
+                    if isHovered {
+                        shape.inset(by: selected || covered ? 3 : 0).strokeBorder(
+                            DesignTokens.Colors.textPrimary.opacity(contrast == .increased ? 0.90 : 0.62),
+                            lineWidth: 1)
+                            .transition(SweepMapMotion.hoverTransition(reduceMotion: reduceMotion))
+                    }
+                }
+                .overlay {
                     if selected {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: 2)
                     } else if covered {
@@ -1187,6 +1364,7 @@ private struct SweepTreemapPreview: View {
                 }
                 .frame(width: tileSize.width, height: tileSize.height)
                 .position(x: tile.rect.midX, y: tile.rect.midY)
+                .animation(SweepMapMotion.hoverAnimation(reduceMotion: reduceMotion), value: isHovered)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)

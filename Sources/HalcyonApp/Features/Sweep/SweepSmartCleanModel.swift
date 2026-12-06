@@ -46,6 +46,7 @@ extension SweepFeaturesModel {
                     home: home,
                     now: now,
                     fileDates: { url in Self.modificationDate(at: url) },
+                    isDataless: { url in Self.datalessStatus(at: url) },
                     isCancelled: { Task.isCancelled })
             }
             let suggestions = await withTaskCancellationHandler {
@@ -142,5 +143,15 @@ extension SweepFeaturesModel {
         return Date(
             timeIntervalSince1970: TimeInterval(information.st_mtimespec.tv_sec)
                 + TimeInterval(information.st_mtimespec.tv_nsec) / 1_000_000_000)
+    }
+
+    nonisolated private static func datalessStatus(at url: URL) -> Bool? {
+        var information = stat()
+        let status = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return lstat(path, &information)
+        }
+        guard status == 0 else { return nil }
+        return UInt32(information.st_flags) & UInt32(SF_DATALESS) != 0
     }
 }

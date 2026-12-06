@@ -162,7 +162,6 @@ private struct SweepServiceState {
     var operationID: UUID?
     var confirmation: SweepConfirmationState?
     var undoRecords: [UUID: SweepUndoRecordSet] = [:]
-    var undoOrder: [UUID] = []
 }
 
 private final class SweepLockedState: @unchecked Sendable {
@@ -202,7 +201,6 @@ private final class SweepScanHandle: @unchecked Sendable {
 package final class LiveSweepService: SweepService, @unchecked Sendable {
     private static let maximumSelectionCount = 1_024
     private static let confirmationLifetime = Duration.seconds(60)
-    private static let maximumUndoReceipts = 8
 
     package var availability: ModuleBackendAvailability { .ready }
     package var supportsScanIndex: Bool { indexStore != nil }
@@ -536,18 +534,20 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             do {
                 outcomes = try await actions.deleteImmediately(directPlan, cancellationCheck, report)
             } catch {
-                let outcome: SweepDirectDeletionOutcome
+                let outcome: SweepItemOutcome
                 if error is CancellationError {
                     outcome = .notStarted
                 } else {
                     outcome = .failed(error as? SweepFailure ?? Self.failure(for: error))
                 }
-                let items = candidates.map { SweepBatchItemResult(url: $0.url, outcome: Self.directOutcome(outcome)) }
+                let items = candidates.map { SweepBatchItemResult(url: $0.url, outcome: outcome) }
                 report(candidates.count)
                 return SweepBatchResult(items: items, undoReceipt: nil)
             }
             let items = zip(candidates, outcomes).map {
-                SweepBatchItemResult(url: $0.url, outcome: Self.directOutcome($1))
+                let mapped = Self.directOutcome($1)
+                return SweepBatchItemResult(
+                    url: $0.url, outcome: mapped.outcome, partialDeletedCount: mapped.partialDeletedCount)
             }
             return SweepBatchResult(items: items, undoReceipt: nil)
         }
@@ -587,15 +587,19 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
             report(index + 1)
         }
 
-        let receipt = trashed.isEmpty ? nil : storeUndoRecords(trashed, scope: scope)
+        let didTrashAnything = outcomes.contains { $0.outcome == .trashed }
+        let receipt = didTrashAnything ? storeUndoRecords(trashed, scope: scope) : nil
         return SweepBatchResult(items: outcomes, undoReceipt: receipt)
     }
 
-    private static func directOutcome(_ outcome: SweepDirectDeletionOutcome) -> SweepItemOutcome {
+    private static func directOutcome(
+        _ outcome: SweepDirectDeletionOutcome
+    ) -> (outcome: SweepItemOutcome, partialDeletedCount: Int?) {
         switch outcome {
-        case .deleted: .deleted
-        case .failed(let failure): .failed(failure)
-        case .notStarted: .notStarted
+        case .deleted: (.deleted, nil)
+        case .failed(let failure): (.failed(failure), nil)
+        case .partialFailure(let deletedCount, let failure): (.failed(failure), deletedCount)
+        case .notStarted: (.notStarted, nil)
         }
     }
 
@@ -628,6 +632,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
                     cancellationReached = true
                     outcome = .notStarted
                 } catch let failure as SweepFailure {
+                    if failure == .trashItemGone { pending.removeValue(forKey: url) }
                     outcome = .failed(failure)
                 } catch {
                     outcome = .failed(Self.failure(for: error))
@@ -643,25 +648,19 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         return SweepBatchResult(items: outcomes, undoReceipt: remainingReceipt)
     }
 
-    private func storeUndoRecords(_ records: [URL: SweepTrashRecord], scope: SweepScope?) -> SweepUndoReceipt {
+    private func storeUndoRecords(_ records: [URL: SweepTrashRecord], scope: SweepScope?) -> SweepUndoReceipt? {
         let id = UUID()
         let saved = SweepUndoRecordSet(scopedFolder: Self.folderURL(in: scope), records: records)
         state.withLock { current in
-            current.undoRecords[id] = saved
-            current.undoOrder.append(id)
-            while current.undoOrder.count > Self.maximumUndoReceipts {
-                let expired = current.undoOrder.removeFirst()
-                current.undoRecords.removeValue(forKey: expired)
-            }
+            current.undoRecords = records.isEmpty ? [:] : [id: saved]
         }
-        return SweepUndoReceipt(id: id)
+        return records.isEmpty ? nil : SweepUndoReceipt(id: id)
     }
 
     private func updateUndoRecords(id: UUID, pending: [URL: SweepTrashRecord]) -> SweepUndoReceipt? {
         state.withLock { current in
             guard !pending.isEmpty else {
                 current.undoRecords.removeValue(forKey: id)
-                current.undoOrder.removeAll { $0 == id }
                 return nil
             }
             guard let saved = current.undoRecords[id] else { return nil }

@@ -14,7 +14,8 @@ import Testing
 
         let candidate = try SweepCandidate.duplicate(file, scanRoot: fixture.root)
 
-        #expect(candidate.url == url)
+        #expect(candidate.url == URL(
+            fileURLWithPath: sweepDuplicateStableRootPath(for: fixture.root) + "/candidate.bin"))
         #expect(candidate.identity.isRegular)
         #expect(candidate.identity.device == file.device)
         #expect(candidate.identity.inode == file.inode)
@@ -86,7 +87,8 @@ import Testing
             device: original.device, inode: original.inode,
             modified: original.modified.addingTimeInterval(0.000_002))
 
-        #expect(try SweepCandidate.duplicate(nearby, scanRoot: fixture.root).url == url)
+        #expect(try SweepCandidate.duplicate(nearby, scanRoot: fixture.root).url == URL(
+            fileURLWithPath: sweepDuplicateStableRootPath(for: fixture.root) + "/candidate.bin"))
         #expect(throws: SweepFailure.changedSinceScan) {
             try SweepCandidate.duplicate(later, scanRoot: fixture.root)
         }

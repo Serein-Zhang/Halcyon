@@ -23,6 +23,83 @@ import Testing
         #expect(groups.contains { $0.unknownCount > 0 && $0.isLowerBound })
     }
 
+    @Test @MainActor func precomputedGroupMetadataMatchesPerNodeReference() async throws {
+        let owner = SweepOwner(identifier: "com.example.app", name: "Example")
+        func item(_ path: String, name: String, safety: SweepSafety = .safe, allocated: Int64) -> SweepNode {
+            SweepNode(
+                id: .item(URL(fileURLWithPath: path)), name: name, kind: .file,
+                usage: SweepUsage(allocated: allocated, logical: allocated), isComplete: true,
+                itemCount: 1, children: [], owner: owner, category: .applicationData, safety: safety)
+        }
+        let rootURL = URL(fileURLWithPath: "/fixture", isDirectory: true)
+        let nodes = [
+            item("/fixture/a/Report", name: "Report", allocated: 30),
+            item("/fixture/b/Report", name: "Report", allocated: 20),
+            item("/fixture/c/report", name: "report", allocated: 10),
+            item("/fixture/d/Locked", name: "Locked", safety: .protectedReadOnly, allocated: 5)
+        ]
+        let root = SweepNode(
+            id: .item(rootURL), name: "fixture", kind: .folder, usage: nil, children: nodes)
+        let result = SweepGrouping.compute(root: root, mode: .category)
+        let group = try #require(result.groups.first { $0.category == .applicationData })
+        #expect(group.duplicateNames == ["Report"])
+        #expect(result.groupIDs == result.groups.map(\.id))
+
+        let scanResult = SweepScanResult(id: UUID(), root: root, coverage: SweepScanCoverage())
+        let service = FakeSweepService()
+        service.scanEvents = [.finished(scanResult)]
+        let model = SweepViewModel()
+        await model.start(.startupVolume, service: service).value
+        let cached = SweepGroupRowSelectionSummaryCache(group: group, model: model)
+
+        func expectMatchesPerNodeReference() {
+            let hasBasketItems = !model.selectedPaths.isEmpty
+            var hasSelectable = false
+            var hasSelected = false
+            var firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+            for node in group.nodes {
+                let state = model.selectionState(for: node)
+                switch state {
+                case .selectable:
+                    hasSelectable = true
+                    if hasSelected || !hasBasketItems {
+                        #expect(cached.summary.hasSelectable)
+                        #expect(cached.summary.hasSelected == hasSelected)
+                        #expect(cached.summary.firstUnavailable?.node.id == nil)
+                        #expect(cached.summary.firstUnavailable?.state == nil)
+                        return
+                    }
+                case .selected:
+                    hasSelected = true
+                    if hasSelectable {
+                        #expect(cached.summary.hasSelectable)
+                        #expect(cached.summary.hasSelected)
+                        #expect(cached.summary.firstUnavailable?.node.id == nil)
+                        #expect(cached.summary.firstUnavailable?.state == nil)
+                        return
+                    }
+                case .coveredByAncestor, .removed, .limitReached, .unavailable:
+                    if firstUnavailable == nil { firstUnavailable = (node, state) }
+                }
+            }
+            #expect(cached.summary.hasSelectable == hasSelectable)
+            #expect(cached.summary.hasSelected == hasSelected)
+            #expect(cached.summary.firstUnavailable?.node.id == firstUnavailable?.node.id)
+            #expect(cached.summary.firstUnavailable?.state == firstUnavailable?.state)
+        }
+
+        expectMatchesPerNodeReference()
+        let selectable = group.nodes.filter { model.selectionState(for: $0) == .selectable }
+        model.setSelected(true, nodes: selectable)
+        cached.refresh(group: group, model: model)
+        expectMatchesPerNodeReference()
+        if let first = selectable.first {
+            model.setSelected(false, node: first)
+            cached.refresh(group: group, model: model)
+            expectMatchesPerNodeReference()
+        }
+    }
+
     @Test func locationHintsAndGroupingDeduplicateByURLWithoutCollapsingNames() throws {
         let systemURL = URL(fileURLWithPath: "/Library/Application Support", isDirectory: true)
         let userURL = FileManager.default.homeDirectoryForCurrentUser

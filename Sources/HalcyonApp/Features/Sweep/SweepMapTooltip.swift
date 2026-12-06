@@ -10,6 +10,7 @@ struct SweepMapTooltip: View {
     let selectionState: SweepViewModel.NodeSelectionState
     var explanation: SweepSelectionExplanation?
     var isPreview = false
+    var maximumHeight: CGFloat? = nil
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var reason: SweepSelectionExplanation? {
@@ -19,60 +20,77 @@ struct SweepMapTooltip: View {
         contrast == .increased ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            header
-            readout
+    private enum DetailLevel {
+        case full, reduced, compact
+    }
 
-            if let url = node.url {
-                HStack(spacing: DesignTokens.Spacing.x1) {
-                    if let scope = node.locationScopeLabel {
-                        Text(scope)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(secondary)
-                            .padding(.horizontal, DesignTokens.Spacing.x1)
-                            .padding(.vertical, 2)
-                            .background(DesignTokens.Colors.hoverFill, in: Capsule())
+    var body: some View {
+        ViewThatFits(in: [.horizontal, .vertical]) {
+            content(.full)
+            content(.reduced)
+            content(.compact)
+            Color.clear.frame(width: 0, height: 0)
+        }
+        .frame(maxWidth: 280, maxHeight: maximumHeight, alignment: .topLeading)
+    }
+
+    private func content(_ level: DetailLevel) -> some View {
+        VStack(alignment: .leading, spacing: level == .compact ? DesignTokens.Spacing.x1 : DesignTokens.Spacing.x2) {
+            header(showAggregateDetails: level != .compact)
+            readout(showBar: level != .compact)
+            status
+
+            if level == .full {
+                if let url = node.url {
+                    HStack(spacing: DesignTokens.Spacing.x1) {
+                        if let scope = node.locationScopeLabel {
+                            Text(scope)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(secondary)
+                                .padding(.horizontal, DesignTokens.Spacing.x1)
+                                .padding(.vertical, 2)
+                                .background(DesignTokens.Colors.hoverFill, in: Capsule())
+                        }
+                        Text(SweepFormat.displayPath(url))
+                            .font(.system(size: DesignTokens.TypeSize.metadata, weight: .regular))
+                            .foregroundStyle(tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Text(SweepFormat.displayPath(url))
-                        .font(.system(size: DesignTokens.TypeSize.metadata, weight: .regular))
-                        .foregroundStyle(tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if node.owner != nil || node.category != .other {
+                    properties
                 }
             }
 
-            properties
-
-            if let reason {
-                Text(reason.detail)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if node.safety == .resetsApplicationState {
-                Text(String(localized: "删除后相关应用可能丢失本地设置或缓存。"))
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if level != .compact {
+                if let reason {
+                    Text(reason.detail)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if node.safety == .resetsApplicationState {
+                    Text(String(localized: "删除后相关应用可能丢失本地设置或缓存。"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
-            if reason == nil, node.isTrashOnly {
-                attributeRow(
-                    symbol: "trash",
-                    text: String(localized: "只能移入废纸篓，不能直接删除"))
+            if level == .full {
+                hintSection
             }
-
-            hintSection
         }
-        .padding(DesignTokens.Spacing.x3)
+        .padding(level == .compact ? DesignTokens.Spacing.x2 : DesignTokens.Spacing.x3)
         .frame(maxWidth: 280, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(DesignTokens.Colors.floatingSurface, in: shape)
         .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
         .shadow(color: DesignTokens.Colors.floatingShadow, radius: 12, x: 0, y: 5)
     }
 
-    private var header: some View {
+    private func header(showAggregateDetails: Bool) -> some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
             Circle()
                 .fill(color)
@@ -85,7 +103,7 @@ struct SweepMapTooltip: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
-                if let aggregateContentsDescription = node.aggregateContentsDescription {
+                if showAggregateDetails, let aggregateContentsDescription = node.aggregateContentsDescription {
                     Text(aggregateContentsDescription)
                         .font(DesignTokens.TypeSize.metadataFont)
                         .foregroundStyle(secondary)
@@ -95,7 +113,7 @@ struct SweepMapTooltip: View {
         }
     }
 
-    private var readout: some View {
+    private func readout(showBar: Bool) -> some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
@@ -112,7 +130,9 @@ struct SweepMapTooltip: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            shareBar
+            if showBar {
+                shareBar
+            }
         }
     }
 
@@ -135,6 +155,37 @@ struct SweepMapTooltip: View {
         }
     }
 
+    private var status: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            if node.kind != .aggregate, reason == nil || node.safety != .safe {
+                statusRow(symbol: node.safety.symbol, text: node.safety.title)
+            }
+            if let reason {
+                statusRow(symbol: reason.symbol, text: reason.title)
+            }
+            if selectionState == .selected {
+                attributeRow(symbol: "checkmark.circle.fill", text: String(localized: "已选"))
+            }
+            if node.isTrashOnly {
+                attributeRow(
+                    symbol: "trash",
+                    text: String(localized: "只能移入废纸篓，不能直接删除"))
+            }
+        }
+    }
+
+    private func statusRow(symbol: String, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+            Image(systemName: symbol)
+                .font(.system(size: DesignTokens.TypeSize.metadata, weight: .semibold))
+                .foregroundStyle(statusTint)
+            Text(text)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var properties: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             if let owner = node.owner {
@@ -142,16 +193,6 @@ struct SweepMapTooltip: View {
             }
             if node.category != .other {
                 attributeRow(symbol: node.category.symbol, text: node.category.title)
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
-                Image(systemName: reason?.symbol ?? node.safety.symbol)
-                    .font(.system(size: DesignTokens.TypeSize.metadata, weight: .semibold))
-                    .foregroundStyle(statusTint)
-                Text(reason?.title ?? node.safety.title)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

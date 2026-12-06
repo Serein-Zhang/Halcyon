@@ -195,6 +195,140 @@ enum SweepMapHitTest {
         return SweepMapPointer(node: tile.id, child: child, source: .pointer)
     }
 }
+/// Pure placement for the floating description: keep the pointed tile's title and mark clear,
+/// then prefer positions that cover less of the neighboring tile titles.
+enum SweepMapTooltipPlacement {
+    private enum Direction: CaseIterable {
+        case down, up, right, left
+    }
+
+    static func frame(
+        tooltipSize: CGSize,
+        mapBounds: CGRect,
+        targetFrame: CGRect,
+        location: CGPoint?,
+        titleBand: CGRect? = nil,
+        selectionMark: CGRect? = nil,
+        neighborTitleBands: [CGRect] = []
+    ) -> CGRect {
+        let margin: CGFloat = 8
+        let gap: CGFloat = 8
+        let safeBounds = CGRect(
+            x: mapBounds.minX + min(margin, mapBounds.width / 2),
+            y: mapBounds.minY + min(margin, mapBounds.height / 2),
+            width: max(0, mapBounds.width - margin * 2),
+            height: max(0, mapBounds.height - margin * 2))
+        let size = CGSize(
+            width: min(max(0, tooltipSize.width), safeBounds.width),
+            height: min(max(0, tooltipSize.height), safeBounds.height))
+        let priorityBlockers = [titleBand, selectionMark].compactMap { frame -> CGRect? in
+            guard let frame, !frame.isNull, !frame.isEmpty else { return nil }
+            return frame
+        }
+        let neighborTitleBands = neighborTitleBands.filter { !$0.isNull && !$0.isEmpty }
+        let centeredX = targetFrame.midX - size.width / 2
+        let down: CGRect
+        let up: CGRect
+        let right: CGRect
+        let left: CGRect
+        if let location {
+            down = CGRect(x: location.x + 14, y: location.y + 18, width: size.width, height: size.height)
+            up = CGRect(x: location.x + 14, y: location.y - size.height - 14, width: size.width, height: size.height)
+            right = CGRect(x: location.x + 18, y: location.y - size.height / 2, width: size.width, height: size.height)
+            left = CGRect(x: location.x - size.width - 18, y: location.y - size.height / 2, width: size.width, height: size.height)
+        } else {
+            down = CGRect(
+                x: centeredX, y: (titleBand?.maxY ?? targetFrame.minY) + gap,
+                width: size.width, height: size.height)
+            up = CGRect(
+                x: centeredX, y: targetFrame.minY - size.height - gap,
+                width: size.width, height: size.height)
+            right = CGRect(
+                x: targetFrame.maxX + gap, y: targetFrame.midY - size.height / 2,
+                width: size.width, height: size.height)
+            left = CGRect(
+                x: targetFrame.minX - size.width - gap, y: targetFrame.midY - size.height / 2,
+                width: size.width, height: size.height)
+        }
+        let candidates = [down, up, right, left]
+        let exact = candidates.filter { safeBounds.contains($0) }
+        let targetClear = exact.filter { overlapArea($0, priorityBlockers) == 0 }
+        if let best = leastObscuring(targetClear, titleBands: neighborTitleBands) {
+            return best
+        }
+
+        let boundedCandidates = candidates.map { clamp($0, to: safeBounds) }
+        var fallback = boundedCandidates
+        let allBlockers = priorityBlockers
+        for candidate in boundedCandidates {
+            for blocker in allBlockers where candidate.intersects(blocker) {
+                for direction in Direction.allCases {
+                    fallback.append(clamp(
+                        shifting(candidate, around: blocker, toward: direction, gap: gap),
+                        to: safeBounds))
+                }
+            }
+        }
+        return leastObscuring(
+            fallback, titleBands: neighborTitleBands, priorityBlockers: priorityBlockers)
+            ?? clamp(down, to: safeBounds)
+    }
+
+    private static func leastObscuring(
+        _ candidates: [CGRect],
+        titleBands: [CGRect],
+        priorityBlockers: [CGRect] = []
+    ) -> CGRect? {
+        var best: CGRect?
+        var bestPriorityOverlap = CGFloat.infinity
+        var bestTitleOverlap = CGFloat.infinity
+        for candidate in candidates {
+            let priorityOverlap = overlapArea(candidate, priorityBlockers)
+            let titleOverlap = overlapArea(candidate, titleBands)
+            if priorityOverlap < bestPriorityOverlap
+                || (priorityOverlap == bestPriorityOverlap && titleOverlap < bestTitleOverlap) {
+                best = candidate
+                bestPriorityOverlap = priorityOverlap
+                bestTitleOverlap = titleOverlap
+            }
+        }
+        return best
+    }
+
+    private static func overlapArea(_ frame: CGRect, _ blockers: [CGRect]) -> CGFloat {
+        blockers.reduce(0) { total, blocker in
+            let intersection = frame.intersection(blocker)
+            return total + (intersection.isNull ? 0 : intersection.width * intersection.height)
+        }
+    }
+
+    private static func clamp(_ frame: CGRect, to bounds: CGRect) -> CGRect {
+        let size = CGSize(
+            width: min(max(0, frame.width), bounds.width),
+            height: min(max(0, frame.height), bounds.height))
+        return CGRect(
+            x: min(max(bounds.minX, frame.minX), bounds.maxX - size.width),
+            y: min(max(bounds.minY, frame.minY), bounds.maxY - size.height),
+            width: size.width, height: size.height)
+    }
+
+    private static func shifting(
+        _ frame: CGRect, around blocker: CGRect, toward direction: Direction, gap: CGFloat
+    ) -> CGRect {
+        switch direction {
+        case .down:
+            frame.offsetBy(dx: 0, dy: blocker.maxY + gap - frame.minY)
+        case .up:
+            frame.offsetBy(dx: 0, dy: blocker.minY - gap - frame.maxY)
+        case .right:
+            frame.offsetBy(dx: blocker.maxX + gap - frame.minX, dy: 0)
+        case .left:
+            frame.offsetBy(dx: blocker.minX - gap - frame.maxX, dy: 0)
+        }
+    }
+}
+
+
 
 
 
@@ -307,7 +441,7 @@ enum SweepMapCompaction {
                 return sum.overflow ? .max : sum.partialValue
             },
             directItemCount: directItemCount,
-            children: members, category: .other, safety: .protectedReadOnly)
+            children: members, category: .other, safety: .safe)
         let drawn = Array(measured[..<foldStart]) + [rest]
         return SweepLevelLayout(mapItems: drawn.sorted(by: isLarger), folded: folded, undrawn: undrawn)
     }

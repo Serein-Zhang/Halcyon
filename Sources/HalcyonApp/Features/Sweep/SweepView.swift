@@ -1,3 +1,4 @@
+import Foundation
 import HalcyonCore
 import HalcyonUI
 import SwiftUI
@@ -53,15 +54,14 @@ struct SweepView: View {
                 actions: { pageActions }
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
+                    folderErrorBanner
                     pageContent
                 }
             }
         }
         .background(DesignTokens.Colors.canvas)
         .safeAreaInset(edge: .bottom) {
-            if model.scanResult != nil || model.isOperating || model.actionError != nil {
-                SweepBasketBar(model: model, service: service)
-            }
+            bottomBar
         }
         .onAppear {
             availability = service.availability
@@ -85,6 +85,9 @@ struct SweepView: View {
                 folder = url
                 folderError = nil
             case .failure(let error):
+                if error is CancellationError || (error as NSError).code == NSUserCancelledError {
+                    return
+                }
                 folderError = error.localizedDescription
             }
         }
@@ -116,6 +119,12 @@ struct SweepView: View {
                 title: Text(message.title),
                 message: message.detail.map(Text.init),
                 dismissButton: .default(Text(String(localized: "好"))))
+        }
+    }
+    @ViewBuilder
+    private var folderErrorBanner: some View {
+        if let folderError {
+            SweepNoticeBanner(message: folderError) { self.folderError = nil }
         }
     }
 
@@ -213,7 +222,7 @@ struct SweepView: View {
         case .idle:
             SweepIdleScopeCard(
                 target: target, folder: folder,
-                availability: capability, folderError: folderError)
+                availability: capability)
         case .scanning:
             SweepScanProgressPanel(
                 items: model.scanProgress?.items,
@@ -227,7 +236,11 @@ struct SweepView: View {
         case .cancelled:
             SweepCancelledCard(canRetry: canBeginScan, onRetry: startScan)
         case .failed(let message):
-            SweepFailureCard(message: message, canRetry: canBeginScan, onRetry: startScan)
+            SweepFailureCard(
+                message: message,
+                canRetry: canBeginScan,
+                showsPermissionGuide: message == SweepFailure.permissionDenied.userMessage,
+                onRetry: startScan)
         case .finished(let result):
             SweepOverviewCard(
                 result: result,
@@ -280,13 +293,33 @@ struct SweepView: View {
                 .transition(.opacity)
         case .smartClean:
             if case .finished(let result) = model.phase {
-                SweepSmartCleanWorkspace(model: model, result: result)
+                SweepSmartCleanWorkspace(model: model, result: result) {
+                    model.workspace = .browse
+                }
                     .transition(.opacity)
             }
         case .duplicates:
             if case .finished(let result) = model.phase {
                 SweepDuplicatesWorkspace(model: model, result: result)
                     .transition(.opacity)
+            }
+        }
+    }
+
+    /// 浏览用选择篮；智能清理与重复内容各用自己的操作条，清理进行中或出错时仍由选择篮报告进度与错误。
+    @ViewBuilder
+    private var bottomBar: some View {
+        let hasResult = model.scanResult != nil
+        if model.isOperating || model.actionError != nil {
+            SweepBasketBar(model: model, service: service)
+        } else if hasResult {
+            switch activeWorkspace {
+            case .browse:
+                SweepBasketBar(model: model, service: service)
+            case .smartClean:
+                SweepSmartCleanActionBar(model: model, features: model.features, service: service)
+            case .duplicates:
+                SweepDuplicatesActionBar(model: model)
             }
         }
     }
@@ -303,14 +336,15 @@ struct SweepView: View {
     }
 
     private func startScan() {
-        folderError = nil
         availability = service.availability
         guard service.availability == .ready, model.canStartScan else { return }
         switch target {
         case .startupVolume:
+            folderError = nil
             model.start(.startupVolume, service: service)
         case .folder:
             guard let folder else { return }
+            folderError = nil
             model.start(.folder(folder), service: service)
         }
     }
@@ -328,6 +362,37 @@ struct SweepView: View {
                 indexMessage = IndexMessage(
                     title: String(localized: "未能清除本地索引"),
                     detail: (error as? SweepFailure)?.userMessage ?? error.localizedDescription)
+            }
+        }
+    }
+}
+
+/// 页面级注意条：标题区下方，写一句结果与原因，可关闭。
+struct SweepNoticeBanner: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        DesignCard(hoverable: false) {
+            HStack(alignment: .top, spacing: DesignTokens.Spacing.x3) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(DesignTokens.Colors.statusAttention)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "关闭提示"))
             }
         }
     }

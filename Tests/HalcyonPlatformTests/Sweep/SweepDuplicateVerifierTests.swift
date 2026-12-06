@@ -58,6 +58,28 @@ import Testing
         #expect(result?.isEmpty == true)
     }
 
+    @Test func rejectsWholeGroupWhenKeeperWasReplacedWithFIFO() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let contents = [UInt8](repeating: 0x58, count: 128)
+        let keeper = try makeFile("keeper", bytes: contents, in: root)
+        let candidate = try makeFile("candidate", bytes: contents, in: root)
+        let groupID = try duplicateID([keeper, candidate])
+        try FileManager.default.removeItem(at: keeper.url)
+        let status = keeper.url.path.withCString { Darwin.mkfifo($0, 0o600) }
+        guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+        let plan = [(groupID: groupID, keeper: keeper, files: [candidate])]
+        let keeperResult = SweepDuplicateVerifier.verifyKeepers(
+            plan, options: options(), isCancelled: { false })
+        #expect(keeperResult?.isEmpty == true)
+
+        let result = SweepDuplicateVerifier.verify(
+            plan, options: options(), isCancelled: { false })
+        #expect(result?.isEmpty == true)
+    }
+
     @Test func rejectsWholeGroupWhenKeeperWasSameSizeModifiedInPlace() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

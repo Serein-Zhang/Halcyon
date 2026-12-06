@@ -51,6 +51,7 @@ package struct SweepDirectDeletionPlan: Sendable {
 package enum SweepDirectDeletionOutcome: Equatable, Sendable {
     case deleted
     case failed(SweepFailure)
+    case partialFailure(deletedCount: Int, failure: SweepFailure)
     case notStarted
 }
 
@@ -76,12 +77,32 @@ package struct SweepFileActions: Sendable {
         let directory: Int32?
     }
 
+    private struct ManifestLeaf: Sendable {
+        let name: String
+        let original: SweepIdentity
+        let expected: SweepIdentity
+    }
+
+    // Only isCancelled crosses threads, and only within withUnsafeCurrentTask's
+    // synchronous lifetime. Swift exposes that property for cross-task access.
+    private struct SynchronousTaskCancellation: @unchecked Sendable {
+        let task: UnsafeCurrentTask?
+        var isCancelled: Bool { task?.isCancelled == true }
+    }
+
+    private struct ParallelRemovalOutcome: Sendable {
+        var nextIndex = 0
+        var deletedCount = 0
+        var failure: (any Error)?
+    }
+
     private struct DirectoryFrame {
         let descriptor: Int32
         let name: String
         let identity: SweepIdentity
         let policyURL: URL
         let ownsDescriptor: Bool
+        var pendingLeaves: [ManifestLeaf] = []
     }
 
     private struct DeletionTotals: Sendable {
@@ -406,11 +427,14 @@ package struct SweepFileActions: Sendable {
         defer { close(source.descriptor) }
         let destination = try openParent(record.originalURL)
         defer { close(destination.descriptor) }
-        guard !source.volume.readOnly, !destination.volume.readOnly,
-              Self.sameFileSystem(source.volume.fsid, destination.volume.fsid)
-        else { throw SweepFailure.protectedLocation }
+        guard !source.volume.readOnly, !destination.volume.readOnly else {
+            throw SweepFailure.fileSystem(code: EROFS)
+        }
+        guard Self.sameFileSystem(source.volume.fsid, destination.volume.fsid) else {
+            throw SweepFailure.protectedLocation
+        }
 
-        let current = try readIdentity(source.descriptor, sourceName)
+        let current = try readUndoSourceIdentity(source.descriptor, sourceName)
         guard current.sameContents(as: record.identity), !current.isRestricted,
               current.device == source.identity.device, current.device == destination.identity.device
         else { throw SweepFailure.undoUnavailable }
@@ -427,7 +451,9 @@ package struct SweepFileActions: Sendable {
         try verifyParent(of: record.originalURL, identity: destination.identity, volume: destination.volume)
         try requireAbsent(destination.descriptor, destinationName)
         try checkCancellation()
-        guard try readIdentity(source.descriptor, sourceName) == current else { throw SweepFailure.undoUnavailable }
+        guard try readUndoSourceIdentity(source.descriptor, sourceName) == current else {
+            throw SweepFailure.undoUnavailable
+        }
 
         let result = sourceName.withCString { sourceName in
             destinationName.withCString { destinationName in
@@ -436,6 +462,19 @@ package struct SweepFileActions: Sendable {
         }
         guard result == 0 else {
             if errno == EEXIST { throw SweepFailure.destinationOccupied }
+            if errno == ENOENT {
+                let renameError = errno
+                var sourceInfo = stat()
+                let sourceStatus = sourceName.withCString {
+                    fstatat(source.descriptor, $0, &sourceInfo, AT_SYMLINK_NOFOLLOW)
+                }
+                if sourceStatus != 0 {
+                    let verificationError = errno
+                    if verificationError == ENOENT { throw SweepFailure.trashItemGone }
+                    throw sweepErrno(verificationError)
+                }
+                throw sweepErrno(renameError)
+            }
             if errno == EXDEV || errno == ENOTSUP { throw SweepFailure.undoUnavailable }
             throw sweepErrno(errno)
         }
@@ -543,7 +582,11 @@ package struct SweepFileActions: Sendable {
                         root, links: &links, checkCancellation: checkCancellation
                     )
                     if let failure = result.failure {
-                        outcomes.append(.failed(failure))
+                        if result.deletedCount > 0 {
+                            outcomes.append(.partialFailure(deletedCount: result.deletedCount, failure: failure))
+                        } else {
+                            outcomes.append(.failed(failure))
+                        }
                         stop = true
                     } else {
                         outcomes.append(.deleted)
@@ -725,7 +768,7 @@ package struct SweepFileActions: Sendable {
         else { throw SweepFailure.protectedLocation }
         let (parent, parentIdentity, parentVolume) = try openParent(url)
         do {
-            guard !parentVolume.readOnly else { throw SweepFailure.protectedLocation }
+            guard !parentVolume.readOnly else { throw SweepFailure.fileSystem(code: EROFS) }
             let identity = try readIdentity(parent, name)
             guard allowRootChange ? identity.sameObject(as: expected) : identity == expected else {
                 throw SweepFailure.changedSinceScan
@@ -931,7 +974,7 @@ package struct SweepFileActions: Sendable {
         guard current.sameObject(as: identity), Self.sameFileSystem(currentVolume.fsid, volume.fsid) else {
             throw SweepFailure.changedSinceScan
         }
-        guard !currentVolume.readOnly else { throw SweepFailure.protectedLocation }
+        guard !currentVolume.readOnly else { throw SweepFailure.fileSystem(code: EROFS) }
     }
 
     private func inspectDirectRoot(
@@ -1096,19 +1139,31 @@ package struct SweepFileActions: Sendable {
         else { throw SweepFailure.changedSinceScan }
 
         if let manifest, let directory = opened.directory {
-            var nextRefresh = ContinuousClock.now + .milliseconds(250)
-            func checkDuringRemoval() throws {
+            let nextRefresh = OSAllocatedUnfairLock(initialState: ContinuousClock.now + .milliseconds(250))
+            @Sendable func checkDuringRemoval() throws {
                 try checkCancellation()
                 guard refreshApplications != nil else { return }
-                let now = ContinuousClock.now
-                if now >= nextRefresh {
-                    nextRefresh = now + .milliseconds(250)
-                    try requireInactive(at: root.url.path, identity: identity, directory: directory)
+                try nextRefresh.withLock { deadline in
+                    let now = ContinuousClock.now
+                    if now >= deadline {
+                        deadline = now + .milliseconds(250)
+                        try requireInactive(at: root.url.path, identity: identity, directory: directory)
+                    }
                 }
+            }
+            let parallelRemoval: Bool
+            if var physical = try? SweepTraversalVolume.read(directory) {
+                // A live application refresh may synchronously use the main queue.
+                // Do not block that queue while workers can request a refresh.
+                parallelRemoval = SweepTraversalIO.isLocalAPFS(&physical)
+                    && !(Thread.isMainThread && refreshApplications != nil)
+            } else {
+                parallelRemoval = false
             }
             try removeManifest(
                 manifest, rootFD: directory, rootIdentity: identity, rootURL: root.url, volume: opened.parentVolume,
-                links: &links, checkCancellation: checkDuringRemoval, deletedCount: &deletedCount
+                links: &links, checkWhileRemoving: checkDuringRemoval,
+                parallelRemoval: parallelRemoval, deletedCount: &deletedCount
             )
             try checkDuringRemoval()
             let current = try readIdentity(parentFD, opened.name)
@@ -1125,17 +1180,87 @@ package struct SweepFileActions: Sendable {
         }
     }
 
-    /// Use only entries from the freshly verified snapshot, not another unrestricted listing.
-    /// Additions remain unlinked; replacements and edits are checked at the individual unlink.
+    /// Use only entries from the freshly verified snapshot; additions stay untouched.
+    /// Local APFS may unlink independent single-link leaves in bounded batches.
     private func removeManifest(
         _ manifest: SweepManifest, rootFD: Int32, rootIdentity: SweepIdentity, rootURL: URL, volume: Volume,
-        links: inout DeletedLinks, checkCancellation: () throws -> Void, deletedCount: inout Int
+        links: inout DeletedLinks, checkWhileRemoving: @Sendable () throws -> Void,
+        parallelRemoval: Bool, deletedCount: inout Int
     ) throws {
         try manifest.rewindForReading()
         var stack: [DirectoryFrame] = []
         defer { for frame in stack where frame.ownsDescriptor { close(frame.descriptor) } }
+
+        func flushPending(_ frameIndex: Int) throws {
+            guard !stack[frameIndex].pendingLeaves.isEmpty else { return }
+            let leaves = stack[frameIndex].pendingLeaves
+            stack[frameIndex].pendingLeaves.removeAll(keepingCapacity: true)
+            guard parallelRemoval, leaves.count >= 8 else {
+                for leaf in leaves {
+                    try checkWhileRemoving()
+                    try unlinkConfirmedLeaf(
+                        stack[frameIndex].descriptor, name: leaf.name, original: leaf.original,
+                        expected: leaf.expected, links: &links, deletedCount: &deletedCount
+                    )
+                }
+                return
+            }
+
+            let directoryDescriptor = stack[frameIndex].descriptor
+            let outcome = OSAllocatedUnfairLock(initialState: ParallelRemovalOutcome())
+            // Dispatch workers have no current Swift task. Keep the caller's
+            // task reference within this synchronous scope so cancellation is
+            // also observed when the caller is waiting for the workers.
+            withUnsafeCurrentTask { currentTask in
+                let cancellation = SynchronousTaskCancellation(task: currentTask)
+                DispatchQueue.concurrentPerform(iterations: 4) { _ in
+                    while true {
+                        let index: Int? = outcome.withLock { state in
+                            guard state.failure == nil, state.nextIndex < leaves.count else { return nil }
+                            do {
+                                if cancellation.isCancelled { throw CancellationError() }
+                                try checkWhileRemoving()
+                                if cancellation.isCancelled { throw CancellationError() }
+                            } catch {
+                                state.failure = error
+                                return nil
+                            }
+                            let index = state.nextIndex
+                            state.nextIndex += 1
+                            return index
+                        }
+                        guard let index else { return }
+                        let leaf = leaves[index]
+                        // Only original single-link leaves are queued; their
+                        // unlink never records an update in DeletedLinks.
+                        var workerLinks = DeletedLinks()
+                        var workerDeletedCount = 0
+                        var failure: (any Error)?
+                        do {
+                            try unlinkConfirmedLeaf(
+                                directoryDescriptor, name: leaf.name, original: leaf.original,
+                                expected: leaf.expected, links: &workerLinks, deletedCount: &workerDeletedCount
+                            )
+                        } catch {
+                            failure = error
+                        }
+                        let completedDeletedCount = workerDeletedCount
+                        let workerFailure = failure
+                        outcome.withLock {
+                            $0.deletedCount += completedDeletedCount
+                            if $0.failure == nil { $0.failure = workerFailure }
+                        }
+                    }
+                }
+            }
+            let completed = outcome.withLock { $0 }
+            deletedCount += completed.deletedCount
+            if let failure = completed.failure { throw failure }
+            try checkWhileRemoving()
+        }
+
         while let record = try manifest.next() {
-            try checkCancellation()
+            try checkWhileRemoving()
             switch record.event {
             case .enter:
                 if let parent = stack.last {
@@ -1162,15 +1287,29 @@ package struct SweepFileActions: Sendable {
                 }
             case .file:
                 guard let parent = stack.last else { throw SweepFailure.changedSinceScan }
-                try unlinkConfirmedLeaf(
-                    parent.descriptor, name: record.name, original: record.identity,
-                    expected: links.current(for: record.identity), links: &links, deletedCount: &deletedCount
-                )
+                let frameIndex = stack.count - 1
+                let expected = links.current(for: record.identity)
+                if parallelRemoval, record.identity.links == 1 {
+                    stack[frameIndex].pendingLeaves.append(
+                        .init(name: record.name, original: record.identity, expected: expected)
+                    )
+                    if stack[frameIndex].pendingLeaves.count >= 64 { try flushPending(frameIndex) }
+                } else {
+                    try flushPending(frameIndex)
+                    try unlinkConfirmedLeaf(
+                        parent.descriptor, name: record.name, original: record.identity,
+                        expected: expected, links: &links, deletedCount: &deletedCount
+                    )
+                }
             case .leave:
-                guard let directory = stack.popLast(), directory.name == record.name,
-                      directory.identity == record.identity
-                else { throw SweepFailure.changedSinceScan }
+                guard let top = stack.last, top.name == record.name, top.identity == record.identity else {
+                    throw SweepFailure.changedSinceScan
+                }
+                let frameIndex = stack.count - 1
+                try flushPending(frameIndex)
+                let directory = stack.removeLast()
                 defer { if directory.ownsDescriptor { close(directory.descriptor) } }
+                try checkWhileRemoving()
                 if let parent = stack.last {
                     let current = try readIdentity(parent.descriptor, record.name)
                     guard current.sameObject(as: record.identity), current.mode == record.identity.mode,
@@ -1296,6 +1435,14 @@ package struct SweepFileActions: Sendable {
     private func readIdentity(_ parent: Int32, _ name: String) throws -> SweepIdentity {
         try name.withCString { try SweepIdentity.read(parent, $0) }
     }
+    private func readUndoSourceIdentity(_ parent: Int32, _ name: String) throws -> SweepIdentity {
+        do {
+            return try readIdentity(parent, name)
+        } catch let failure as SweepFailure {
+            guard failure == .fileSystem(code: ENOENT) else { throw failure }
+            throw SweepFailure.trashItemGone
+        }
+    }
 
     private func requireAbsent(_ parent: Int32, _ name: String) throws {
         var info = stat()
@@ -1333,7 +1480,7 @@ package struct SweepFileActions: Sendable {
     }
 
     private func ensureWritableDirectory(_ descriptor: Int32) throws {
-        if try readVolume(descriptor).readOnly { throw SweepFailure.protectedLocation }
+        if try readVolume(descriptor).readOnly { throw SweepFailure.fileSystem(code: EROFS) }
     }
 
     private func ensureSameVolume(_ parent: Int32, _ directory: Int32) throws {
@@ -1351,7 +1498,7 @@ package struct SweepFileActions: Sendable {
         guard Self.sameFileSystem(volume.fsid, rootVolume.fsid),
               identity.device == rootDevice
         else { throw SweepFailure.protectedLocation }
-        if volume.readOnly { throw SweepFailure.protectedLocation }
+        if volume.readOnly { throw SweepFailure.fileSystem(code: EROFS) }
     }
 
     private static func sameFileSystem(_ left: fsid_t, _ right: fsid_t) -> Bool {

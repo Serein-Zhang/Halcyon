@@ -80,6 +80,72 @@ import Testing
         #expect(preview.hues == result.hues)
     }
 
+    @Test func snapshotCategoryBreakdownMatchesDirectGrouping() throws {
+        let parentURL = URL(fileURLWithPath: "/tmp/snapshot-category-breakdown")
+        let children = [
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("cache")), name: "cache",
+                kind: .folder, usage: SweepUsage(allocated: 100, logical: 100),
+                category: .cache, safety: .safe),
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("unknown-cache")), name: "unknown",
+                kind: .folder, usage: nil, isComplete: false,
+                category: .cache, safety: .safe),
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("partial-log")), name: "partial",
+                kind: .folder, usage: SweepUsage(allocated: 50, logical: 50), isComplete: false,
+                category: .log, safety: .safe),
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("unknown-only")), name: "unknown-only",
+                kind: .folder, usage: nil, category: .applicationData, safety: .safe),
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("known-zero")), name: "known-zero",
+                kind: .folder, usage: SweepUsage(allocated: 0, logical: 0),
+                category: .download, safety: .safe),
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("unknown-download")), name: "unknown-download",
+                kind: .folder, usage: nil, category: .download, safety: .safe),
+            SweepNode(
+                id: .item(parentURL.appendingPathComponent("zero-only")), name: "zero-only",
+                kind: .folder, usage: SweepUsage(allocated: 0, logical: 0),
+                category: .largeFile, safety: .safe),
+            SweepNode(
+                id: .aggregate(parent: parentURL), name: "", kind: .aggregate,
+                usage: SweepUsage(allocated: 500, logical: 500),
+                category: .cache, safety: .protectedReadOnly),
+        ]
+        let level = SweepNode(
+            id: .item(parentURL), name: "root", kind: .folder,
+            usage: SweepUsage(allocated: 650, logical: 650), children: children, safety: .safe)
+        let snapshot = SweepMapSnapshot.make(
+            root: level, level: level, size: CGSize(width: 300, height: 200))
+        let direct = SweepGrouping.categoryBreakdown(of: level)
+
+        #expect(snapshot.categoryBreakdown.map(\.category) == direct.map(\.category))
+        #expect(snapshot.categoryBreakdown.map(\.allocated) == direct.map(\.allocated))
+        let cache = try #require(snapshot.categoryBreakdown.first { $0.category == .cache })
+        #expect(cache.allocated == 100)
+        #expect(cache.hasUnknownSize)
+        #expect(cache.isLowerBound)
+        let log = try #require(snapshot.categoryBreakdown.first { $0.category == .log })
+        #expect(log.allocated == 50)
+        #expect(!log.hasUnknownSize)
+        let unknownOnly = try #require(snapshot.categoryBreakdown.first { $0.category == .applicationData })
+        #expect(unknownOnly.allocated == nil)
+        #expect(unknownOnly.hasUnknownSize)
+        #expect(unknownOnly.isLowerBound)
+        #expect(snapshot.categoryBreakdown.last?.category == .applicationData)
+        let zeroAndUnknown = try #require(snapshot.categoryBreakdown.first { $0.category == .download })
+        #expect(zeroAndUnknown.allocated == 0)
+        #expect(zeroAndUnknown.hasUnknownSize)
+        #expect(zeroAndUnknown.isLowerBound)
+        let zeroOnly = try #require(snapshot.categoryBreakdown.first { $0.category == .largeFile })
+        #expect(zeroOnly.allocated == 0)
+        #expect(!zeroOnly.hasUnknownSize)
+        #expect(!zeroOnly.isLowerBound)
+        #expect(log.isLowerBound)
+    }
+
     @Test func folderNamesTruncateAtTheEndAndFileNamesInTheMiddle() {
         #expect(node("Group Containers", 1).nameTruncation == .tail)
         #expect(node("Installer.dmg", 1, kind: .file).nameTruncation == .middle)
@@ -112,6 +178,7 @@ import Testing
             let palette = DesignTokens.Colors.palette(matching: appearance)
             let surface = palette.nsColor(palette.surface)
             let text = palette.nsColor(palette.textPrimary)
+            let metadata = palette.nsColor(palette.textSecondary)
             let hues = [
                 palette.cpu, palette.memory, palette.fan1, palette.networkUpload,
                 palette.networkDownload, palette.power, palette.gpu,
@@ -125,17 +192,22 @@ import Testing
                     let background = try mapComposite(hue, over: surface, opacity: opacity)
                     let ratio = try mapContrastRatio(text, background)
                     #expect(ratio >= 4.5, "Hue \(hueIndex), \(appearance), opacity \(opacity)")
+                    let metadataRatio = try mapContrastRatio(metadata, background)
+                    #expect(metadataRatio >= 3, "Metadata hue \(hueIndex), \(appearance), opacity \(opacity)")
                 }
 
                 // Preview tiles receive an extra tint when pointed; keep that state readable too.
-                let hoverIncrease = scheme == .dark ? 0.06 : 0.14
+                let hoverOpacity = SweepMapTone.hoverFill(scheme, contrast: contrast)
+                #expect(hoverOpacity > SweepMapTone.fill(scheme, contrast: contrast))
                 for step in 0..<3 {
                     let base = SweepMapTone.previewFill(step, scheme, contrast: contrast)
                     for isHovered in [false, true] {
-                        let opacity = base + (isHovered ? hoverIncrease : 0)
+                        let opacity = isHovered ? max(base, hoverOpacity) : base
                         let background = try mapComposite(hue, over: surface, opacity: opacity)
                         let ratio = try mapContrastRatio(text, background)
                         #expect(ratio >= 4.5, "Preview hue \(hueIndex), step \(step), \(appearance), opacity \(opacity)")
+                        let metadataRatio = try mapContrastRatio(metadata, background)
+                        #expect(metadataRatio >= 3, "Preview metadata hue \(hueIndex), step \(step), \(appearance), opacity \(opacity)")
                     }
                 }
             }
