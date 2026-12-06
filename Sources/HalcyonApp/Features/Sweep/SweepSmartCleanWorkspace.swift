@@ -304,6 +304,7 @@ private struct SweepSmartCleanWorkspaceContent: View {
                             .foregroundStyle(DesignTokens.Colors.statusAttention)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    SweepTrashRecoveryGuide(locations: outcome.trashAccessDeniedLocations)
                 }
                 Spacer(minLength: DesignTokens.Spacing.x2)
                 if features.canUndo(outcome, model: model) {

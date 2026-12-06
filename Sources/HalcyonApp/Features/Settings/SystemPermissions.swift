@@ -144,30 +144,10 @@ struct SystemPermissionReader: Sendable {
         }
     }
 
-    /// Try the system TCC database first. macOS 27 no longer has a per-user TCC database;
-    /// older systems can still use it, and Safari bookmarks are the last candidate.
-    private static let fullDiskAccessProbePaths: [String] = {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return [
-            "/Library/Application Support/com.apple.TCC/TCC.db",
-            home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
-            home.appendingPathComponent("Library/Safari/Bookmarks.plist").path,
-        ]
-    }()
-
-    /// Open without reading, and skip only missing paths. The first other result decides.
-    static func probeFullDiskAccess(paths: [String] = fullDiskAccessProbePaths) -> Int32 {
-        for path in paths {
-            let descriptor = open(path, O_RDONLY | O_CLOEXEC)
-            if descriptor >= 0 {
-                close(descriptor)
-                return 0
-            }
-
-            let openError = errno
-            if openError != ENOENT && openError != ENOTDIR { return openError }
-        }
-        return ENOENT
+    /// Opens files without reading them, and skips only missing paths.
+    /// The first other result determines the probe outcome.
+    static func probeFullDiskAccess(paths: [String]? = nil) -> Int32 {
+        FullDiskAccessProbe.openError(paths: paths)
     }
 }
 

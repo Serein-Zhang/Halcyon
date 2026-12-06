@@ -182,6 +182,23 @@ extension SweepScanKernel {
                                || policy.listsOwners || policy.inspectChildren))
     }
 
+    private func privacyMayBlockDirectory(named name: UnsafePointer<CChar>) -> Bool {
+        guard let privacy, !privacy.hasFullDiskAccess else { return false }
+        return privacy.mayBlockDirectory(named: name)
+    }
+
+    private func privacyBlockedPath(for route: Route) -> String? {
+        guard route.parent != nil,
+              route.name.withUnsafeBufferPointer({ name in
+                  guard let baseAddress = name.baseAddress else { return false }
+                  return privacyMayBlockDirectory(named: baseAddress)
+              }),
+              let privacy else { return nil }
+        let path = route.path(from: rootPath)
+        return privacy.blocks(path) ? path : nil
+    }
+
+
     func scan(_ job: Job, scheduler: Scheduler, buffer: UnsafeMutableRawPointer, lane: inout Lane,
               localShallow: inout [Job], localDeep: inout [Job],
               focusedLocalShallow: inout [Job], focusedLocalDeep: inout [Job]) -> Bool {
@@ -266,6 +283,14 @@ extension SweepScanKernel {
                 addPreview(&finalProgress, finished: true)
                 scheduler.publish(&finalProgress)
             }
+        }
+        if let path = privacyBlockedPath(for: job.route) {
+            lane.error(EACCES, path)
+            direct.protected = true
+            direct.incomplete = true
+            direct.uncacheable = true
+            if let outline = job.outline { lane.unavailable.insert(outline) }
+            return direct.incomplete
         }
         let fd: Int32
         if let parent = job.parent {
@@ -449,6 +474,24 @@ extension SweepScanKernel {
                 }
                 return
             }
+            var candidateRoute: Route?
+            if row.type == Self.typeDirectory || row.type == 0,
+               privacyMayBlockDirectory(named: row.name) {
+                let route = Route(parent: job.route,
+                                  name: Array(UnsafeBufferPointer(start: row.name, count: row.length + 1)),
+                                  order: order)
+                let path = route.path(from: rootPath)
+                if privacy?.blocks(path) == true {
+                    lane.error(EACCES, path)
+                    let missing = Summary(items: 1, protected: true, incomplete: true, uncacheable: true)
+                    let unavailable = record(row, missing, identity: nil, kind: .folder)
+                    if unavailable !== job.bucket { lane.unavailable.insert(unavailable) }
+                    direct.incomplete = true
+                    direct.uncacheable = true
+                    return
+                }
+                candidateRoute = route
+            }
             let identity: SweepIdentity?
             if let known = row.identity {
                 identity = known
@@ -482,7 +525,10 @@ extension SweepScanKernel {
                     triedReserve = true
                 }
                 let outline = childOutline(row, in: job.outline, kind: .folder, depth: job.route.depth + 1)
-                let route = Route(parent: job.route, name: Array(UnsafeBufferPointer(start: row.name, count: row.length + 1)), order: order)
+                let route = candidateRoute ?? Route(
+                    parent: job.route,
+                    name: Array(UnsafeBufferPointer(start: row.name, count: row.length + 1)),
+                    order: order)
                 let subtreePolicy = outline?.policy.blocksDescendants ?? (job.ancestorProtected || leafRestriction)
                 let childRunning = outline.map { $0.policy.reason == .runningApplication } ?? job.inheritedRunning
                 let trashOnly = outline?.policy.trashOnly ?? (leafRestriction ? false : job.inheritedTrashOnly)

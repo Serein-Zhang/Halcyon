@@ -119,6 +119,9 @@ struct SweepOperationPanel: View {
         let completed = result.items.filter { isCompleted($0.outcome) }
 
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            if model.lastBatchKind == .undo, !result.trashAccessDeniedLocations.isEmpty {
+                SweepTrashRecoveryGuide(locations: result.trashAccessDeniedLocations)
+            }
             ForEach(unfinished, id: \.url) { item in
                 SweepOperationItemRow(item: item, name: itemName(for: item.url))
             }
@@ -312,10 +315,12 @@ private struct SweepOperationItemRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if case .failed(let failure) = item.outcome {
-                    Text(failure.userMessage)
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.statusAttention)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !isTrashAccessDenied(failure) {
+                        Text(failure.userMessage)
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.statusAttention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let location = recoveryLocation(for: failure) {
                         HStack(spacing: DesignTokens.Spacing.x2) {
                             Text(SweepFormat.displayPath(location))
@@ -352,6 +357,14 @@ private struct SweepOperationItemRow: View {
         }
     }
 
+    private func isTrashAccessDenied(_ failure: SweepFailure) -> Bool {
+        switch failure {
+        case .trashAccessDenied:
+            true
+        default:
+            false
+        }
+    }
     private func recoveryLocation(for failure: SweepFailure) -> URL? {
         switch failure {
         case .partialRemoval(let location): location

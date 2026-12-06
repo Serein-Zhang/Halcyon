@@ -423,7 +423,12 @@ package struct SweepFileActions: Sendable {
         let destinationName = record.originalURL.lastPathComponent
         let sourceName = record.trashURL.lastPathComponent
 
-        let source = try openParent(record.trashURL)
+        let source: (descriptor: Int32, identity: SweepIdentity, volume: Volume)
+        do {
+            source = try openParent(record.trashURL)
+        } catch SweepFailure.permissionDenied {
+            throw SweepFailure.trashAccessDenied(location: record.trashURL)
+        }
         defer { close(source.descriptor) }
         let destination = try openParent(record.originalURL)
         defer { close(destination.descriptor) }
