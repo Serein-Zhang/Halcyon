@@ -14,9 +14,9 @@
     </array>
     <key>CFBundleName</key><string>Halcyon</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
-    <key>CFBundleShortVersionString</key><string>0.3.1</string>
-    <key>CFBundleVersion</key><string>5</string>
-    <key>CFBundleGetInfoString</key><string>清晏 · Halcyon beta0.3.1 (5)</string>
+    <key>CFBundleShortVersionString</key><string>0.4.0</string>
+    <key>CFBundleVersion</key><string>6</string>
+    <key>CFBundleGetInfoString</key><string>清晏 · Halcyon beta0.4.0 (6)</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
