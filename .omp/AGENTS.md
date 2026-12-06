@@ -45,10 +45,10 @@
 
 - 本节仅适用于 Halcyon，不修改其他工程或 OMP 全局设置。主会话承担计划、关键裁决与集成；可独立交付的实现、调查和整理优先委派，避免昂贵主会话反复读取与复述源码。
 - 使用「主会话 → 隔离主进程 → 子进程」三层调度。代理、模型、档位、Fast 和额度备用链由 PAREON 路由表统一管理（写在 omp 全局配置里），派发时按活的种类选 `pareon-*` 代理，不指定模型或档位。
-- 并发上限与 `.omp/config.yml` 一致，为 1280；实际并发仍按独立工作量决定，不为填满上限而凑代理。
+- 并发上限与 `.omp/config.yml` 一致，为 96。用户嫌并发保守：能拆就拆细，互不依赖的子任务一次派齐，每个主进程同时跑 15–25 个子进程是常态；不要一波一波串行派，也不要为了等编译让子进程空等。
 - 只向子进程传递目标、范围、契约、来源与验收条件；返回简短结果、证据及未知项，长内容放 artifact。主会话不逐个轮询、不重复审查已可程序核实的结果。
 - 以最少工作完成可用行为；不对每个子任务追加 review、全面测试或重复验证。子进程实现期间不跑构建、测试或格式化；整合后由一个验收者运行一次覆盖改动的最窄检查，修复失败后仅重验受影响路径。界面和硬件能力仍须各自真实证据，不能用单元测试冒充实机成功。
-- 构建和测试一律放到 Mac mini 上跑，不占本机：`sh Scripts/dev/remote.sh swift build`、`sh Scripts/dev/remote.sh swift test --filter …`，脚本会先把仓库同步到 mini 的 `~/Builds/Halcyon`，并让所有远端命令排队一个一个跑。快照目录写成本机绝对路径即可，脚本会换成 mini 上挂载的本机目录，输出直接写回本机。mini 上没有签名证书，要签名的打包、公证和发布仍在本机做；需要在 mini 上实机运行时用 `HALCYON_SIGN_IDENTITY=- sh Scripts/build/build-app.sh` 打 ad-hoc 包。
+- 构建和测试主要放到 Mac mini 上跑：`sh Scripts/dev/remote.sh swift build`、`sh Scripts/dev/remote.sh swift test --filter …`。脚本先把仓库同步到 mini 的镜像目录（默认 `~/Builds/Halcyon`，用 `HALCYON_REMOTE_DIR` 换目录），同一目录排队，不同目录最多 3 个同时跑（`HALCYON_REMOTE_SLOTS`）。并行的任务各用自己的目录。本机 MacBook 也可以编译测试，但同一时刻只跑一个：`flock /tmp/halcyon-local-build.lock swift test …`。快照目录写成本机绝对路径即可，脚本会换成 mini 上挂载的本机目录，输出直接写回本机。mini 上没有签名证书，要签名的打包、公证和发布仍在本机做；需要在 mini 上实机运行时用 `HALCYON_SIGN_IDENTITY=- sh Scripts/build/build-app.sh` 打 ad-hoc 包。
 - Mac mini（`ssh mini`）整台专门给 Agent 用，可完全操控：直接在 mini 的真实桌面上操作和实机运行清晏，不需要虚拟机、虚拟屏或沙盒；可以用前台（真实点击、键盘、切换前台应用），也可以 sudo、安装或更新后台助手、切换风扇模式、应用曲线、运行校准。范围和收尾要求见 `RULES.md` 的 Mac mini 一条。本机 MacBook 上仍只用虚拟屏幕 AI_Screen 或后台操作，不装助手、不写 SMC。
 
 ### macOS 桌面操控
