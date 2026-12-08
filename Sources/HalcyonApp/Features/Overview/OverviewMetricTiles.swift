@@ -43,12 +43,13 @@ private struct OverviewMetricPresentation: Equatable {
     let readoutColor: Color?
     let scale: LiveChartScale
     let help: String?
+    var statusText: String? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.title == rhs.title && lhs.value == rhs.value && lhs.unit == rhs.unit
             && lhs.subtitle == rhs.subtitle && lhs.tint == rhs.tint
             && lhs.readoutColor == rhs.readoutColor && lhs.scale == rhs.scale
-            && lhs.help == rhs.help
+            && lhs.help == rhs.help && lhs.statusText == rhs.statusText
     }
 }
 
@@ -246,11 +247,16 @@ private struct OverviewMetricSurface: View {
                 total < Double(Int64.max)
                     ? SystemValue.byteParts(UInt64(total), style: .file) : nil
             }
+            let statusText = NetworkSelectionPresentation.disconnectedText(system)
             return OverviewMetricPresentation(
                 title: kind.title, value: parts?.value, numericValue: total,
-                unit: parts.map { "\($0.unit)/s" }, subtitle: system?.networkInterfaceName,
-                tint: DesignTokens.Colors.networkDownload, readoutColor: nil,
-                scale: .automatic(minimumSpan: 1_024, floor: 0), help: nil)
+                unit: parts.map { "\($0.unit)/s" },
+                subtitle: system.map {
+                    NetworkSelectionPresentation.selectionLabel($0.networkSelection, metrics: $0)
+                },
+                tint: DesignTokens.Colors.networkDownload,
+                readoutColor: nil, scale: .automatic(minimumSpan: 1_024, floor: 0), help: nil,
+                statusText: statusText)
         }
     }
 
@@ -345,11 +351,21 @@ private struct OverviewMetricReadout: View, @preconcurrency Equatable {
         lhs.presentation == rhs.presentation
     }
 
+    @ViewBuilder
     var body: some View {
-        DesignReadout(
-            value: presentation.value, numericValue: presentation.numericValue,
-            unit: presentation.unit, size: 24,
-            color: presentation.readoutColor ?? DesignTokens.Colors.textPrimary)
+        let statusText = presentation.statusText
+        let readout = DesignReadout(
+            value: statusText ?? presentation.value,
+            numericValue: statusText == nil ? presentation.numericValue : nil,
+            unit: statusText == nil ? presentation.unit : nil, size: 24,
+            color: statusText == nil
+                ? presentation.readoutColor ?? DesignTokens.Colors.textPrimary
+                : DesignTokens.Colors.textTertiary)
+        if let statusText {
+            readout.accessibilityValue(Text(verbatim: statusText))
+        } else {
+            readout
+        }
     }
 }
 

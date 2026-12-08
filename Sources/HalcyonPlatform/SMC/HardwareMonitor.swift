@@ -92,7 +92,8 @@ package final class HardwareMonitor {
         groups: SamplingGroups = .all, includeSMCSensors: Bool = false,
         smcSensorKeys: Set<String> = [],
         primaryTemperatureSource: PrimaryTemperatureSource = .chipMaximum,
-        includeSystemDetails: Bool = true
+        includeSystemDetails: Bool = true,
+        networkSelection: NetworkInterfaceSelection = .automatic
     ) -> HardwareSnapshot {
         let samplingStartedAt = ContinuousClock.now
         let pressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
@@ -107,7 +108,8 @@ package final class HardwareMonitor {
         let system: SystemMetrics?
         if sampleSystemMetrics {
             if !systemMetricsSampled { systemMetrics.resetBaselines() }
-            system = systemMetrics.sample(includeDetails: includeSystemDetails)
+            system = systemMetrics.sample(
+                includeDetails: includeSystemDetails, network: networkSelection)
         } else {
             system = nil
         }

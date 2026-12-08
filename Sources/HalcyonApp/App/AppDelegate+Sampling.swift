@@ -31,7 +31,8 @@ extension AppDelegate {
                         fanControl
                             ? state.curveSMCKeys.union(automationRules.referencedSMCKeys) : []),
                     primaryTemperatureSource: settings.primaryTemperatureSource,
-                    includeSystemDetails: model.mainWindowVisible)
+                    includeSystemDetails: model.mainWindowVisible,
+                    networkSelection: NetworkInterfaceSelection.stored())
                 guard !Task.isCancelled else { return }
                 state.snapshot = snapshot
                 model.record(snapshot, includedRawSMC: includingRawSMC)
@@ -77,9 +78,13 @@ extension AppDelegate {
     }
 
     func settingsDidChange() {
+        let networkSelectionChanged = networkSelectionPreferenceDidChange()
         let updated = AppSettings(defaults: .standard)
         let updatedItems = StatusItemsConfiguration.load()
-        guard updated != settings || updatedItems != statusItems else { return }
+        guard updated != settings || updatedItems != statusItems else {
+            if networkSelectionChanged { restartSampling() }
+            return
+        }
         let previous = settings
         let previousItems = statusItems
         settings = updated
@@ -96,6 +101,7 @@ extension AppDelegate {
             model.configureHistory(updated)
         }
         if modulesChanged
+            || networkSelectionChanged
             || updated.samplingInterval != previous.samplingInterval
             || updated.primaryTemperatureSource != previous.primaryTemperatureSource
             || updated.referencedSMCKeys(includingFavorites: true)

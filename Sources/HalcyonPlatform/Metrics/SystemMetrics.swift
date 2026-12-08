@@ -37,11 +37,24 @@ package struct SystemMetrics: Equatable, Sendable {
     /// Total throughput across the readable IOBlockStorageDriver devices.
     package var diskReadBytesPerSecond: Double?
     package var diskWriteBytesPerSecond: Double?
-    /// Total throughput across physical Ethernet/Wi-Fi interfaces, excluding loopback and virtual interfaces.
+    /// Rates for the chosen `NetworkInterfaceSelection`; nil while it is disconnected, on the
+    /// first sample after a change of the measured interfaces, or when counters are unreadable.
     package var networkDownloadBytesPerSecond: Double?
     package var networkUploadBytesPerSecond: Double?
-    /// The system's primary IPv4 or IPv6 interface, when it is a physical interface.
+    /// BSD name of the single interface measured (the primary for `.automatic`, the chosen one for
+    /// `.interface`); nil for `.allPhysical` and when nothing is measured.
     package var networkInterfaceName: String?
+    /// The system's current primary interface (IPv4, then IPv6), whatever the selection; nil when
+    /// there is none or it cannot be read.
+    package var networkPrimaryInterfaceName: String?
+    /// The selection these network fields were sampled with.
+    package var networkSelection: NetworkInterfaceSelection = .automatic
+    /// false when the chosen network is absent or not connected (no primary interface, the chosen
+    /// interface is missing or down, or no physical interface is connected); nil when unreadable.
+    package var networkConnected: Bool?
+    /// Every non-loopback interface, physical first (Wi‑Fi, Ethernet), then VPN, then virtual;
+    /// connected before disconnected within a kind, then by BSD name. nil when unreadable.
+    package var networkInterfaces: [NetworkInterfaceInfo]?
     package var gpuUsagePercent: Double?
 
     package init() {}

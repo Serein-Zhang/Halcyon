@@ -21,7 +21,18 @@ struct PerformancePageSnapshots {
         defer { defaults.removePersistentDomain(forName: suite) }
         _ = NSApplication.shared
 
-        for variant in ["complete", "unknown", "initial"] {
+        for variant in ["complete", "unknown", "initial", "disconnected", "reordered"] {
+            defaults.removeObject(forKey: PerformanceLayoutConfiguration.defaultsKey)
+            defaults.removeObject(forKey: NetworkInterfaceSelection.defaultsKey)
+            if variant == "disconnected" {
+                defaults.set(
+                    NetworkInterfaceSelection.interface("en5").storageValue,
+                    forKey: NetworkInterfaceSelection.defaultsKey)
+            } else if variant == "reordered" {
+                let layout = PerformanceLayoutConfiguration(
+                    order: [.cpu, .network, .gpu, .disk, .memory])
+                defaults.set(layout.encode(), forKey: PerformanceLayoutConfiguration.defaultsKey)
+            }
             let model = AppModel(settings: AppSettings(defaults: defaults))
             model.mainWindowVisible = true
             let state = PanelState(client: nil, installer: nil, defaults: defaults)
@@ -30,7 +41,8 @@ struct PerformancePageSnapshots {
                 for index in 0..<180 {
                     let sample = Self.fixture(
                         at: end.addingTimeInterval(Double(index - 179) * 2), index: index,
-                        unknown: variant == "unknown")
+                        unknown: variant == "unknown",
+                        disconnectedNetwork: variant == "disconnected")
                     model.record(sample)
                     state.snapshot = sample
                 }
@@ -74,7 +86,9 @@ struct PerformancePageSnapshots {
         }
     }
 
-    private static func fixture(at date: Date, index: Int, unknown: Bool) -> HardwareSnapshot {
+    private static func fixture(
+        at date: Date, index: Int, unknown: Bool, disconnectedNetwork: Bool = false
+    ) -> HardwareSnapshot {
         var system = SystemMetrics()
         let wave = sin(Double(index) / 30) * 0.8 + sin(Double(index) / 7) * 0.2
         // Like the sampler, overall usage is the mean of the cores, so the card stays consistent.
@@ -94,8 +108,23 @@ struct PerformancePageSnapshots {
             system.memoryPressure = .normal
             system.networkDownloadBytesPerSecond = 2_000_000 + wave * 500_000
             system.networkUploadBytesPerSecond = 400_000 + wave * 100_000
-            system.networkInterfaceName = "en0"
             system.gpuUsagePercent = 26 + wave * 8
+        }
+        system.networkSelection = disconnectedNetwork ? .interface("en5") : .automatic
+        system.networkPrimaryInterfaceName = "en0"
+        system.networkInterfaceName = disconnectedNetwork ? "en5" : "en0"
+        system.networkConnected = !disconnectedNetwork
+        system.networkInterfaces = [
+            NetworkInterfaceInfo(name: "en0", displayName: "Wi-Fi", kind: .wifi, isConnected: true),
+            NetworkInterfaceInfo(
+                name: "en5", displayName: "USB 10/100/1000 LAN", kind: .ethernet,
+                isConnected: false),
+            NetworkInterfaceInfo(name: "utun3", displayName: nil, kind: .vpn, isConnected: true),
+            NetworkInterfaceInfo(name: "awdl0", displayName: nil, kind: .virtual, isConnected: false),
+        ]
+        if disconnectedNetwork {
+            system.networkDownloadBytesPerSecond = nil
+            system.networkUploadBytesPerSecond = nil
         }
         system.memoryTotalBytes = 32 * 1_073_741_824
         system.memoryUsedBytes = 18 * 1_073_741_824

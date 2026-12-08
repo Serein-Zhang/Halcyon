@@ -7,6 +7,7 @@ struct OverviewNetworkMetric {
     let numericValue: Double?
     let unit: String?
     let subtitle: String?
+    let statusText: String?
     let points: [SeriesPoint]
 
     init(system: SystemMetrics?, samples: [TelemetrySample], maximumGap: TimeInterval) {
@@ -30,7 +31,10 @@ struct OverviewNetworkMetric {
             value = nil
             unit = nil
         }
-        subtitle = system?.networkInterfaceName
+        subtitle = system.map {
+            NetworkSelectionPresentation.selectionLabel($0.networkSelection, metrics: $0)
+        }
+        statusText = NetworkSelectionPresentation.disconnectedText(system)
         points = TelemetryHistory.series(samples, maximumGap: maximumGap) { sample in
             let d = sample.networkDownloadBytesPerSecond.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             let u = sample.networkUploadBytesPerSecond.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }

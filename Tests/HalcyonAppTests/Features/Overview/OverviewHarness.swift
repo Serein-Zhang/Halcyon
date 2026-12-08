@@ -112,6 +112,17 @@ final class OverviewHarness {
         system.networkDownloadBytesPerSecond = 2_000_000 + wave * 500_000
         system.networkUploadBytesPerSecond = 400_000 + wave * 100_000
         system.networkInterfaceName = "en0"
+        system.networkSelection = .automatic
+        system.networkPrimaryInterfaceName = "en0"
+        system.networkConnected = true
+        system.networkInterfaces = [
+            NetworkInterfaceInfo(name: "en0", displayName: "Wi‑Fi", kind: .wifi, isConnected: true),
+            NetworkInterfaceInfo(
+                name: "en5", displayName: "USB 10/100/1000 LAN", kind: .ethernet,
+                isConnected: false),
+            NetworkInterfaceInfo(name: "utun3", displayName: nil, kind: .vpn, isConnected: true),
+            NetworkInterfaceInfo(name: "awdl0", displayName: nil, kind: .virtual, isConnected: false),
+        ]
         system.gpuUsagePercent = 26 + wave * 8
         let celsius = scenario == .critical ? 96 + wave : 54 + wave * 3
         return HardwareSnapshot(

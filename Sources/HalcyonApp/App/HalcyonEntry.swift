@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import HalcyonCore
 import HalcyonPlatform
 
 @main
@@ -37,10 +38,11 @@ enum HalcyonEntry {
 
     private static func printDiagnostics() {
         let monitor = HardwareMonitor()
+        let selection = NetworkInterfaceSelection.stored()
         // CPU and throughput use counter deltas, so establish a one-second baseline.
-        _ = monitor.snapshot()
+        _ = monitor.snapshot(networkSelection: selection)
         Thread.sleep(forTimeInterval: 1)
-        let snapshot = monitor.snapshot()
+        let snapshot = monitor.snapshot(networkSelection: selection)
         let oneDecimal = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))
         print("Model: \(snapshot.model)")
         print("System thermal pressure: \(snapshot.pressure.rawValue)")
@@ -146,7 +148,7 @@ enum HalcyonEntry {
                 "Disk read / write: \(value(system.diskReadBytesPerSecond, unit: "bytes/s")) / \(value(system.diskWriteBytesPerSecond, unit: "bytes/s"))"
             )
             print(
-                "Network primary physical interface: \(system.networkInterfaceName ?? "unavailable")"
+                "Network selection: \(selection.storageValue); measured interface: \(system.networkInterfaceName ?? "unavailable"); primary interface: \(system.networkPrimaryInterfaceName ?? "unavailable"); connected: \(system.networkConnected.map(String.init) ?? "unavailable")"
             )
             print(
                 "Network download / upload: \(value(system.networkDownloadBytesPerSecond, unit: "bytes/s")) / \(value(system.networkUploadBytesPerSecond, unit: "bytes/s"))"

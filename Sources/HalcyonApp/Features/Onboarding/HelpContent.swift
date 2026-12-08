@@ -410,6 +410,21 @@ struct HelpContent: Sendable {
                     String(localized: "「已使用的交换」显示已用的交换空间。macOS 会按需扩展交换文件，因此这里不显示交换空间总量。"),
                 ]),
             HelpQuestion(
+                id: "readings-performance-order", topic: .readings,
+                question: String(localized: "怎样调整性能页指标卡片的顺序？"),
+                answer: [
+                    String(localized: "拖动卡片即可调整顺序。也可右键卡片选择「上移」「下移」或「恢复默认顺序」；使用 VoiceOver 时，可在「操作」转子中选择「上移」或「下移」。"),
+                    String(localized: "调整后的顺序会自动保存；选择「恢复默认顺序」可回到原来的排列。"),
+                ]),
+            HelpQuestion(
+                id: "readings-network-selection", topic: .readings,
+                question: String(localized: "怎样选择性能页监测的网络？"),
+                answer: [
+                    String(localized: "在网络卡片右上角选择「自动选择」「全部物理接口合计」，或在网络接口列表中选择某个接口。「自动选择」是默认选项，会跟随系统当前的主网络；也可指定 Wi‑Fi、以太网等接口，VPN 和虚拟接口列在后面。"),
+                    String(localized: "所选接口断开或消失时会显示「未连接」，重新连接后会自动恢复读数。概览页网络卡片和菜单栏网络读数使用同一个选择。"),
+                    String(localized: "切换网络选择后，历史读数从切换时起按新选择记录；切换前的历史不会按新选择重新计算。"),
+                ]),
+            HelpQuestion(
                 id: "readings-battery-health", topic: .readings,
                 question: String(localized: "容量保持率和系统设置的「最大容量」一样吗？"),
                 answer: [

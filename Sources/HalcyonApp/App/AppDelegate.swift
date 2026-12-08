@@ -12,11 +12,12 @@ actor Sampler {
     func read(
         groups: SamplingGroups, includeSMCSensors: Bool, smcSensorKeys: Set<String>,
         primaryTemperatureSource: PrimaryTemperatureSource,
-        includeSystemDetails: Bool
+        includeSystemDetails: Bool, networkSelection: NetworkInterfaceSelection
     ) -> HardwareSnapshot {
         monitor.snapshot(
             groups: groups, includeSMCSensors: includeSMCSensors, smcSensorKeys: smcSensorKeys,
-            primaryTemperatureSource: primaryTemperatureSource, includeSystemDetails: includeSystemDetails)
+            primaryTemperatureSource: primaryTemperatureSource, includeSystemDetails: includeSystemDetails,
+            networkSelection: networkSelection)
     }
 }
 
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     var applicationMenu: MainMenu?
     var samples: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
+    private var observedNetworkSelectionStorageValue: String?
 
     init(
         activateOnLaunch: Bool = true,
@@ -83,6 +85,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let model = AppModel(settings: settings)
         self.model = model
         dailyToolsCommands = DailyToolsCommands(service: dailyToolsService, model: model)
+        self.observedNetworkSelectionStorageValue =
+            UserDefaults.standard.string(forKey: NetworkInterfaceSelection.defaultsKey)
+    }
+
+    func networkSelectionPreferenceDidChange() -> Bool {
+        let storageValue = UserDefaults.standard.string(forKey: NetworkInterfaceSelection.defaultsKey)
+        guard storageValue != observedNetworkSelectionStorageValue else { return false }
+        observedNetworkSelectionStorageValue = storageValue
+        return true
     }
 
     func makeAppActions(
