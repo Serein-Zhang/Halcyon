@@ -30,8 +30,21 @@ private struct PerformancePageContent: View {
     let historyUpdates: SampledValue<TelemetryHistory>
     let historyLength: HistoryLength
     @Binding var chartRange: ChartRange
+    @AppStorage(PerformanceLayoutConfiguration.defaultsKey) private var storedLayout = ""
     @State private var section: PerformancePageSection = .metrics
     @StateObject private var historyWindowCache: MonitoringHistoryWindowCache
+    @StateObject private var reorder = PerformanceReorderController()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var layout: PerformanceLayoutConfiguration {
+        PerformanceLayoutConfiguration.decode(storedLayout) ?? .standard
+    }
+
+    private var layoutBinding: Binding<PerformanceLayoutConfiguration> {
+        Binding(
+            get: { layout },
+            set: { storedLayout = $0.encode() })
+    }
 
     init(
         snapshotUpdates: SampledValue<HardwareSnapshot?>,
@@ -56,33 +69,19 @@ private struct PerformancePageContent: View {
                             if chartRange.rawValue > historyLength.rawValue {
                                 HistoryLimitNote(historyLength: historyLength)
                             }
-                            CPUCard(
-                                snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                                historyWindowCache: historyWindowCache,
-                                chartRange: chartRange, historyLength: historyLength)
                             PerformanceCardsLayout(minimumColumnWidth: 260) {
-                                MemoryCard(
-                                    snapshotUpdates: snapshotUpdates,
-                                    historyUpdates: historyUpdates,
-                                    historyWindowCache: historyWindowCache,
-                                    chartRange: chartRange, historyLength: historyLength)
-                                GPUCard(
-                                    snapshotUpdates: snapshotUpdates,
-                                    historyUpdates: historyUpdates,
-                                    historyWindowCache: historyWindowCache,
-                                    chartRange: chartRange, historyLength: historyLength)
-                                DiskCard(
-                                    snapshotUpdates: snapshotUpdates,
-                                    historyUpdates: historyUpdates,
-                                    historyWindowCache: historyWindowCache,
-                                    chartRange: chartRange, historyLength: historyLength)
-                                NetworkCard(
-                                    snapshotUpdates: snapshotUpdates,
-                                    historyUpdates: historyUpdates,
-                                    historyWindowCache: historyWindowCache,
-                                    chartRange: chartRange, historyLength: historyLength)
+                                ForEach(layout.order) { kind in
+                                    card(for: kind)
+                                        .performanceCardFullWidth(kind.spansFullWidth)
+                                        .performanceReorderable(
+                                            kind, layout: layoutBinding, controller: reorder)
+                                }
                                 MemoryCardCompactHeaderProbe()
                             }
+                            .performanceReorderContainer(layout: layoutBinding, controller: reorder)
+                            .animation(
+                                reduceMotion ? nil : DesignTokens.Motion.standard,
+                                value: layout.order)
                         }
                     }
                 }
@@ -94,6 +93,41 @@ private struct PerformancePageContent: View {
             }
         }
         .background(DesignTokens.Colors.canvas)
+    }
+
+    @ViewBuilder
+    private func card(for kind: PerformanceModuleKind) -> some View {
+        switch kind {
+        case .cpu:
+            CPUCard(
+                snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                historyWindowCache: historyWindowCache,
+                chartRange: chartRange, historyLength: historyLength)
+        case .memory:
+            MemoryCard(
+                snapshotUpdates: snapshotUpdates,
+                historyUpdates: historyUpdates,
+                historyWindowCache: historyWindowCache,
+                chartRange: chartRange, historyLength: historyLength)
+        case .gpu:
+            GPUCard(
+                snapshotUpdates: snapshotUpdates,
+                historyUpdates: historyUpdates,
+                historyWindowCache: historyWindowCache,
+                chartRange: chartRange, historyLength: historyLength)
+        case .disk:
+            DiskCard(
+                snapshotUpdates: snapshotUpdates,
+                historyUpdates: historyUpdates,
+                historyWindowCache: historyWindowCache,
+                chartRange: chartRange, historyLength: historyLength)
+        case .network:
+            NetworkCard(
+                snapshotUpdates: snapshotUpdates,
+                historyUpdates: historyUpdates,
+                historyWindowCache: historyWindowCache,
+                chartRange: chartRange, historyLength: historyLength)
+        }
     }
 
     private func pageScaffold<Content: View>(
@@ -468,50 +502,3 @@ struct SystemHistoryChart<Content: View>: View {
 }
 
 
-/// Each column follows its own content height; a short GPU card never inherits memory's gaps.
-private struct PerformanceCardsLayout: Layout {
-    var minimumColumnWidth: CGFloat
-    var spacing: CGFloat = DesignTokens.Spacing.cardGap
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? minimumColumnWidth
-        let columns = columnCount(width: width, subviews: subviews)
-        let cellWidth = (width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
-        let cellProposal = ProposedViewSize(width: cellWidth, height: nil)
-        var leading: CGFloat = 0
-        var trailing: CGFloat = 0
-        for (index, card) in subviews.dropLast().enumerated() {
-            let height = card.sizeThatFits(cellProposal).height + spacing
-            if index % columns == 0 { leading += height } else { trailing += height }
-        }
-        return CGSize(width: width, height: max(0, max(leading, trailing) - spacing))
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        let columns = columnCount(width: bounds.width, subviews: subviews)
-        let width = (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
-        let cellProposal = ProposedViewSize(width: width, height: nil)
-        var leading = bounds.minY
-        var trailing = bounds.minY
-        for (index, card) in subviews.dropLast().enumerated() {
-            let isLeading = index % columns == 0
-            card.place(
-                at: CGPoint(
-                    x: bounds.minX + (isLeading ? 0 : width + spacing),
-                    y: isLeading ? leading : trailing),
-                anchor: .topLeading, proposal: cellProposal)
-            let height = card.sizeThatFits(cellProposal).height + spacing
-            if isLeading { leading += height } else { trailing += height }
-        }
-    }
-
-    private func columnCount(width: CGFloat, subviews: Subviews) -> Int {
-        // Two columns are possible only when every compact pressure header fits on one line.
-        // A narrower card can then wrap its header without misaligning a neighbouring card.
-        let headerWidth = subviews.last?.sizeThatFits(.unspecified).width ?? 0
-        let minimumWidth = max(minimumColumnWidth, headerWidth + 2 * DesignTokens.Spacing.cardPadding)
-        return width >= minimumWidth * 2 + spacing ? 2 : 1
-    }
-}

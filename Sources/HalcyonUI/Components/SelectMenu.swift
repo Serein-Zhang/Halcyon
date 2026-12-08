@@ -36,8 +36,8 @@ package struct SelectMenu<Value: Hashable>: View {
     let title: String
     let sections: [Section]
     let placeholder: String?
+    let triggerTitle: String?
     @Binding var selection: Value
-
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -46,22 +46,27 @@ package struct SelectMenu<Value: Hashable>: View {
     @FocusState private var triggerFocused: Bool
 
     package init(
-        _ title: String, selection: Binding<Value>, options: [Option], placeholder: String? = nil
+        _ title: String, selection: Binding<Value>, options: [Option], placeholder: String? = nil,
+        triggerTitle: String? = nil
     ) {
-        self.init(title, selection: selection, sections: [Section(options: options)], placeholder: placeholder)
+        self.init(
+            title, selection: selection, sections: [Section(options: options)],
+            placeholder: placeholder, triggerTitle: triggerTitle)
     }
 
     package init(
-        _ title: String, selection: Binding<Value>, sections: [Section], placeholder: String? = nil
+        _ title: String, selection: Binding<Value>, sections: [Section], placeholder: String? = nil,
+        triggerTitle: String? = nil
     ) {
         self.title = title
         self.sections = sections
         self.placeholder = placeholder
+        self.triggerTitle = triggerTitle
         self._selection = selection
     }
 
     private var selectedTitle: String {
-        SelectMenuLogic.selectedTitle(selection: selection, sections: sections, placeholder: placeholder)
+        triggerTitle ?? SelectMenuLogic.selectedTitle(selection: selection, sections: sections, placeholder: placeholder)
     }
 
     package var body: some View {

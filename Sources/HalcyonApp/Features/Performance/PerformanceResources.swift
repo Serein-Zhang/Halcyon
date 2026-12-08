@@ -126,28 +126,45 @@ struct NetworkCard: View {
     let chartRange: ChartRange
     let historyLength: HistoryLength
 
+    @AppStorage(NetworkInterfaceSelection.defaultsKey) private var storedSelection = "auto"
+
     var body: some View {
+        let selection = NetworkInterfaceSelection(storageValue: storedSelection)
         SampledProjection(
             source: snapshotUpdates,
             key: PerformanceHistoryProjectionKey(
                 chartRange: chartRange.rawValue, historyLength: historyLength.rawValue),
             project: { snapshot in
-                NetworkCardProjection(metrics: snapshot?.system)
+                NetworkCardProjection(metrics: snapshot?.system, selection: selection)
             }) { projection in
             let metrics = projection.metrics
+            let selection = projection.selection
+            let hasCurrentSelection = metrics?.networkSelection == selection
+            let isDisconnected = hasCurrentSelection
+                && NetworkSelectionPresentation.disconnectedText(metrics) != nil
             DesignCard {
-                CardHeaderRow(String(localized: "网络"), symbol: "network", tint: DesignTokens.Colors.networkDownload)
+                CardHeaderRow(
+                    String(localized: "网络"), symbol: "network",
+                    tint: DesignTokens.Colors.networkDownload
+                ) {
+                    PerformanceNetworkSelector(
+                        storedSelection: $storedSelection, metrics: metrics)
+                }
             } content: {
-                FactRow(
-                    label: String(localized: "主物理接口"),
-                    value: metrics?.networkInterfaceName.flatMap { $0.isEmpty ? nil : $0 })
-                HStack(alignment: .top, spacing: 24) {
-                    RateReadout(
-                        label: String(localized: "下载"), rate: metrics?.networkDownloadBytesPerSecond)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    RateReadout(
-                        label: String(localized: "上传"), rate: metrics?.networkUploadBytesPerSecond)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if isDisconnected {
+                    NetworkDisconnectedRow(
+                        symbol: projection.disconnectedSymbol, detail: projection.disconnectedDetail)
+                } else {
+                    HStack(alignment: .top, spacing: 24) {
+                        RateReadout(
+                            label: String(localized: "下载"),
+                            rate: hasCurrentSelection ? metrics?.networkDownloadBytesPerSecond : nil)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        RateReadout(
+                            label: String(localized: "上传"),
+                            rate: hasCurrentSelection ? metrics?.networkUploadBytesPerSecond : nil)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 SystemHistoryChart(
                     historyUpdates: historyUpdates, historyWindowCache: historyWindowCache,
@@ -173,10 +190,71 @@ struct NetworkCard: View {
                         startLabel: charts.startLabel)
                 }
             } footer: {
-                Text("速率为可读取的物理网卡合计，不包括回环和虚拟接口。")
+                Text(verbatim: projection.footnote)
                     .monitoringFootnote()
             }
         }
+    }
+}
+private struct PerformanceNetworkSelector: View {
+    @Binding var storedSelection: String
+    let metrics: SystemMetrics?
+
+    private var selection: NetworkInterfaceSelection {
+        NetworkInterfaceSelection(storageValue: storedSelection)
+    }
+
+    private var sections: [SelectMenu<NetworkInterfaceSelection>.Section] {
+        NetworkSelectionPresentation.menuSections(
+            interfaces: metrics?.networkInterfaces, selection: selection,
+            primaryName: metrics?.networkPrimaryInterfaceName
+        ).enumerated().map { index, section in
+            SelectMenu<NetworkInterfaceSelection>.Section(
+                section.title, id: index,
+                options: section.entries.map { entry in
+                    SelectMenu<NetworkInterfaceSelection>.Option(
+                        entry.title, value: entry.selection, detail: entry.detail)
+                })
+        }
+    }
+
+    var body: some View {
+        SelectMenu(
+            String(localized: "监测的网络"),
+            selection: Binding(
+                get: { selection },
+                set: { storedSelection = $0.storageValue }),
+            sections: sections,
+            triggerTitle: NetworkSelectionPresentation.selectionLabel(selection, metrics: metrics)
+        )
+        .controlSize(.small)
+        .frame(maxWidth: 200)
+    }
+}
+
+private struct NetworkDisconnectedRow: View {
+    let symbol: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                Text("未连接")
+                    .font(DesignTokens.TypeSize.bodyFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(verbatim: detail)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -240,19 +318,88 @@ private struct DiskCardProjection: Equatable {
 
 private struct NetworkCardProjection: Equatable {
     let metrics: SystemMetrics?
-    private let display: [String]
+    let selection: NetworkInterfaceSelection
+    private let sampledSelection: NetworkInterfaceSelection?
+    private let networkConnected: Bool?
+    private let interfaces: [InterfaceSummary]?
+    private let interfaceName: String?
+    private let primaryInterfaceName: String?
+    private let downloadDisplay: String
+    private let uploadDisplay: String
 
-    init(metrics: SystemMetrics?) {
+    init(metrics: SystemMetrics?, selection: NetworkInterfaceSelection) {
         self.metrics = metrics
-        display = [
-            metrics?.networkInterfaceName.flatMap { $0.isEmpty ? nil : $0 } ?? "",
-            Self.rateText(metrics?.networkDownloadBytesPerSecond),
-            Self.rateText(metrics?.networkUploadBytesPerSecond),
-        ]
+        self.selection = selection
+        sampledSelection = metrics?.networkSelection
+        networkConnected = metrics?.networkConnected
+        interfaces = metrics?.networkInterfaces?.map { InterfaceSummary(info: $0) }
+        interfaceName = metrics?.networkInterfaceName
+        primaryInterfaceName = metrics?.networkPrimaryInterfaceName
+        downloadDisplay = Self.rateText(metrics?.networkDownloadBytesPerSecond)
+        uploadDisplay = Self.rateText(metrics?.networkUploadBytesPerSecond)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.display == rhs.display
+        lhs.selection == rhs.selection
+            && lhs.sampledSelection == rhs.sampledSelection
+            && lhs.networkConnected == rhs.networkConnected
+            && lhs.interfaces == rhs.interfaces
+            && lhs.interfaceName == rhs.interfaceName
+            && lhs.primaryInterfaceName == rhs.primaryInterfaceName
+            && lhs.downloadDisplay == rhs.downloadDisplay
+            && lhs.uploadDisplay == rhs.uploadDisplay
+    }
+
+    var disconnectedSymbol: String {
+        let selectedName: String
+        switch selection {
+        case .automatic:
+            guard let primaryInterfaceName else { return "network.slash" }
+            selectedName = primaryInterfaceName
+        case .allPhysical:
+            return "network.slash"
+        case .interface(let name):
+            selectedName = name
+        }
+        return metrics?.networkInterfaces?.first { $0.name == selectedName }?.kind == .wifi
+            ? "wifi.slash" : "network.slash"
+    }
+
+    var disconnectedDetail: String {
+        if case .automatic = selection, primaryInterfaceName == nil {
+            return String(localized: "当前没有可用的网络连接。")
+        }
+        let label = NetworkSelectionPresentation.selectionLabel(selection, metrics: metrics)
+        return String(localized: "\(label) 未连接，重新连接后自动恢复读数。")
+    }
+
+    var footnote: String {
+        let scope: String
+        switch selection {
+        case .automatic:
+            scope = String(localized: "跟随系统当前的主网络连接。")
+        case .allPhysical:
+            scope = String(localized: "所有已连接物理网卡（Wi‑Fi、以太网）合计，不包括回环、VPN 和虚拟接口。")
+        case .interface(let name):
+            let label = NetworkSelectionPresentation.interfaceLabel(
+                name: name, interfaces: metrics?.networkInterfaces)
+            scope = String(localized: "只统计 \(label)。")
+        }
+        return "\(scope) \(String(localized: "切换后，历史从切换时起按新选择记录。"))"
+    }
+
+    private struct InterfaceSummary: Equatable {
+        let name: String
+        let displayName: String?
+        let kind: NetworkInterfaceKind
+        let isConnected: Bool
+
+        init(info: NetworkInterfaceInfo) {
+            name = info.name
+            displayName = info.displayName
+            kind = info.kind
+            isConnected = info.isConnected
+        }
     }
 
     private static func rateText(_ rate: Double?) -> String {

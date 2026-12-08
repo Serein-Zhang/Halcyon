@@ -75,6 +75,17 @@ struct NetworkInterfaceIdentity: Hashable {
     let index: UInt32
     let linkState: UInt32
 }
+private struct NetworkInterfaceReadState {
+    var flags: UInt32
+    var hasUsableAddress = false
+    var identity: NetworkInterfaceIdentity? = nil
+    var counters: ByteCounters? = nil
+}
+
+private struct TimedNetworkCounterSnapshot {
+    let time: TimeInterval
+    let sample: NetworkCounterSnapshot
+}
 
 /// Uses only read-only Mach, Darwin and IOKit queries. Unavailable or sandbox-denied sources
 /// remain nil. All delta measurements use monotonic uptime and need a previous successful read.
@@ -86,11 +97,13 @@ final class SystemMetricsSampler {
     private let levels = SystemMetricsSampler.performanceLevels()
     private lazy var coreCounts = Self.classifyCoreCounts(levels)
     private var previousDisk: CounterSnapshot<UInt64>?
-    private var previousNetwork: CounterSnapshot<NetworkInterfaceIdentity>?
+    private var previousNetwork: TimedNetworkCounterSnapshot?
     private var diskServices: [io_object_t]?
     private var diskRegistryIDs: [UInt64]?
     private var gpuServices: [io_object_t]?
     private var physicalInterfaces: Set<String>?
+    private var networkInterfaceCatalog: [String: NetworkInterfaceCatalog.Entry] = [:]
+    private var catalogRefreshAttemptedNames = Set<String>()
     private var registryRefreshTime: TimeInterval?
     private var volumeTotal: UInt64?
     private var volumeAvailable: UInt64?
@@ -138,7 +151,7 @@ final class SystemMetricsSampler {
         }
     }
 
-    func sample(includeDetails: Bool) -> SystemMetrics {
+    func sample(includeDetails: Bool, network: NetworkInterfaceSelection = .automatic) -> SystemMetrics {
         let now = ProcessInfo.processInfo.systemUptime
         // Registry traversal and filesystem capacity queries are relatively expensive. Discovery
         // and capacity are cached for 30 s; CPU, VM, device counters and GPU usage remain live.
@@ -176,18 +189,24 @@ final class SystemMetricsSampler {
         }
         previousDisk = disk.map { CounterSnapshot(time: now, counters: $0) }
 
-        let network = readNetworkCounters()
-        if let network, let previousNetwork,
-           let rates = CounterRates.rates(previous: previousNetwork.counters, current: network,
-                                          seconds: now - previousNetwork.time, wraps32Bit: true) {
-            result.networkDownloadBytesPerSecond = rates.read
-            result.networkUploadBytesPerSecond = rates.written
-        }
-        previousNetwork = network.map { CounterSnapshot(time: now, counters: $0) }
-        if includeDetails, let physicalInterfaces, !physicalInterfaces.isEmpty {
-            result.networkInterfaceName = primaryInterface().flatMap {
-                physicalInterfaces.contains($0) ? $0 : nil
-            }
+        let networkSnapshot = readNetworkSnapshot()
+        let primary = primaryInterface()
+        let resolution = NetworkSelectionRates.resolve(
+            selection: network,
+            primary: primary,
+            previous: previousNetwork?.sample,
+            current: networkSnapshot,
+            seconds: previousNetwork.map { now - $0.time } ?? .nan
+        )
+        previousNetwork = networkSnapshot.map { TimedNetworkCounterSnapshot(time: now, sample: $0) }
+        result.networkDownloadBytesPerSecond = resolution.downloadBytesPerSecond
+        result.networkUploadBytesPerSecond = resolution.uploadBytesPerSecond
+        result.networkSelection = network
+        result.networkPrimaryInterfaceName = primary
+        result.networkConnected = resolution.connected
+        result.networkInterfaces = networkSnapshot?.interfaces
+        if includeDetails {
+            result.networkInterfaceName = resolution.interfaceName
         }
         result.gpuUsagePercent = readGPUUsage()
         return result
@@ -284,7 +303,6 @@ final class SystemMetricsSampler {
     private func refreshRegistry() {
         let disks = Self.services(matching: "IOBlockStorageDriver")
         let gpus = Self.services(matching: "IOAccelerator")
-        let interfaces = Self.services(matching: "IOEthernetInterface")
         let registryIDs: [UInt64]? = disks.flatMap { services in
             var ids: [UInt64] = []
             ids.reserveCapacity(services.count)
@@ -300,19 +318,31 @@ final class SystemMetricsSampler {
         diskServices = disks
         diskRegistryIDs = registryIDs
         gpuServices = gpus
-        if let interfaces {
-            var names = Set<String>()
-            for service in interfaces {
-                if let name = IORegistryEntryCreateCFProperty(service, "BSD Name" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
-                   name.hasPrefix("en") {
-                    names.insert(name)
-                }
-                IOObjectRelease(service)
-            }
-            physicalInterfaces = names
-        } else {
+        refreshPhysicalInterfaces()
+        refreshNetworkInterfaceCatalog()
+        catalogRefreshAttemptedNames.removeAll(keepingCapacity: true)
+    }
+
+    private func refreshPhysicalInterfaces() {
+        guard let interfaces = Self.services(matching: "IOEthernetInterface") else {
             physicalInterfaces = nil
+            return
         }
+        var names = Set<String>()
+        names.reserveCapacity(interfaces.count)
+        for service in interfaces {
+            if let name = IORegistryEntryCreateCFProperty(
+                service, "BSD Name" as CFString, kCFAllocatorDefault, 0
+            )?.takeRetainedValue() as? String, name.hasPrefix("en") {
+                names.insert(name)
+            }
+            IOObjectRelease(service)
+        }
+        physicalInterfaces = names
+    }
+
+    private func refreshNetworkInterfaceCatalog() {
+        networkInterfaceCatalog = NetworkInterfaceCatalog.read(physicalInterfaces: physicalInterfaces ?? [])
     }
 
     private func readDiskCounters() -> [UInt64: ByteCounters]? {
@@ -328,32 +358,99 @@ final class SystemMetricsSampler {
         return counters
     }
 
-    private func readNetworkCounters() -> [NetworkInterfaceIdentity: ByteCounters]? {
-        guard let physicalInterfaces, !physicalInterfaces.isEmpty else { return nil }
+    private func readNetworkSnapshot() -> NetworkCounterSnapshot? {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0, let first else { return nil }
         defer { freeifaddrs(first) }
-        var counters: [NetworkInterfaceIdentity: ByteCounters] = [:]
+
+        var states: [String: NetworkInterfaceReadState] = [:]
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let entry = cursor {
-            defer { cursor = entry.pointee.ifa_next }
+            cursor = entry.pointee.ifa_next
             let item = entry.pointee
-            guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(AF_LINK),
-                  item.ifa_flags & UInt32(IFF_LOOPBACK) == 0,
-                  let namePointer = item.ifa_name, let data = item.ifa_data else { continue }
+            guard let address = item.ifa_addr, let namePointer = item.ifa_name,
+                  item.ifa_flags & UInt32(IFF_LOOPBACK) == 0 else { continue }
             let name = String(cString: namePointer)
-            guard physicalInterfaces.contains(name) else { continue }
-            let index = Self.linkInterfaceIndex(from: address, name: name)
-            guard index != 0 else { return nil }
-            let stats = data.assumingMemoryBound(to: if_data.self).pointee
-            // Rebaseline on observed link-state changes. Some drivers update ifi_lastchange
-            // every second, so it is not a stable interface identity. More than one full
-            // 4 GiB wrap between samples cannot be inferred from the 32-bit counters.
-            let state = item.ifa_flags & (UInt32(IFF_UP) | UInt32(IFF_RUNNING))
-            let identity = NetworkInterfaceIdentity(name: name, index: index, linkState: state)
-            counters[identity] = ByteCounters(read: UInt64(stats.ifi_ibytes), written: UInt64(stats.ifi_obytes))
+            var state = states[name] ?? NetworkInterfaceReadState(flags: item.ifa_flags)
+            state.flags = item.ifa_flags
+
+            if address.pointee.sa_family == UInt8(AF_LINK) {
+                if let data = item.ifa_data {
+                    let index = Self.linkInterfaceIndex(from: address, name: name)
+                    if index != 0 {
+                        let stats = data.assumingMemoryBound(to: if_data.self).pointee
+                        let linkState = item.ifa_flags & (UInt32(IFF_UP) | UInt32(IFF_RUNNING))
+                        state.identity = NetworkInterfaceIdentity(name: name, index: index, linkState: linkState)
+                        state.counters = ByteCounters(read: UInt64(stats.ifi_ibytes), written: UInt64(stats.ifi_obytes))
+                    }
+                }
+            } else if address.pointee.sa_family == UInt8(AF_INET),
+                      Int(address.pointee.sa_len) >= MemoryLayout<sockaddr_in>.size {
+                let hasAddress = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    NetworkAddressClassification.isUsableIPv4(
+                        hostOrderAddress: UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
+                    )
+                }
+                state.hasUsableAddress = state.hasUsableAddress || hasAddress
+            } else if address.pointee.sa_family == UInt8(AF_INET6),
+                      Int(address.pointee.sa_len) >= MemoryLayout<sockaddr_in6>.size {
+                let hasAddress = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { socketAddress in
+                    withUnsafeBytes(of: socketAddress.pointee.sin6_addr) { bytes in
+                        guard bytes.count >= 2 else { return false }
+                        return NetworkAddressClassification.isUsableIPv6(firstByte: bytes[0], secondByte: bytes[1])
+                    }
+                }
+                state.hasUsableAddress = state.hasUsableAddress || hasAddress
+            }
+            states[name] = state
         }
-        return counters.isEmpty ? nil : counters
+
+        var shouldRefreshCatalog = false
+        for name in states.keys where networkInterfaceCatalog[name] == nil {
+            if catalogRefreshAttemptedNames.insert(name).inserted {
+                shouldRefreshCatalog = true
+            }
+        }
+        if shouldRefreshCatalog {
+            refreshPhysicalInterfaces()
+            refreshNetworkInterfaceCatalog()
+        }
+
+        var interfaces: [NetworkInterfaceInfo] = []
+        interfaces.reserveCapacity(states.count)
+        var counters: [NetworkInterfaceIdentity: ByteCounters] = [:]
+        counters.reserveCapacity(states.count)
+        for (name, state) in states {
+            let connected = state.flags & UInt32(IFF_UP) != 0
+                && state.flags & UInt32(IFF_RUNNING) != 0
+                && state.hasUsableAddress
+            let entry = NetworkInterfaceCatalog.entry(
+                for: name, in: networkInterfaceCatalog, physicalInterfaces: physicalInterfaces
+            )
+            interfaces.append(NetworkInterfaceInfo(
+                name: name, displayName: entry.displayName, kind: entry.kind, isConnected: connected
+            ))
+            if let identity = state.identity, let value = state.counters {
+                counters[identity] = value
+            }
+        }
+        interfaces.sort {
+            let leftRank = Self.interfaceKindRank($0.kind)
+            let rightRank = Self.interfaceKindRank($1.kind)
+            if leftRank != rightRank { return leftRank < rightRank }
+            if $0.isConnected != $1.isConnected { return $0.isConnected }
+            return $0.name < $1.name
+        }
+        return NetworkCounterSnapshot(interfaces: interfaces, counters: counters)
+    }
+
+    private static func interfaceKindRank(_ kind: NetworkInterfaceKind) -> Int {
+        switch kind {
+        case .wifi: 0
+        case .ethernet: 1
+        case .vpn: 2
+        case .virtual: 3
+        }
     }
     /// Reads the `sockaddr_dl` index when its field is present and aligned; unusual malformed
     /// entries retain the existing name-based lookup as a conservative fallback.
