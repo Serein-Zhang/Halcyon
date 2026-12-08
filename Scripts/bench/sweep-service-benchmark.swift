@@ -789,61 +789,7 @@ struct SweepServiceBenchmark {
         } else {
             Swift.print("ui_selection_batch unavailable=no_selectable_file_nodes")
         }
-        guard let dataRoot = reports.first(where: { $0.root.url?.path == dataPath })?.root else {
-            throw Failure("startup-group UI data pass did not include the Data volume")
-        }
-        benchmarkCleanupSuggestions(in: dataRoot)
         try benchmarkDuplicateScanning()
-    }
-
-    private static func benchmarkCleanupSuggestions(in root: SweepNode) {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let now = Date()
-        let fileDates: @Sendable (URL) -> Date? = { url in
-            var information = stat()
-            let status = url.withUnsafeFileSystemRepresentation { path -> Int32 in
-                guard let path else { return -1 }
-                return Darwin.lstat(path, &information)
-            }
-            guard status == 0 else { return nil }
-            return Date(
-                timeIntervalSince1970: TimeInterval(information.st_mtimespec.tv_sec)
-                    + TimeInterval(information.st_mtimespec.tv_nsec) / 1_000_000_000)
-        }
-        let isDataless: @Sendable (URL) -> Bool? = { url in
-            var information = stat()
-            let status = url.withUnsafeFileSystemRepresentation { path -> Int32 in
-                guard let path else { return -1 }
-                return Darwin.lstat(path, &information)
-            }
-            guard status == 0 else { return nil }
-            return UInt32(information.st_flags) & UInt32(SF_DATALESS) != 0
-        }
-
-        var samples: [UInt64] = []
-        Swift.print("ui_smart_clean_suggestion_begin")
-        fflush(stdout)
-        for sample in 1...3 {
-            let start = DispatchTime.now().uptimeNanoseconds
-#if SWEEP_BENCH_LEGACY_CLEANUP_ADVISOR
-            let suggestions = SweepCleanupAdvisor.suggestions(
-                in: root, home: home, now: now, fileDates: fileDates, isCancelled: { false })
-#else
-            let suggestions = SweepCleanupAdvisor.suggestions(
-                in: root, home: home, now: now, fileDates: fileDates,
-                isDataless: isDataless, isCancelled: { false })
-#endif
-            let elapsed = DispatchTime.now().uptimeNanoseconds - start
-            samples.append(elapsed)
-            let nodeCount = suggestions.reduce(0) { $0 + $1.nodes.count }
-            let categories = suggestions.map { $0.category.rawValue }.sorted().joined(separator: ",")
-            Swift.print("ui_smart_clean_suggestion sample=\(sample) elapsed_ms=\(milliseconds(elapsed)) "
-                + "suggestions=\(suggestions.count) nodes=\(nodeCount) categories=\(categories)")
-        }
-        Swift.print("ui_smart_clean_suggestion_end")
-        fflush(stdout)
-        Swift.print("ui_smart_clean_suggestion_summary samples=\(samples.count) "
-            + "median_ms=\(milliseconds(median(samples)))")
     }
 
     private static func benchmarkDuplicateScanning() throws {

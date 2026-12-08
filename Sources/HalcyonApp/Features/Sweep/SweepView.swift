@@ -51,12 +51,24 @@ struct SweepView: View {
             PageScaffold(
                 title: String(localized: "拂尘"),
                 subtitle: String(localized: "看清空间用在哪里、由谁堆起，再安全地清理。"),
-                actions: { pageActions }
+                actions: {
+                    if activeWorkspace != .junk {
+                        pageActions
+                    }
+                }
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                    folderErrorBanner
-                    pageContent
+                    SweepWorkspaceSwitcher(workspace: $model.workspace)
+                    if activeWorkspace == .junk {
+                        pageContent
+                    } else {
+                        folderErrorBanner
+                        pageContent
+                    }
                 }
+                .animation(
+                    DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                    value: model.workspace)
             }
         }
         .background(DesignTokens.Colors.canvas)
@@ -215,9 +227,41 @@ struct SweepView: View {
 
     @ViewBuilder
     private var pageContent: some View {
-        if activeWorkspace == .browse {
+        switch activeWorkspace {
+        case .junk:
+            SweepJunkWorkspace(junk: model.features.junk, service: service)
+        case .browse:
             SweepOperationPanel(model: model, service: service)
+            scanPhaseContent
+            if let root = explorerRoot {
+                SweepExplorer(model: model, root: root)
+                    .transition(.opacity)
+            }
+        case .duplicates:
+            if let result = model.scanResult {
+                scanPhaseContent
+                SweepDuplicatesWorkspace(model: model, result: result)
+                    .transition(.opacity)
+            } else {
+                VStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
+                    EmptyStateView(
+                        symbol: "doc.on.doc",
+                        title: String(localized: "重复内容"),
+                        message: String(localized: "先在「浏览」里扫描一个位置，再查找重复内容"))
+                    Button(String(localized: "前往浏览")) {
+                        model.workspace = .browse
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .fixedSize()
+                }
+                .frame(maxWidth: .infinity)
+                .transition(.opacity)
+            }
         }
+    }
+
+    @ViewBuilder
+    private var scanPhaseContent: some View {
         switch model.phase {
         case .idle:
             SweepIdleScopeCard(
@@ -256,22 +300,6 @@ struct SweepView: View {
                     onRetry: startScan)
             }
         }
-
-        // Keep one browser slot below the phase cards so scan completion preserves its state.
-        if let root = explorerRoot {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
-                if case .finished(let result) = model.phase,
-                    !result.root.children.isEmpty
-                {
-                    SweepWorkspaceSwitcher(workspace: $model.workspace)
-                }
-
-                workspaceContent(root: root)
-            }
-            .animation(
-                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
-                value: model.workspace)
-        }
     }
 
     private var explorerRoot: SweepNode? {
@@ -286,49 +314,25 @@ struct SweepView: View {
     }
 
     @ViewBuilder
-    private func workspaceContent(root: SweepNode) -> some View {
+    private var bottomBar: some View {
         switch activeWorkspace {
+        case .junk:
+            SweepJunkActionBar(junk: model.features.junk, service: service)
         case .browse:
-            SweepExplorer(model: model, root: root)
-                .transition(.opacity)
-        case .smartClean:
-            if case .finished(let result) = model.phase {
-                SweepSmartCleanWorkspace(model: model, result: result) {
-                    model.workspace = .browse
-                }
-                    .transition(.opacity)
+            if model.isOperating || model.actionError != nil || model.scanResult != nil {
+                SweepBasketBar(model: model, service: service)
             }
         case .duplicates:
-            if case .finished(let result) = model.phase {
-                SweepDuplicatesWorkspace(model: model, result: result)
-                    .transition(.opacity)
-            }
-        }
-    }
-
-    /// 浏览用选择篮；智能清理与重复内容各用自己的操作条，清理进行中或出错时仍由选择篮报告进度与错误。
-    @ViewBuilder
-    private var bottomBar: some View {
-        let hasResult = model.scanResult != nil
-        if model.isOperating || model.actionError != nil {
-            SweepBasketBar(model: model, service: service)
-        } else if hasResult {
-            switch activeWorkspace {
-            case .browse:
+            if model.isOperating || model.actionError != nil {
                 SweepBasketBar(model: model, service: service)
-            case .smartClean:
-                SweepSmartCleanActionBar(model: model, features: model.features, service: service)
-            case .duplicates:
+            } else if model.scanResult != nil {
                 SweepDuplicatesActionBar(model: model)
             }
         }
     }
 
     private var activeWorkspace: SweepWorkspace {
-        guard case .finished(let result) = model.phase,
-            !result.root.children.isEmpty
-        else { return .browse }
-        return model.workspace
+        model.workspace
     }
 
     private var scanButtonTitle: String {

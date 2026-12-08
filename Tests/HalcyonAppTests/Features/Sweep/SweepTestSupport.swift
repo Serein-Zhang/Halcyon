@@ -21,6 +21,13 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var finderOnlyRestore: ((URL) -> Bool)?
     var undoOutcome: SweepItemOutcome = .restored
     var cleanBatchGate: FakeSweepBatchGate?
+    var junkScanStream: AsyncThrowingStream<SweepJunkScanEvent, Error>?
+    var prepareSelectionResult: ((UUID, Set<URL>) -> SweepSelection)?
+    var prepareSelectionFailure: Error?
+    var cleanBatchResult: SweepBatchResult?
+    var cleanFailure: Error?
+    var undoBatchResult: SweepBatchResult?
+    var undoFailure: Error?
     private let lock = NSLock()
     private var _prepareCalls: [Set<URL>] = []
     private var _duplicateRegistrationCalls: [(UUID, [SweepDuplicateFile])] = []
@@ -29,6 +36,8 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     private var _expandCalls: [(UUID, SweepNode)] = []
     private var _focusCalls: [URL?] = []
     private var _clearScanIndexCalls = 0
+    private var _junkScanCalls = 0
+    private var _junkScanCallWaiters: [(after: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var _continuations: [AsyncThrowingStream<SweepScanEvent, Error>.Continuation] = []
     private var trashRecords: [UUID: [URL]] = [:]
 
@@ -39,7 +48,7 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     var duplicateRegistrationCalls: [(UUID, [SweepDuplicateFile])] { lock.withLock { _duplicateRegistrationCalls } }
     var focusCalls: [URL?] { lock.withLock { _focusCalls } }
     var clearScanIndexCalls: Int { lock.withLock { _clearScanIndexCalls } }
-
+    var junkScanCalls: Int { lock.withLock { _junkScanCalls } }
     func scan(_ scope: SweepScope) -> AsyncThrowingStream<SweepScanEvent, Error> {
         AsyncThrowingStream { continuation in
             let snapshot = lock.withLock { () -> ([SweepScanEvent], Error?, Bool) in
@@ -49,6 +58,31 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             for event in snapshot.0 { continuation.yield(event) }
             if let error = snapshot.1 { continuation.finish(throwing: error) }
             else if !snapshot.2 { continuation.finish() }
+        }
+    }
+    func scanJunk() -> AsyncThrowingStream<SweepJunkScanEvent, Error> {
+        let snapshot = lock.withLock { () -> (
+            AsyncThrowingStream<SweepJunkScanEvent, Error>?,
+            [CheckedContinuation<Void, Never>]
+        ) in
+            _junkScanCalls += 1
+            let readyWaiters = _junkScanCallWaiters.filter { $0.after < _junkScanCalls }
+            _junkScanCallWaiters.removeAll { $0.after < _junkScanCalls }
+            return (junkScanStream, readyWaiters.map(\.continuation))
+        }
+        snapshot.1.forEach { $0.resume() }
+        if let stream = snapshot.0 { return stream }
+        return AsyncThrowingStream { $0.finish(throwing: CocoaError(.featureUnsupported)) }
+    }
+
+    func waitForJunkScanCall(after calls: Int = 0) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let alreadyStarted = lock.withLock {
+                if _junkScanCalls > calls { return true }
+                _junkScanCallWaiters.append((calls, continuation))
+                return false
+            }
+            if alreadyStarted { continuation.resume() }
         }
     }
     func focusScan(on directory: URL?) {
@@ -83,7 +117,12 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     }
 
     func prepareSelection(scanID: UUID, paths: Set<URL>) async throws -> SweepSelection {
-        lock.withLock { _prepareCalls.append(paths) }
+        let (failure, result) = lock.withLock {
+            _prepareCalls.append(paths)
+            return (prepareSelectionFailure, prepareSelectionResult)
+        }
+        if let failure { throw failure }
+        if let result { return result(scanID, paths) }
         let roots = [root, SweepFixtures.result().root, SweepFixtures.realisticResult().root]
         var usage = SweepUsage.zero
         for path in paths {
@@ -94,24 +133,26 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
         }
         return SweepSelection(scanID: scanID, paths: paths, usage: usage)
     }
-
-    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
-        SweepConfirmation(id: UUID())
-    }
-
-    func clearScanIndex() async throws {
-        let failure = lock.withLock { () -> Error? in
-            _clearScanIndexCalls += 1
-            return clearScanIndexFailure
-        }
-        if let failure { throw failure }
-    }
-
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch {
-        lock.withLock { _cleanCalls.append((selection, method)) }
-        let outcome = cleanOutcomes
-        let partialDeletedCounts = self.partialDeletedCounts
-        let isFinderOnlyRestore = finderOnlyRestore
+        let (resultOverride, failure, outcome, partialDeletedCounts, isFinderOnlyRestore, batchGate) =
+            lock.withLock {
+                _cleanCalls.append((selection, method))
+                return (
+                    cleanBatchResult, cleanFailure, cleanOutcomes, self.partialDeletedCounts,
+                    finderOnlyRestore, cleanBatchGate)
+            }
+        if let failure { throw failure }
+        if let resultOverride {
+            if let receipt = resultOverride.undoReceipt {
+                let trashedURLs = resultOverride.items.filter { $0.outcome == .trashed }.map(\.url)
+                lock.withLock { trashRecords[receipt.id] = trashedURLs }
+            }
+            return SweepBatch(total: resultOverride.items.count) { report in
+                await batchGate?.waitUntilReleased()
+                for index in resultOverride.items.indices { report(index + 1) }
+                return resultOverride
+            }
+        }
         let items = selection.paths.sorted { $0.path < $1.path }.map { url -> SweepBatchItemResult in
             let value: SweepItemOutcome
             if let outcome { value = outcome(url) }
@@ -133,7 +174,6 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
             receipt = value
             lock.withLock { trashRecords[value.id] = items.filter { $0.outcome == .trashed }.map(\.url) }
         } else { receipt = nil }
-        let batchGate = cleanBatchGate
         return SweepBatch(total: items.count) { report in
             await batchGate?.waitUntilReleased()
             for index in items.indices { report(index + 1) }
@@ -142,14 +182,37 @@ final class FakeSweepService: SweepService, @unchecked Sendable {
     }
 
     func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch {
-        lock.withLock { _undoCalls.append(receipt) }
+        let (resultOverride, failure, outcome) = lock.withLock {
+            _undoCalls.append(receipt)
+            return (undoBatchResult, undoFailure, undoOutcome)
+        }
+        if let failure { throw failure }
+        if let resultOverride {
+            return SweepBatch(total: resultOverride.items.count) { report in
+                for index in resultOverride.items.indices { report(index + 1) }
+                return resultOverride
+            }
+        }
         let urls = lock.withLock { trashRecords.removeValue(forKey: receipt.id) ?? [] }
-        let items = urls.map { SweepBatchItemResult(url: $0, outcome: undoOutcome) }
+        let items = urls.map { SweepBatchItemResult(url: $0, outcome: outcome) }
         return SweepBatch(total: items.count) { report in
             for index in items.indices { report(index + 1) }
             return SweepBatchResult(items: items, undoReceipt: nil)
         }
     }
+
+    func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation {
+        SweepConfirmation(id: UUID())
+    }
+
+    func clearScanIndex() async throws {
+        let failure = lock.withLock { () -> Error? in
+            _clearScanIndexCalls += 1
+            return clearScanIndexFailure
+        }
+        if let failure { throw failure }
+    }
+
 }
 
 final class FakeSweepBatchGate: @unchecked Sendable {
@@ -197,6 +260,54 @@ final class FakeSweepBatchGate: @unchecked Sendable {
         waiters.0?.resume()
         waiters.1?.resume()
     }
+}
+
+enum SweepJunkFixtures {
+    static func item(
+        _ name: String, url: URL? = nil, category: SweepJunkCategory = .userCaches,
+        group: SweepJunkGroup = .applicationCaches, risk: SweepJunkRisk = .safe,
+        disposition: SweepJunkDisposition = .trash, allocated: Int64? = 100,
+        availability: SweepJunkItem.Availability = .ready
+    ) -> SweepJunkItem {
+        let itemURL = url ?? URL(
+            fileURLWithPath: "/Users/test/Library/Caches/Agent Fixture/\(name)",
+            isDirectory: true)
+        return SweepJunkItem(
+            url: itemURL, name: name, ruleID: "test.\(category.rawValue).\(group.rawValue)",
+            category: category, group: group, risk: risk, disposition: disposition,
+            usage: allocated.map { SweepUsage(allocated: $0, logical: $0) },
+            itemCount: 1, modified: Date(timeIntervalSince1970: 1_795_944_600),
+            owner: nil, detail: nil, availability: availability)
+    }
+
+    static func result(_ items: [SweepJunkItem], id: UUID = UUID()) -> SweepJunkScanResult {
+        let categories = Set(items.map(\.category))
+        let report = SweepJunkReport(
+            items: items,
+            locations: [SweepJunkLocationReport(
+                root: URL(fileURLWithPath: "/Users/test/Library/Caches", isDirectory: true),
+                categories: SweepJunkCategory.allCases.filter { categories.contains($0) },
+                state: .scanned(unreadable: 0))],
+            hasFullDiskAccess: true, finishedAt: Date(timeIntervalSince1970: 1_795_944_600),
+            duration: .seconds(1))
+        return SweepJunkScanResult(id: id, report: report)
+    }
+
+    static func scanStream(for result: SweepJunkScanResult) -> AsyncThrowingStream<SweepJunkScanEvent, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.finished(result))
+            continuation.finish()
+        }
+    }
+}
+
+@MainActor
+func waitForJunkPhase(_ model: SweepJunkModel, _ expected: SweepJunkModel.Phase) async {
+    for _ in 0..<10_000 {
+        if model.phase == expected { return }
+        await Task.yield()
+    }
+    #expect(model.phase == expected, "垃圾清理未进入预期状态：\(expected)")
 }
 
 enum SweepFixtures {

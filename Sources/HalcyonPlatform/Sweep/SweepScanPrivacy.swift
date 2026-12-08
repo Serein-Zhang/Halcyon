@@ -24,7 +24,14 @@ struct SweepScanPrivacy: Sendable {
                 ["Application Support", "Google", "Chrome"],
                 ["Application Support", "BraveSoftware", "Brave-Browser"],
             ].map { libraryComponents + $0 }
-            self.protectedDirectoryPrefixes = containerRoots + browserDataPaths
+            let additionalProtectedPaths = [
+                ["Caches", "com.apple.Safari"],
+                ["Caches", "com.apple.SafariTechnologyPreview"],
+                ["Application Support", "MobileSync"],
+                ["WebKit", "com.apple.Safari"],
+                ["HTTPStorages", "com.apple.Safari"],
+            ].map { libraryComponents + $0 }
+            self.protectedDirectoryPrefixes = containerRoots + browserDataPaths + additionalProtectedPaths
         } else {
             self.protectedDirectoryPrefixes = []
         }
@@ -52,6 +59,9 @@ struct SweepScanPrivacy: Sendable {
             || Self.matchesASCIIName(name, "chrome")
             || Self.matchesASCIIName(name, "microsoft edge")
             || Self.matchesASCIIName(name, "brave-browser")
+            || Self.matchesASCIIName(name, "com.apple.safari")
+            || Self.matchesASCIIName(name, "com.apple.safaritechnologypreview")
+            || Self.matchesASCIIName(name, "mobilesync")
     }
 
     private static func standardizedComponents(_ path: String) -> [String]? {
