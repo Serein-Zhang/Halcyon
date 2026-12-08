@@ -129,14 +129,13 @@ package struct SweepJunkScanner: Sendable {
             !($0.rule.requiresFullDiskAccess && !environment.hasFullDiskAccess)
         }
         var locations: [SweepJunkLocationReport] = []
-        if !unavailableRules.isEmpty {
-            locations.append(location(for: root.url, rules: unavailableRules, state: .needsFullDiskAccess))
-        }
         guard !availableRules.isEmpty else {
+            locations.append(contentsOf: locationsNeedingFullDiskAccess(for: root.url, rules: unavailableRules))
             return RootResult(locations: locations, items: [])
         }
 
         if let unavailableState = unavailableState(for: root.url) {
+            locations.append(contentsOf: locationsNeedingFullDiskAccess(for: root.url, rules: unavailableRules))
             locations.append(location(for: root.url, rules: availableRules, state: unavailableState))
             return RootResult(locations: locations, items: [])
         }
@@ -170,6 +169,7 @@ package struct SweepJunkScanner: Sendable {
 
         let folderRules = availableRules.filter { $0.rule.match != .wholeRoot }
         guard !folderRules.isEmpty else {
+            locations.append(contentsOf: locationsNeedingFullDiskAccess(for: root.url, rules: unavailableRules))
             locations.append(location(for: root.url, rules: wholeRootRules, state: .scanned(unreadable: 0)))
             return RootResult(locations: locations, items: foundItems)
         }
@@ -180,6 +180,7 @@ package struct SweepJunkScanner: Sendable {
         } catch let cancellation as CancellationError {
             throw cancellation
         } catch {
+            locations.append(contentsOf: locationsNeedingFullDiskAccess(for: root.url, rules: unavailableRules))
             if !wholeRootRules.isEmpty {
                 locations.append(location(for: root.url, rules: wholeRootRules, state: .scanned(unreadable: 0)))
             }
@@ -192,10 +193,24 @@ package struct SweepJunkScanner: Sendable {
         let sortedRules = folderRules.sorted { $0.index < $1.index }
         foundItems.append(contentsOf: try findItems(in: inventory, rootRules: sortedRules))
         if Task.isCancelled { throw CancellationError() }
+        let unavailableLocations = locationsNeedingFullDiskAccess(
+            for: root.url, rules: unavailableRules, inventory: inventory)
+        locations.append(contentsOf: unavailableLocations)
+        let specificallySkippedCount = inventory.coverage.unreadableExamples.filter { unreadable in
+            let unreadablePath = unreadable.standardizedFileURL.path
+            return unavailableLocations.contains { location in
+                let skippedPath = location.root.standardizedFileURL.path
+                let skippedPathPrefix = skippedPath.hasSuffix("/") ? skippedPath : skippedPath + "/"
+                return unreadablePath == skippedPath || unreadablePath.hasPrefix(skippedPathPrefix)
+            }
+        }.count
+        let unreadableCount = max(
+            0, inventory.coverage.permissionDenied + inventory.coverage.otherUnreadable
+                - specificallySkippedCount)
         locations.append(location(
             for: root.url,
             rules: availableRules,
-            state: .scanned(unreadable: inventory.coverage.permissionDenied + inventory.coverage.otherUnreadable)))
+            state: .scanned(unreadable: unreadableCount)))
         return RootResult(locations: locations, items: foundItems)
     }
 
@@ -371,6 +386,27 @@ package struct SweepJunkScanner: Sendable {
             root: root,
             categories: categories(for: rules),
             state: state)
+    }
+
+    private func locationsNeedingFullDiskAccess(
+        for root: URL,
+        rules: [IndexedRule],
+        inventory: SweepInventory? = nil
+    ) -> [SweepJunkLocationReport] {
+        rules.flatMap { indexed in
+            guard case .named(let names) = indexed.rule.match, let inventory else {
+                return [location(for: root, rules: [indexed], state: .needsFullDiskAccess)]
+            }
+            return names.compactMap { name in
+                guard inventory.root.children.contains(where: { namesEqual($0.name, name) }) else {
+                    return nil
+                }
+                return location(
+                    for: root.appendingPathComponent(name, isDirectory: true).standardizedFileURL,
+                    rules: [indexed],
+                    state: .needsFullDiskAccess)
+            }
+        }
     }
 
     private func categories(for rules: [IndexedRule]) -> [SweepJunkCategory] {

@@ -23,6 +23,11 @@ final class SweepJunkModel: ObservableObject {
     private var scanTask: Task<Void, Never>?
     private var activeScanID: UUID?
     private var activeBatchID: UUID?
+    private let fullDiskAccessProbe: @MainActor () -> Bool
+
+    init(fullDiskAccessProbe: @escaping @MainActor () -> Bool = { FullDiskAccessProbe.openError() == 0 }) {
+        self.fullDiskAccessProbe = fullDiskAccessProbe
+    }
 
     var isBusy: Bool {
         switch phase {
@@ -34,7 +39,11 @@ final class SweepJunkModel: ObservableObject {
     }
 
     var canUndo: Bool {
-        guard !isBusy, let outcome, outcome.undoReceipt != nil else { return false }
+        guard !isBusy, let outcome, outcome.undoReceipt != nil,
+            SweepTrashRecoveryPolicy.allowsAppUndo(
+                afterDeniedLocations: outcome.trashAccessDeniedLocations,
+                fullDiskAccessProbe: fullDiskAccessProbe)
+        else { return false }
         return outcome.trashedCount == 0
             || outcome.finderOnlyLocations.count < outcome.trashedCount
     }

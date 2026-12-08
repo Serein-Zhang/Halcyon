@@ -33,11 +33,7 @@ struct SweepOperationPanel: View {
 
     private func header(for result: SweepBatchResult) -> some View {
         let recoverySummary = model.trashRecoverySummary
-        let receipt = result.undoReceipt
-        let hasUndo =
-            (model.lastBatchKind == .trash || model.lastBatchKind == .undo)
-            && receipt != nil && receipt == model.undoReceipt
-            && !recoverySummary.allTrashedItemsRequireFinderRestore
+        let hasUndo = canUndo(result)
         let hasUnfinished = hasUnfinishedItems(in: result)
         let partiallyDeletedCount = result.items.compactMap(\.partialDeletedCount).reduce(0, +)
 
@@ -92,7 +88,7 @@ struct SweepOperationPanel: View {
                 }
             }
             Spacer(minLength: DesignTokens.Spacing.x2)
-            if hasUndo {
+            if hasUndo, result.trashAccessDeniedLocations.isEmpty {
                 Button("撤销") {
                     Task { await model.undo(using: service) }
                 }
@@ -112,6 +108,16 @@ struct SweepOperationPanel: View {
             .accessibilityLabel("关闭操作结果")
         }
     }
+    private func canUndo(_ result: SweepBatchResult) -> Bool {
+        let recoverySummary = model.trashRecoverySummary
+        guard (model.lastBatchKind == .trash || model.lastBatchKind == .undo),
+            let receipt = result.undoReceipt,
+            receipt == model.undoReceipt,
+            !recoverySummary.allTrashedItemsRequireFinderRestore
+        else { return false }
+        return model.allowsAppUndo(afterDeniedLocations: result.trashAccessDeniedLocations)
+    }
+
 
     @ViewBuilder
     private func resultContent(_ result: SweepBatchResult) -> some View {
@@ -120,7 +126,10 @@ struct SweepOperationPanel: View {
 
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
             if model.lastBatchKind == .undo, !result.trashAccessDeniedLocations.isEmpty {
-                SweepTrashRecoveryGuide(locations: result.trashAccessDeniedLocations)
+                SweepTrashRecoveryGuide(
+                    locations: result.trashAccessDeniedLocations,
+                    canRetryUndo: { canUndo(result) },
+                    onRetryUndo: { Task { await model.undo(using: service) } })
             }
             ForEach(unfinished, id: \.url) { item in
                 SweepOperationItemRow(item: item, name: itemName(for: item.url))

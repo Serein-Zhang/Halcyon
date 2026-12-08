@@ -108,6 +108,52 @@ import Testing
         #expect(model.lastBatchKind == .undo)
     }
 
+    @Test func workspaceUndoWaitsForFullDiskAccessAfterDeniedRestore() async throws {
+        var fullDiskAccessAllowed = false
+        let model = SweepViewModel(fullDiskAccessProbe: { fullDiskAccessAllowed })
+        let service = FakeSweepService()
+        await scanned(model, service: service)
+        let node = try #require(SweepFixtures.node(
+            "Users/serein/Downloads/notes.txt", in: model.scanResult!.root))
+        let url = try #require(node.url)
+        let receipt = SweepUndoReceipt(id: UUID())
+        model.setSelected(true, node: node)
+        service.cleanBatchResult = SweepBatchResult(
+            items: [SweepBatchItemResult(url: url, outcome: .trashed)],
+            undoReceipt: receipt)
+        await model.moveSelectionToTrash(using: service)
+
+        let deniedLocation = URL(fileURLWithPath: "/Users/test/.Trash")
+        service.undoBatchResult = SweepBatchResult(
+            items: [
+                SweepBatchItemResult(
+                    url: url, outcome: .failed(.trashAccessDenied(location: deniedLocation))),
+            ],
+            undoReceipt: receipt)
+        await model.undo(using: service)
+        #expect(service.undoCalls.count == 1)
+        #expect(model.batchResult?.trashAccessDeniedLocations == [deniedLocation])
+
+        let outcome = SweepWorkspaceOutcome(
+            trashedCount: 1, failedCount: 1, skippedCount: 0, reclaimedBytes: 1,
+            errorMessage: nil, undoReceipt: receipt,
+            trashAccessDeniedLocations: [deniedLocation])
+        #expect(!model.features.canUndo(outcome, model: model))
+        service.undoBatchResult = SweepBatchResult(
+            items: [SweepBatchItemResult(url: url, outcome: .restored)],
+            undoReceipt: nil)
+        await model.undo(using: service)
+        #expect(service.undoCalls.count == 1)
+        #expect(model.batchResult?.trashAccessDeniedLocations == [deniedLocation])
+
+        fullDiskAccessAllowed = true
+        #expect(model.features.canUndo(outcome, model: model))
+        await model.undo(using: service)
+        #expect(service.undoCalls.count == 2)
+        #expect(model.batchResult?.items.first?.outcome == .restored)
+    }
+
+
     @Test func finderOnlyTrashBatchClearsPreviousUndoReceipt() async throws {
         let result = SweepFixtures.realisticResult()
         let first = try #require(SweepFixtures.node(

@@ -1040,6 +1040,7 @@
 "完全磁盘访问只扩大可读范围；无权读取的位置会如实标出，不会当作空。" = "Full Disk Access lets Sweep read more locations. Unreadable locations are marked, not counted as empty.";
 "macOS 阻止清晏直接恢复这些项目。它们仍在废纸篓中。请在访达选中项目，再选择“放回原处”；如果未自动选中，请从程序坞打开废纸篓并按文件名查找。" = "macOS blocks Halcyon from restoring these items directly. They are still in the Trash. In Finder, select the items, then choose “Put Back”. If they aren’t selected automatically, open the Trash from the Dock and search for them by file name.";
 "在访达中放回" = "Put Back in Finder";
+"再试一次撤销" = "Try Undo Again";
 "打开完全磁盘访问设置" = "Open Full Disk Access Settings";
 "扫描进行中" = "Scan in progress";
 "已发现项目" = "Items Found";

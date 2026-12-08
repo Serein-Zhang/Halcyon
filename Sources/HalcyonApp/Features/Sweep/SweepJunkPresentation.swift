@@ -151,7 +151,33 @@ extension SweepJunkRisk {
 }
 
 extension SweepJunkItem {
-    var displayName: String { owner?.name ?? name }
+    var displayName: String {
+        switch group {
+        case .xcodeDerivedData:
+            return Self.derivedDataDisplayName(name)
+        case .xcodeArchives, .deviceSupport, .simulatorCaches:
+            return name
+        case .unavailableSimulators:
+            return detail ?? name
+        default:
+            return owner?.name ?? name
+        }
+    }
+
+    private static func derivedDataDisplayName(_ name: String) -> String {
+        guard let separator = name.lastIndex(of: "-"), separator != name.startIndex else {
+            return name
+        }
+        let suffix = name[name.index(after: separator)...]
+        guard suffix.utf8.count >= 20,
+            suffix.utf8.allSatisfy({
+                ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122)
+            })
+        else {
+            return name
+        }
+        return String(name[..<separator])
+    }
 
     var availabilityMessage: String? {
         switch availability {
