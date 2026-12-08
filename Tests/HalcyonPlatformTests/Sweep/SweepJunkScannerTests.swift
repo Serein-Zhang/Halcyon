@@ -25,6 +25,49 @@ import Testing
         #expect(output.report.locations.first?.state == .needsFullDiskAccess)
     }
 
+    @Test func reportsExactPermissionLimitedSafariCacheAndScansItsSiblings() async throws {
+        let cacheRoot = URL(fileURLWithPath: "/junk-scanner-home/Library/Caches", isDirectory: true)
+        let safari = cacheRoot.appendingPathComponent("com.apple.Safari", isDirectory: true)
+        let sibling = cacheRoot.appendingPathComponent("com.example.Editor", isDirectory: true)
+        let inventory = makeInventory(
+            at: cacheRoot,
+            children: [
+                makeNode(at: safari, kind: .folder, allocated: 100, isComplete: false),
+                makeNode(at: sibling, kind: .folder, allocated: 250),
+            ],
+            candidates: [(sibling, makeCandidate(at: sibling, allocated: 250))],
+            coverage: SweepScanCoverage(permissionDenied: 1, unreadableExamples: [safari]))
+        let environment = makeEnvironment(
+            hasFullDiskAccess: false,
+            scanFolder: { _ in inventory })
+        let rules = [
+            makeRule(
+                id: "browser.safari", category: .browserCaches, root: .absolute(cacheRoot.path),
+                match: .named(["com.apple.Safari", "com.apple.SafariTechnologyPreview"]),
+                requiresFullDiskAccess: true),
+            makeRule(
+                id: "caches.applications", category: .userCaches, root: .absolute(cacheRoot.path),
+                match: .children, excluding: ["com.apple.Safari*"]),
+        ]
+
+        let output = try await SweepJunkScanner(rules: rules, environment: environment).scan { _ in }
+
+        #expect(output.report.locations.contains {
+            $0.root == safari && $0.state == .needsFullDiskAccess
+        })
+        #expect(!output.report.locations.contains {
+            $0.root == cacheRoot && $0.state == .needsFullDiskAccess
+        })
+        #expect(!output.report.locations.contains {
+            $0.root == cacheRoot.appendingPathComponent("com.apple.SafariTechnologyPreview")
+                && $0.state == .needsFullDiskAccess
+        })
+        #expect(output.report.locations.contains {
+            $0.root == cacheRoot && $0.state == .scanned(unreadable: 0)
+        })
+        #expect(output.report.items.map(\.url) == [sibling])
+    }
+
     @Test func skipsSymbolicLinkRoots() async throws {
         let root = URL(fileURLWithPath: "/junk-scanner/link", isDirectory: true)
         let calls = CallCounter()

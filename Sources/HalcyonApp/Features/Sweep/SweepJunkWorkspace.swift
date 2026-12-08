@@ -316,12 +316,17 @@ struct SweepJunkWorkspace: View {
                 }
 
                 if !recoveryLocations.isEmpty {
-                    SweepTrashRecoveryGuide(locations: recoveryLocations)
+                    SweepTrashRecoveryGuide(
+                        locations: recoveryLocations,
+                        canRetryUndo: outcome.trashAccessDeniedLocations.isEmpty ? nil : { junk.canUndo },
+                        onRetryUndo: outcome.trashAccessDeniedLocations.isEmpty
+                            ? nil
+                            : { Task { await junk.undo(using: service) } })
                         .padding(.top, DesignTokens.Spacing.x1)
                 }
 
                 HStack(spacing: DesignTokens.Spacing.x2) {
-                    if junk.canUndo {
+                    if outcome.trashAccessDeniedLocations.isEmpty, junk.canUndo {
                         Button(String(localized: "撤销")) {
                             Task { await junk.undo(using: service) }
                         }

@@ -1,5 +1,6 @@
 import Foundation
 import HalcyonCore
+import HalcyonPlatform
 import SwiftUI
 
 @MainActor
@@ -88,6 +89,7 @@ final class SweepViewModel: ObservableObject {
     static let selectionLimit = 1024
 
     private static let workspaceDefaultsKey = "halcyon.sweep.workspace"
+    private let fullDiskAccessProbe: @MainActor () -> Bool
 
     let groupingCache = SweepGroupingCache()
     /// 垃圾清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
@@ -99,12 +101,20 @@ final class SweepViewModel: ObservableObject {
         }
     }
 
-    init() {
+    init(
+        fullDiskAccessProbe: @escaping @MainActor () -> Bool = { FullDiskAccessProbe.openError() == 0 }
+    ) {
+        self.fullDiskAccessProbe = fullDiskAccessProbe
         if let savedWorkspace = UserDefaults.standard.string(forKey: Self.workspaceDefaultsKey),
             let workspace = SweepWorkspace(rawValue: savedWorkspace)
         {
             self.workspace = workspace
         }
+    }
+    func allowsAppUndo(afterDeniedLocations locations: [URL]) -> Bool {
+        SweepTrashRecoveryPolicy.allowsAppUndo(
+            afterDeniedLocations: locations,
+            fullDiskAccessProbe: fullDiskAccessProbe)
     }
 
     @Published private(set) var phase: Phase = .idle
@@ -700,7 +710,9 @@ final class SweepViewModel: ObservableObject {
         }
     }
     func undo(using service: any SweepService) async {
-        guard !isBusy, !isScanning, let receipt = undoReceipt else { return }
+        guard !isBusy, !isScanning, let receipt = undoReceipt,
+            allowsAppUndo(afterDeniedLocations: batchResult?.trashAccessDeniedLocations ?? [])
+        else { return }
         let previousBatch = batchResult
         let previousKind = lastBatchKind
         isOperating = true

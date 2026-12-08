@@ -267,7 +267,8 @@ enum SweepJunkFixtures {
         _ name: String, url: URL? = nil, category: SweepJunkCategory = .userCaches,
         group: SweepJunkGroup = .applicationCaches, risk: SweepJunkRisk = .safe,
         disposition: SweepJunkDisposition = .trash, allocated: Int64? = 100,
-        availability: SweepJunkItem.Availability = .ready
+        availability: SweepJunkItem.Availability = .ready, owner: SweepOwner? = nil,
+        detail: String? = nil
     ) -> SweepJunkItem {
         let itemURL = url ?? URL(
             fileURLWithPath: "/Users/test/Library/Caches/Agent Fixture/\(name)",
@@ -277,7 +278,7 @@ enum SweepJunkFixtures {
             category: category, group: group, risk: risk, disposition: disposition,
             usage: allocated.map { SweepUsage(allocated: $0, logical: $0) },
             itemCount: 1, modified: Date(timeIntervalSince1970: 1_795_944_600),
-            owner: nil, detail: nil, availability: availability)
+            owner: owner, detail: detail, availability: availability)
     }
 
     static func result(_ items: [SweepJunkItem], id: UUID = UUID()) -> SweepJunkScanResult {

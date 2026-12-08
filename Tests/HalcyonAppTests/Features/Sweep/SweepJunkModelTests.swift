@@ -7,6 +7,34 @@ import Testing
 
 @Suite
 struct SweepJunkModelTests {
+
+    @Test
+    func displayNamesKeepDistinctDeveloperEntriesAndSimulatorDetails() {
+        let xcode = SweepOwner(identifier: "com.apple.dt.Xcode", name: "Xcode")
+        let derivedData = SweepJunkFixtures.item(
+            "Halcyon-abcdefghijklmnopqrstuvwxyz", group: .xcodeDerivedData, owner: xcode)
+        let moduleCache = SweepJunkFixtures.item(
+            "ModuleCache.noindex", group: .xcodeDerivedData, owner: xcode)
+        let shortSuffix = SweepJunkFixtures.item(
+            "Halcyon-build", group: .xcodeDerivedData, owner: xcode)
+        let archive = SweepJunkFixtures.item(
+            "Halcyon-2026-12-07.xcarchive", group: .xcodeArchives, owner: xcode)
+        let deviceSupport = SweepJunkFixtures.item("18.0", group: .deviceSupport, owner: xcode)
+        let simulatorCache = SweepJunkFixtures.item(
+            "com.apple.WebKit", group: .simulatorCaches, owner: xcode)
+        let simulator = SweepJunkFixtures.item(
+            "A1B2C3", group: .unavailableSimulators,
+            owner: SweepOwner(identifier: "com.apple.iphonesimulator", name: "Simulator"),
+            detail: "iPhone 16 Pro · iOS 18.0")
+
+        #expect(derivedData.displayName == "Halcyon")
+        #expect(moduleCache.displayName == "ModuleCache.noindex")
+        #expect(shortSuffix.displayName == "Halcyon-build")
+        #expect(archive.displayName == "Halcyon-2026-12-07.xcarchive")
+        #expect(deviceSupport.displayName == "18.0")
+        #expect(simulatorCache.displayName == "com.apple.WebKit")
+        #expect(simulator.displayName == "iPhone 16 Pro · iOS 18.0")
+    }
     @Test
     @MainActor
     func scanProgressTransitionsToReadyAndSelectsOnlySafeItems() async {
@@ -136,10 +164,12 @@ struct SweepJunkModelTests {
 
     @Test
     @MainActor
-    func partialUndoKeepsTheReceiptAndReportsTrashAccessDenial() async throws {
+    func partialUndoKeepsTheReceiptUntilAccessIsGrantedForRetry() async throws {
         let restored = SweepJunkFixtures.item("Restored item", allocated: 80)
         let denied = SweepJunkFixtures.item("Denied item", allocated: 96)
-        let (model, service, _) = await Self.readyModel(items: [restored, denied])
+        var fullDiskAccessAllowed = false
+        let (model, service, _) = await Self.readyModel(
+            items: [restored, denied], fullDiskAccessProbe: { fullDiskAccessAllowed })
         let receipt = SweepUndoReceipt(id: UUID())
         service.cleanBatchResult = SweepBatchResult(
             items: [
@@ -163,7 +193,39 @@ struct SweepJunkModelTests {
         #expect(outcome.restoredCount == 1)
         #expect(outcome.undoReceipt == receipt)
         #expect(outcome.trashAccessDeniedLocations == [protectedLocation])
+        #expect(!model.canUndo)
+
+        fullDiskAccessAllowed = true
         #expect(model.canUndo)
+        service.undoBatchResult = SweepBatchResult(
+            items: [SweepBatchItemResult(url: denied.url, outcome: .restored)],
+            undoReceipt: nil)
+        await model.undo(using: service)
+
+        let retriedOutcome = try #require(model.outcome)
+        #expect(retriedOutcome.restoredCount == 2)
+        #expect(retriedOutcome.undoReceipt == nil)
+        #expect(!model.canUndo)
+    }
+
+    @Test
+    @MainActor
+    func deniedRecoveryOnlyChecksFullDiskAccessWhenAPathWasDenied() {
+        let location = URL(fileURLWithPath: "/Users/test/.Trash")
+        var probeCalls = 0
+
+        let allowedWithoutDenial = SweepTrashRecoveryPolicy.allowsAppUndo(
+            afterDeniedLocations: [],
+            fullDiskAccessProbe: { probeCalls += 1; return false })
+        let allowedWithoutAccess = SweepTrashRecoveryPolicy.allowsAppUndo(
+            afterDeniedLocations: [location], fullDiskAccessProbe: { false })
+        let allowedWithAccess = SweepTrashRecoveryPolicy.allowsAppUndo(
+            afterDeniedLocations: [location], fullDiskAccessProbe: { true })
+
+        #expect(allowedWithoutDenial)
+        #expect(probeCalls == 0)
+        #expect(!allowedWithoutAccess)
+        #expect(allowedWithAccess)
     }
 
     @Test
@@ -180,7 +242,8 @@ struct SweepJunkModelTests {
 
     @MainActor
     private static func readyModel(
-        items: [SweepJunkItem]
+        items: [SweepJunkItem],
+        fullDiskAccessProbe: @escaping @MainActor () -> Bool = { FullDiskAccessProbe.openError() == 0 }
     ) async -> (model: SweepJunkModel, service: FakeSweepService, result: SweepJunkScanResult) {
         let result = SweepJunkFixtures.result(items)
         let service = FakeSweepService()
@@ -188,7 +251,7 @@ struct SweepJunkModelTests {
             SweepSelection(scanID: scanID, paths: paths, usage: SweepUsage(allocated: 0, logical: 0))
         }
         service.junkScanStream = SweepJunkFixtures.scanStream(for: result)
-        let model = SweepJunkModel()
+        let model = SweepJunkModel(fullDiskAccessProbe: fullDiskAccessProbe)
         model.startScan(using: service)
         await waitForJunkPhase(model, .ready)
         return (model, service, result)

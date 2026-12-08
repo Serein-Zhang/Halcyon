@@ -120,8 +120,9 @@ extension SweepFeaturesModel {
 
     /// 本工作区的批次仍是拂尘最近一次可撤销的批次时为真。
     func canUndo(_ outcome: SweepWorkspaceOutcome?, model: SweepViewModel) -> Bool {
-        guard let receipt = outcome?.undoReceipt else { return false }
+        guard let outcome, let receipt = outcome.undoReceipt else { return false }
         return model.undoReceipt == receipt && !model.isBusy
+            && model.allowsAppUndo(afterDeniedLocations: outcome.trashAccessDeniedLocations)
             && !model.trashRecoverySummary.allTrashedItemsRequireFinderRestore
     }
 
