@@ -87,11 +87,25 @@ final class SweepViewModel: ObservableObject {
 
     static let selectionLimit = 1024
 
+    private static let workspaceDefaultsKey = "halcyon.sweep.workspace"
+
     let groupingCache = SweepGroupingCache()
-    /// 智能清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
+    /// 垃圾清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
     private(set) var features = SweepFeaturesModel()
-    /// 扫描完成后显示的工作区；切换控件只在有结果时出现，切换时各工作区状态保留在各自模型里。
-    @Published var workspace: SweepWorkspace = .browse
+    /// 始终显示的工作区；切换工作区时各自状态保留在模型里。
+    @Published var workspace: SweepWorkspace = .junk {
+        didSet {
+            UserDefaults.standard.set(workspace.rawValue, forKey: Self.workspaceDefaultsKey)
+        }
+    }
+
+    init() {
+        if let savedWorkspace = UserDefaults.standard.string(forKey: Self.workspaceDefaultsKey),
+            let workspace = SweepWorkspace(rawValue: savedWorkspace)
+        {
+            self.workspace = workspace
+        }
+    }
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var scanProgress: SweepScanProgress?
@@ -331,10 +345,8 @@ final class SweepViewModel: ObservableObject {
         duplicateCleanupTask?.cancel()
         duplicateCleanupTask = nil
         duplicateCleanupTaskID = nil
-        features.smartCleanTask?.cancel()
         features.duplicateTask?.cancel()
         features = SweepFeaturesModel()
-        workspace = .browse
         explorerMode = .space
         // Credentials issued for this scan must not outlive the window that showed its result.
         if let scanID = scanResult?.id { sessionService?.discardScan(scanID) }

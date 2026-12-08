@@ -243,10 +243,20 @@ struct SweepWorkspaceSnapshotTests {
         let model = SweepViewModel()
         await model.start(.folder(rootURL), service: service).value
         #expect(model.scanResult?.id == result.id)
+        let junkResult = SweepJunkFixtures.result([
+            SweepJunkFixtures.item("Code Cache", url: cache.url, allocated: 612_000_000),
+            SweepJunkFixtures.item(
+                "GPU Cache",
+                url: URL(fileURLWithPath: "/Users/test/Library/Caches/Google Chrome/GPUCache"),
+                allocated: 186_000_000),
+        ])
+        service.junkScanStream = SweepJunkFixtures.scanStream(for: junkResult)
+        model.features.junk.startScan(using: service)
+        await waitForJunkPhase(model.features.junk, .ready)
 
-        return SweepWorkspaceFixture(
-            model: model, result: result, service: service,
-            smartCleanNodes: [cache, derivedData, installer])
+
+        return SweepWorkspaceFixture(model: model, result: result, service: service)
+
     }
 
     /// 与 `SweepView` 一样把工作区自己的底部操作条挂在下边缘，截图能看到完整的操作区。
@@ -259,12 +269,12 @@ struct SweepWorkspaceSnapshotTests {
             for: state, fixture: fixture, duplicateGroups: duplicateGroups)
         let model = fixture.model
         switch state {
-        case .smartEmpty, .smartAnalyzing, .smartResults:
+        case .junkResults:
             return AnyView(
                 content.safeAreaInset(edge: .bottom) {
-                    SweepSmartCleanActionBar(
-                        model: model, features: model.features, service: fixture.service)
+                    SweepJunkActionBar(junk: model.features.junk, service: fixture.service)
                 })
+
         case .duplicateIdle, .duplicateScanning, .duplicateEmpty, .duplicateResults:
             return AnyView(
                 content.safeAreaInset(edge: .bottom) {
@@ -280,11 +290,6 @@ struct SweepWorkspaceSnapshotTests {
     ) -> AnyView {
         let model = fixture.model
         let features = model.features
-        features.smartCleanPhase = .idle
-        features.smartCleanPlan = nil
-        features.smartCleanSource = SweepWorkspaceSource(
-            resultID: fixture.result.id, revision: model.resultTreeRevision)
-        features.smartCleanOutcome = nil
         features.duplicatePhase = .idle
         features.duplicateReport = nil
         features.duplicateSelection = nil
@@ -292,30 +297,10 @@ struct SweepWorkspaceSnapshotTests {
         features.duplicateOutcome = nil
 
         switch state {
-        case .smartEmpty:
-            features.smartCleanPhase = .ready
-            features.smartCleanPlan = SweepSmartCleanPlan(suggestions: [])
-            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result, onBrowse: {}))
-        case .smartAnalyzing:
-            features.smartCleanPhase = .analyzing
-            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result, onBrowse: {}))
-        case .smartResults:
-            let categories: [SweepCleanupSuggestion.Category] = [
-                .applicationCache, .xcodeDerivedData, .oldInstaller,
-            ]
-            let risks: [SweepCleanupSuggestion.Risk] = [
-                .automaticallyRecreated, .redownloadOrRecompile, .confirmFirst,
-            ]
-            let byteEstimates: [Int64] = [612_000_000, 1_840_000_000, 3_200_000_000]
-            let suggestions = zip(zip(categories, risks), zip(fixture.smartCleanNodes, byteEstimates)).map {
-                pair, nodeAndBytes in
-                SweepCleanupSuggestion(
-                    category: pair.0, nodes: [nodeAndBytes.0], risk: pair.1,
-                    reason: pair.0.reason, expectedFreedBytes: nodeAndBytes.1)
-            }
-            features.smartCleanPhase = .ready
-            features.smartCleanPlan = SweepSmartCleanPlan(suggestions: suggestions)
-            return AnyView(SweepSmartCleanWorkspace(model: model, result: fixture.result, onBrowse: {}))
+        case .junkResults:
+            features.junk.expandedCategories = [.userCaches]
+            return AnyView(SweepJunkWorkspace(junk: features.junk, service: fixture.service))
+
         case .duplicateIdle:
             return AnyView(SweepDuplicatesWorkspace(model: model, result: fixture.result))
         case .duplicateScanning:
@@ -497,9 +482,8 @@ struct SweepWorkspaceSnapshotTests {
 }
 
 private enum WorkspaceSnapshot: String, CaseIterable {
-    case smartEmpty = "smart-empty"
-    case smartAnalyzing = "smart-analyzing"
-    case smartResults = "smart-results"
+    case junkResults = "junk-results"
+
     case duplicateIdle = "duplicates-idle"
     case duplicateScanning = "duplicates-scanning"
     case duplicateEmpty = "duplicates-empty"
@@ -511,5 +495,4 @@ private struct SweepWorkspaceFixture {
     let model: SweepViewModel
     let result: SweepScanResult
     let service: FakeSweepService
-    let smartCleanNodes: [SweepNode]
 }

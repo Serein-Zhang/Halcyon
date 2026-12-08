@@ -3,17 +3,11 @@ import HalcyonCore
 import HalcyonPlatform
 import SwiftUI
 
-/// 扫描完成后拂尘可切换的工作区。切换控件的样式与位置由 `SweepView` 决定；
-/// 「浏览」由 `SweepExplorer` 负责，「智能清理」见 `SweepSmartCleanWorkspace.swift`，
-/// 「重复内容」见 `SweepDuplicatesWorkspace.swift`。
+/// 拂尘工作区。切换控件的样式与位置由 `SweepView` 决定；
+/// 「垃圾清理」由 `SweepJunkWorkspace` 负责，「浏览」由 `SweepExplorer` 负责，
+/// 「重复内容」由 `SweepDuplicatesWorkspace` 负责。
 enum SweepWorkspace: String, CaseIterable, Hashable {
-    case browse, smartClean, duplicates
-}
-
-/// 工作区状态所对应的扫描结果版本；结果或展开后的树变化时需要重新计算。
-struct SweepWorkspaceSource: Equatable {
-    let resultID: UUID
-    let revision: Int
+    case junk, browse, duplicates
 }
 
 /// 工作区发起的一次移入废纸篓的结果。
@@ -31,26 +25,12 @@ struct SweepWorkspaceOutcome: Equatable {
     var trashAccessDeniedLocations: [URL] = []
 }
 
-/// 智能清理与重复内容的状态，挂在 `SweepViewModel.features` 上，切换工作区时不丢失。
-/// 智能清理的逻辑见 `SweepSmartCleanModel.swift`，重复内容见 `SweepDuplicateModel.swift`。
+/// 垃圾清理与重复内容的状态，挂在 `SweepViewModel.features` 上，切换工作区时不丢失。
 @MainActor
 final class SweepFeaturesModel: ObservableObject {
-    // MARK: 智能清理
+    // MARK: 垃圾清理
 
-    enum SmartCleanPhase: Equatable {
-        case idle
-        case analyzing
-        case ready
-        case cleaning
-    }
-
-    @Published var smartCleanPhase: SmartCleanPhase = .idle
-    /// 当前建议与勾选；`nil` 表示还没有分析过当前结果。
-    @Published var smartCleanPlan: SweepSmartCleanPlan?
-    /// `smartCleanPlan` 依据的结果版本。
-    @Published var smartCleanSource: SweepWorkspaceSource?
-    @Published var smartCleanOutcome: SweepWorkspaceOutcome?
-    var smartCleanTask: Task<Void, Never>?
+    let junk = SweepJunkModel()
 
     // MARK: 重复内容
 
@@ -77,7 +57,6 @@ final class SweepFeaturesModel: ObservableObject {
     init() {}
 
     deinit {
-        smartCleanTask?.cancel()
         duplicateTask?.cancel()
     }
 }

@@ -26,6 +26,8 @@ import Testing
             #expect(!restricted.blocks("\(home)/Library/Application Support/Microsoft Edge Canary/payload.bin"))
             #expect(!restricted.blocks("\(home)/Library/Application Support/Google/Chrome Canary/payload.bin"))
             #expect(!restricted.blocks("\(home)/Library/Application Support/BraveSoftware/Brave-Browser-Dev/payload.bin"))
+            #expect(!restricted.blocks("\(home)/Documents/MobileSync/payload.bin"))
+            #expect(!restricted.blocks("\(home)/Documents/com.apple.Safari/payload.bin"))
 
             #expect(restricted.blocks("/users/ALICE/library/containers/com.example.app"))
             #expect(restricted.blocks("/Users/Alice/Library/Caches/../Containers/com.example.app"))
@@ -50,7 +52,7 @@ import Testing
             scanPrivacy: SweepScanPrivacy(home: fixture.home, hasFullDiskAccess: false))
         let inventory = try scanner.scan(.folder(fixture.home), progress: { _ in })
         let library = try #require(inventory.root.children.first { $0.name == "Library" })
-        let elsewhere = try #require(inventory.root.children.first { $0.name == "Elsewhere" })
+        let documents = try #require(inventory.root.children.first { $0.name == "Documents" })
 
         #expect(!inventory.root.isComplete)
         #expect(!library.isComplete)
@@ -73,7 +75,7 @@ import Testing
             try expectReadablePayload(in: node, directory: directory)
         }
         for directory in fixture.sameNameDirectories {
-            let node = try #require(elsewhere.children.first { $0.name == directory.lastPathComponent })
+            let node = try #require(documents.children.first { $0.name == directory.lastPathComponent })
             try expectReadablePayload(in: node, directory: directory)
         }
     }
@@ -109,6 +111,11 @@ private let protectedLibraryRelativePaths = [
     ["Application Support", "Microsoft Edge"],
     ["Application Support", "Google", "Chrome"],
     ["Application Support", "BraveSoftware", "Brave-Browser"],
+    ["Caches", "com.apple.Safari"],
+    ["Caches", "com.apple.SafariTechnologyPreview"],
+    ["Application Support", "MobileSync"],
+    ["WebKit", "com.apple.Safari"],
+    ["HTTPStorages", "com.apple.Safari"],
 ]
 private let privacyFixturePayload = Data("readable fixture".utf8)
 
@@ -138,9 +145,9 @@ private struct SweepScanPrivacyFixture {
         let similar = ["ContainersBackup", "Group Containers-extra", "Daemon Containers2"].map {
             library.appendingPathComponent($0, isDirectory: true)
         }
-        let elsewhere = root.appendingPathComponent("Elsewhere", isDirectory: true)
+        let documents = root.appendingPathComponent("Documents", isDirectory: true)
         let sameNames = protected.map {
-            elsewhere.appendingPathComponent($0.lastPathComponent, isDirectory: true)
+            documents.appendingPathComponent($0.lastPathComponent, isDirectory: true)
         }
 
         do {

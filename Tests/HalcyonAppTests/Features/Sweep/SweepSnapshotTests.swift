@@ -33,14 +33,14 @@ struct SweepSnapshotTests {
         ]
         let wideStates = [
             "idle-ready", "idle-unavailable", "scanning", "scanning-preview", "scanning-browse", "scanning-cached",
-            "results-suggestions",
+            "junk-results",
             "results-space", "results-drilled", "results-owner", "results-category", "results-drilled-deep",
             "results-trash-only", "results-running",
             "cleaned-partial", "failed", "cancelled", "empty",
             "results-permission", "folder-clutter", "empty-folder",
         ]
         let narrowStates: Set<String> = [
-            "scanning-preview", "scanning-browse", "scanning-cached",
+            "scanning-preview", "scanning-browse", "scanning-cached", "junk-results",
             "results-space", "results-drilled", "results-drilled-deep", "results-owner",
             "results-category", "cleaned-partial", "folder-clutter",
         ]
@@ -257,7 +257,7 @@ struct SweepSnapshotTests {
                 ProcessInfo.processInfo.environment["HALCYON_SWEEP_BROWSE_SNAPSHOT_DIR"]),
             isDirectory: true)
         _ = NSApplication.shared
-        let states = ["results-space", "results-drilled", "results-owner", "results-category", "results-suggestions"]
+        let states = ["results-space", "results-drilled", "results-owner", "results-category"]
         for language in SnapshotLanguage.allCases {
             let directory = base.appendingPathComponent(language.rawValue, isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -269,8 +269,7 @@ struct SweepSnapshotTests {
                             try await Self.renderSettled(
                                 Self.snapshotView(named: stateName, model: fixture.model),
                                 width: width,
-                                height: stateName == "results-suggestions" && suffix == "-narrow"
-                                    ? 2_000 : 1_500,
+                                height: 1_500,
                                 appearance: appearance,
                                 service: fixture.service,
                                 to: directory.appendingPathComponent("browse-\(stateName)-\(name)\(suffix).png"))
@@ -428,13 +427,27 @@ struct SweepSnapshotTests {
                 return RenderFixture(model: model, service: service)
             }
             return RenderFixture(model: model, service: service, scanTask: task, fakeService: service)
-        case "results-suggestions":
-            let result = Self.suggestionsResult()
-            service.root = result.root
-            service.scanEvents = [.finished(result)]
-            await model.start(.folder(try #require(result.root.url)), service: service).value
-            // Suggestions live in the smart-clean workspace, not on the browse page.
-            model.workspace = .smartClean
+        case "junk-results":
+            let browseResult = Self.suggestionsResult()
+            service.root = browseResult.root
+            service.scanEvents = [.finished(browseResult)]
+            await model.start(.folder(try #require(browseResult.root.url)), service: service).value
+
+            let junkResult = SweepJunkFixtures.result([
+                SweepJunkFixtures.item(
+                    "Chrome Code Cache",
+                    url: URL(fileURLWithPath: "/Users/serein/Library/Caches/Google Chrome/Code Cache"),
+                    allocated: 612_000_000),
+                SweepJunkFixtures.item(
+                    "Chrome GPU Cache",
+                    url: URL(fileURLWithPath: "/Users/serein/Library/Caches/Google Chrome/GPUCache"),
+                    allocated: 186_000_000),
+            ])
+            service.junkScanStream = SweepJunkFixtures.scanStream(for: junkResult)
+            model.features.junk.startScan(using: service)
+            await waitForJunkPhase(model.features.junk, .ready)
+            model.features.junk.expandedCategories = [.userCaches]
+            model.workspace = .junk
             return RenderFixture(model: model, service: service)
         case "failed", "scan-permission-denied":
             service.scanEvents = [.progress(SweepFixtures.progress)]

@@ -181,3 +181,19 @@ extension SweepFailure {
         }
     }
 }
+
+/// 一次垃圾扫描的结果。`id` 只用于这次结果的 `prepareSelection(scanID:paths:)`。
+package struct SweepJunkScanResult: Equatable, Sendable {
+    package let id: UUID
+    package let report: SweepJunkReport
+
+    package init(id: UUID, report: SweepJunkReport) {
+        self.id = id
+        self.report = report
+    }
+}
+
+package enum SweepJunkScanEvent: Equatable, Sendable {
+    case progress(SweepJunkProgress)
+    case finished(SweepJunkScanResult)
+}
