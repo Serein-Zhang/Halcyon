@@ -448,7 +448,7 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         let (scope, target, expandOperation) = try state.withLock {
             current -> (SweepScope, SweepDirectoryTarget, SweepExpansionOperation) in
             guard current.scanID == scanID else { throw SweepFailure.notScanned }
-            guard let expandOperation else { throw CocoaError(.featureUnsupported) }
+            guard let expandOperation = self.expandOperation else { throw CocoaError(.featureUnsupported) }
             guard current.operationID == nil, !current.isScanning else { throw SweepFailure.busy }
             guard let scope = current.scope,
                   node.kind == .folder, let path, path.isFileURL,
