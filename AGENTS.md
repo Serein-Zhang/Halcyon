@@ -82,7 +82,7 @@ for s in Scripts/*/*.sh; do sh -n "$s"; done
 
 ## Runtime/Tooling Preferences
 
-- SwiftPM only; open `Package.swift` in Xcode. Single external dependency: Sparkle `exact: 2.10.1` (update `Package.resolved` with it). CI: macos-15, Xcode 16.4.
+- SwiftPM only; open `Package.swift` in Xcode. Single external dependency: Sparkle `exact: 2.10.1` (update `Package.resolved` with it). CI: xcode-27, Xcode 27.2.
 - Distribution is Developer ID + notarization + Sparkle via GitHub `Serein-Zhang/Halcyon`; no Mac App Store, no sandbox for the host app, no version branches.
 - **Hard boundaries:** default build/test/run must not write SMC, change fan state, run `--install-helper` / `--uninstall-helper`, call sudo, request admin authorization, or install services. Never touch the legacy helper `com.serein.fanfold.helper`. Certificates, hardware writes and releases need separate explicit authorization. No credentials, signing keys or app bundles in the repo; no open-source license without the owner's choice.
 - GUI automation of the running app follows the menu-bar rules in `.omp/AGENTS.md` (never click fan-mode, Apply, or helper install/update buttons during read-only checks).

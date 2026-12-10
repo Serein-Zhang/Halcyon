@@ -48,7 +48,7 @@ Pro 许可证在本机离线校验；应用内购买尚未开放，最终定价�
 
 ## 从源码构建
 
-需要 macOS 13+ 与 Swift 6 工具链。打包应用（`make app`）还会编译小组件与快捷指令元数据，需要安装完整的 Xcode（CI 使用 Xcode 16.4）。唯一的外部 Swift 包依赖是固定版本的 [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle)，由 SwiftPM 自动获取。
+需要 macOS 13+ 与 Swift 6 工具链。打包应用（`make app`）还会编译小组件与快捷指令元数据，需要安装完整的 Xcode（CI 使用 Xcode 27.2）。唯一的外部 Swift 包依赖是固定版本的 [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle)，由 SwiftPM 自动获取。
 
 ```sh
 git clone https://github.com/Serein-Zhang/Halcyon.git
