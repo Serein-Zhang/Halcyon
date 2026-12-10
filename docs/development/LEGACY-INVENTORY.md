@@ -1,12 +1,11 @@
 # 历史遗留清单
 
-范围：应用、Widget、助手与应用测试；Core、Platform、UI、C 及其测试；脚本、CI、资源、文档和 `.omp` 三组交叉盘点。检索旧产品名 `SereinFan`、`Fanfold`、`fanfold`、「折扇」、`Mist`／`MistCore`、「听岚」、「空间透镜」及 `SpaceLens`／`spaceLens`（含 C 宏和大小写变体）。「折扇」作为当前风扇模块中文名不在清理范围。运行时入口、持久协议和归档证据不能用“没有静态调用方”判死。
+范围：应用、Widget、助手与应用测试；Core、Platform、UI、C 及其测试；脚本、CI、资源与文档的交叉盘点。检索旧产品名 `SereinFan`、`Fanfold`、`fanfold`、「折扇」、`Mist`／`MistCore`、「听岚」、「空间透镜」及 `SpaceLens`／`spaceLens`（含 C 宏和大小写变体）。「折扇」作为当前风扇模块中文名不在清理范围。运行时入口、持久协议和归档证据不能用“没有静态调用方”判死。
 
 ## 本片区已处理
 
 | 文件 | 行／定位 | 现状 | 处理 |
 |---|---|---|---|
-| `AGENTS.md` | 原项目概览、targets、快照路径 | 活跃指南称当前功能是旧产品功能集，使用过时模块状态及路径 | 用清晏现有能力、现行目录和产品说明替代；保留安全边界。 |
 | `CONTRIBUTING.md` | 原 36，功能域表 | 使用「空间透镜」及 `Features/SpaceLens` | 更正为 `Features/Sweep` 和实际 Core、Platform 归属，日常工具单列。 |
 | `docs/architecture/REPOSITORY.md` | 原 target 表、命名节 | 活跃 target 速查混入旧名和过期说明 | 活跃表使用现名；历史改名决策留在 ADR。 |
 | `README.md`、`docs/product/PRODUCT.md`、`docs/architecture/ARCHITECTURE.md` | 功能、路线图与窗口行为 | 部分已接入的能力还写成待实现 | 按可见源码区分现有、限条件可用与待实现；补充标准窗口行为。 |
@@ -18,7 +17,6 @@
 
 | 文件 | 行／定位 | 现状 | 建议 |
 |---|---|---|---|
-| `.omp/AGENTS.md` | 8、12、18 | 当前能力说明落后于源码与产品说明；旧说明错误声称状态词、模块协议等未实现 | 已按现状更新能力说明，保留条件可用及待完成功能边界；未改标识、分发、分支、工作方法、桌面操控或菜单栏自动化章节。 |
 | `Tests/HalcyonCoreTests/Formatting/FormattingTests.swift` | 86，`settingsKeysUseFanfoldDomain` | 名字提旧域，断言全部是现用 `halcyon.settings.*` | 改测试名为 `settingsKeysUseHalcyonDomain`，保留兼容断言。 |
 | `Sources/CSMC/include/CSMC.h`、`Sources/CSMC/include/SMCTelemetry.h` | 各 1–2 | `MISTWHISPER_*` 是当前有效的头文件保护宏，不是死代码 | CSMC 维护者可统一保护宏为 `HALCYON_*`，核对无外部宏引用，并验证 C、C++ 与 Swift 导入；不碰数据结构和 ABI。 |
 | `Sources/CSMC/include/PrivilegedLaunch.h` | 1–2 | `FANFOLD_PRIVILEGED_LAUNCH_H` 仅是有效头文件保护宏 | 同上；不改特权助手行为。 |
@@ -37,9 +35,9 @@
 |---|---|---|---|
 | `Sources/HalcyonCore/App/AppModules.swift`、`Settings.swift` | 8、28–29 | `.sweep` 的 rawValue 为 `spaceLens`，生成 `halcyon.settings.module.spaceLens.enabled`；`AppModulesTests.sweepModuleKeepsItsLegacySettingsKey` 断言兼容 | **保留**。仅清理显示名和源码路径。若未来确有理由改存储名，先实现一次性迁移并优先保留已有新值；需另行授权。 |
 | `Resources/*/Info.plist`／entitlements、助手定义 | 各当前标识声明 | 应用与 Widget bundle ID、助手标识、app group、已有偏好键均是用户持久状态或跨进程协定 | **保留**，不改名、不迁移。 |
-| `.omp/AGENTS.md`、`.omp/RULES.md`、`README.md` | 旧助手与迁移说明 | `com.serein.fanfold.helper` 是单独保留的旧助手，现应用不使用 | **保留**说明。不安装、不卸载、不连接、不修改。 |
+| `README.md` | 旧助手与迁移说明 | `com.serein.fanfold.helper` 是单独保留的旧助手，现应用不使用 | **保留**说明。不安装、不卸载、不连接、不修改。 |
 | `Scripts/release/make-release.sh`、`docs/release/RELEASING.md` | 默认 `ACCOUNT`、Sparkle 节 | `fanfold` 是原 Sparkle 私钥的钥匙串 account；已发布索引 URL 和旧版迁移步骤仍有用户依赖 | **保留**，不改账户、签名密钥或更新源。 |
-| `CHANGELOG.md`、`docs/architecture/decisions/0004-identity-rename.md`、`docs/development/SAMPLING-PERFORMANCE.md`、`.omp/plans/archive/` | 迁移与采样基线 | 旧名称、路径及未完成状态记录的是当时的事实 | **保留**历史记录；不写回为现在的路径或能力。 |
+| `CHANGELOG.md`、`docs/architecture/decisions/0004-identity-rename.md`、`docs/development/SAMPLING-PERFORMANCE.md` | 迁移与采样基线 | 旧名称、路径及未完成状态记录的是当时的事实 | **保留**历史记录；不写回为现在的路径或能力。 |
 | `Scripts/check/fixtures/`、`Scripts/release/dmg-fixture.sh`、`Resources/` | 更新烟测、DMG 夹具、应用和 Widget 构建 | 三个烟测夹具均由烟测脚本调用；DMG 夹具是手动入口；图标与本地化资源由脚本复制和系统读取 | 不按缺少 Swift 引用判死。未发现可确认已经失效的夹具或资源。 |
 | `Sources/HalcyonApp/Integrations/{Intents,Widget}`、`Sources/HalcyonWidget/`、`Sources/HalcyonHelper/` | 启动注册、扩展入口、LaunchDaemon | AppIntents、WidgetKit、launchd、AppKit 委托方法由系统调用，涉及跨进程协议 | 不把系统回调、默认环境和公开测试入口列作死代码。 |
 

@@ -19,9 +19,8 @@
 | `Scripts/bench/` | `build-sampling-benchmark.sh`、`benchmark-sampling.swift` | 性能测量，不进 CI |
 | `Scripts/dev/` | `render-ui-snapshots.sh` 等开发辅助 | 不进 CI |
 | `docs/` | 产品、架构、开发、发布文档；入口 `docs/README.md` | 见第 7 节 |
-| 根目录文档 | `README.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`SECURITY.md`、`PRIVACY.md`、`AGENTS.md` | 只放面向所有读者的入口文档 |
+| 根目录文档 | `README.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`SECURITY.md`、`PRIVACY.md` | 只放面向所有读者的入口文档 |
 | `.github/` | CI、Issue/PR 模板、dependabot | CI 运行第 6 节的全部门禁 |
-| `.omp/` | OMP 项目配置、规则、项目代理、执行计划 | `plans/` 只放进行中的计划，完成后移入 `plans/archive/` |
 | `artifacts/`、`.build/` | 本地截图、验收证据、构建产物 | 不入库（`.gitignore`） |
 
 ## 2. Target 与分层
@@ -99,7 +98,7 @@ Brand ────────────────────────�
 | app group、设置键前缀 | `<TEAMID>.com.serein.halcyon`、`halcyon.` |
 | App Intent 类型名 | 现有意图结构体名（快捷指令按类型名引用） |
 
-应用可执行文件名为 `Halcyon`（2026-11-29 由 `SereinFan` 改名）。已装助手在设置页显示「需要更新」，由用户在现场授权重装一次；Agent 不触发安装。
+应用可执行文件名为 `Halcyon`（2026-11-29 由 `SereinFan` 改名）。已装助手在设置页显示「需要更新」，由用户在现场授权重装一次；不由自动化流程触发安装。
 
 ## 6. 质量门禁
 
@@ -110,7 +109,7 @@ Brand ────────────────────────�
 | 本地化完整性 | `sh Scripts/check/check-localization.sh` | 是 |
 | C++ 采样器测试 | `sh Scripts/check/run-csmc-tests.sh` | 是 |
 | 打包校验 | `sh Scripts/build/build-app.sh`（CI 用 ad-hoc） | 是 |
-| 实机与界面 | 按 `.omp/AGENTS.md` 的桌面规则取证 | 否，单元测试不能代替 |
+| 实机与界面 | 在真实设备上取证 | 否，单元测试不能代替 |
 
 `make check` 依次运行前四项。
 
@@ -124,6 +123,7 @@ Brand ────────────────────────�
 | `docs/architecture/ARCHITECTURE.md` | 运行时架构与信任边界 |
 | `docs/architecture/REPOSITORY.md` | 本文件 |
 | `docs/architecture/decisions/NNNN-<主题>.md` | 架构决策记录：背景、决定、后果 |
+| `docs/development/ENGINEERING-RULES.md` | 工程边界：硬件、特权、删除、依赖与密钥的硬约束 |
 | `docs/development/SAMPLING-PERFORMANCE.md` | 采样性能测量 |
 | `docs/release/RELEASING.md` | 签名、公证、Sparkle、发布清单与版本策略 |
 

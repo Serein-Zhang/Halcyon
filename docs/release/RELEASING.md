@@ -2,7 +2,7 @@
 
 清晏仅通过官网和 GitHub 直接分发，bundle id 为 `com.serein.halcyon`，本地构建产物为 `.build/Halcyon.app`。应用提供监测、风扇控制、后台助手和 Sparkle 自动更新；所有功能均免费。发行构建使用 Developer ID 签名、公证和 Hardened Runtime。
 
-发布、签发证书和硬件写入各需遵守[工程边界](../../.omp/RULES.md)的单独授权要求。不要把凭证或签名私钥放进仓库。Info.plist 中的版本字段本身不证明该版本已经发布。
+发布、签发证书和硬件写入各需遵守[工程边界](../development/ENGINEERING-RULES.md)的单独授权要求。不要把凭证或签名私钥放进仓库。Info.plist 中的版本字段本身不证明该版本已经发布。
 
 ## 版本号与标签
 

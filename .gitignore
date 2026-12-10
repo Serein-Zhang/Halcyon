@@ -23,3 +23,9 @@ coverage/
 artifacts/
 __pycache__/
 *.py[cod]
+
+# Local agent tooling and personal editor settings (kept out of the public repository)
+/.omp/
+/AGENTS.md
+/.serena/
+/.vscode/settings.json
