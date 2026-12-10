@@ -80,6 +80,7 @@ jobs:
           fi
           /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' $INFO
           codesign --verify --deep --strict $APP
-          codesign -dv $APP 2>&1 | grep -q 'flags=.*runtime'
-          codesign -dv $APP/Contents/PlugIns/HalcyonWidget.appex 2>&1 | grep -q 'flags=.*runtime'
+          # Avoid grep -q: with pipefail, early exit can SIGPIPE codesign.
+          codesign -dv $APP 2>&1 | grep 'flags=.*runtime' >/dev/null
+          codesign -dv $APP/Contents/PlugIns/HalcyonWidget.appex 2>&1 | grep 'flags=.*runtime' >/dev/null
 

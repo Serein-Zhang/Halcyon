@@ -2,13 +2,16 @@ import Combine
 import Observation
 
 /// One independently observable sampling value. The producer mutates in place so history buffers
-/// stay uniquely owned unless a reader deliberately retains a snapshot.
-@MainActor
+/// stay uniquely owned unless a reader deliberately retains a snapshot. The publisher witness is
+/// nonisolated for Combine; sampling state and operations remain isolated to the main actor.
 package final class SampledValue<Value>: ObservableObject {
-    package nonisolated(unsafe) let objectWillChange = ObservableObjectPublisher()
+    package let objectWillChange = ObservableObjectPublisher()
+    @MainActor
     private var storage: Value
+    @MainActor
     private let tracking: (any SampleReadTracking)?
 
+    @MainActor
     package init(_ value: Value) {
         storage = value
         if #available(macOS 14, *) {
@@ -18,6 +21,7 @@ package final class SampledValue<Value>: ObservableObject {
         }
     }
 
+    @MainActor
     package var value: Value {
         _read {
             tracking?.access()
@@ -25,6 +29,7 @@ package final class SampledValue<Value>: ObservableObject {
         }
     }
 
+    @MainActor
     package func modify(_ update: (inout Value) -> Void) {
         objectWillChange.send()
         tracking?.willChange()
@@ -32,6 +37,7 @@ package final class SampledValue<Value>: ObservableObject {
         tracking?.didChange()
     }
 
+    @MainActor
     package func update(to value: Value) where Value: Equatable {
         guard value != storage else { return }
         modify { $0 = value }
