@@ -7,7 +7,7 @@
 
 | 路径 | 内容 | 规则 |
 |---|---|---|
-| `Package.swift` / `Package.resolved` | SwiftPM 清单与锁定版本 | 唯一构建入口；第三方依赖固定精确版本，来源与许可证记在 `docs/release/RELEASING.md` |
+| `Package.swift` / `Package.resolved` | SwiftPM 清单与锁定版本 | 唯一构建入口；第三方依赖固定精确版本，来源与许可证记在根目录 `THIRD_PARTY_NOTICES.md`，发布流程见 `docs/release/RELEASING.md` |
 | `Makefile` | 常用任务入口：`build`、`test`、`check`、`app`、`bench`、`clean` | 只调用 `Scripts/` 与 `swift`，不另写逻辑 |
 | `Sources/<Target>/` | 每个 SwiftPM target 一个目录；target 内按功能域分子目录 | 见第 2、3 节 |
 | `Tests/<Target>Tests/` | 与被测 target 一一对应，子目录镜像源码 | C++ 采样器测试是独立 harness，见第 6 节 |
@@ -31,21 +31,19 @@ CSMC ─▶ HalcyonPlatform ─▶ HalcyonCore ─▶ HalcyonUI ─▶ HalcyonAp
                 │                                   ▲
                 └──────────▶ HalcyonHelper          │
 Brand ──────────────────────────────────────────────┘ (HalcyonUI、IconRenderer)
-LicenseCore ─▶ HalcyonCore、LicenseTool
 ```
 
 | Target | 类型 | 职责 | 允许依赖 |
 |---|---|---|---|
 | `CSMC` | C/C++ 库 | SMC、IOHID 温度、特权启动的 C 桥接；SMC 采样器缓存 | 系统框架 |
 | `HalcyonPlatform`（原 `MistCore`） | 库 | 硬件与系统访问：SMC 连接、传感器目录、电池、系统指标、风扇控制器、助手 XPC 协议与客户端、助手安装 | `CSMC` |
-| `HalcyonCore` | 库 | 无界面框架的应用逻辑：模块注册、设置、状态词、总览布局、风扇控制状态机与曲线/规则、提醒、状态项文本、遥测历史、许可证访问、格式化 | `HalcyonPlatform`、`LicenseCore` |
+| `HalcyonCore` | 库 | 无界面框架的应用逻辑：模块注册、设置、状态词、总览布局、风扇控制状态机与曲线/规则、提醒、状态项文本、遥测历史、格式化 | `HalcyonPlatform` |
 | `HalcyonUI` | 库 | 设计系统：设计令牌、主题引擎、字体、基础组件、图表、动效、无障碍桥 | `HalcyonCore`、`HalcyonPlatform`、`Brand` |
 | `HalcyonApp`（原 `SereinFan`） | 可执行，产品名 `Halcyon` | 应用外壳与各功能页面、菜单栏、系统集成 | 以上全部、`Sparkle` |
 | `HalcyonHelper`（原 `SereinFanHelper`） | 可执行，root LaunchDaemon | 风扇写入、控制归属、读回监督、睡眠唤醒处理 | `HalcyonPlatform` |
 | `HalcyonWidget`（原 `FanfoldWidget`） | 由脚本用 `swiftc` 编译的小组件扩展 | 读取 app group 摘要并显示 | 无 package 依赖，共享载荷源文件 |
 | `Brand` | 库 | 标志几何与品牌色 | 无 |
-| `LicenseCore` | 库 | 离线许可证编解码 | 无 |
-| `IconRenderer`、`LicenseTool` | 维护者工具 | 生成图标、签发许可证 | `Brand`、`LicenseCore` |
+| `IconRenderer` | 维护者工具 | 生成图标 | `Brand` |
 
 依赖规则：
 
@@ -70,11 +68,10 @@ LicenseCore ─▶ HalcyonCore、LicenseTool
 | `Features/Sweep/` | 拂尘页面 | 扫描服务、选择授权、清理批次与撤销契约 | 文件系统扫描、分类、安全清理与撤销 |
 | `Features/DailyTools/` | 日常工具页面 | `DailyTools/`：日常工具服务、时钟与倒计时格式 | `DailyTools/`：剪贴板、退出应用、保持唤醒、桌面项目偏好、键盘清洁等系统动作 |
 | `Features/MenuBar/` | 菜单栏面板、状态项视图与绘制 | `MenuBar/`：状态项文本 | — |
-| `Features/Settings/` | 设置页、外观、Pro 区块 | — | — |
+| `Features/Settings/` | 设置页、外观与通用设置 | — | — |
 | `Features/Onboarding/` | 引导、帮助 | — | — |
 | `Integrations/` | `Hotkeys/`、`Intents/`、`Widget/`、`Updates/` | — | — |
 | `Telemetry/` | — | 遥测历史、长期归档（`TelemetryArchive`）、CSV 导出 | — |
-| `Licensing/` | — | 许可证访问与存储 | — |
 | `Formatting/` | — | 显示格式化 | — |
 | `SMC/` | — | — | SMC 连接、硬件快照、监测器、诊断 |
 
@@ -91,7 +88,7 @@ LicenseCore ─▶ HalcyonCore、LicenseTool
 
 ## 5. 不可变标识
 
-下列值写入用户机器、钥匙串、系统服务或签名要求，改动会让已装助手、设置、许可证或快捷指令失效。改名只动源码层名字，不动这些值：
+下列值写入用户机器、系统服务或签名要求，改动会让已装助手、设置或快捷指令失效。改名只动源码层名字，不动这些值：
 
 | 项 | 值 |
 |---|---|
@@ -99,7 +96,7 @@ LicenseCore ─▶ HalcyonCore、LicenseTool
 | 助手安装路径 | `/Library/PrivilegedHelperTools/com.serein.halcyon.helper`、`/Library/LaunchDaemons/com.serein.halcyon.helper.plist` |
 | XPC Mach 服务名与协议方法签名 | 见 `HalcyonPlatform/Helper/FanHelperProtocol.swift` |
 | 签名 Team ID | `5NVURXBRZM` |
-| 钥匙串服务、app group、设置键前缀、许可证前缀 | `com.serein.halcyon.license`、`<TEAMID>.com.serein.halcyon`、`halcyon.`、`HALCYON1-` |
+| app group、设置键前缀 | `<TEAMID>.com.serein.halcyon`、`halcyon.` |
 | App Intent 类型名 | 现有意图结构体名（快捷指令按类型名引用） |
 
 应用可执行文件名为 `Halcyon`（2026-11-29 由 `SereinFan` 改名）。已装助手在设置页显示「需要更新」，由用户在现场授权重装一次；Agent 不触发安装。

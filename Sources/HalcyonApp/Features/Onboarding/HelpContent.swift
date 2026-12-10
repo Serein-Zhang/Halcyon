@@ -376,8 +376,8 @@ struct HelpContent: Sendable {
     /// Sources: `PanelState` and `HelperInstallSheet` (helper), `FanController` and
     /// `HelperDaemon` (hand-back), `FanMode`, `BoostLevel`, `FanCurveGovernor` and
     /// `AutomationRules` (modes), `ThermalAssistController` (thermal assist),
-    /// `TelemetrySettingsSections` (temperature and history), `ProAccess` (pricing),
-    /// the Sweep services (clean-up and coverage), and PRIVACY.md.
+    /// `TelemetrySettingsSections` (temperature and history), the Sweep services (clean-up and
+    /// coverage), and PRIVACY.md.
     private static func makeQuestions() -> [HelpQuestion] {
         [
             HelpQuestion(
@@ -475,13 +475,6 @@ struct HelpContent: Sendable {
                     String(localized: "降载只恢复选中的进程。降载期间新启动的子进程可能继承后台优先级，不会一并恢复。若仍受影响，请先关闭降载，再完全退出并重新打开相应应用。"),
                 ]),
             HelpQuestion(
-                id: "fans-pricing", topic: .fans,
-                question: String(localized: "风扇控制如何收费？"),
-                answer: [
-                    String(localized: "监测免费。首次请求非自动风扇模式时开始 14 天试用；试用结束后，非自动模式、预设、曲线和自动规则需要清晏 Pro 许可证。"),
-                    String(localized: "许可证在「设置 › 折扇 › 清晏 Pro」中输入，在本机离线验证。"),
-                ]),
-            HelpQuestion(
                 id: "sweep-restore", topic: .sweep,
                 question: String(localized: "拂尘清理的文件去哪了？还能恢复吗？"),
                 answer: [
@@ -569,7 +562,7 @@ struct HelpContent: Sendable {
                 id: "privacy-network", topic: .privacy,
                 question: String(localized: "清晏会把我的数据发出本机吗？"),
                 answer: [
-                    String(localized: "不会。清晏不收集或上传硬件读数、许可证或个人资料，也没有分析或广告跟踪；监测和许可证验证都在本机完成。"),
+                    String(localized: "不会。清晏不收集或上传硬件读数或个人资料，也没有分析或广告跟踪。"),
                     String(localized: "清晏只在配置了更新源时检查或下载更新。可在「设置 › 关于 › 更新」中关闭「自动检查更新」；你主动打开的网页链接由浏览器访问。"),
                 ],
                 action: .privacy),
@@ -577,7 +570,7 @@ struct HelpContent: Sendable {
                 id: "privacy-feedback", topic: .privacy,
                 question: String(localized: "如何反馈问题？"),
                 answer: [
-                    String(localized: "请在 GitHub Issues 描述机型、macOS 版本、清晏版本和复现步骤。请勿公开许可证或其他敏感信息。"),
+                    String(localized: "请勿公开敏感信息。"),
                 ],
                 action: .web(title: String(localized: "打开 GitHub Issues"), url: HelpLinks.issues)),
         ]

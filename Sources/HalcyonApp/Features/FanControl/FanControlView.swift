@@ -114,7 +114,6 @@ private struct FanControlControls: View, Equatable {
             ModeList(
                 fans: fans, snapshotUpdates: snapshotUpdates, locked: locked,
                 naming: $naming, editing: $editingCustom)
-            ProControlNotice()
             EqualColumns(counts: [2, 1], minWidth: 300) {
                 PresetList(fans: fans, locked: locked, naming: $naming)
                 CurveList(locked: locked, snapshotUpdates: snapshotUpdates)

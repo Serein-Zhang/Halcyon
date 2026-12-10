@@ -1,6 +1,6 @@
 # 构建与发布
 
-清晏仅通过官网和 GitHub 直接分发，bundle id 为 `com.serein.halcyon`，本地构建产物为 `.build/Halcyon.app`。应用提供监测、需要 Pro 的风扇控制（含 14 天试用）、后台助手和 Sparkle 自动更新；发行构建使用 Developer ID 签名、公证和 Hardened Runtime。
+清晏仅通过官网和 GitHub 直接分发，bundle id 为 `com.serein.halcyon`，本地构建产物为 `.build/Halcyon.app`。应用提供监测、风扇控制、后台助手和 Sparkle 自动更新；所有功能均免费。发行构建使用 Developer ID 签名、公证和 Hardened Runtime。
 
 发布、签发证书和硬件写入各需遵守[工程边界](../../.omp/RULES.md)的单独授权要求。不要把凭证或签名私钥放进仓库。Info.plist 中的版本字段本身不证明该版本已经发布。
 
@@ -45,36 +45,17 @@ CI（[工作流](../../.github/workflows/ci.yml)）运行测试，并以 ad-hoc 
 - 安装后台助手：`AuthorizationExecuteWithPrivileges` 以 root 运行 App 自身的可执行文件（`--install-helper`），由它写入文件并调用 `launchctl`。
 - App 与助手的 XPC：非沙盒进程查找特权 Mach 服务不需要授权。助手按 designated requirement 校验 App；开启 Hardened Runtime 只增加签名标志，不改变 designated requirement。
 - SMC 读写、`IORegisterForSystemPower`、HID 温度（`dlopen` 系统 IOKit 后 `dlsym`）：系统库满足库验证。
-- 许可证存在登录钥匙串（传统文件钥匙串；非沙盒应用不需要钥匙串授权）。
 - Sparkle.framework 与 App 由同一身份签名，满足库验证（library validation）。
 
 库验证要求框架与进程的 Team ID 相同，而本地自签名和 ad-hoc 签名没有 Team ID。本机实测：开启 Hardened Runtime 的本地构建启动时，dyld 拒绝加载 Sparkle（`mapping process and mapped file (non-platform) have different Team IDs`）。因此使用本地自签名或 ad-hoc 的构建额外加 `com.apple.security.cs.disable-library-validation`；未设置 `HALCYON_SIGN_IDENTITY` 本身并不意味着本地签名，因为脚本会先查找 Developer ID。Developer ID 构建不加；显式身份没有 Team ID 时脚本拒绝产出，`make-release.sh` 也会确认发布签名中没有该例外和 `get-task-allow`。
 
 已验证（2026-11-26，本机）：本地签名的构建在 Hardened Runtime 下运行 `--diagnostics`，能加载 Sparkle 并输出读数。Developer ID 身份现已准备；其签名构建的启动，以及 Hardened Runtime 下实际安装助手、经 XPC 控制风扇，仍需分别记录实测结果。助手实机验收需要另行授权及管理员密码。
 
-## 许可证与试用
-
-- 风扇控制（非自动模式、预设、曲线、自动规则）需要 Pro，监测免费。首次尝试控制风扇时开始 14 天试用。
-- 应用内「购买」链接目前仅打开网站，尚未接入收款或自动交付许可证；不要将其描述为已可购买。正式销售前由账号持有人落实收款、交付、退款和支持流程。
-- 许可证文本为 `HALCYON1-<payload>.<signature>`，两段都是无填充 base64url。payload 是 JSON `{"email", "id", "issued", "name"}`；签名为 Ed25519（CryptoKit `Curve25519.Signing`），覆盖 payload 的原始字节。粘贴时的空白和换行会被忽略。格式实现在 `Sources/LicenseCore`：App 只验证，签发只在 `LicenseTool` 中进行。
-- App 内嵌公钥 `ProAccess.publicKey`（`Sources/HalcyonCore/LicenseAccess.swift`）。私钥不进仓库，保存在维护者 Mac 的 `~/Library/Application Support/Halcyon/license-signing/license-signing.key`（目录 700，文件 600）；同目录还有公钥 `license-signing.pub` 和仓库主人的许可证 `owner.license`。**务必离线备份私钥**：丢失后无法再签发与已发行版本匹配的许可证。更换密钥对必须同时更新 App 内的公钥，旧许可证随之失效。
-- 存储位置：登录钥匙串中的通用密码项，service 为 `com.serein.halcyon.license`；account `license` 存许可证文本，`trial` 存试用记录。删除这些项会重置试用，离线试用无法完全防止这一点。
-- 试用记录为 `{used, lastSeen}`。已用时间只在时钟前进时累计；把时钟调回去只会让 `lastSeen` 移到新的读数，已用时间不减少，之后照常累计。记录每小时写回一次，检测到回拨时立即写回。记录存在但读不出（例如由签名不同的构建创建、用户拒绝了访问）时按「试用已结束」处理。
-- 本地开发：钥匙串项的访问控制绑定创建它的代码签名。换签名身份后（ad-hoc 每次重建都会换），首次读取会弹出钥匙串授权对话框；Developer ID 发布版之间不受影响。
-
-```sh
-DIR="$HOME/Library/Application Support/Halcyon/license-signing"
-swift run LicenseTool keygen "$DIR"     # 只在还没有密钥时运行；不会覆盖已有文件
-swift run LicenseTool issue --key "$DIR/license-signing.key" --name "<姓名>" --email "<邮箱>" > <许可证文件>
-swift run LicenseTool verify --public-key "$(cat "$DIR/license-signing.pub")" <许可证文件>
-```
-
-`issue` 拒绝权限宽于 600 的私钥文件，并在输出前用对应公钥自检。
 
 ## Sparkle
 
 - 依赖：Sparkle 2.10.1（2026-10-25 发布），`Package.swift` 以 `exact:` 固定。来源是 <https://github.com/sparkle-project/Sparkle> 的 SwiftPM 二进制包 `Sparkle-for-Swift-Package-Manager.zip`，其校验和由 Sparkle 的 `Package.swift` 固定，解析结果记录在 `Package.resolved`。
-- 许可证：Sparkle 本体为 MIT；其 LICENSE 还包含随附组件的许可：bsdiff 与 SUSignatureVerifier 为 BSD 2-clause，sais-lite 为 MIT，ed25519 为 zlib。全文随 App 发布在 `Contents/Resources/Sparkle-LICENSE.txt`。
+- 第三方依赖与随附组件的版本、来源和许可证见根目录 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。Sparkle 随应用附带的完整许可证文本位于 `Contents/Resources/Sparkle-LICENSE.txt`。
 - `Sources/HalcyonApp/Integrations/Updates/Updater.swift` 封装 `SPUStandardUpdaterController`。构建时用 `HALCYON_UPDATE_FEED_URL` 指定固定的 HTTPS appcast 地址，用 `HALCYON_UPDATE_CHANNEL=stable|beta` 指定渠道；不设更新源的本地构建关闭更新，不回退到 GitHub 或其他源。
 - 正式版和测试版使用同一个长期有效的 HTTPS 索引。正式版只接收默认频道（无 `sparkle:channel`）；测试版接收默认频道和 `beta`，因此可以升级到构建号更高的正式版。仅测试条目由 `generate_appcast --channel beta` 标记。GitHub 的 `releases/latest` 并不指向预发布，私有 Release 也不是匿名更新源。
 - 清晏的共享索引为 [appcast.xml](https://raw.githubusercontent.com/Serein-Zhang/Halcyon-Updates/main/appcast.xml)。公开的 `Serein-Zhang/Halcyon-Updates` 只托管索引、签名更新 ZIP 和校验值；源码及手动安装的 DMG 留在私有仓库。更新 ZIP 的下载前缀指向分发仓库里本次构建的独立 Release，不覆盖旧资产。

@@ -14,7 +14,7 @@ CSMC → HalcyonPlatform → HalcyonCore → HalcyonUI → HalcyonApp
 - `HalcyonUI` 提供共享设计系统、组件、图表、动效和无障碍桥接。
 - `HalcyonApp` 负责应用生命周期、主窗口、各功能页面、菜单栏、快捷键、App Intents、小组件桥接与 Sparkle 更新。
 - `HalcyonHelper` 是供风扇控制使用的 root LaunchDaemon；其协议与边界见[特权助手决策](decisions/0003-privileged-helper-boundary.md)及根目录 [SECURITY.md](../../SECURITY.md)。
-- `CSMC` 提供 SMC、IOHID 温度与特权启动相关的 C/C++ 桥接。`Brand`、`LicenseCore`、`IconRenderer` 和 `LicenseTool` 是独立的共享库或维护者工具。
+- `CSMC` 提供 SMC、IOHID 温度与特权启动相关的 C/C++ 桥接。`Brand` 和 `IconRenderer` 是独立的共享库或维护者工具。
 - `HalcyonWidget` 由脚本独立编译为扩展，通过 app group 读取应用写入的摘要。
 
 target 职责、依赖限制和目录规范以[仓库结构与工程约定](REPOSITORY.md)为准。

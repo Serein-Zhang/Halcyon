@@ -141,8 +141,6 @@ struct OnboardingView: View {
                 heading(title(of: 1), symbol: "fan")
                 Text("在「折扇 › 风扇模式」卡可查看助手状态。支持的 Apple 芯片 Mac 首次安装后台助手时需要管理员授权；监测不需要助手。")
                     .font(DesignTokens.TypeSize.bodyFont)
-                Text("监测免费。首次请求非自动风扇模式时开始 14 天试用，试用结束后可在「设置 › 折扇 › 清晏 Pro」输入许可证，以继续使用风扇控制。")
-                    .font(DesignTokens.TypeSize.bodyFont)
                 note("符合控制条件的机型中，目前仅 Mac17,9 经过实机验证（型号标识符可在「系统信息」中查看），其余为测试版。后台助手在异常情况下会尝试交回系统自动控制。", symbol: "info.circle")
             case 2:
                 heading(title(of: 2), symbol: "menubar.rectangle")
@@ -162,7 +160,7 @@ struct OnboardingView: View {
                 note("若系统设置列表中没有清晏，可点「+」选择它，或从访达拖入清晏。之后可在「设置 › 权限」查看和更改。", symbol: "info.circle")
             default:
                 heading(title(of: 4), symbol: "hand.raised")
-                Text("清晏不收集或上传你的硬件读数、许可证或个人数据。")
+                Text("清晏不收集或上传你的硬件读数或个人数据。")
                     .font(DesignTokens.TypeSize.bodyFont)
                 note("清晏只在配置了更新源时使用 Sparkle 检查更新，启用自动下载才会自动下载更新包。可在「设置 › 关于 › 更新」中关闭自动检查。", symbol: "network")
                 note("在「帮助」的「反馈与关于」或「设置 › 关于 › 清晏 · Halcyon」中查看隐私说明。", symbol: "doc.text")

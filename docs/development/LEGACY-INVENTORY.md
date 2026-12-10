@@ -19,7 +19,6 @@
 | 文件 | 行／定位 | 现状 | 建议 |
 |---|---|---|---|
 | `.omp/AGENTS.md` | 8、12、18 | 当前能力说明落后于源码与产品说明；旧说明错误声称状态词、模块协议等未实现 | 已按现状更新能力说明，保留条件可用及待完成功能边界；未改标识、分发、分支、工作方法、桌面操控或菜单栏自动化章节。 |
-| `Sources/LicenseTool/main.swift` | 95，`verify(publicKey:licencePath:)` | 非法许可证错误还写 `FANFOLD1`；实际由 `LicenseCodec.decode` 验证 `HALCYON1-` | 改成现行格式或通用的格式错误提示，不改许可证编码、验证或前缀。 |
 | `Tests/HalcyonCoreTests/Formatting/FormattingTests.swift` | 86，`settingsKeysUseFanfoldDomain` | 名字提旧域，断言全部是现用 `halcyon.settings.*` | 改测试名为 `settingsKeysUseHalcyonDomain`，保留兼容断言。 |
 | `Sources/CSMC/include/CSMC.h`、`Sources/CSMC/include/SMCTelemetry.h` | 各 1–2 | `MISTWHISPER_*` 是当前有效的头文件保护宏，不是死代码 | CSMC 维护者可统一保护宏为 `HALCYON_*`，核对无外部宏引用，并验证 C、C++ 与 Swift 导入；不碰数据结构和 ABI。 |
 | `Sources/CSMC/include/PrivilegedLaunch.h` | 1–2 | `FANFOLD_PRIVILEGED_LAUNCH_H` 仅是有效头文件保护宏 | 同上；不改特权助手行为。 |
@@ -37,10 +36,9 @@
 | 文件 | 行／定位 | 现状 | 建议 |
 |---|---|---|---|
 | `Sources/HalcyonCore/App/AppModules.swift`、`Settings.swift` | 8、28–29 | `.sweep` 的 rawValue 为 `spaceLens`，生成 `halcyon.settings.module.spaceLens.enabled`；`AppModulesTests.sweepModuleKeepsItsLegacySettingsKey` 断言兼容 | **保留**。仅清理显示名和源码路径。若未来确有理由改存储名，先实现一次性迁移并优先保留已有新值；需另行授权。 |
-| `Resources/*/Info.plist`／entitlements、助手定义、`LicenseAccess.swift`、`LicenseCodec.swift` | 各当前标识声明 | 应用和 Widget bundle ID、助手标识、许可证钥匙串服务、app group、`HALCYON1-`、已有偏好键均是用户持久状态或跨进程协定 | **保留**，不改名、不迁移。 |
+| `Resources/*/Info.plist`／entitlements、助手定义 | 各当前标识声明 | 应用与 Widget bundle ID、助手标识、app group、已有偏好键均是用户持久状态或跨进程协定 | **保留**，不改名、不迁移。 |
 | `.omp/AGENTS.md`、`.omp/RULES.md`、`README.md` | 旧助手与迁移说明 | `com.serein.fanfold.helper` 是单独保留的旧助手，现应用不使用 | **保留**说明。不安装、不卸载、不连接、不修改。 |
 | `Scripts/release/make-release.sh`、`docs/release/RELEASING.md` | 默认 `ACCOUNT`、Sparkle 节 | `fanfold` 是原 Sparkle 私钥的钥匙串 account；已发布索引 URL 和旧版迁移步骤仍有用户依赖 | **保留**，不改账户、签名密钥或更新源。 |
-| `Tests/LicenseCoreTests/LicenseCodecTests.swift` | 69，`FANFOLD2-` 测试输入 | 旧/无效前缀的拒绝测试，不是当前编码或已失效夹具 | **保留**负例。 |
 | `CHANGELOG.md`、`docs/architecture/decisions/0004-identity-rename.md`、`docs/development/SAMPLING-PERFORMANCE.md`、`.omp/plans/archive/` | 迁移与采样基线 | 旧名称、路径及未完成状态记录的是当时的事实 | **保留**历史记录；不写回为现在的路径或能力。 |
 | `Scripts/check/fixtures/`、`Scripts/release/dmg-fixture.sh`、`Resources/` | 更新烟测、DMG 夹具、应用和 Widget 构建 | 三个烟测夹具均由烟测脚本调用；DMG 夹具是手动入口；图标与本地化资源由脚本复制和系统读取 | 不按缺少 Swift 引用判死。未发现可确认已经失效的夹具或资源。 |
 | `Sources/HalcyonApp/Integrations/{Intents,Widget}`、`Sources/HalcyonWidget/`、`Sources/HalcyonHelper/` | 启动注册、扩展入口、LaunchDaemon | AppIntents、WidgetKit、launchd、AppKit 委托方法由系统调用，涉及跨进程协议 | 不把系统回调、默认环境和公开测试入口列作死代码。 |

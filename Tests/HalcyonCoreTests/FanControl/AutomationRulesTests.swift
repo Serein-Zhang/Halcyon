@@ -421,7 +421,7 @@ private func ruleDefaults() throws -> (UserDefaults, String) {
 func rulesKeepTheirOrderAcrossLaunches() throws {
     let (defaults, suite) = try ruleDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     let first = rule(.battery, .boost(.full))
     let second = rule(.externalPower, .automatic)
     let third = rule(.cpu(percent: 90, seconds: 30), .boost(.strong))
@@ -432,13 +432,13 @@ func rulesKeepTheirOrderAcrossLaunches() throws {
     #expect(rules.delete(id: first.id))
     #expect(rules.setEnabled(false))
 
-    let relaunched = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let relaunched = AutomationRulesController(defaults: defaults)
     #expect(!relaunched.configuration.isEnabled)
     #expect(relaunched.configuration.rules.map(\.id) == [third.id, second.id])
     #expect(relaunched.configuration.rules.map(\.isEnabled) == [true, false])
 
     defaults.set(Data("garbage".utf8), forKey: AutomationRuleSet.storageKey)
-    let unreadable = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let unreadable = AutomationRulesController(defaults: defaults)
     #expect(unreadable.readFailed)
     #expect(!unreadable.save(first))
     #expect(defaults.data(forKey: AutomationRuleSet.storageKey) == Data("garbage".utf8))
@@ -489,10 +489,6 @@ private actor RulesInstaller: HelperInstalling {
     func uninstall() {}
 }
 
-@MainActor
-private final class Permission {
-    var refusal: String?
-}
 
 /// A manual selection started while a rule's request waits for the helper.
 @MainActor
@@ -542,7 +538,7 @@ func rulesSelectAsAutomationAndLeaveTheSavedModeAlone() async throws {
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     await state.select(.boost(.balanced), presets: [])
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     let unplugged = rule(.battery, .boost(.full))
     #expect(rules.save(unplugged))
 
@@ -569,7 +565,7 @@ func ruleCanSelectAndRestoreACustomFanMode() async throws {
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     await state.select(.boost(.balanced), presets: [])
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     let targets = [0: 3400, 1: 3600]
     let unplugged = rule(.battery, .custom(targets))
     #expect(rules.save(unplugged))
@@ -581,30 +577,6 @@ func ruleCanSelectAndRestoreACustomFanMode() async throws {
     #expect(state.mode == .boost(.balanced))
 }
 
-@Test @MainActor
-func rulesNeverSelectWithoutPermission() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let helper = RulesHelper()
-    let state = await controlledState(helper, defaults)
-    let permission = Permission()
-    permission.refusal = "试用已结束，自动规则需要清晏 Pro。" // localization-ignore: injected test fixture
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { permission.refusal })
-    let unplugged = rule(.battery, .boost(.full))
-    #expect(rules.save(unplugged))
-    let requests = await helper.requests.count
-
-    await feed(rules, state, snapshot(at: 0, external: false))
-    #expect(await helper.requests.count == requests)
-    #expect(state.mode == .automatic)
-    #expect(rules.status == .pending(rule: unplugged.id))
-    #expect(rules.blockedReason == "试用已结束，自动规则需要清晏 Pro。") // localization-ignore: injected test fixture
-
-    permission.refusal = nil
-    await feed(rules, state, snapshot(at: 1, external: false))
-    #expect(state.mode == .boost(.full))
-    #expect(rules.blockedReason == nil)
-}
 
 @Test @MainActor
 func rulesNeverAskToInstallTheHelper() async throws {
@@ -612,7 +584,7 @@ func rulesNeverAskToInstallTheHelper() async throws {
     defer { defaults.removePersistentDomain(forName: suite) }
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults, installed: .notInstalled)
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     #expect(rules.save(rule(.battery, .boost(.full))))
 
     await feed(rules, state, snapshot(at: 0, external: false))
@@ -629,7 +601,7 @@ func aManualSelectionPausesRulesUntilTheConditionEnds() async throws {
     defer { defaults.removePersistentDomain(forName: suite) }
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     let unplugged = rule(.battery, .boost(.full))
     #expect(rules.save(unplugged))
 
@@ -659,7 +631,7 @@ func aSelectionDuringTheRulesSwitchIsNotOverridden() async throws {
     defer { defaults.removePersistentDomain(forName: suite) }
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     let unplugged = rule(.battery, .boost(.full))
     #expect(rules.save(unplugged))
     let manual = ManualSelection()
@@ -694,7 +666,7 @@ func aRefusedSelectionIsNotReportedAsApplied() async throws {
     defer { defaults.removePersistentDomain(forName: suite) }
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     let unplugged = rule(.battery, .boost(.full))
     #expect(rules.save(unplugged))
     await helper.script(HelperReply(state: .automatic, error: "温度读不到，已拒绝。")) // localization-ignore: injected test fixture
@@ -723,7 +695,7 @@ func aCurveWaitsForItsSensorAndItsKeysAreRead() async throws {
     var curve = FanCurve.template(name: "机身") // localization-ignore: user-provided test fixture
     curve.sensorID = "smc:TB1T"
     #expect(state.saveCurve(curve))
-    let rules = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+    let rules = AutomationRulesController(defaults: defaults)
     #expect(rules.save(rule(.battery, .curve(curve.id))))
     #expect(rules.save(rule(.temperature(sensorID: "smc:TB0T", celsius: 45, seconds: 30), .boost(.full))))
     #expect(

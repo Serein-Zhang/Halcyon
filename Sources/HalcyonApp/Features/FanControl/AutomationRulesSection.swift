@@ -6,13 +6,11 @@ import SwiftUI
 
 /// Rules that switch the fan mode on their own: the master switch, what is in effect now, and
 /// the rules in priority order with add, edit, delete and reorder. Reads
-/// `AutomationRulesController`, `PanelState` and `FanControlDraft` from the environment and
-/// checks Pro access itself.
+/// `AutomationRulesController`, `PanelState` and `FanControlDraft` from the environment.
 struct AutomationRulesSection: View {
     @EnvironmentObject private var rules: AutomationRulesController
     @EnvironmentObject private var state: PanelState
     @EnvironmentObject private var draft: FanControlDraft
-    @EnvironmentObject private var access: ProAccess
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @ObservedObject var snapshotUpdates: SampledValue<HardwareSnapshot?>
     /// The rule open in the editor, new or saved; nil while the editor is closed.
@@ -59,8 +57,8 @@ struct AutomationRulesSection: View {
         }
     }
 
-    /// Pro gates editing as well as running, so nothing suggests a locked rule could act.
-    private var canEdit: Bool { access.canControlFans && !rules.readFailed }
+    /// Editing is unavailable only when saved rules could not be read.
+    private var canEdit: Bool { !rules.readFailed }
 
     private var isApplied: Bool {
         if case .applied = rules.status { return true }
@@ -68,15 +66,6 @@ struct AutomationRulesSection: View {
     }
 
     @ViewBuilder private var details: some View {
-        if !access.canControlFans {
-            Label {
-                Text("试用已结束，自动规则需要清晏 Pro。")
-            } icon: {
-                Image(systemName: "lock.fill")
-            }
-            .font(DesignTokens.TypeSize.bodyFont)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
         statusLines
         if rules.readFailed {
             problem(String(localized: "无法读取已保存的规则，未覆盖原有数据。"))

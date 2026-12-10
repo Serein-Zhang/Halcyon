@@ -107,9 +107,7 @@ struct SettingsView: View {
                         case .notifications: notifications
                         case .permissions: PermissionsSection()
                         case .hotkeys: HotkeysSection()
-                        case .fanControl:
-                            HelperSection()
-                            ProSection()
+                        case .fanControl: HelperSection()
                         case .about:
                             UpdateSection()
                             AboutCard()

@@ -41,13 +41,10 @@ struct SettingsSnapshotTests {
         let preferences = SensorPreferences(defaults: defaults)
         preferences.setThreshold(80, for: "hid:PMU tdie1")
         let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
-        let access = ProAccess(
-            storage: SettingsSnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
-            now: { Date(timeIntervalSince1970: 1_800_000_000) })
         let environment = (
             draft: FanControlDraft(), login: LaunchAtLoginController(),
             alerts: TemperatureAlertController(defaults: defaults),
-            automation: AutomationRulesController(defaults: defaults, controlRefusal: { nil }),
+            automation: AutomationRulesController(defaults: defaults),
             updater: Updater(infoDictionary: [:]))
         func hosted<Content: View>(_ content: Content) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
@@ -59,7 +56,6 @@ struct SettingsSnapshotTests {
                 .environmentObject(preferences)
                 .environmentObject(environment.automation)
                 .environmentObject(environment.updater)
-                .environmentObject(access)
                 .environmentObject(themeManager)
                 .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
@@ -99,7 +95,6 @@ struct SettingsSnapshotTests {
                 guard wants("states") else { continue }
                 let galleries: [(String, AnyView)] = [
                     ("helper", AnyView(HelperStatesGallery())),
-                    ("pro", AnyView(ProStatesGallery())),
                     ("update", AnyView(UpdateStatesGallery())),
                     ("hotkeys", AnyView(hotkeys.gallery(enabledModel: model, partialModel: partialModel))),
                     (
@@ -268,33 +263,6 @@ private struct HelperStatesGallery: View {
                 HelperCard(
                     helper: helper, busy: busy, message: message, install: {},
                     openLoginItems: {}, uninstall: {})
-            }
-        }
-        .padding(24)
-    }
-}
-
-private struct ProStatesGallery: View {
-    private let states: [(String, ProState, String?)] = [
-        ("trial, not started", .trial(daysLeft: 14), nil),
-        ("trial, last day", .trial(daysLeft: 1), nil),
-        ("expired", .expired, nil),
-        ("unavailable", .unavailable, nil),
-        ("licensed", .licensed(owner: "Serein Zhang"), nil),
-        (
-            "licensed + deactivation error", .licensed(owner: "Serein Zhang"),
-            String(
-                localized:
-                    "无法停用许可证：\("The operation couldn’t be completed. (OSStatus error -25300.)")")
-        ),
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            ForEach(states.indices, id: \.self) { index in
-                let (caption, state, error) = states[index]
-                StateCaption(caption)
-                ProCard(state: state, errorMessage: error, enterLicense: {}, deactivate: {})
             }
         }
         .padding(24)
@@ -533,11 +501,4 @@ private struct SelectGallery: View {
         }
         .padding(24)
     }
-}
-
-private final class SettingsSnapshotLicenseStorage: LicenseStorage {
-    private var values: [String: Data] = [:]
-    func read(_ account: String) throws -> Data? { values[account] }
-    func write(_ data: Data, account: String) throws { values[account] = data }
-    func delete(_ account: String) throws { values.removeValue(forKey: account) }
 }

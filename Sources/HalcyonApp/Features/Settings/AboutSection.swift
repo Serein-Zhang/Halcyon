@@ -31,7 +31,9 @@ struct AboutCard: View {
                 .accessibilityLabel(Text("作者 \(HelpLinks.authorName)"))
             }
             SettingsDivider()
-            SettingsRow(String(localized: "项目主页")) {
+            SettingsRow(
+                String(localized: "项目主页"),
+                detail: String(localized: "开源软件 · MIT 许可证")) {
                 Link(destination: HelpLinks.repository) {
                     HStack(spacing: 3) {
                         Text(verbatim: "GitHub")

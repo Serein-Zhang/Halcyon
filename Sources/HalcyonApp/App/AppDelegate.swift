@@ -44,7 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private lazy var launchAtLogin = LaunchAtLoginController()
     let alerts = TemperatureAlertController()
     private let sensorPreferences = SensorPreferences()
-    private(set) lazy var access = ProAccess.shared
     let automationRules = AutomationRulesController()
     let widgetBridge = WidgetBridge()
     let updater = Updater()
@@ -77,9 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         self.activateOnLaunch = activateOnLaunch
         self.sweepService = sweepService
         mainWindowFrames = MainWindowFrameStore(defaults: defaults)
-        state = PanelState(
-            client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults,
-            controlAllowed: { ProAccess.shared.fanControlRefusal() })
+        state = PanelState(client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults)
         let settings = AppSettings(defaults: defaults)
         self.settings = settings
         let model = AppModel(settings: settings)
@@ -178,18 +175,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
             .store(in: &observers)
 
-        // Recheck after a request finishes as well as when the licence changes: expiry can occur
-        // while a helper reply is in flight. Failure remains visible in PanelState.
-        access.$state.combineLatest(state.$status, state.$isBusy)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, status, busy in
-                MainActor.assumeIsolated {
-                    guard let self, !busy, status.isHalcyonControlling, !self.access.canControlFans
-                    else { return }
-                    Task { await self.enforceAccess() }
-                }
-            }
-            .store(in: &observers)
         Task { await state.checkHelper() }
         restartSampling()
         if activateOnLaunch || mainWindowPresentation.wantsWindow {
@@ -208,7 +193,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .environmentObject(alerts)
             .environmentObject(sensorPreferences)
             .environmentObject(automationRules)
-            .environmentObject(access)
             .environmentObject(themeManager)
             .environment(\.halcyonTheme, themeManager.descriptor)
             .environment(\.appActions, actions)

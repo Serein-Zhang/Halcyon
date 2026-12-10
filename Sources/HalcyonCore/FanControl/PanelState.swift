@@ -159,9 +159,6 @@ package final class PanelState: ObservableObject {
     private let client: (any HelperControlling)?
     private let installer: (any HelperInstalling)?
     private let defaults: UserDefaults
-    /// Why Halcyon may not take the fans now (license), or nil. Handing them back to the system
-    /// is never refused.
-    private let controlAllowed: @MainActor () -> String?
     private let now: () -> Date
     /// Bumped by every request that changes control; replies to reads started earlier are dropped.
     private var revision = 0
@@ -175,14 +172,12 @@ package final class PanelState: ObservableObject {
     private var controlQueue: Task<Void, Never>?
     package init(
         client: (any HelperControlling)? = nil, installer: (any HelperInstalling)? = nil,
-        defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() },
-        controlAllowed: @escaping @MainActor () -> String? = { nil }
+        defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() }
     ) {
         self.client = client
         self.installer = installer
         self.defaults = defaults
         self.now = now
-        self.controlAllowed = controlAllowed
         curveStore = FanCurveStore(defaults: defaults)
         mode =
             defaults.data(forKey: SettingsKey.lastMode)
@@ -343,8 +338,8 @@ package final class PanelState: ObservableObject {
                 guard token == manualSelectionToken else { return }
             }
         }
-        // Rules wait while a calibration runs; a hand-back to the system (e.g. when Pro access
-        // ends) ends it instead. A calibration step needs one in progress.
+        // Rules wait while a calibration runs; a hand-back to the system ends it instead.
+        // A calibration step needs one in progress.
         if origin == .automation, isCalibrating {
             guard mode == .automatic else { return }
             clearCalibration()
@@ -397,10 +392,6 @@ package final class PanelState: ObservableObject {
             {
                 // Retry once per connection; a refusal stays visible until the user selects again.
                 fixedGeneration = generation
-                if let refusal = controlAllowed() {
-                    message = refusal
-                    return
-                }
                 revision &+= 1
                 let resent = revision
                 do {
@@ -464,8 +455,7 @@ package final class PanelState: ObservableObject {
 
     // MARK: Calibration
 
-    /// Why a fan-curve calibration cannot start now, or nil. Pro access is checked only when one
-    /// starts, since checking may start the trial.
+    /// Why a fan-curve calibration cannot start now, or nil.
     package var calibrationRefusal: String? {
         if case .unsupported(let reason) = controlSupport { return HelperReason.localized(reason) }
         let fans = snapshot?.fanList ?? []
@@ -488,7 +478,7 @@ package final class PanelState: ObservableObject {
     /// Starts a calibration and remembers the mode in use, to hand back to when it ends. Changes
     /// no fan by itself. Returns why it cannot start, or nil once it has.
     package func beginCalibration() -> String? {
-        if let refusal = calibrationRefusal ?? controlAllowed() { return refusal }
+        if let refusal = calibrationRefusal { return refusal }
         calibrationOrigin = mode
         calibrationTargets = nil
         isCalibrating = true
@@ -635,10 +625,6 @@ package final class PanelState: ObservableObject {
         }
         if case .unsupported(let reason) = controlSupport {
             message = HelperReason.localized(reason)
-            return
-        }
-        if let refusal = controlAllowed() {
-            message = refusal
             return
         }
         let fans = snapshot?.fanList ?? []

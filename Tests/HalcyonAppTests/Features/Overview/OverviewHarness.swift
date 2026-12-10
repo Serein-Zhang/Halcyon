@@ -32,7 +32,6 @@ final class OverviewHarness {
     let alerts: TemperatureAlertController
     let preferences: SensorPreferences
     let automation: AutomationRulesController
-    let access: ProAccess
     let updater = Updater()
     let themeManager: ThemeManager
     private let suite = "halcyon.overview.\(UUID().uuidString)"
@@ -50,10 +49,7 @@ final class OverviewHarness {
         state = PanelState(client: nil, installer: nil, defaults: defaults)
         alerts = TemperatureAlertController(defaults: defaults)
         preferences = SensorPreferences(defaults: defaults)
-        automation = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
-        access = ProAccess(
-            storage: OverviewLicenseStorage(), publicKey: ProAccess.publicKey,
-            now: { OverviewHarness.end })
+        automation = AutomationRulesController(defaults: defaults)
         themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
     }
 
@@ -82,7 +78,6 @@ final class OverviewHarness {
             .environmentObject(preferences)
             .environmentObject(automation)
             .environmentObject(updater)
-            .environmentObject(access)
             .environmentObject(themeManager)
             .environment(\.halcyonTheme, themeManager.descriptor)
             .environment(\.appActions, AppActions())
@@ -187,11 +182,4 @@ final class OverviewHarness {
         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
     }
-}
-
-private final class OverviewLicenseStorage: LicenseStorage {
-    private var values: [String: Data] = [:]
-    func read(_ account: String) throws -> Data? { values[account] }
-    func write(_ data: Data, account: String) throws { values[account] = data }
-    func delete(_ account: String) throws { values.removeValue(forKey: account) }
 }

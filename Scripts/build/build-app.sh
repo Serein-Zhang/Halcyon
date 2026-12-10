@@ -117,6 +117,7 @@ for item in XPCServices Headers PrivateHeaders Modules; do
 done
 # MIT and bundled BSD/zlib notices travel with the binary.
 cp "$SCRATCH/artifacts/sparkle/Sparkle/LICENSE" "$CONTENTS/Resources/Sparkle-LICENSE.txt"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$CONTENTS/Resources/"
 # Only libraries embedded above may load through @rpath; anything else would resolve on this Mac
 # but be missing on customers' Macs.
 for library in $(xcrun otool -L "$CONTENTS/MacOS/Halcyon" | awk 'NR > 1 && $1 ~ /^@rpath\// { print $1 }'); do

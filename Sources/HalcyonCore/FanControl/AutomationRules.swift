@@ -311,7 +311,7 @@ struct AutomationContext: Sendable {
     var currentMode: FanMode
     /// The user selected a mode by hand since the previous step.
     var userSelected = false
-    /// Pro, helper and model allow a selection, and no other selection is in progress.
+    /// The helper and model allow a selection, and no other selection is in progress.
     var canSelect = true
     var presetIDs: Set<UUID> = []
     var curveIDs: Set<UUID> = []

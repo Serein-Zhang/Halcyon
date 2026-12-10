@@ -33,9 +33,6 @@ final class FanMenuBarFixture {
     private let preferences: SensorPreferences
     private let automation: AutomationRulesController
     private let updater = Updater(infoDictionary: [:])
-    private let access = ProAccess(
-        storage: FanSnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
-        now: { Date(timeIntervalSince1970: 1_800_000_000) })
     private let theme: ThemeManager
     private let sweepService = UnavailableSweepService()
     private let dailyToolsService = UnavailableDailyToolsService()
@@ -98,7 +95,7 @@ final class FanMenuBarFixture {
         model = AppModel(settings: AppSettings(defaults: defaults))
         alerts = TemperatureAlertController(defaults: defaults)
         preferences = SensorPreferences(defaults: defaults)
-        automation = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
+        automation = AutomationRulesController(defaults: defaults)
         theme = ThemeManager(defaults: defaults, applyAppearance: { _ in })
         if let curve {
             do {
@@ -146,7 +143,6 @@ final class FanMenuBarFixture {
             .environmentObject(preferences)
             .environmentObject(automation)
             .environmentObject(updater)
-            .environmentObject(access)
             .environmentObject(theme)
             .environment(\.halcyonTheme, theme.descriptor)
             .environment(\.appActions, AppActions())
@@ -289,12 +285,6 @@ private final class SnapshotSuspension {
     }
 }
 
-private final class FanSnapshotLicenseStorage: LicenseStorage {
-    private var values: [String: Data] = [:]
-    func read(_ account: String) throws -> Data? { values[account] }
-    func write(_ data: Data, account: String) throws { values[account] = data }
-    func delete(_ account: String) throws { values.removeValue(forKey: account) }
-}
 
 enum FanMenuBarAppearance: String, CaseIterable {
     case light, dark

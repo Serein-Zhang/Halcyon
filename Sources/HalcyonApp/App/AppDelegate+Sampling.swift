@@ -39,19 +39,11 @@ extension AppDelegate {
                 alerts.evaluate(snapshot.temperature, settings: settings)
                 alerts.evaluateSensorsAndFans(snapshot, settings: settings)
                 if model.isEnabled(.fanControl) {
-                    // Trial expiry can occur while a fixed or curve mode is already active. Check
-                    // before curve re-targeting; licensed and monitoring-only sessions do not repeat
-                    // Keychain reads.
-                    if case .trial = access.state, state.status.isHalcyonControlling {
-                        access.refresh()
-                    }
-                    await enforceAccess()
                     await state.refresh(presets: draft.presets)
                     // Only the first call resumes; it waits until the fan ranges are known.
                     if !snapshot.fanList.isEmpty {
                         await state.resumeAtLaunch(presets: draft.presets)
                     }
-                    await enforceAccess()
                     await automationRules.evaluate(
                         snapshot: snapshot, state: state, presets: draft.presets)
                 } else {

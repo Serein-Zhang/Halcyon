@@ -45,7 +45,7 @@ jobs:
       - name: Run C++ SMC telemetry tests
         run: sh Scripts/check/run-csmc-tests.sh
 
-      # These tests use injected in-memory SMC, helper and licence-storage doubles. Do not add
+      # These tests use in-memory SMC and helper test doubles. Do not add
       # commands here that launch the menu-bar app, request authorization, touch the keychain or
       # write real SMC keys.
       - name: Run unit tests
@@ -67,6 +67,8 @@ jobs:
           test -f $APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
           test -f $APP/Contents/Resources/AppIcon.icns
           test -f $APP/Contents/Resources/Sparkle-LICENSE.txt
+          cmp LICENSE "$APP/Contents/Resources/LICENSE"
+          cmp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
           test -x $APP/Contents/PlugIns/HalcyonWidget.appex/Contents/MacOS/HalcyonWidget
           test -f $APP/Contents/Resources/Metadata.appintents/version.json
           test -f $APP/Contents/Resources/en.lproj/Localizable.strings

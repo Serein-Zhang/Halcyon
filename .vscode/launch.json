@@ -59,26 +59,6 @@
             "target": "IconRenderer",
             "configuration": "release",
             "preLaunchTask": "swift: Build Release IconRenderer"
-        },
-        {
-            "type": "swift",
-            "request": "launch",
-            "args": [],
-            "cwd": "${workspaceFolder:Halcyon}",
-            "name": "Debug LicenseTool",
-            "target": "LicenseTool",
-            "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug LicenseTool"
-        },
-        {
-            "type": "swift",
-            "request": "launch",
-            "args": [],
-            "cwd": "${workspaceFolder:Halcyon}",
-            "name": "Release LicenseTool",
-            "target": "LicenseTool",
-            "configuration": "release",
-            "preLaunchTask": "swift: Build Release LicenseTool"
         }
     ]
 }

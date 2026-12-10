@@ -59,13 +59,10 @@ struct HelpSnapshotTests {
         let state = PanelState(client: nil, installer: nil, defaults: defaults)
         let preferences = SensorPreferences(defaults: defaults)
         let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
-        let access = ProAccess(
-            storage: HelpSnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
-            now: { Date(timeIntervalSince1970: 1_800_000_000) })
         let environment = (
             draft: FanControlDraft(), login: LaunchAtLoginController(),
             alerts: TemperatureAlertController(defaults: defaults),
-            automation: AutomationRulesController(defaults: defaults, controlRefusal: { nil }),
+            automation: AutomationRulesController(defaults: defaults),
             updater: Updater(infoDictionary: [:]))
         func hosted<Content: View>(_ content: Content) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
@@ -77,7 +74,6 @@ struct HelpSnapshotTests {
                 .environmentObject(preferences)
                 .environmentObject(environment.automation)
                 .environmentObject(environment.updater)
-                .environmentObject(access)
                 .environmentObject(themeManager)
                 .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
@@ -156,11 +152,4 @@ struct HelpSnapshotTests {
         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
     }
-}
-
-private final class HelpSnapshotLicenseStorage: LicenseStorage {
-    private var values: [String: Data] = [:]
-    func read(_ account: String) throws -> Data? { values[account] }
-    func write(_ data: Data, account: String) throws { values[account] = data }
-    func delete(_ account: String) throws { values.removeValue(forKey: account) }
 }

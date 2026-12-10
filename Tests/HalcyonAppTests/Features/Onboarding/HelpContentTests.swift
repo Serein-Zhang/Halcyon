@@ -24,7 +24,6 @@ struct HelpContentTests {
         let results = HelpResults(content, query: "废纸篓", enabledModules: allModules)
         #expect(results.questions.contains { $0.id == "sweep-restore" })
         #expect(results.modules.contains { $0.page == .sweep })
-        #expect(!results.questions.contains { $0.id == "fans-pricing" })
     }
 
     @Test(arguments: [
@@ -40,13 +39,6 @@ struct HelpContentTests {
     func searchFindsAnswersByTheirRealTerms(query: String, questionID: String) {
         let results = HelpResults(content, query: query, enabledModules: allModules)
         #expect(results.questions.contains { $0.id == questionID })
-    }
-
-    @Test func multipleTermsMustMatchTheSameItem() {
-        let fanPricing = HelpResults(content, query: "风扇 收费", enabledModules: allModules)
-        let trashPricing = HelpResults(content, query: "废纸篓 收费", enabledModules: allModules)
-        #expect(fanPricing.questions.map(\.id) == ["fans-pricing"])
-        #expect(trashPricing.questions.isEmpty)
     }
 
     @Test(arguments: ["ＲＰＭ", "rpm"])

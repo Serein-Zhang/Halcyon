@@ -90,12 +90,10 @@ private func persistedMode(_ defaults: UserDefaults) -> FanMode? {
 private func makeState(
     _ client: FakeHelperClient, _ installer: FakeInstaller, _ defaults: UserDefaults,
     model: String = FanController.verifiedModel, inventory: FanReadings = .available(fans),
-    now: @escaping () -> Date = { Date() },
-    controlAllowed: @escaping @MainActor () -> String? = { nil }
+    now: @escaping () -> Date = { Date() }
 ) -> PanelState {
     let state = PanelState(
-        client: client, installer: installer, defaults: defaults, now: now,
-        controlAllowed: controlAllowed)
+        client: client, installer: installer, defaults: defaults, now: now)
     state.snapshot = HardwareSnapshot(
         model: model, pressure: .nominal, temperature: nil, fans: inventory)
     return state
@@ -416,47 +414,6 @@ func betaMacsAreControlledAndSupportFollowsTheSampledFans() async throws {
     let requests = await client.requests
     #expect(requests == [.status, .fixed(targets)])
     #expect(state.status == .controlling(.boost(.full), targets: targets))
-}
-
-/// What the license allows, changed by hand.
-@MainActor
-private final class ControlGate {
-    var refusal: String?
-}
-
-@Test @MainActor
-func aRefusedLicenseSendsNothingButStillHandsTheFansBack() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let trialEnded = "试用已结束，风扇控制需要清晏 Pro。"
-    let gate = ControlGate()
-    let client = FakeHelperClient()
-    let state = makeState(
-        client, FakeInstaller(.installed), defaults, controlAllowed: { gate.refusal })
-    await state.checkHelper()
-    await state.select(.boost(.full), presets: [])
-
-    gate.refusal = trialEnded
-    await state.select(.boost(.balanced), presets: [])
-    #expect(state.message == trialEnded)
-    #expect(state.mode == .boost(.full))
-    // A restarted helper is not given the targets again.
-    await client.reconnect()
-    await client.setState(.automatic)
-    await state.refresh(presets: [])
-    #expect(state.status == .automatic)
-    await state.select(.automatic, presets: [])
-    let requests = await client.requests
-    #expect(requests == [.status, .fixed(fullTargets), .status, .automatic])
-    #expect(state.mode == .automatic)
-
-    // Without the helper, a refused mode does not ask to install it either.
-    let fresh = makeState(
-        client, FakeInstaller(.notInstalled), defaults, controlAllowed: { gate.refusal })
-    await fresh.checkHelper()
-    await fresh.select(.boost(.full), presets: [])
-    #expect(fresh.installRequest == nil)
-    #expect(fresh.message == trialEnded)
 }
 
 @Test @MainActor
@@ -946,22 +903,6 @@ func aManualRequestDuringAutomationRunsAfterTheRule() async throws {
     #expect(await client.requests == [.status, .fixed(fullTargets), .automatic])
 }
 
-@Test @MainActor
-func aRefusedControlDoesNotRequestHelperInstallation() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let refusal = "试用已结束，风扇控制需要清晏 Pro。"
-    let state = PanelState(defaults: defaults, controlAllowed: { refusal })
-    state.snapshot = HardwareSnapshot(
-        model: FanController.verifiedModel, pressure: .nominal, temperature: nil,
-        fans: .available(fans))
-    await state.checkHelper()
-    await state.select(.boost(.full), presets: [])
-    #expect(state.helper == .notInstalled)
-    #expect(state.installRequest == nil)
-    #expect(state.message == refusal)
-    #expect(state.mode == .automatic)
-}
 
 @Test @MainActor
 func disablingFanControlHandsBackAndForgetsTheManualMode() async throws {

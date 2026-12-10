@@ -37,8 +37,8 @@ package struct AutomationSensor: Equatable, Sendable {
 /// Runs the saved rules against every sample and keeps them editable.
 ///
 /// AppDelegate calls `evaluate` after each sample, once `PanelState` has refreshed, and adds
-/// `referencedSMCKeys` to the keys the sampler reads. Rules require Pro, a ready helper and a
-/// supported Mac; they never ask to install the helper.
+/// `referencedSMCKeys` to the keys the sampler reads. Rules require a ready helper and a supported
+/// Mac; they never ask to install the helper.
 ///
 /// Rules select through `PanelState.select(_:presets:origin: .automation)`, which changes only the
 /// mode in effect and never `SettingsKey.lastMode`. The saved mode therefore stays the user's
@@ -51,7 +51,7 @@ package final class AutomationRulesController: ObservableObject {
     @Published package private(set) var readFailed = false
     @Published package private(set) var writeFailed = false
     @Published package private(set) var status: AutomationStatus = .watching
-    /// Why rules cannot select now (Pro, helper or model), or nil.
+    /// Why rules cannot select now (calibration, helper or model), or nil.
     @Published package private(set) var blockedReason: String?
     /// Why the latest selection a rule asked for did not take effect, while it still matters.
     @Published package private(set) var failure: String?
@@ -63,7 +63,6 @@ package final class AutomationRulesController: ObservableObject {
     @Published package private(set) var sensors: [String: AutomationSensor] = [:]
 
     private let store: AutomationRuleStore
-    private let controlRefusal: @MainActor () -> String?
     private var engine = AutomationEngine()
     /// `PanelState.manualSelectionToken` as of the previous sample; nil before the first.
     private var seenToken: UInt64?
@@ -72,17 +71,8 @@ package final class AutomationRulesController: ObservableObject {
     private var curveKeys: [UUID: String] = [:]
     private var observedMode: FanMode = .automatic
 
-    /// `controlRefusal` says why rules may not control the fans, or nil. The default reads Pro
-    /// without starting the trial; selecting does that, as for any request.
-    package init(
-        defaults: UserDefaults = .standard,
-        controlRefusal: @escaping @MainActor () -> String? = {
-            ProAccess.shared.canControlFans
-                ? nil : String(localized: "试用已结束，自动规则需要清晏 Pro。")
-        }
-    ) {
+    package init(defaults: UserDefaults = .standard) {
         store = AutomationRuleStore(defaults: defaults)
-        self.controlRefusal = controlRefusal
         load()
     }
 
@@ -258,7 +248,6 @@ package final class AutomationRulesController: ObservableObject {
 
     private func blockReason(_ state: PanelState) -> String? {
         if state.isCalibrating { return String(localized: "正在校准风扇曲线，规则暂停。") }
-        if let refusal = controlRefusal() { return refusal }
         if case .unsupported(let reason) = state.controlSupport { return HelperReason.localized(reason) }
         switch state.helper {
         case .ready: return nil

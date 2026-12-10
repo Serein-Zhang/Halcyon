@@ -48,10 +48,7 @@ struct UISnapshotRenderer {
         let login = LaunchAtLoginController()
         let alerts = TemperatureAlertController(defaults: defaults)
         let preferences = SensorPreferences(defaults: defaults)
-        let automation = AutomationRulesController(defaults: defaults, controlRefusal: { nil })
-        let access = ProAccess(
-            storage: SnapshotLicenseStorage(), publicKey: ProAccess.publicKey,
-            now: { Date(timeIntervalSince1970: 1_800_000_000) })
+        let automation = AutomationRulesController(defaults: defaults)
         let updater = Updater()
         let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
         let unavailableSweep = UnavailableSweepService()
@@ -100,7 +97,6 @@ struct UISnapshotRenderer {
                 .environmentObject(preferences)
                 .environmentObject(automation)
                 .environmentObject(updater)
-                .environmentObject(access)
                 .environmentObject(themeManager)
                 .environment(\.halcyonTheme, themeManager.descriptor)
                 .environment(\.appActions, AppActions())
@@ -752,11 +748,4 @@ struct UISnapshotRenderer {
                 adapterInputWatts: 48, battery: battery),
             cpuUsage: system.cpuUsage, system: system, sampledAt: date)
     }
-}
-
-private final class SnapshotLicenseStorage: LicenseStorage {
-    private var values: [String: Data] = [:]
-    func read(_ account: String) throws -> Data? { values[account] }
-    func write(_ data: Data, account: String) throws { values[account] = data }
-    func delete(_ account: String) throws { values.removeValue(forKey: account) }
 }

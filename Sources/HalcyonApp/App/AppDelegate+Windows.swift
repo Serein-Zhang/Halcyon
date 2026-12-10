@@ -197,13 +197,6 @@ extension AppDelegate: NSMenuItemValidation {
             showPanel()
         }
     }
-    func enforceAccess() async {
-        guard !access.canControlFans, !state.isBusy, state.status.isHalcyonControlling else {
-            return
-        }
-        await state.select(.automatic, presets: draft.presets, origin: .automation)
-    }
-
     func performHotkey(_ action: HotkeyAction) {
         switch action {
         case .showMainWindow:

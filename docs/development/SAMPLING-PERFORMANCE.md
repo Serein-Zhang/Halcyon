@@ -143,7 +143,7 @@ Scripts/bench/benchmark-idle-footprint.sh compare \
   "$scratch/before/IdleFootprint.app" "$scratch/after/IdleFootprint.app" "$scratch/results" 65 3
 ```
 
-基准使用不同的 bundle ID 和独立偏好目录，禁用正式助手、热控恢复和更新源。许可证不访问钥匙串；小组件写入测试文件，但不触发系统 WidgetKit 刷新。默认模块与 2 秒采样间隔不变。每次使用新进程，先显示真正的总览窗口，再按场景保留或关闭；等待 4 秒后取稳态增量。历史开启时，65 秒的采样段至少覆盖一个自然分钟边界，以观察归档写入。脚本交替前后顺序，并分别保留每一组 CSV。
+基准使用不同的 bundle ID 和独立偏好目录，禁用正式助手、热控恢复和更新源；小组件写入测试文件，但不触发系统 WidgetKit 刷新。默认模块与 2 秒采样间隔不变。每次使用新进程，先显示真正的总览窗口，再按场景保留或关闭；等待 4 秒后取稳态增量。历史开启时，65 秒的采样段至少覆盖一个自然分钟边界，以观察归档写入。脚本交替前后顺序，并分别保留每一组 CSV。
 
 `results.csv` 中 CPU 百分比以一个逻辑核为分母；中断唤醒和平台空闲唤醒是进程内核计数的各自增量，不相加。RSS 是计时终点真实驻留页大小，不是高水位或物理内存占用（`phys_footprint`）。磁盘写入是进程的 `ri_diskio_byteswritten` 增量，另报归档文件逻辑大小，不能将二者等同，也不计入 WindowServer、WidgetKit 或 `cfprefsd` 代做的工作。
 

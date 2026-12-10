@@ -10,7 +10,6 @@ let package = Package(
         .executable(name: "Halcyon", targets: ["HalcyonApp"]),
         .executable(name: "HalcyonHelper", targets: ["HalcyonHelper"]),
         .executable(name: "IconRenderer", targets: ["IconRenderer"]),
-        .executable(name: "LicenseTool", targets: ["LicenseTool"]),
     ],
     dependencies: [
         // Website updates. Pinned exactly; source and licence: docs/release/RELEASING.md.
@@ -27,11 +26,9 @@ let package = Package(
         ),
         .target(name: "HalcyonPlatform", dependencies: ["CSMC"]),
         .target(name: "Brand"),
-        // Offline Pro licence format, shared by the app (verify), LicenseTool (sign), and tests.
-        .target(name: "LicenseCore"),
         // App logic without SwiftUI or AppKit: control state, curves, rules, settings, history and
         // formatting. HalcyonUI and the app use it; it imports neither.
-        .target(name: "HalcyonCore", dependencies: ["CSMC", "HalcyonPlatform", "LicenseCore"]),
+        .target(name: "HalcyonCore", dependencies: ["HalcyonPlatform"]),
         // Shared SwiftUI and AppKit components and styles; depends on HalcyonCore, never on the app.
         .target(name: "HalcyonUI", dependencies: ["HalcyonCore", "HalcyonPlatform", "Brand"]),
         .executableTarget(
@@ -47,16 +44,14 @@ let package = Package(
         ),
         .executableTarget(name: "HalcyonHelper", dependencies: ["HalcyonPlatform"]),
         .executableTarget(name: "IconRenderer", dependencies: ["Brand"]),
-        .executableTarget(name: "LicenseTool", dependencies: ["LicenseCore"]),
         .testTarget(name: "HalcyonPlatformTests", dependencies: ["HalcyonPlatform"]),
         .testTarget(
             name: "HalcyonCoreTests",
-            dependencies: ["HalcyonCore", "HalcyonPlatform", "LicenseCore"]),
+            dependencies: ["HalcyonCore", "HalcyonPlatform"]),
         .testTarget(name: "HalcyonUITests", dependencies: ["HalcyonUI", "HalcyonPlatform"]),
         .testTarget(
             name: "HalcyonAppTests",
             dependencies: ["HalcyonApp", "HalcyonCore", "HalcyonPlatform"]),
-        .testTarget(name: "LicenseCoreTests", dependencies: ["LicenseCore"]),
     ],
     cxxLanguageStandard: .cxx14
 )

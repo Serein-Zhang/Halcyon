@@ -8,7 +8,7 @@
 
 <p align="center"><em>A native menu bar toolbox for macOS: system monitoring, fan control on Apple silicon, and disk space cleanup. UI in Simplified Chinese and English.</em></p>
 
-> **项目状态：开发中。** 已提供签名、公证的测试版安装包，尚无正式版；仓库尚未选择开源许可证，见[许可证](#许可证)。
+> **项目状态：开发中。** 已提供签名、公证的测试版安装包，尚无正式版；所有功能免费，项目以 MIT 许可证开源，见[开源与许可证](#开源与许可证)。
 
 | 使用前须知 | 说明 |
 |---|---|
@@ -17,7 +17,7 @@
 | **硬件** | 监测：Apple 芯片与 Intel Mac。风扇控制：原生运行的 Apple 芯片 Mac 且检测到 1–4 台风扇；`Mac17,9` 已实机验证，其他符合条件的机型为测试版。没有风扇的 Mac 也可使用「高温辅助」；调暗需要支持的内置屏 |
 | **语言** | 简体中文、English，跟随 macOS 的应用语言设置 |
 | **获取** | [下载 beta0.3.1 DMG](https://github.com/Serein-Zhang/Halcyon/releases/tag/beta0.3.1-build5)（需有仓库访问权限）或[从源码构建](#从源码构建) |
-| **费用** | 监测免费；风扇控制需要 Pro（首次尝试控制时开始 14 天试用），购买尚未开放 |
+| **费用** | 所有功能均免费使用 |
 
 ## 当前功能
 
@@ -44,7 +44,7 @@
 ## 路线图
 
 未完成能力与模块分期详见[产品说明与路线图](docs/product/PRODUCT.md#待实现与路线图)。
-Pro 许可证在本机离线校验；应用内购买尚未开放，最终定价和功能范围尚未确定。
+路线图只列尚未实现的产品能力，不影响现有功能的免费使用。
 
 ## 从源码构建
 
@@ -79,11 +79,11 @@ sudo launchctl bootout system/com.serein.halcyon.helper
 sudo rm -f /Library/LaunchDaemons/com.serein.halcyon.helper.plist /Library/PrivilegedHelperTools/com.serein.halcyon.helper
 ```
 
-本项目由「折扇 · Fanfold」迁移而来。清晏使用新的应用标识，不读取折扇时期的设置、预设、试用记录或许可证，也不使用折扇的旧助手。
+本项目由「折扇 · Fanfold」迁移而来。清晏使用新的应用标识，也不使用折扇时期的旧助手。
 
 ## 隐私
 
-清晏不收集或上传用户资料、硬件读数或许可证，不含广告或使用分析。有更新源的版本可用 Sparkle 自动检查，并由用户选择是否自动下载；未配置更新源的源码构建不会检查更新。联网范围见 [PRIVACY.md](PRIVACY.md)。
+清晏不收集或上传用户资料或硬件读数，不含广告或使用分析。有更新源的版本可用 Sparkle 自动检查，并由用户选择是否自动下载；未配置更新源的源码构建不会检查更新。联网范围见 [PRIVACY.md](PRIVACY.md)。
 
 ## 文档
 
@@ -91,10 +91,11 @@ sudo rm -f /Library/LaunchDaemons/com.serein.halcyon.helper.plist /Library/Privi
 - [产品说明与路线图](docs/product/PRODUCT.md) · [设计系统](docs/product/DESIGN.md)
 - [运行时架构](docs/architecture/ARCHITECTURE.md) · [仓库结构与工程约定](docs/architecture/REPOSITORY.md)
 - [构建与发布](docs/release/RELEASING.md) · [变更记录](CHANGELOG.md)
+- [第三方声明](THIRD_PARTY_NOTICES.md)
 
 ## 参与贡献
 
-欢迎通过 [Issues](https://github.com/Serein-Zhang/Halcyon/issues) 报告问题或提出建议，请使用仓库提供的模板，不要粘贴密码、令牌或完整的个人诊断数据。提交代码前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：由于尚未选择许可证，有意贡献或复用代码时请先与仓库所有者确认。
+欢迎通过 [Issues](https://github.com/Serein-Zhang/Halcyon/issues) 报告问题或提出建议，请使用仓库提供的模板，不要粘贴密码、令牌或完整的个人诊断数据。提交代码前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 涉及硬件的改动，请写明机型、系统版本和实际观察；单元测试不能代替真实风扇的写入与恢复验证。
 
@@ -102,9 +103,9 @@ sudo rm -f /Library/LaunchDaemons/com.serein.halcyon.helper.plist /Library/Privi
 
 请不要在公开 issue 或 pull request 中披露可利用漏洞。报告方式和硬件安全边界见 [SECURITY.md](SECURITY.md)。
 
-## 许可证
+## 开源与许可证
 
-本仓库目前**没有选择开源许可证**，未授予使用、修改或再分发的权利。公开源码仅供查阅；如需使用，请先联系仓库所有者。
+清晏以 MIT 许可证开源（见根目录 [LICENSE](LICENSE)），所有功能均免费使用。随应用分发的第三方依赖与组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 参考与致谢
 

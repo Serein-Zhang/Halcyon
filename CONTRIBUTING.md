@@ -1,6 +1,6 @@
 # 开发与贡献
 
-项目需要 macOS 13 或更高版本与 Swift 6 工具链；可用 Xcode 打开 `Package.swift`。先阅读 [工程边界](.omp/RULES.md) 和 [架构说明](docs/architecture/ARCHITECTURE.md)。仓库当前没有授予第三方使用或再分发权限的许可证；有意贡献或复用时请先与仓库所有者确认。
+项目需要 macOS 13 或更高版本与 Swift 6 工具链；可用 Xcode 打开 `Package.swift`。先阅读 [工程边界](.omp/RULES.md) 和 [架构说明](docs/architecture/ARCHITECTURE.md)。本项目以 MIT 许可证发布，完整条款见 [LICENSE](LICENSE)。提交贡献即表示你有权贡献相关内容，并同意该贡献按本项目 MIT 许可证授权。
 
 ## 本地验证
 
