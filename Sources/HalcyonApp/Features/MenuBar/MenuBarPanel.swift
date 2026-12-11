@@ -568,7 +568,6 @@ private struct PanelReading: View {
                     value: hovering)
         }
         .buttonStyle(PressScaleButtonStyle())
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityValue(
             Text(
