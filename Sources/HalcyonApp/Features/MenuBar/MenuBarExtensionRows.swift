@@ -75,7 +75,6 @@ private struct MenuBarExtensionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle())
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: name))
         .accessibilityValue(Text(verbatim: reading.text ?? String(localized: "暂无读数")))
         .accessibilityHint("在主窗口打开扩展页")
