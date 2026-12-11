@@ -68,7 +68,7 @@ struct MainMenu {
         // Keep each shortcut stable when a module is turned off.
         let shortcuts: [(SidebarPage, String)] = [
             (.overview, "1"), (.performance, "2"), (.sensors, "3"), (.batteryPower, "4"),
-            (.fanControl, "5"), (.sweep, "6"), (.dailyTools, "7"),
+            (.fanControl, "5"), (.sweep, "6"), (.dailyTools, "7"), (.extensions, "8"),
         ]
         var pageItems: [(page: SidebarPage, item: NSMenuItem)] = []
         for (page, key) in shortcuts {

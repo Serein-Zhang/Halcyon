@@ -12,6 +12,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case fanControl
     case sweep
     case dailyTools
+    case extensions
     case settings
     case help
 
@@ -26,6 +27,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .fanControl: String(localized: "折扇")
         case .sweep: String(localized: "拂尘")
         case .dailyTools: String(localized: "日常工具")
+        case .extensions: String(localized: "扩展")
         case .settings: String(localized: "设置")
         case .help: String(localized: "帮助")
         }
@@ -40,6 +42,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .fanControl: "fanblades"
         case .sweep: "internaldrive"
         case .dailyTools: "wrench.and.screwdriver"
+        case .extensions: "puzzlepiece.extension"
         case .settings: "gearshape"
         case .help: "questionmark.circle"
         }
@@ -54,6 +57,7 @@ enum SidebarPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .fanControl: .fanControl
         case .sweep: .sweep
         case .dailyTools: .dailyTools
+        case .extensions: .extensions
         case .overview, .settings, .help: nil
         }
     }
@@ -69,6 +73,7 @@ extension AppModule {
         case .fanControl: .fanControl
         case .sweep: .sweep
         case .dailyTools: .dailyTools
+        case .extensions: .extensions
         }
     }
 
@@ -80,6 +85,7 @@ extension AppModule {
         case .fanControl: SidebarPage.fanControl.title
         case .sweep: String(localized: "拂尘")
         case .dailyTools: String(localized: "日常工具")
+        case .extensions: SidebarPage.extensions.title
         }
     }
 
@@ -91,6 +97,7 @@ extension AppModule {
         case .fanControl: SidebarPage.fanControl.symbol
         case .sweep: "internaldrive"
         case .dailyTools: "wrench.and.screwdriver"
+        case .extensions: SidebarPage.extensions.symbol
         }
     }
 }
@@ -115,7 +122,7 @@ enum SidebarSection: CaseIterable, Identifiable {
         case .home: [.overview]
         case .monitoring: [.performance, .sensors, .batteryPower]
         case .control: [.fanControl]
-        case .tools: [.sweep, .dailyTools]
+        case .tools: [.sweep, .dailyTools, .extensions]
         }
     }
 }

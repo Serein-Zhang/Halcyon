@@ -39,15 +39,16 @@ struct AppModelTests {
     func sidebarContainsAllModuleDestinationsInStableGroups() {
         #expect(SidebarSection.allCases.flatMap(\.pages) == [
             .overview, .performance, .sensors, .batteryPower, .fanControl, .sweep, .dailyTools,
+            .extensions,
         ])
         #expect(SidebarPage.allCases == [
             .overview, .performance, .sensors, .batteryPower, .fanControl, .sweep, .dailyTools,
-            .settings, .help,
+            .extensions, .settings, .help,
         ])
         #expect(SidebarSection.monitoring.title == String(localized: "监测"))
         #expect(SidebarSection.control.title == String(localized: "控制"))
         #expect(SidebarSection.tools.title == String(localized: "工具"))
-        #expect(SidebarSection.tools.pages == [.sweep, .dailyTools])
+        #expect(SidebarSection.tools.pages == [.sweep, .dailyTools, .extensions])
     }
 
     @Test
@@ -63,9 +64,14 @@ struct AppModelTests {
         }
         #expect(AppModule.sweep.title == String(localized: "拂尘"))
         #expect(AppModule.dailyTools.symbol == "wrench.and.screwdriver")
+        #expect(AppModule.extensions.title == String(localized: "扩展"))
+        #expect(AppModule.extensions.symbol == "puzzlepiece.extension")
+        #expect(
+            AppModule.extensions.settingsDetail
+                == String(localized: "运行你编写的扩展程序，在「扩展」页与菜单栏面板显示结果"))
     }
 
-    @Test(arguments: [AppModule.sweep, .dailyTools]) @MainActor
+    @Test(arguments: [AppModule.sweep, .dailyTools, .extensions]) @MainActor
     func restoredModulesRespectVisibilityAndSelectionFallback(_ module: AppModule) throws {
         let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.restored-modules")
         defer { isolatedDefaults.remove() }

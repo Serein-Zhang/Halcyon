@@ -96,15 +96,7 @@ private struct OverviewDashboardPage: View {
     }
 
     private func metricAction(for kind: OverviewMetricKind) -> (() -> Void)? {
-        let page: SidebarPage
-        switch kind.module {
-        case .performance: page = .performance
-        case .sensors: page = .sensors
-        case .fanControl: page = .fanControl
-        case .batteryPower: page = .batteryPower
-        case .sweep: page = .sweep
-        case .dailyTools: page = .dailyTools
-        }
+        let page = kind.module.page
         return model.isVisible(page) ? { model.selection = page } : nil
     }
 }

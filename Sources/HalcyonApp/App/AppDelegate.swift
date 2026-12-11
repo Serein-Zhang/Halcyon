@@ -103,7 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        extensionsModel.setActive(true)
+        bindExtensionsActivation(model: model, extensionsModel: extensionsModel)
+            .store(in: &observers)
         IntentBridgeRegistry.bridge = self
         ThermalAssistController.shared.start(samples: state.snapshotUpdates, modules: model.$enabledModules)
         themeManager.applyCurrent()

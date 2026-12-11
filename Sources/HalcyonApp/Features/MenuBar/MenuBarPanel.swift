@@ -28,6 +28,7 @@ struct MenuBarPanel: View {
             sensorsEnabled: model.isEnabled(.sensors),
             fanControlEnabled: model.isEnabled(.fanControl),
             dailyToolsEnabled: model.isEnabled(.dailyTools),
+            extensionsEnabled: model.isEnabled(.extensions),
             favoriteSensorIDs: preferences.favoriteSensorIDs,
             unit: unit,
             colorScheme: colorScheme,
@@ -127,6 +128,7 @@ private struct MenuBarPanelContent<Footer: View>: View {
     let sensorsEnabled: Bool
     let fanControlEnabled: Bool
     let dailyToolsEnabled: Bool
+    let extensionsEnabled: Bool
     let favoriteSensorIDs: [String]
     let unit: TemperatureUnit
     let colorScheme: ColorScheme
@@ -174,6 +176,10 @@ private struct MenuBarPanelContent<Footer: View>: View {
                         favoriteIDs: favoriteSensorIDs, unit: unit, colorScheme: colorScheme)
                 }
                 .id(appearanceID)
+            }
+
+            if extensionsEnabled {
+                MenuBarExtensionsSection()
             }
 
             if fanControlEnabled { PanelSectionDivider() }

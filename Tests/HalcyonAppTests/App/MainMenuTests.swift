@@ -8,7 +8,7 @@ import Testing
 struct MainMenuTests {
     private static let pageShortcuts: [SidebarPage: String] = [
         .overview: "1", .performance: "2", .sensors: "3", .batteryPower: "4",
-        .fanControl: "5", .sweep: "6", .dailyTools: "7",
+        .fanControl: "5", .sweep: "6", .dailyTools: "7", .extensions: "8",
     ]
 
     @Test func standardShortcutsAreInTheirExpectedMenus() throws {

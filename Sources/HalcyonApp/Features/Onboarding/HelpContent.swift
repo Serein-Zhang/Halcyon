@@ -370,6 +370,9 @@ struct HelpContent: Sendable {
             HelpModuleGuide(
                 page: .dailyTools,
                 summary: String(localized: "保持唤醒、临时隐藏桌面图标和键盘清洁；也可取色、处理剪贴板、锁屏、让显示器睡眠、请求退出应用，或推出外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）。")),
+            HelpModuleGuide(
+                page: .extensions,
+                summary: String(localized: "扩展是你自己编写的可执行程序；启用前需要确认信任并检查代码。它以你的用户权限运行，不是沙盒。制作指南见 docs/development/EXTENSIONS.md。")),
         ]
     }
 
@@ -580,7 +583,7 @@ struct HelpContent: Sendable {
     private static func makeShortcuts() -> [HelpShortcut] {
         let pages: [(SidebarPage, String)] = [
             (.overview, "1"), (.performance, "2"), (.sensors, "3"), (.batteryPower, "4"),
-            (.fanControl, "5"), (.sweep, "6"), (.dailyTools, "7"),
+            (.fanControl, "5"), (.sweep, "6"), (.dailyTools, "7"), (.extensions, "8"),
         ]
         var shortcuts = pages.map { page, key in
             HelpShortcut(

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HalcyonPlatform
+import HalcyonTestSupport
 import SwiftUI
 import Testing
 
@@ -92,7 +93,8 @@ struct MenuBarSnapshots {
             fanCount: 4, fanRPM: 6_000, index: 0)
         for appearance in FanMenuBarAppearance.allCases {
             try appearance.render(
-                maximumRPMFixture.hosted(MenuBarPanel()),
+                maximumRPMFixture.hosted(
+                    MenuBarPanel().environmentObject(MenuBarSnapshotExtensions.model)),
                 to: directory.appendingPathComponent(
                     "panel-maximum-rpm-\(appearance.rawValue).png"))
         }
@@ -115,7 +117,10 @@ struct MenuBarSnapshots {
             }
         }
         model.observeFanControl(fixture.state)
-        return fixture.hosted(MenuBarPanel().environmentObject(model))
+        return fixture.hosted(
+            MenuBarPanel()
+                .environmentObject(model)
+                .environmentObject(MenuBarSnapshotExtensions.model))
     }
 
 
@@ -284,6 +289,7 @@ struct MenuBarSnapshots {
         return fixture.hosted(
             MenuBarPanel(dailyToolsInitialStates: variant == .reading ? nil : service.currentStates)
                 .environmentObject(model)
+                .environmentObject(MenuBarSnapshotExtensions.model)
                 .environment(\.dailyToolsService, service)
                 .environment(\.surfaceIsActive, false))
     }
@@ -306,9 +312,25 @@ struct MenuBarSnapshots {
     private static func panelHeight(_ fixture: FanMenuBarFixture, sample: HardwareSnapshot) -> CGFloat {
         fixture.state.snapshot = sample
         let hosting = NSHostingView(
-            rootView: fixture.hosted(MenuBarPanel()).environment(\.colorScheme, .light))
+            rootView: fixture.hosted(
+                MenuBarPanel()
+                    .environmentObject(MenuBarSnapshotExtensions.model)
+                    .environment(\.colorScheme, .light)))
         return hosting.fittingSize.height
     }
+}
+
+@MainActor
+private enum MenuBarSnapshotExtensions {
+    private static let isolatedDefaults = IsolatedDefaults(
+        prefix: "halcyon.tests.menu-bar-snapshot-extensions")
+    static let model = ExtensionsModel(
+        defaults: isolatedDefaults.defaults,
+        paths: ExtensionPaths(
+            supportDirectory: FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "HalcyonMenuBarSnapshotExtensions-\(UUID().uuidString)",
+                    isDirectory: true)))
 }
 
 private struct StatusItemStrips: View {

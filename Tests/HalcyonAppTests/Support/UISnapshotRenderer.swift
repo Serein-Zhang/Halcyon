@@ -21,11 +21,11 @@ struct UISnapshotRenderer {
     /// Every main-window page plus the shared extras, with strings looked up in `language`.
     @MainActor
     func renderPages(in language: SnapshotLanguage) async throws {
-        try await language.rendering { try await renderEveryPage() }
+        try await language.rendering { try await renderEveryPage(in: language) }
     }
 
     @MainActor
-    private func renderEveryPage() async throws {
+    private func renderEveryPage(in language: SnapshotLanguage) async throws {
         let directory = URL(
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
@@ -37,6 +37,16 @@ struct UISnapshotRenderer {
         let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.snapshot")
         defer { isolatedDefaults.remove() }
         let defaults = isolatedDefaults.defaults
+        let extensionSupportDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "HalcyonUISnapshotExtensions-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: extensionSupportDirectory) }
+        let extensionsModel = ExtensionsModel(
+            defaults: defaults, paths: ExtensionPaths(supportDirectory: extensionSupportDirectory))
+        #if DEBUG
+        extensionsModel.showSnapshot(
+            records: try ExtensionFixtures.records(in: language), isActive: true)
+        #endif
         defaults.set(true, forKey: "halcyon.onboarding.completed.v1")
         let settings = AppSettings(defaults: defaults)
         let model = AppModel(settings: settings)
@@ -96,6 +106,7 @@ struct UISnapshotRenderer {
                 .environmentObject(login)
                 .environmentObject(alerts)
                 .environmentObject(preferences)
+                .environmentObject(extensionsModel)
                 .environmentObject(automation)
                 .environmentObject(updater)
                 .environmentObject(themeManager)
@@ -524,7 +535,7 @@ struct UISnapshotRenderer {
     }
 
     @MainActor
-    private func render<Content: View>(
+    func render<Content: View>(
         _ view: Content, size: NSSize?, appearance: NSAppearance.Name,
         nativeWindow: Bool = false, expectedSidebarWidth: CGFloat? = nil, to url: URL
     ) throws {

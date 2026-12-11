@@ -341,6 +341,7 @@ struct WidgetDeepLinkTests {
         #expect(destination("halcyon://page/overview") == .overview)
         #expect(destination("halcyon://page/sensors") == .sensors)
         #expect(destination("HALCYON://PAGE/fanControl") == .fanControl)
+        #expect(destination("halcyon://page/extensions") == .extensions)
         for page in SidebarPage.allCases {
             #expect(destination(WidgetLink.url(page: page.rawValue).absoluteString) == page)
         }

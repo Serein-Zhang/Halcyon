@@ -100,6 +100,19 @@ final class ExtensionsModel: ObservableObject {
         includedInPanel = Set(defaults.stringArray(forKey: SettingsKey.extensionsInPanel) ?? [])
     }
 
+    #if DEBUG
+    /// UI snapshots only: publishes fixed records as if the module had scanned them. Starts no
+    /// scan, monitor, timer or process, and writes nothing to `defaults`.
+    func showSnapshot(
+        records: [ExtensionRecord], isActive: Bool, scanError: String? = nil, monitorError: String? = nil
+    ) {
+        extensions = records
+        self.isActive = isActive
+        self.scanError = scanError
+        self.monitorError = monitorError
+    }
+    #endif
+
     deinit {
         timer?.cancel()
         monitor?.stop()

@@ -12,10 +12,11 @@ struct OverviewSummaryCards: View {
     let onSelect: (SidebarPage) -> Void
 
     var body: some View {
-        let hasAnyModule =
+        // 只有有概览读数卡的模块计入；拂尘、日常工具与扩展不计入。
+        let hasOverviewModule =
             enabledModules.contains(.performance) || enabledModules.contains(.sensors)
             || enabledModules.contains(.fanControl) || enabledModules.contains(.batteryPower)
-        if !hasAnyModule {
+        if !hasOverviewModule {
             FanStateCard(
                 symbol: "square.grid.2x2", title: String(localized: "没有开启的模块"),
                 detail: String(localized: "可在「设置 › 模块」中开启。"))

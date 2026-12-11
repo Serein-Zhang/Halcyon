@@ -76,6 +76,18 @@ struct HelpContentTests {
             #expect(answer.contains(term))
         }
     }
+    @Test func extensionsHelpExplainsTrustBoundaryAndShortcut() throws {
+        let guide = try #require(content.modules.first { $0.page == .extensions })
+        for term in [
+            "你自己编写的可执行程序", "启用前需要确认信任", "不是沙盒",
+            "docs/development/EXTENSIONS.md",
+        ] {
+            #expect(guide.summary.contains(term))
+        }
+        #expect(content.shortcuts.contains {
+            $0.page == .extensions && $0.combinations == [["⌘", "8"]]
+        })
+    }
 
     @Test func keepAwakeGlobalShortcutFollowsModuleAndRecordedBinding() throws {
         let shortcut = try #require(content.shortcuts.first { $0.id == "global-toggleKeepAwake" })

@@ -76,5 +76,15 @@
     <dict><key>NSStringLocalizedFormatKey</key><string>%1$#@count@</string><key>count</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>Unreadable Path Example (%1$lld)</string><key>other</key><string>Unreadable Path Examples (%1$lld)</string></dict></dict>
     <key>%@ %lld / %lld</key>
     <dict><key>NSStringLocalizedFormatKey</key><string>%1$@ %2$#@completed@ / %3$#@total@</string><key>completed</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%2$lld</string><key>other</key><string>%2$lld</string></dict><key>total</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%3$lld</string><key>other</key><string>%3$lld</string></dict></dict>
+    <key>每 %lld 小时</key>
+    <dict><key>NSStringLocalizedFormatKey</key><string>Every %1$#@hours@</string><key>hours</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>hour</string><key>other</key><string>%1$lld hours</string></dict></dict>
+    <key>每 %lld 分钟</key>
+    <dict><key>NSStringLocalizedFormatKey</key><string>Every %1$#@minutes@</string><key>minutes</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>minute</string><key>other</key><string>%1$lld minutes</string></dict></dict>
+    <key>每 %lld 秒</key>
+    <dict><key>NSStringLocalizedFormatKey</key><string>Every %1$#@seconds@</string><key>seconds</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>second</string><key>other</key><string>%1$lld seconds</string></dict></dict>
+    <key>跳过 %lld 项</key>
+    <dict><key>NSStringLocalizedFormatKey</key><string>Skipped %1$#@items@</string><key>items</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%1$lld item</string><key>other</key><string>%1$lld items</string></dict></dict>
+    <key>%lld 处问题</key>
+    <dict><key>NSStringLocalizedFormatKey</key><string>%1$#@issues@</string><key>issues</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%1$lld issue</string><key>other</key><string>%1$lld issues</string></dict></dict>
 </dict>
 </plist>

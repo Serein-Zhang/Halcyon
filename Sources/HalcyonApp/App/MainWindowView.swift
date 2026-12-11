@@ -182,6 +182,7 @@ private struct PageHost: View {
         case .fanControl: FanControlView()
         case .sweep: SweepView(model: sweepModel)
         case .dailyTools: DailyToolsView()
+        case .extensions: ExtensionsView()
         case .settings: SettingsView()
         case .help: HelpView()
         }

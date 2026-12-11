@@ -5,7 +5,7 @@ import HalcyonPlatform
 /// from the sidebar, Overview, the menu-bar panel and the View menu, and data read only for it is
 /// no longer sampled.
 package enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case performance, sensors, batteryPower, fanControl, sweep = "spaceLens", dailyTools
+    case performance, sensors, batteryPower, fanControl, sweep = "spaceLens", dailyTools, extensions
 
     package var id: Self { self }
 
@@ -18,6 +18,7 @@ package enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .fanControl: String(localized: "风扇模式、预设、曲线与自动规则")
         case .sweep: String(localized: "磁盘空间扫描、按大小浏览目录与受保护标记")
         case .dailyTools: String(localized: "保持唤醒、临时隐藏桌面图标与一次性系统动作")
+        case .extensions: String(localized: "运行你编写的扩展程序，在「扩展」页与菜单栏面板显示结果")
         }
     }
 
@@ -28,7 +29,7 @@ package enum AppModule: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .sensors: [.auxiliarySensors]
         case .batteryPower: [.smcPower, .battery]
         case .fanControl: [.fans]
-        case .sweep, .dailyTools: []
+        case .sweep, .dailyTools, .extensions: []
         }
     }
 }

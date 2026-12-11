@@ -31,6 +31,10 @@ import Testing
     defaults.set(true, forKey: SettingsKey.moduleEnabled(.sweep))
     #expect(AppSettings(defaults: defaults).enabledModules.contains(.sweep))
 }
+@Test func extensionsModuleUsesItsStableIdentityAndRequestsNoSampling() {
+    #expect(AppModule.extensions.rawValue == "extensions")
+    #expect(AppModule.extensions.samplingGroups == [])
+}
 
 @Test func samplingPlanIncludesOnlyEnabledModulesAndActiveConsumers() {
     let none = StatusItemsConfiguration(items: [])

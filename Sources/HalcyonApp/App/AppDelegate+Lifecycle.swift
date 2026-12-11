@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import HalcyonCore
 
 extension AppDelegate {
@@ -144,4 +145,21 @@ extension AppDelegate {
         }
         return .terminateLater
     }
+}
+
+@MainActor
+func bindExtensionsActivation(
+    model: AppModel,
+    extensionsModel: ExtensionsModel
+) -> AnyCancellable {
+    extensionsModel.setActive(model.isEnabled(.extensions))
+    return model.$enabledModules
+        .map { $0.contains(.extensions) }
+        .removeDuplicates()
+        .dropFirst()
+        .sink { [weak extensionsModel] isEnabled in
+            MainActor.assumeIsolated {
+                extensionsModel?.setActive(isEnabled)
+            }
+        }
 }

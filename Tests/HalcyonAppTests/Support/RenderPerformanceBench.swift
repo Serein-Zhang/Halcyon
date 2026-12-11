@@ -286,6 +286,14 @@ private final class RenderBenchFixture {
             .environmentObject(draft)
             .environmentObject(preferences)
             .environmentObject(themeManager)
+            .environmentObject(
+                ExtensionsModel(
+                    defaults: defaults,
+                    paths: ExtensionPaths(
+                        supportDirectory: FileManager.default.temporaryDirectory
+                            .appendingPathComponent(
+                                "HalcyonRenderBenchExtensions-\(UUID().uuidString)",
+                                isDirectory: true))))
             .environment(\.halcyonTheme, themeManager.descriptor)
             .environment(\.appActions, AppActions())
             .environment(\.surfaceIsActive, true)
