@@ -38,7 +38,7 @@ struct OverviewStateSnapshots {
         ) throws {
             for (suffix, appearance) in appearances {
                 let harness = try OverviewHarness(unit: unit)
-                defer { harness.tearDown() }
+                defer { withExtendedLifetime(harness) {} }
                 if let layout {
                     harness.defaults.set(
                         layout.encode(), forKey: OverviewLayoutConfiguration.defaultsKey)

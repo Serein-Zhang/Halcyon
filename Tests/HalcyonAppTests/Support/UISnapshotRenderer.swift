@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import HalcyonPlatform
@@ -33,9 +34,9 @@ struct UISnapshotRenderer {
         let sweep = SweepViewModel()
         await sweep.start(.startupVolume, service: ModuleSnapshotFixtures.sweepService).value
         let tools = try await ModuleSnapshotFixtures.dailyToolsModel()
-        let suite = "halcyon.snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         defaults.set(true, forKey: "halcyon.onboarding.completed.v1")
         let settings = AppSettings(defaults: defaults)
         let model = AppModel(settings: settings)

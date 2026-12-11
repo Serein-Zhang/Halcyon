@@ -70,7 +70,7 @@ struct MenuBarSnapshots {
         let directory = try fanMenuBarSnapshotDirectory()
         for variant in PanelVariant.allCases {
             let fixture = try await variant.fixture()
-            defer { fixture.removeDefaults() }
+            defer { withExtendedLifetime(fixture) {} }
             if variant == .controllingCurve {
                 let language = try SnapshotLanguage.requested()
                 var curve = try #require(fixture.state.curves.first)
@@ -87,7 +87,7 @@ struct MenuBarSnapshots {
             }
         }
         let maximumRPMFixture = try await PanelVariant.autoIdle.fixture()
-        defer { maximumRPMFixture.removeDefaults() }
+        defer { withExtendedLifetime(maximumRPMFixture) {} }
         maximumRPMFixture.state.snapshot = FanMenuBarFixture.sample(
             fanCount: 4, fanRPM: 6_000, index: 0)
         for appearance in FanMenuBarAppearance.allCases {
@@ -126,13 +126,13 @@ struct MenuBarSnapshots {
         // then retains that support while every panel receives the exact same telemetry.
         let sample = FanMenuBarFixture.sample(index: 89, fanReadings: .notSampled)
         let normal = try await PanelVariant.autoIdle.fixture()
-        defer { normal.removeDefaults() }
+        defer { withExtendedLifetime(normal) {} }
         let baseline = Self.panelHeight(normal, sample: sample)
         try #require(baseline > 0)
         let variants: [PanelVariant] = [.notInstalled, .controllingCurve, .fallback, .failed, .unsupported]
         for variant in variants {
             let fixture = try await variant.fixture()
-            defer { fixture.removeDefaults() }
+            defer { withExtendedLifetime(fixture) {} }
             let height = Self.panelHeight(fixture, sample: sample)
             if variant == .failed || variant == .unsupported {
                 #expect(height >= baseline, "\(variant.rawValue) details must not be clipped by a fixed row height")
@@ -146,7 +146,7 @@ struct MenuBarSnapshots {
     func panelHeightStaysConstantAcrossDailyToolStates() async throws {
         _ = NSApplication.shared
         let fixture = try await PanelVariant.autoIdle.fixture()
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
         let deadline = Date.now.addingTimeInterval(14 * 60)
         let baseline = NSHostingView(rootView: hostedDailyToolsPanel(fixture, .reading, deadline: deadline))
             .fittingSize.height
@@ -177,7 +177,7 @@ struct MenuBarSnapshots {
     func renderDailyToolsPanels() async throws {
         let directory = try fanMenuBarSnapshotDirectory()
         let fixture = try await PanelVariant.autoIdle.fixture()
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
         let deadline = Date.now.addingTimeInterval(14 * 60)
         for variant in DailyToolsPanelVariant.allCases {
             for appearance in FanMenuBarAppearance.allCases {

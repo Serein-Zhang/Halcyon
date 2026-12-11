@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import Testing
 @testable import HalcyonPlatform
@@ -10,7 +11,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func enablingRecordsOriginalValueAndHidesDesktopItems() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["StandardHideDesktopIcons"] = false
 
         try fixture.preference.enable(for: nil)
@@ -24,7 +25,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func disablingRemovesKeyThatWasOriginallyAbsent() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
 
         try fixture.preference.enable(for: nil)
         try fixture.preference.disable()
@@ -36,7 +37,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func disablingRestoresOriginallyFalseValue() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["StandardHideDesktopIcons"] = false
 
         try fixture.preference.enable(for: nil)
@@ -49,7 +50,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func refreshReleasesOwnershipAfterExternalChange() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         try fixture.preference.enable(for: nil)
         fixture.store.values["StandardHideDesktopIcons"] = false
 
@@ -63,7 +64,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func existingSystemSettingIsUnavailableWithoutAnOwnedLedger() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["StandardHideDesktopIcons"] = true
         let alreadyHidden = DailyToolsPlatformError.unavailable(String(localized: "桌面项目已在系统设置中隐藏。"))
 
@@ -75,7 +76,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func initializationRestoresAnOrphanedLedger() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["StandardHideDesktopIcons"] = true
         fixture.ledger.set(["key": "StandardHideDesktopIcons", "original": false], forKey: Self.restoreLedgerKey)
 
@@ -89,7 +90,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func invalidLedgerKeyIsDiscardedWithoutChangingPreferences() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["GloballyEnabled"] = true
         fixture.store.values["StandardHideDesktopIcons"] = true
         fixture.ledger.set(["key": "GloballyEnabled", "original": false], forKey: Self.restoreLedgerKey)
@@ -104,7 +105,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func invalidOriginalValueIsDiscardedWithoutWritingPreference() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["StandardHideDesktopIcons"] = true
         fixture.ledger.set(["key": "StandardHideDesktopIcons", "original": true], forKey: Self.restoreLedgerKey)
 
@@ -118,7 +119,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func failedRestoreVerificationKeepsLedgerAndCanBeRetried() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["StandardHideDesktopIcons"] = false
         try fixture.preference.enable(for: nil)
         fixture.store.ignoresWrites = true
@@ -139,7 +140,7 @@ struct DesktopItemsPreferenceTests {
     @Test
     func frontmostSchedulingUsesItsPreferenceKey() throws {
         let fixture = try makeFixture()
-        defer { fixture.removeDomain() }
+        defer { withExtendedLifetime(fixture) {} }
         fixture.store.values["GloballyEnabled"] = true
         fixture.store.values["HideDesktop"] = false
         fixture.store.values["StandardHideDesktopIcons"] = false
@@ -152,22 +153,20 @@ struct DesktopItemsPreferenceTests {
     }
 
     private func makeFixture() throws -> Fixture {
-        let domain = "HalcyonPlatformTests.DesktopItemsPreference.\(UUID().uuidString)"
-        let ledger = try #require(UserDefaults(suiteName: domain))
-        ledger.removePersistentDomain(forName: domain)
+        let isolatedDefaults = IsolatedDefaults(prefix: "HalcyonPlatformTests.DesktopItemsPreference")
+        let ledger = isolatedDefaults.defaults
         let store = InMemoryDesktopItemsPreferenceStore()
         return Fixture(
-            domain: domain, ledger: ledger, store: store,
+            isolatedDefaults: isolatedDefaults, ledger: ledger, store: store,
             preference: DesktopItemsPreference(store: store, ledger: ledger))
     }
 
     private struct Fixture {
-        let domain: String
+        let isolatedDefaults: IsolatedDefaults
         let ledger: UserDefaults
         let store: InMemoryDesktopItemsPreferenceStore
         let preference: DesktopItemsPreference
 
-        func removeDomain() { ledger.removePersistentDomain(forName: domain) }
     }
 }
 

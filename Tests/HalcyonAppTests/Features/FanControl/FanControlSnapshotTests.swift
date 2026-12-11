@@ -14,7 +14,7 @@ struct FanControlSnapshots {
         let sheetStates: Set<FanSnapshotState> = [.notInstalled, .outdated, .unreachable, .installing]
         for variant in FanSnapshotState.allCases {
             let fixture = try await FanMenuBarFixture(variant)
-            defer { fixture.removeDefaults() }
+            defer { withExtendedLifetime(fixture) {} }
             let showsSheet = sheetStates.contains(variant)
             if showsSheet && variant != .installing {
                 fixture.state.installRequest = InstallRequest(mode: .boost(.full))
@@ -45,7 +45,7 @@ struct FanControlSnapshots {
         let directory = try fanMenuBarSnapshotDirectory()
         let fixture = try await FanMenuBarFixture(
             .controllingCurve, curveSensorName: "CPU performance core temperature sensor 01, package 0")
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
         try await fixture.captureWhileInFlight {
             for appearance in FanMenuBarAppearance.allCases {
                 try appearance.render(

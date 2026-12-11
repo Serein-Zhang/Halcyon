@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -168,9 +169,9 @@ private func fans(_ rpms: [Double?]) -> FanReadings {
 }
 
 @Test func settingsFallBackToDefaultsForMissingOrInvalidValues() throws {
-    let suite = "halcyon.tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     #expect(AppSettings(defaults: defaults) == AppSettings.standard)
     #expect(AppSettings.standard.menuBarDisplay == .temperatureAndRPM)
     #expect(AppSettings.standard.samplingInterval == .twoSeconds)

@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Combine
 import Foundation
 import HalcyonPlatform
@@ -18,9 +19,9 @@ struct AppModelTests {
 
     @Test @MainActor
     func changingAModuleUpdatesTheModelAndPersistsIt() throws {
-        let suite = "halcyon.tests.modules.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.modules")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let model = AppModel(settings: AppSettings(defaults: defaults))
         model.selection = .performance
 
@@ -66,9 +67,9 @@ struct AppModelTests {
 
     @Test(arguments: [AppModule.sweep, .dailyTools]) @MainActor
     func restoredModulesRespectVisibilityAndSelectionFallback(_ module: AppModule) throws {
-        let suite = "halcyon.tests.restored-modules.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.restored-modules")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let model = AppModel(settings: AppSettings(defaults: defaults))
         model.setModuleEnabled(module, true, defaults: defaults)
         #expect(model.isVisible(module.page))
@@ -104,9 +105,9 @@ struct AppModelTests {
 
     @Test @MainActor
     func changingOnlyTheTelemetryArchivePreferenceUpdatesHistory() throws {
-        let suite = "halcyon.tests.archive.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.archive")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let model = AppModel(settings: AppSettings(defaults: defaults))
         #expect(!model.longHistoryEnabled)
         for enabled in [true, false] {
@@ -172,9 +173,9 @@ struct AppModelTests {
 
     @Test @MainActor
     func helperFailureAndHandBackUpdateTheBadgeWithoutWaitingForAnotherSample() async throws {
-        let suite = "halcyon.tests.fan-assessment.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.fan-assessment")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let fixture = AssessmentHelper()
         let state = PanelState(client: fixture, installer: fixture, defaults: defaults)
         let model = AppModel(settings: AppSettings(defaults: defaults))

@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -364,14 +365,14 @@ private final class Driver {
 
 // MARK: - Storage
 
-private func ruleDefaults() throws -> (UserDefaults, String) {
-    let suite = "halcyon.tests.automation.\(UUID().uuidString)"
-    return (try #require(UserDefaults(suiteName: suite)), suite)
+private func ruleDefaults() -> IsolatedDefaults {
+    IsolatedDefaults(prefix: "halcyon.tests.automation")
 }
 
 @Test func rulesRoundTripAndUnreadableDataIsKept() throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let store = AutomationRuleStore(defaults: defaults)
     #expect(try store.load() == .empty)
     let saved = AutomationRuleSet(
@@ -419,8 +420,9 @@ private func ruleDefaults() throws -> (UserDefaults, String) {
 
 @Test @MainActor
 func rulesKeepTheirOrderAcrossLaunches() throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let rules = AutomationRulesController(defaults: defaults)
     let first = rule(.battery, .boost(.full))
     let second = rule(.externalPower, .automatic)
@@ -533,8 +535,9 @@ private func savedMode(_ defaults: UserDefaults) -> FanMode? {
 
 @Test @MainActor
 func rulesSelectAsAutomationAndLeaveTheSavedModeAlone() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     await state.select(.boost(.balanced), presets: [])
@@ -560,8 +563,9 @@ func rulesSelectAsAutomationAndLeaveTheSavedModeAlone() async throws {
 
 @Test @MainActor
 func ruleCanSelectAndRestoreACustomFanMode() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     await state.select(.boost(.balanced), presets: [])
@@ -580,8 +584,9 @@ func ruleCanSelectAndRestoreACustomFanMode() async throws {
 
 @Test @MainActor
 func rulesNeverAskToInstallTheHelper() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults, installed: .notInstalled)
     let rules = AutomationRulesController(defaults: defaults)
@@ -597,8 +602,9 @@ func rulesNeverAskToInstallTheHelper() async throws {
 
 @Test @MainActor
 func aManualSelectionPausesRulesUntilTheConditionEnds() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     let rules = AutomationRulesController(defaults: defaults)
@@ -627,8 +633,9 @@ func aManualSelectionPausesRulesUntilTheConditionEnds() async throws {
 
 @Test @MainActor
 func aSelectionDuringTheRulesSwitchIsNotOverridden() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     let rules = AutomationRulesController(defaults: defaults)
@@ -662,8 +669,9 @@ func aSelectionDuringTheRulesSwitchIsNotOverridden() async throws {
 
 @Test @MainActor
 func aRefusedSelectionIsNotReportedAsApplied() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     let rules = AutomationRulesController(defaults: defaults)
@@ -688,8 +696,9 @@ func aRefusedSelectionIsNotReportedAsApplied() async throws {
 
 @Test @MainActor
 func aCurveWaitsForItsSensorAndItsKeysAreRead() async throws {
-    let (defaults, suite) = try ruleDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = ruleDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let helper = RulesHelper()
     let state = await controlledState(helper, defaults)
     var curve = FanCurve.template(name: "机身") // localization-ignore: user-provided test fixture

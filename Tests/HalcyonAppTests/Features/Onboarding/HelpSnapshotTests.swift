@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import SwiftUI
@@ -51,9 +52,9 @@ struct HelpSnapshotTests {
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let suite = "halcyon.help-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.help-snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let settings = AppSettings(defaults: defaults)
         let model = AppModel(settings: settings)
         let state = PanelState(client: nil, installer: nil, defaults: defaults)

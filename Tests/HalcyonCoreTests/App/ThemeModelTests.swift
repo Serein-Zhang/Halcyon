@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import Testing
 
@@ -6,9 +7,9 @@ import Testing
 @Suite
 struct ThemeModelTests {
     @Test func themeSettingsDefaultAndPersistCleanly() throws {
-        let suite = "halcyon.theme.model.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.theme.model")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
 
         let initial = ThemeSettings(defaults: defaults)
         #expect(initial == .standard)

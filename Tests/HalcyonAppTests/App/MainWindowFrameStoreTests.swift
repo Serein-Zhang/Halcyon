@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Testing
 
@@ -9,9 +10,9 @@ struct MainWindowFrameStoreTests {
     private let secondary = NSRect(x: -1920, y: 65, width: 1920, height: 1015)
 
     @Test func restoresTheSavedSizeAndPositionAcrossStoreInstances() throws {
-        let suite = "halcyon.tests.window-frame.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.window-frame")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let saved = NSRect(x: -975, y: 130, width: 955, height: 690)
         MainWindowFrameStore(defaults: defaults).save(saved)
 
@@ -22,9 +23,9 @@ struct MainWindowFrameStoreTests {
     }
 
     @Test func pullsAPartiallyVisibleFrameBackOntoTheScreen() throws {
-        let suite = "halcyon.tests.window-frame.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.window-frame")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let store = MainWindowFrameStore(defaults: defaults)
         store.save(NSRect(x: 1390, y: 760, width: 1100, height: 710))
 
@@ -33,9 +34,9 @@ struct MainWindowFrameStoreTests {
     }
 
     @Test func enforcesMinimumSizeExceptOnAScreenSmallerThanTheMinimum() throws {
-        let suite = "halcyon.tests.window-frame.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.window-frame")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let store = MainWindowFrameStore(defaults: defaults)
         store.save(NSRect(x: 380, y: 90, width: 420, height: 300))
 

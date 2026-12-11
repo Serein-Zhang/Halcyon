@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppIntents
 import Foundation
 import HalcyonCore
@@ -132,13 +133,11 @@ struct KeepAwakeIntentsTests {
     private func withBridge(
         _ service: DailyToolsServiceStub, enabled: Bool = true, run: @MainActor () async throws -> Void
     ) async throws {
-        let suite = "halcyon.tests.keep-awake-intents.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.keep-awake-intents")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let previousBridge = IntentBridgeRegistry.bridge
-        defer {
-            IntentBridgeRegistry.bridge = previousBridge
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { IntentBridgeRegistry.bridge = previousBridge }
 
         var settings = AppSettings()
         if !enabled { settings.enabledModules.remove(.dailyTools) }

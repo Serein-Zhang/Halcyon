@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Combine
 import Foundation
 import HalcyonPlatform
@@ -132,9 +133,9 @@ struct DailyToolsCompactEntryTests {
 
     @Test
     func keyboardCleaningUsesTheSavedDurationAndCapsItsDeadline() async throws {
-        let suite = "halcyon.dailyToolsCompact.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.dailyToolsCompact")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
 
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         defaults.set(90, forKey: DailyToolsPreferences.keyboardCleaningSecondsKey)

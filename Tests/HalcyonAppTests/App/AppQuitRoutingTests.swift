@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Testing
 
@@ -6,9 +7,9 @@ import Testing
 @Suite @MainActor
 struct AppQuitRoutingTests {
     @Test func aSecondNativeQuitAndTheMenuBarQuitReachTheSamePendingRestoration() async throws {
-        let suite = "halcyon.tests.quit.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.quit")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let app = NSApplication.shared
         let delegate = AppDelegate(defaults: defaults)
         let nativeDelegate: any NSApplicationDelegate = delegate

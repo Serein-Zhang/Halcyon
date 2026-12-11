@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 @testable import HalcyonPlatform
@@ -23,9 +24,9 @@ struct PowerPageSnapshots {
             ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let language = try SnapshotLanguage.requested()
-        let suite = "halcyon.power-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.power-snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         _ = NSApplication.shared
 
         try language.rendering {

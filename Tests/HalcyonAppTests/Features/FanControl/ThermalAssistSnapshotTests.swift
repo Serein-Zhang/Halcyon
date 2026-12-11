@@ -12,10 +12,10 @@ struct ThermalAssistSnapshots {
     @MainActor
     func renderFanlessThermalAssistPage() async throws {
         let fixture = try await FanMenuBarFixture(.readyAuto)
+        defer { withExtendedLifetime(fixture) {} }
         fixture.state.snapshot = HardwareSnapshot(
             model: "Mac15,12", pressure: .fair,
             temperature: TemperatureReading(label: "SoC", celsius: 84.7), fans: .fanless)
-        defer { fixture.removeDefaults() }
 
         let directory = try fanMenuBarSnapshotDirectory()
         let content = fixture.hosted(FanControlView())

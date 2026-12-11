@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import SwiftUI
@@ -36,9 +37,9 @@ extension OffscreenKeyboardTests {
             let start: [Kind] = [.temperature, .cpu, .fastestFan]
             #expect(order() == start)
 
-            let suite = "halcyon.statusitems-keyboard.\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.statusitems-keyboard")
+            defer { isolatedDefaults.remove() }
+            let defaults = isolatedDefaults.defaults
             let state = PanelState(client: nil, installer: nil, defaults: defaults)
             let keyboard = OffscreenKeyboard(
                 MenuBarItemsSection().environmentObject(state).padding(24),

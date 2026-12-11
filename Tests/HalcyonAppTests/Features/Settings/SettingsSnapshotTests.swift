@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HalcyonPlatform
+import HalcyonTestSupport
 import ObjectiveC
 import SwiftUI
 import Testing
@@ -22,9 +23,9 @@ struct SettingsSnapshotTests {
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let suite = "halcyon.settings-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.settings-snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         StatusItemsConfiguration(
             items: [
                 .init(kind: .temperature),
@@ -45,7 +46,8 @@ struct SettingsSnapshotTests {
             draft: FanControlDraft(), login: LaunchAtLoginController(),
             alerts: TemperatureAlertController(defaults: defaults),
             automation: AutomationRulesController(defaults: defaults),
-            updater: Updater(infoDictionary: [:]))
+            updater: Updater(infoDictionary: [:])
+        )
         func hosted<Content: View>(_ content: Content) -> some View {
             content.font(DesignTokens.TypeSize.bodyFont)
                 .environmentObject(state)
@@ -67,12 +69,12 @@ struct SettingsSnapshotTests {
         // backend, and the sensor-alert hint without a way to a page that is hidden.
         let partialModel = AppModel(settings: settings)
         partialModel.applyModules([.performance, .batteryPower, .sweep, .dailyTools])
-        let emptySuite = "\(suite).empty"
-        let emptyDefaults = try #require(UserDefaults(suiteName: emptySuite))
-        defer { emptyDefaults.removePersistentDomain(forName: emptySuite) }
+        let emptyDefaultsLifetime = IsolatedDefaults(prefix: "halcyon.settings-snapshot.empty")
+        defer { emptyDefaultsLifetime.remove() }
+        let emptyDefaults = emptyDefaultsLifetime.defaults
         let noSensorAlerts = SensorPreferences(defaults: emptyDefaults)
-        let hotkeys = try HotkeysFixture(suite: "\(suite).hotkeys")
-        defer { hotkeys.remove() }
+        let hotkeys = try HotkeysFixture(suite: "halcyon.settings-snapshot.hotkeys")
+        defer { withExtendedLifetime(hotkeys) {} }
 
         _ = NSApplication.shared
         let requested = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
@@ -96,7 +98,10 @@ struct SettingsSnapshotTests {
                 let galleries: [(String, AnyView)] = [
                     ("helper", AnyView(HelperStatesGallery())),
                     ("update", AnyView(UpdateStatesGallery())),
-                    ("hotkeys", AnyView(hotkeys.gallery(enabledModel: model, partialModel: partialModel))),
+                    (
+                        "hotkeys",
+                        AnyView(hotkeys.gallery(enabledModel: model, partialModel: partialModel))
+                    ),
                     (
                         "modules",
                         AnyView(
@@ -156,7 +161,9 @@ struct SettingsSnapshotTests {
             try EnglishMainBundle.rendering {
                 try renderPass([("light", .aqua), ("dark", .darkAqua)], suffix: "-en")
                 if wants("select") {
-                    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    for (name, appearance) in [
+                        ("light", NSAppearance.Name.aqua), ("dark", .darkAqua),
+                    ] {
                         try render(
                             SelectGallery(), size: NSSize(width: 520, height: 460),
                             appearance: appearance,
@@ -320,15 +327,19 @@ private struct UpdateStatesGallery: View {
 /// stored configuration that cannot be read. Each uses its own defaults suite.
 @MainActor
 private struct HotkeysFixture {
-    let suite: String
+    let recordedDefaultsLifetime: IsolatedDefaults
+    let unreadableDefaultsLifetime: IsolatedDefaults
     let recorded: HotkeysStore
     let unreadable: HotkeysStore
     let runtime = HotkeysRuntime()
 
     init(suite: String) throws {
-        self.suite = suite
-        let recordedDefaults = try #require(UserDefaults(suiteName: "\(suite).recorded"))
-        let unreadableDefaults = try #require(UserDefaults(suiteName: "\(suite).unreadable"))
+        let recordedDefaultsLifetime = IsolatedDefaults(prefix: "\(suite).recorded")
+        let unreadableDefaultsLifetime = IsolatedDefaults(prefix: "\(suite).unreadable")
+        self.recordedDefaultsLifetime = recordedDefaultsLifetime
+        self.unreadableDefaultsLifetime = unreadableDefaultsLifetime
+        let recordedDefaults = recordedDefaultsLifetime.defaults
+        let unreadableDefaults = unreadableDefaultsLifetime.defaults
         recorded = HotkeysStore(defaults: recordedDefaults)
         unreadable = HotkeysStore(defaults: unreadableDefaults)
         var configuration = HotkeysConfiguration()
@@ -338,7 +349,8 @@ private struct HotkeysFixture {
         try configuration.set(
             HotkeyShortcut(keyCode: 0, modifiers: modifiers, keyLabel: "a"), for: .automatic)
         try configuration.set(
-            HotkeyShortcut(keyCode: 3, modifiers: modifiers | HotkeyShortcut.command, keyLabel: "f"),
+            HotkeyShortcut(
+                keyCode: 3, modifiers: modifiers | HotkeyShortcut.command, keyLabel: "f"),
             for: .fullSpeed)
         try recorded.write(configuration)
         unreadableDefaults.set(Data("not a configuration".utf8), forKey: HotkeysStore.storageKey)
@@ -366,10 +378,6 @@ private struct HotkeysFixture {
         .padding(24)
     }
 
-    func remove() {
-        UserDefaults.standard.removePersistentDomain(forName: "\(suite).recorded")
-        UserDefaults.standard.removePersistentDomain(forName: "\(suite).unreadable")
-    }
 }
 
 /// Routes `Bundle.main` string lookups to the app's English table while a pass renders, which is
@@ -380,7 +388,8 @@ private final class EnglishMainBundle: Bundle {
     nonisolated(unsafe) private static var english: Bundle?
     nonisolated(unsafe) private static var installed = false
 
-    private static func lookup(_ key: NSString, _ value: NSString?, _ table: NSString?) -> NSString {
+    private static func lookup(_ key: NSString, _ value: NSString?, _ table: NSString?) -> NSString
+    {
         let key = key as String
         guard let english else { return (value as String? ?? key) as NSString }
         return english.localizedString(
@@ -397,19 +406,24 @@ private final class EnglishMainBundle: Bundle {
         guard !installed else { return }
         installed = true
         typealias Plain = @convention(block) (AnyObject, NSString, NSString?, NSString?) -> NSString
-        typealias OneMore = @convention(block) (AnyObject, NSString, NSString?, NSString?, AnyObject?)
+        typealias OneMore =
+            @convention(block) (AnyObject, NSString, NSString?, NSString?, AnyObject?)
             -> NSString
-        typealias Bundled = @convention(block) (
-            AnyObject, NSString, NSString?, NSString?, AnyObject?, AnyObject?, ObjCBool
-        ) -> NSString
-        typealias Uncached = @convention(block) (
-            AnyObject, NSString, NSString?, NSString?, AnyObject?, AnyObject?, AnyObject?
-        ) -> NSString
-        typealias Attributed = @convention(block) (AnyObject, NSString, NSString?, NSString?)
+        typealias Bundled =
+            @convention(block) (
+                AnyObject, NSString, NSString?, NSString?, AnyObject?, AnyObject?, ObjCBool
+            ) -> NSString
+        typealias Uncached =
+            @convention(block) (
+                AnyObject, NSString, NSString?, NSString?, AnyObject?, AnyObject?, AnyObject?
+            ) -> NSString
+        typealias Attributed =
+            @convention(block) (AnyObject, NSString, NSString?, NSString?)
             -> NSAttributedString
-        typealias AttributedOneMore = @convention(block) (
-            AnyObject, NSString, NSString?, NSString?, AnyObject?
-        ) -> NSAttributedString
+        typealias AttributedOneMore =
+            @convention(block) (
+                AnyObject, NSString, NSString?, NSString?, AnyObject?
+            ) -> NSAttributedString
         let plain: Plain = { _, key, value, table in lookup(key, value, table) }
         let oneMore: OneMore = { _, key, value, table, _ in lookup(key, value, table) }
         let bundled: Bundled = { _, key, value, table, _, _, _ in lookup(key, value, table) }
@@ -434,7 +448,10 @@ private final class EnglishMainBundle: Bundle {
                 uncached as AnyObject
             ),
             ("localizedAttributedStringForKey:value:table:", attributed as AnyObject),
-            ("localizedAttributedStringForKey:value:table:localization:", attributedOneMore as AnyObject),
+            (
+                "localizedAttributedStringForKey:value:table:localization:",
+                attributedOneMore as AnyObject
+            ),
         ]
         for (selector, block) in entries {
             let selector = NSSelectorFromString(selector)
@@ -483,7 +500,8 @@ private struct SelectGallery: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                SelectMenu(String(localized: "传感器"), selection: $value, sections: sections).frame(width: 170)
+                SelectMenu(String(localized: "传感器"), selection: $value, sections: sections).frame(
+                    width: 170)
                 SelectMenu(String(localized: "传感器"), selection: $value, sections: sections)
                     .controlSize(.small).frame(width: 140)
                 SelectMenu(String(localized: "传感器"), selection: $value, sections: sections)

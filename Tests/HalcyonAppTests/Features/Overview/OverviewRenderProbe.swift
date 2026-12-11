@@ -43,7 +43,7 @@ struct OverviewRenderProbe {
     @MainActor
     private func measure(closed: Bool, animated: Bool) throws -> [String: Double] {
         let harness = try OverviewHarness()
-        defer { harness.tearDown() }
+        defer { withExtendedLifetime(harness) {} }
         harness.feed(60)
         if closed {
             harness.model.mainWindowIsOpen = false

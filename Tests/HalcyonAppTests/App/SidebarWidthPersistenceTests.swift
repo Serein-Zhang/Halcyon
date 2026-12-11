@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import Testing
 
@@ -6,9 +7,10 @@ import Testing
 @Suite
 struct SidebarWidthPersistenceTests {
     @Test func sidebarWidthDefaultsTo220AndRestoresAUserDrag() throws {
-        let suite = "halcyon.sidebar.width.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.sidebar.width")
+        defer { isolatedDefaults.remove() }
+        let suite = isolatedDefaults.suiteName
+        let defaults = isolatedDefaults.defaults
 
         let preferences = SidebarWidthPreferences(defaults: defaults)
         #expect(preferences.width == 220)
@@ -24,9 +26,9 @@ struct SidebarWidthPersistenceTests {
     }
 
     @Test func sidebarWidthClampsStoredValuesAndRejectsInvalidDragWidths() throws {
-        let suite = "halcyon.sidebar.bounds.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.sidebar.bounds")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let preferences = SidebarWidthPreferences(defaults: defaults)
 
         defaults.set(120.0, forKey: SidebarWidthPreferences.key)

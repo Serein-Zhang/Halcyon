@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import SwiftUI
@@ -21,12 +22,12 @@ struct FanAutoTuneSheetSnapshotTests {
         _ = NSApplication.shared
 
         let fixture = try await FanMenuBarFixture(.readyAuto)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
 
-        let suite = "halcyon.fan-autotune-sheet-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.fan-autotune-sheet-snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         defaults.set(TemperatureUnit.celsius.rawValue, forKey: SettingsKey.temperatureUnit)
-        defer { defaults.removePersistentDomain(forName: suite) }
 
         let controller = FanAutoTuneController(
             state: fixture.state,

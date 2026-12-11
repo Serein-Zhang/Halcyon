@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import HalcyonPlatform
@@ -25,7 +26,7 @@ final class FanMenuBarFixture {
     private let model: AppModel
     private let draft: FanControlDraft
     private let defaults: UserDefaults
-    private let suite: String
+    private let isolatedDefaults: IsolatedDefaults
     private let variant: FanSnapshotState
     private let suspension: SnapshotSuspension?
     private let login = LaunchAtLoginController()
@@ -67,9 +68,9 @@ final class FanMenuBarFixture {
             reply = .automatic
         }
         let storedMode = try JSONEncoder().encode(mode)
-        let suite = "halcyon.fan-menubar-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        self.suite = suite
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.fan-menubar-snapshot")
+        self.isolatedDefaults = isolatedDefaults
+        let defaults = isolatedDefaults.defaults
         self.defaults = defaults
         self.variant = variant
         defaults.set(storedMode, forKey: SettingsKey.lastMode)
@@ -98,12 +99,7 @@ final class FanMenuBarFixture {
         automation = AutomationRulesController(defaults: defaults)
         theme = ThemeManager(defaults: defaults, applyAppearance: { _ in })
         if let curve {
-            do {
-                try #require(state.saveCurve(curve))
-            } catch {
-                defaults.removePersistentDomain(forName: suite)
-                throw error
-            }
+            try #require(state.saveCurve(curve))
             draft.curveDraft = curve
         }
         let allModules = Set(AppModule.allCases)
@@ -129,9 +125,6 @@ final class FanMenuBarFixture {
         await state.checkHelper()
     }
 
-    func removeDefaults() {
-        defaults.removePersistentDomain(forName: suite)
-    }
 
     func hosted<Content: View>(_ content: Content) -> some View {
         content.font(DesignTokens.TypeSize.bodyFont)

@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Darwin
 import Foundation
@@ -20,6 +21,7 @@ struct RenderPerformanceBench {
         _ = NSApplication.shared
         for surface in Surface.allCases {
             let fixture = try RenderBenchFixture()
+            defer { withExtendedLifetime(fixture) {} }
             let window = try makeWindow(for: surface, fixture: fixture)
             let openedAt = ProcessInfo.processInfo.systemUptime
             defer {
@@ -217,15 +219,15 @@ private final class RenderBenchFixture {
     let themeManager: ThemeManager
     let initialDate: Date
 
+    private let isolatedDefaults: IsolatedDefaults
     private let battery: BatteryReadings?
     private var walk = RenderBenchWalk(seed: 0x5EED_2026)
     private var index = 450
 
     init() throws {
-        let suite = "halcyon.render-bench.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            throw RenderBenchError.defaultsUnavailable
-        }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.render-bench")
+        self.isolatedDefaults = isolatedDefaults
+        let defaults = isolatedDefaults.defaults
         self.defaults = defaults
         defaults.set(true, forKey: "halcyon.onboarding.completed.v1")
         defaults.set(SamplingInterval.oneSecond.rawValue, forKey: SettingsKey.samplingInterval)

@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Darwin
 import HalcyonPlatform
@@ -12,9 +13,9 @@ struct SamplingRefreshProbeTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_REFRESH_PROBE"] == "1"))
     @MainActor
     func countsOffscreenBodiesAndMainThreadCPU() throws {
-        let suite = "halcyon.sampling-refresh.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.sampling-refresh")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         let model = AppModel(settings: AppSettings(defaults: defaults))
         let state = PanelState(defaults: defaults)
         let counts = RefreshCounts()

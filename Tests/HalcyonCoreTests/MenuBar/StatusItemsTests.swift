@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -31,9 +32,9 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
         (.selectedSensorAndRPM, [.sensor, .fastestFan]),
     ]
     for (display, expected) in cases {
-        let suite = "halcyon.status.migration.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.status.migration")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         defaults.set(display.rawValue, forKey: SettingsKey.menuBarDisplay)
         defaults.set("smc:TB0T", forKey: SettingsKey.menuBarSensorID)
         let configuration = StatusItemsConfiguration.load(defaults: defaults)
@@ -49,9 +50,9 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
 }
 
 @Test func statusItemsDefaultMigrationAndStoredConfigurationRoundTrip() throws {
-    let suite = "halcyon.status.store.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.status.store")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let migrated = StatusItemsConfiguration.load(defaults: defaults)
     #expect(migrated.items.map(\.kind) == [.temperature, .fastestFan])
     let saved = StatusItemsConfiguration(
@@ -67,9 +68,9 @@ private func statusFan(_ id: Int, _ rpm: Double?, maximum: Double? = nil) -> Fan
 }
 
 @Test func statusItemsDoNotOverwriteUnreadableStoredConfigurationOnLoad() throws {
-    let suite = "halcyon.status.corrupt.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.status.corrupt")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     defaults.set(MenuBarDisplay.selectedSensor.rawValue, forKey: SettingsKey.menuBarDisplay)
     defaults.set("smc:TB0T", forKey: SettingsKey.menuBarSensorID)
     defaults.set("unreadable", forKey: StatusItemsConfiguration.defaultsKey)

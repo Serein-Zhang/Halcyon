@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import Testing
 
@@ -121,7 +122,7 @@ struct WidgetBridgeWriteTests {
     private final class Harness {
         let directory: URL
         let url: URL
-        let suite: String
+        let isolatedDefaults: IsolatedDefaults
         let defaults: UserDefaults
         var reloads = 0
 
@@ -130,13 +131,13 @@ struct WidgetBridgeWriteTests {
                 .appendingPathComponent("halcyon-widget-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             url = directory.appendingPathComponent(WidgetSharedStorage.filename)
-            suite = "halcyon.tests.widget.\(UUID().uuidString)"
-            defaults = try #require(UserDefaults(suiteName: suite))
+            let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.widget")
+            self.isolatedDefaults = isolatedDefaults
+            defaults = isolatedDefaults.defaults
         }
 
         deinit {
             try? FileManager.default.removeItem(at: directory)
-            defaults.removePersistentDomain(forName: suite)
         }
 
         var written: WidgetSnapshot? { WidgetSharedStorage.load(from: url) }
@@ -155,6 +156,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func writesAtMostOncePerMinuteUnlessTheStatusChanges() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) { harness.reloads += 1 }
         let start = reading(0).sampledAt
 
@@ -179,6 +181,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func historyAveragesEachMinuteAndKeepsUnreadableMinutesAsGaps() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
         // Align to a minute boundary so the buckets are predictable.
         let base = (reading(0).sampledAt.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60
@@ -197,6 +200,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func changingPrimaryTemperatureSourceRefreshesWidgetAndRestartsItsTrend() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
         var chip = reading(0, celsius: 60)
         chip.temperatureSourceTitle = "Chip peak"
@@ -215,6 +219,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func switchingSourcesLeavesPreviousSourceMinutesMissing() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
         var chip = reading(0, celsius: 60)
         chip.temperatureSourceTitle = "Chip peak"
@@ -237,6 +242,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func historyKeepsTheLastHour() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) {}
         for minute in 0..<90 {
             let sample = reading(TimeInterval(minute * 60))
@@ -248,6 +254,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func quittingMarksTheSnapshotAsStoppedAndRecordsTheUnit() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         harness.defaults.set("fahrenheit", forKey: "halcyon.settings.temperatureUnit")
         var reloads = 0
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) { reloads += 1 }
@@ -269,6 +276,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func failedWritesWaitForTheNormalCadenceBeforeRetrying() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         let missingURL = harness.url
             .appendingPathComponent("unavailable", isDirectory: true)
             .appendingPathComponent(WidgetSharedStorage.filename, isDirectory: false)
@@ -293,6 +301,7 @@ struct WidgetBridgeWriteTests {
     @Test
     func fanModeChangeIsPublishedAtTheFiveSecondFloor() throws {
         let harness = try Harness()
+        defer { withExtendedLifetime(harness) {} }
         var reloads = 0
         let bridge = WidgetBridge(storageURL: harness.url, defaults: harness.defaults) { reloads += 1 }
         let start = reading(0).sampledAt

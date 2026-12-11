@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -5,9 +6,9 @@ import Testing
 @testable import HalcyonCore
 
 @Test func modulesDefaultToEnabledAndPersistIndividually() throws {
-    let suite = "halcyon.tests.modules.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.modules")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
 
     let all = Set(AppModule.allCases)
     #expect(AppSettings(defaults: defaults).enabledModules == all)
@@ -18,9 +19,9 @@ import Testing
 }
 
 @Test func sweepModuleKeepsItsLegacySettingsKey() throws {
-    let suite = "halcyon.tests.sweep-module.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.sweep-module")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
 
     let legacyKey = "halcyon.settings.module.spaceLens.enabled"
     #expect(AppModule.sweep.rawValue == "spaceLens")

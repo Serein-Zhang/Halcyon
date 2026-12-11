@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -138,9 +139,9 @@ private func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seco
 }
 
 @Test func unreadableOrInvalidCurveDataIsNotOverwritten() throws {
-    let suite = "halcyon.tests.curves.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.curves")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let store = FanCurveStore(defaults: defaults)
     let curves = [FanCurve.template(name: "安静")]
     try store.write(curves)

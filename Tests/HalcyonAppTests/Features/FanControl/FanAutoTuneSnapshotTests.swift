@@ -16,7 +16,7 @@ struct FanAutoTuneSnapshots {
         let language = try SnapshotLanguage.requested()
         try await language.rendering {
             let fixture = try await FanMenuBarFixture(.readyAuto)
-            defer { fixture.removeDefaults() }
+            defer { withExtendedLifetime(fixture) {} }
             for appearance in FanMenuBarAppearance.allCases {
                 try appearance.render(
                     fixture.hosted(FanAutoTuneCard(locked: false)).padding(24),

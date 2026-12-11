@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -138,9 +139,8 @@ private let calibrationFans = [
     FanReading(id: 1, rpm: 3800, minimumRPM: 2317, maximumRPM: 7826),
 ]
 
-private func calibrationScratchDefaults() throws -> (UserDefaults, String) {
-    let suite = "halcyon.tests.panel-calibration.\(UUID().uuidString)"
-    return (try #require(UserDefaults(suiteName: suite)), suite)
+private func calibrationScratchDefaults() -> IsolatedDefaults {
+    IsolatedDefaults(prefix: "halcyon.tests.panel-calibration")
 }
 
 private func savedModeData(_ defaults: UserDefaults) -> Data? {
@@ -171,8 +171,9 @@ private enum CalibrationStartingMode: CaseIterable, Equatable {
 @Test @MainActor
 func calibrationRestoresTheModeThatWasActiveWhenItStarted() async throws {
     for startingMode in CalibrationStartingMode.allCases {
-        let (defaults, suite) = try calibrationScratchDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = calibrationScratchDefaults()
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         if startingMode == .automatic {
             defaults.set(try JSONEncoder().encode(FanMode.automatic), forKey: SettingsKey.lastMode)
         }
@@ -240,8 +241,9 @@ func calibrationRestoresTheModeThatWasActiveWhenItStarted() async throws {
 
 @Test @MainActor
 func manualModeSelectionDuringCalibrationIsNotOverwrittenByEnd() async throws {
-    let (defaults, suite) = try calibrationScratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = calibrationScratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = CalibrationFakeHelper()
     let state = makeCalibrationState(
         client: client, installer: CalibrationFakeInstaller(.installed), defaults: defaults)
@@ -265,8 +267,9 @@ func manualModeSelectionDuringCalibrationIsNotOverwrittenByEnd() async throws {
 
 @Test @MainActor
 func failedOriginalModeRestorationFallsBackToSystemAutomatic() async throws {
-    let (defaults, suite) = try calibrationScratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = calibrationScratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = CalibrationFakeHelper()
     let state = makeCalibrationState(
         client: client, installer: CalibrationFakeInstaller(.installed), defaults: defaults)
@@ -289,16 +292,18 @@ func failedOriginalModeRestorationFallsBackToSystemAutomatic() async throws {
 
 @Test @MainActor
 func calibrationRefusalExplainsMissingHelperOrFans() async throws {
-    let (uninstalledDefaults, uninstalledSuite) = try calibrationScratchDefaults()
-    defer { uninstalledDefaults.removePersistentDomain(forName: uninstalledSuite) }
+    let uninstalledIsolatedDefaults = calibrationScratchDefaults()
+    defer { uninstalledIsolatedDefaults.remove() }
+    let uninstalledDefaults = uninstalledIsolatedDefaults.defaults
     let uninstalled = makeCalibrationState(
         client: CalibrationFakeHelper(), installer: CalibrationFakeInstaller(.notInstalled),
         defaults: uninstalledDefaults)
     await uninstalled.checkHelper()
     #expect(uninstalled.calibrationRefusal != nil)
 
-    let (unreachableDefaults, unreachableSuite) = try calibrationScratchDefaults()
-    defer { unreachableDefaults.removePersistentDomain(forName: unreachableSuite) }
+    let unreachableIsolatedDefaults = calibrationScratchDefaults()
+    defer { unreachableIsolatedDefaults.remove() }
+    let unreachableDefaults = unreachableIsolatedDefaults.defaults
     let unreachableClient = CalibrationFakeHelper()
     await unreachableClient.setFailing(true)
     let unreachable = makeCalibrationState(
@@ -307,8 +312,9 @@ func calibrationRefusalExplainsMissingHelperOrFans() async throws {
     await unreachable.checkHelper()
     #expect(unreachable.calibrationRefusal != nil)
 
-    let (fanlessDefaults, fanlessSuite) = try calibrationScratchDefaults()
-    defer { fanlessDefaults.removePersistentDomain(forName: fanlessSuite) }
+    let fanlessIsolatedDefaults = calibrationScratchDefaults()
+    defer { fanlessIsolatedDefaults.remove() }
+    let fanlessDefaults = fanlessIsolatedDefaults.defaults
     let fanless = makeCalibrationState(
         client: CalibrationFakeHelper(), installer: CalibrationFakeInstaller(.installed),
         defaults: fanlessDefaults, inventory: .fanless)
@@ -318,8 +324,9 @@ func calibrationRefusalExplainsMissingHelperOrFans() async throws {
 
 @Test @MainActor
 func nonAutomaticAutomationSelectionIsRejectedDuringCalibration() async throws {
-    let (defaults, suite) = try calibrationScratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = calibrationScratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = CalibrationFakeHelper()
     let state = makeCalibrationState(
         client: client, installer: CalibrationFakeInstaller(.installed), defaults: defaults)
@@ -339,8 +346,9 @@ func nonAutomaticAutomationSelectionIsRejectedDuringCalibration() async throws {
 
 @Test @MainActor
 func quittingDuringCalibrationWaitsForTheFixedReplyAndAutomaticHandBack() async throws {
-    let (defaults, suite) = try calibrationScratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = calibrationScratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let quitEventLatch = CalibrationQuitEventLatch()
     let client = CalibrationGatedHelper(quitEventLatch: quitEventLatch)
     let state = makeCalibrationState(

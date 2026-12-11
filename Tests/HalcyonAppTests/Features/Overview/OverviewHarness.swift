@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import HalcyonPlatform
@@ -34,11 +35,13 @@ final class OverviewHarness {
     let automation: AutomationRulesController
     let updater = Updater()
     let themeManager: ThemeManager
-    private let suite = "halcyon.overview.\(UUID().uuidString)"
+    private let isolatedDefaults: IsolatedDefaults
     static let end = Date(timeIntervalSince1970: 1_800_000_000)
 
     init(unit: TemperatureUnit = .celsius) throws {
-        defaults = try #require(UserDefaults(suiteName: suite))
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.overview")
+        self.isolatedDefaults = isolatedDefaults
+        defaults = isolatedDefaults.defaults
         defaults.set(true, forKey: "halcyon.onboarding.completed.v1")
         defaults.set(unit.rawValue, forKey: SettingsKey.temperatureUnit)
         model = AppModel(settings: AppSettings(defaults: defaults))
@@ -53,9 +56,6 @@ final class OverviewHarness {
         themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
     }
 
-    func tearDown() {
-        defaults.removePersistentDomain(forName: suite)
-    }
 
     /// Records `count` samples two seconds apart that end at `end`.
     func feed(_ count: Int, scenario: OverviewScenario = .normal) {

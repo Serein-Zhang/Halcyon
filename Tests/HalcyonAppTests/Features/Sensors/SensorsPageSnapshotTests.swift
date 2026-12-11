@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import AppKit
 import Foundation
 import HalcyonPlatform
@@ -19,9 +20,9 @@ struct SensorsPageSnapshots {
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let suite = "halcyon.sensors-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.sensors-snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         defaults.set(["hid:PMU tdie3", "hid:PMU2 tdie2"], forKey: SettingsKey.favoriteSensorIDs)
         let model = AppModel(settings: AppSettings(defaults: defaults))
         model.mainWindowVisible = true
@@ -115,9 +116,9 @@ struct SensorsPageSnapshots {
             fileURLWithPath: try #require(
                 ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let suite = "halcyon.sensors-raw-snapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.sensors-raw-snapshot")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
         var disclosure = SensorGroupDisclosure()
         disclosure.setExpanded(true, for: .smcRaw)
         defaults.set(disclosure.rawValue, forKey: SensorGroupDisclosure.storageKey)

@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonCore
 import HalcyonPlatform
@@ -16,7 +17,7 @@ struct DailyToolsCommandsTests {
             .cleanKeyboard: .active(effect: .cleanKeyboard, until: nil),
         ])
         let fixture = try Fixture(service: service)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
         service.beforeDeactivation = { _ in
             #expect(fixture.model.isEnabled(.dailyTools))
             #expect(fixture.defaults.object(forKey: fixture.moduleKey) == nil)
@@ -50,7 +51,7 @@ struct DailyToolsCommandsTests {
         ])
         service.deactivationErrors[.hideDesktopIcons] = refusal
         let fixture = try Fixture(service: service)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
 
         do {
             try await fixture.commands.turnOffModule()
@@ -76,7 +77,7 @@ struct DailyToolsCommandsTests {
         ])
         service.updatesReadback = false
         let fixture = try Fixture(service: service)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
 
         await #expect(throws: DailyToolsCommandError.self) { try await fixture.commands.turnOffModule() }
 
@@ -90,7 +91,7 @@ struct DailyToolsCommandsTests {
         let service = DailyToolsServiceStub()
         service.currentStates[.cleanKeyboard] = nil
         let fixture = try Fixture(service: service)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
 
         await #expect(throws: DailyToolsCommandError.stateUnavailable) {
             try await fixture.commands.turnOffModule()
@@ -105,7 +106,7 @@ struct DailyToolsCommandsTests {
             .hideDesktopIcons: .active(effect: .hideDesktopIcons, until: nil),
         ])
         let fixture = try Fixture(service: service)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
         let entered = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
         service.beforeDeactivation = { _ in
@@ -138,7 +139,7 @@ struct DailyToolsCommandsTests {
     func shutdownCannotHideAnEffectWhileItIsStarting() async throws {
         let service = DailyToolsServiceStub()
         let fixture = try Fixture(service: service)
-        defer { fixture.removeDefaults() }
+        defer { withExtendedLifetime(fixture) {} }
         let entered = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
         service.beforeActivation = {
@@ -172,20 +173,21 @@ struct DailyToolsCommandsTests {
 
     @MainActor
     private struct Fixture {
-        let suite = "halcyon.dailyToolsCommands.\(UUID())"
+        let isolatedDefaults: IsolatedDefaults
         let moduleKey = SettingsKey.moduleEnabled(.dailyTools)
         let defaults: UserDefaults
         let model: AppModel
         let commands: DailyToolsCommands
 
         init(service: DailyToolsServiceStub) throws {
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.dailyToolsCommands")
+            self.isolatedDefaults = isolatedDefaults
+            let defaults = isolatedDefaults.defaults
             self.defaults = defaults
             let model = AppModel(settings: AppSettings(defaults: defaults))
             self.model = model
             commands = DailyToolsCommands(service: service, model: model, defaults: defaults)
         }
 
-        func removeDefaults() { defaults.removePersistentDomain(forName: suite) }
     }
 }

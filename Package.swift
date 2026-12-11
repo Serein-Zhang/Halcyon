@@ -44,14 +44,15 @@ let package = Package(
         ),
         .executableTarget(name: "HalcyonHelper", dependencies: ["HalcyonPlatform"]),
         .executableTarget(name: "IconRenderer", dependencies: ["Brand"]),
-        .testTarget(name: "HalcyonPlatformTests", dependencies: ["HalcyonPlatform"]),
+        .target(name: "HalcyonTestSupport", path: "Tests/HalcyonTestSupport"),
+        .testTarget(name: "HalcyonPlatformTests", dependencies: ["HalcyonPlatform", "HalcyonTestSupport"]),
         .testTarget(
             name: "HalcyonCoreTests",
-            dependencies: ["HalcyonCore", "HalcyonPlatform"]),
+            dependencies: ["HalcyonCore", "HalcyonPlatform", "HalcyonTestSupport"]),
         .testTarget(name: "HalcyonUITests", dependencies: ["HalcyonUI", "HalcyonPlatform"]),
         .testTarget(
             name: "HalcyonAppTests",
-            dependencies: ["HalcyonApp", "HalcyonCore", "HalcyonPlatform"]),
+            dependencies: ["HalcyonApp", "HalcyonCore", "HalcyonPlatform", "HalcyonTestSupport"]),
     ],
     cxxLanguageStandard: .cxx14
 )

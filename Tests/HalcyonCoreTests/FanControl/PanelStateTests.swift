@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -76,9 +77,8 @@ private let fans = [
 ]
 private let fullTargets = [0: 7800, 1: 7800]
 
-private func scratchDefaults() throws -> (UserDefaults, String) {
-    let suite = "halcyon.tests.panel.\(UUID().uuidString)"
-    return (try #require(UserDefaults(suiteName: suite)), suite)
+private func scratchDefaults() -> IsolatedDefaults {
+    IsolatedDefaults(prefix: "halcyon.tests.panel")
 }
 
 private func persistedMode(_ defaults: UserDefaults) -> FanMode? {
@@ -134,8 +134,9 @@ private func curveInControl(
 
 @Test @MainActor
 func selectingWithoutTheHelperOnlyAsksToInstall() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.notInstalled), defaults)
     await state.checkHelper()
@@ -151,8 +152,9 @@ func selectingWithoutTheHelperOnlyAsksToInstall() async throws {
 
 @Test @MainActor
 func fullSpeedThroughAReadyHelperIsHeldAndRemembered() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -172,8 +174,9 @@ func fullSpeedThroughAReadyHelperIsHeldAndRemembered() async throws {
 
 @Test @MainActor
 func automaticHandsTheFansBackAndIsRemembered() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -189,8 +192,9 @@ func automaticHandsTheFansBackAndIsRemembered() async throws {
 
 @Test @MainActor
 func anErrorReplyKeepsTheModeAndShowsTheReason() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -208,8 +212,9 @@ func anErrorReplyKeepsTheModeAndShowsTheReason() async throws {
 
 @Test @MainActor
 func launchResumesTheSavedModeOnceThroughAReadyHelper() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     defaults.set(try JSONEncoder().encode(FanMode.boost(.balanced)), forKey: SettingsKey.lastMode)
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
@@ -226,8 +231,9 @@ func launchResumesTheSavedModeOnceThroughAReadyHelper() async throws {
 
 @Test @MainActor
 func launchWithoutTheHelperNeitherSendsNorAsksToInstall() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     defaults.set(try JSONEncoder().encode(FanMode.boost(.balanced)), forKey: SettingsKey.lastMode)
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.notInstalled), defaults)
@@ -242,8 +248,9 @@ func launchWithoutTheHelperNeitherSendsNorAsksToInstall() async throws {
 
 @Test @MainActor
 func fallbackKeepsTheModeAndSelectingAgainResends() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -265,8 +272,9 @@ func fallbackKeepsTheModeAndSelectingAgainResends() async throws {
 
 @Test(arguments: QuitReply.allCases) @MainActor
 func quittingHandsTheFansBackButKeepsTheSavedMode(reply: QuitReply) async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -294,8 +302,9 @@ func quittingHandsTheFansBackButKeepsTheSavedMode(reply: QuitReply) async throws
 
 @Test @MainActor
 func aRestartedHelperGetsTheLastTargetsAgain() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -319,8 +328,9 @@ func aRestartedHelperGetsTheLastTargetsAgain() async throws {
 
 @Test @MainActor
 func installingAppliesTheModeThatAskedForIt() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let installer = FakeInstaller(.notInstalled)
     let state = makeState(client, installer, defaults)
@@ -342,8 +352,9 @@ func installingAppliesTheModeThatAskedForIt() async throws {
 
 @Test @MainActor
 func aFailedInstallExplainsWhyAndClosesTheSheet() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.notInstalled, failure: "已取消管理员授权。"), defaults)
     await state.checkHelper()
@@ -360,8 +371,9 @@ func aFailedInstallExplainsWhyAndClosesTheSheet() async throws {
 
 @Test @MainActor
 func fanlessMacsAndUnreachableHelpersSendNothing() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(
         client, FakeInstaller(.installed), defaults, model: "Mac17,3", inventory: .fanless)
@@ -391,8 +403,9 @@ func fanlessMacsAndUnreachableHelpersSendNothing() async throws {
 
 @Test @MainActor
 func betaMacsAreControlledAndSupportFollowsTheSampledFans() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     #expect(state.controlSupport == .verified)
@@ -418,8 +431,9 @@ func betaMacsAreControlledAndSupportFollowsTheSampledFans() async throws {
 
 @Test @MainActor
 func aHelperSpeakingAnotherProtocolNeedsUpdating() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     // The helper from before multi-model control.
     await client.script(HelperReply(protocolVersion: 1, state: .automatic))
@@ -596,8 +610,9 @@ func helperStatesMapToControlStatus() {
 
 @Test @MainActor
 func aSavedCurveResumesAtLaunchAndQuittingKeepsIt() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let curve = FanCurve.template(name: "安静")
     defaults.set(try JSONEncoder().encode([curve]), forKey: FanCurve.storageKey)
     defaults.set(try JSONEncoder().encode(FanMode.curve(curve.id)), forKey: SettingsKey.lastMode)
@@ -625,8 +640,9 @@ private let jitter: [Double] = [
 
 @Test(arguments: [66.0, 68.0, 70.0]) @MainActor
 func aJitteringReadingMovesTheFansAtMostTwiceAMinute(selectedAt start: Double) async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let clock = TestClock()
     let (state, curve) = try await curveInControl(client, defaults, clock, at: start)
@@ -646,8 +662,9 @@ func aJitteringReadingMovesTheFansAtMostTwiceAMinute(selectedAt start: Double) a
 
 @Test @MainActor
 func aRisingReadingIsFollowedWithinOneSample() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let clock = TestClock()
     let (state, curve) = try await curveInControl(client, defaults, clock, at: 66)
@@ -693,8 +710,9 @@ func aRisingReadingIsFollowedWithinOneSample() async throws {
 
 @Test @MainActor
 func aCurveWhoseSensorStaysUnreadHandsTheFansBack() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let clock = TestClock()
     let (state, curve) = try await curveInControl(client, defaults, clock)
@@ -716,8 +734,9 @@ func aCurveWhoseSensorStaysUnreadHandsTheFansBack() async throws {
 
 @Test @MainActor
 func aCurveWaitsForReapplyingAfterTheHelperHandsBack() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let clock = TestClock()
     let (state, curve) = try await curveInControl(client, defaults, clock)
@@ -742,8 +761,9 @@ func aCurveWaitsForReapplyingAfterTheHelperHandsBack() async throws {
 
 @Test @MainActor
 func aCurveInUseIsHandedBackBeforeItIsDeleted() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let (state, curve) = try await curveInControl(client, defaults, TestClock())
 
@@ -757,8 +777,9 @@ func aCurveInUseIsHandedBackBeforeItIsDeleted() async throws {
 
 @Test @MainActor
 func automatedSelectionsPreserveTheLastManualModeAndDoNotCountAsManual() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -785,8 +806,9 @@ func automatedSelectionsPreserveTheLastManualModeAndDoNotCountAsManual() async t
 
 @Test @MainActor
 func rejectedOrUnconfirmedManualSelectionDoesNotReplaceTheSavedMode() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -802,8 +824,9 @@ func rejectedOrUnconfirmedManualSelectionDoesNotReplaceTheSavedMode() async thro
 
 @Test @MainActor
 func aPreviousManualModeIsMigratedForTheToggleShortcut() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let prior = FanMode.boost(.strong)
     defaults.set(try JSONEncoder().encode(prior), forKey: SettingsKey.lastMode)
     let state = makeState(FakeHelperClient(), FakeInstaller(.notInstalled), defaults)
@@ -816,8 +839,9 @@ func aPreviousManualModeIsMigratedForTheToggleShortcut() async throws {
 
 @Test @MainActor
 func automationNeverPromptsForHelperInstallation() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.notInstalled), defaults)
     await state.checkHelper()
@@ -830,8 +854,9 @@ func automationNeverPromptsForHelperInstallation() async throws {
 
 @Test @MainActor
 func helperReplyForDifferentTargetsDoesNotConfirmASelection() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -879,8 +904,9 @@ private actor DelayedFixedClient: HelperControlling {
 
 @Test @MainActor
 func aManualRequestDuringAutomationRunsAfterTheRule() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = DelayedFixedClient()
     let state = PanelState(client: client, installer: FakeInstaller(.installed), defaults: defaults)
     state.snapshot = HardwareSnapshot(
@@ -906,8 +932,9 @@ func aManualRequestDuringAutomationRunsAfterTheRule() async throws {
 
 @Test @MainActor
 func disablingFanControlHandsBackAndForgetsTheManualMode() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -925,8 +952,9 @@ func disablingFanControlHandsBackAndForgetsTheManualMode() async throws {
 
 @Test @MainActor
 func disablingFanControlFailsWhenHandBackIsUnconfirmed() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)
     await state.checkHelper()
@@ -945,8 +973,9 @@ func disablingFanControlFailsWhenHandBackIsUnconfirmed() async throws {
 
 @Test @MainActor
 func disablingFanControlAbandonsStartupRestoration() async throws {
-    let (defaults, suite) = try scratchDefaults()
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = scratchDefaults()
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     defaults.set(try JSONEncoder().encode(FanMode.boost(.full)), forKey: SettingsKey.lastMode)
     let client = FakeHelperClient()
     let state = makeState(client, FakeInstaller(.installed), defaults)

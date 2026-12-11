@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -95,9 +96,9 @@ struct PerformanceLayoutTests {
     }
 
     @Test func storedSelectionReadsFromAnIsolatedDefaultsSuite() throws {
-        let suiteName = "PerformanceLayoutTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "PerformanceLayoutTests")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
 
         #expect(NetworkInterfaceSelection.stored(in: defaults) == .automatic)
         defaults.set("if:en9", forKey: NetworkInterfaceSelection.defaultsKey)

@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import Testing
 
@@ -8,9 +9,9 @@ import Testing
 @Suite @MainActor
 struct ThemeManagerTests {
     @Test func settingAndTogglingDayNightUpdatesStatePersistenceAndApplicationHook() throws {
-        let suite = "halcyon.theme.manager.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.theme.manager")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
 
         var applied: [AppAppearanceMode] = []
         let manager = ThemeManager(defaults: defaults) { applied.append($0) }
@@ -34,9 +35,9 @@ struct ThemeManagerTests {
     }
 
     @Test func refreshFromDefaultsSynchronizesExternalUpdates() throws {
-        let suite = "halcyon.theme.refresh.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.theme.refresh")
+        defer { isolatedDefaults.remove() }
+        let defaults = isolatedDefaults.defaults
 
         var applied: [AppAppearanceMode] = []
         let manager = ThemeManager(defaults: defaults) { applied.append($0) }

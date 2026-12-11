@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Carbon.HIToolbox
 import Foundation
 import HalcyonCore
@@ -7,9 +8,9 @@ import Testing
 
 @Test
 func hotkeysDefaultToDisabled() throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
 
     let configuration = try HotkeysStore(defaults: defaults).load()
     #expect(HotkeyAction.allCases.allSatisfy { configuration[$0] == nil })
@@ -19,9 +20,9 @@ func hotkeysDefaultToDisabled() throws {
 
 @Test
 func hotkeysEncodePersistAndRemoveIndividualBindings() throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let store = HotkeysStore(defaults: defaults)
     let panel = HotkeyShortcut(
         keyCode: 12, modifiers: HotkeyShortcut.command | HotkeyShortcut.shift, keyLabel: "q")
@@ -129,9 +130,9 @@ func hotkeysFilterDailyToolsFromRegistrationWithoutRemovingTheBinding() throws {
 
 @Test
 func hotkeysRejectUnreadableAndDuplicateSavedDataWithoutOverwritingIt() throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let store = HotkeysStore(defaults: defaults)
     let samples = [
         Data("not JSON".utf8),
@@ -152,9 +153,9 @@ func hotkeysRejectUnreadableAndDuplicateSavedDataWithoutOverwritingIt() throws {
 
 @Test
 func hotkeysKeepLegacyStorageNamesAndCarbonIDs() throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let data = Data("""
         {"bindings":{"togglePanel":{"keyCode":1,"modifiers":\(HotkeyShortcut.command)},
         "automatic":{"keyCode":2,"modifiers":\(HotkeyShortcut.command)},
@@ -178,9 +179,9 @@ func hotkeysKeepLegacyStorageNamesAndCarbonIDs() throws {
 @MainActor
 @Test
 func hotkeysReleaseKeepAwakeBindingWhenDailyToolsTurnsOffAndRestoreItOnEnable() throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let model = AppModel(settings: AppSettings(defaults: defaults))
     model.applyModules([])
     let store = HotkeysStore(defaults: defaults)
@@ -235,9 +236,9 @@ func hotkeysReleaseKeepAwakeBindingWhenDailyToolsTurnsOffAndRestoreItOnEnable() 
 @MainActor
 @Test
 func hotkeysToggleKeepAwakeStartsSystemForOneHourThenStops() async throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let model = AppModel(settings: AppSettings(defaults: defaults))
     model.applyModules([.dailyTools])
     let now = Date(timeIntervalSinceReferenceDate: 10_000)
@@ -262,9 +263,9 @@ func hotkeysToggleKeepAwakeStartsSystemForOneHourThenStops() async throws {
 @MainActor
 @Test
 func hotkeysReportKeepAwakeFailureAndDoNotCallTheServiceWhileDisabled() async throws {
-    let suite = "halcyon.tests.hotkeys.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.hotkeys")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let model = AppModel(settings: AppSettings(defaults: defaults))
     model.applyModules([])
     let now = Date(timeIntervalSinceReferenceDate: 10_000)

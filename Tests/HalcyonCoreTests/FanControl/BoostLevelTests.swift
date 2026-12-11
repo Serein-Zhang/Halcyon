@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -85,9 +86,9 @@ private func fan(
 
 @Test @MainActor
 func syncedDraftsMirrorOnlyValidTargets() throws {
-    let suite = "halcyon.tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let draft = FanControlDraft(store: FixedRPMPresetStore(defaults: defaults))
     let fans = [
         FanReading(id: 0, rpm: 3000, minimumRPM: 2000, maximumRPM: 6000),
@@ -115,9 +116,9 @@ func syncedDraftsMirrorOnlyValidTargets() throws {
 
 @Test @MainActor
 func presetsAreRenamedUpdatedAndRejectedById() throws {
-    let suite = "halcyon.tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let draft = FanControlDraft(store: FixedRPMPresetStore(defaults: defaults))
     let fans = [
         FanReading(id: 0, rpm: 3000, minimumRPM: 2000, maximumRPM: 6000),

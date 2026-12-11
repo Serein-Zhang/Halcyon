@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import HalcyonPlatform
 import Testing
@@ -5,9 +6,9 @@ import Testing
 
 @MainActor
 @Test func favoritesToggleInOrderAndPersist() throws {
-    let suite = "halcyon.sensors.tests.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.sensors.tests")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let preferences = SensorPreferences(defaults: defaults)
     preferences.toggleFavorite("a")
     preferences.toggleFavorite("b")

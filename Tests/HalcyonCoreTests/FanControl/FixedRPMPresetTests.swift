@@ -1,3 +1,4 @@
+import HalcyonTestSupport
 import Foundation
 import Testing
 
@@ -27,9 +28,9 @@ func presetRenameAndTargetUpdatePreserveIdentityAndOrder() throws {
     #expect(updated[0].targets == targets)
     #expect(updated[1] == second)
 
-    let suite = "halcyon.tests.presets.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.presets")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let store = FixedRPMPresetStore(defaults: defaults)
     try store.write(updated)
     #expect(try store.load() == updated)
@@ -71,9 +72,9 @@ func presetUpdateRejectsInvalidTargetsAndFanInventories() {
 
 @Test
 func unreadablePresetDataIsNotOverwritten() throws {
-    let suite = "halcyon.tests.presets.\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.tests.presets")
+    defer { isolatedDefaults.remove() }
+    let defaults = isolatedDefaults.defaults
     let oldData = Data("not JSON".utf8)
     defaults.set(oldData, forKey: FixedRPMPreset.storageKey)
     let store = FixedRPMPresetStore(defaults: defaults)
