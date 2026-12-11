@@ -139,6 +139,7 @@ extension AppDelegate {
                 }
             }
             samples?.cancel()
+            await extensionsModel.stopAndWait()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

@@ -11,7 +11,7 @@
 | `Makefile` | 常用任务入口：`build`、`test`、`check`、`app`、`bench`、`clean` | 只调用 `Scripts/` 与 `swift`，不另写逻辑 |
 | `Sources/<Target>/` | 每个 SwiftPM target 一个目录；target 内按功能域分子目录 | 见第 2、3 节 |
 | `Tests/<Target>Tests/` | 与被测 target 一一对应，子目录镜像源码 | C++ 采样器测试是独立 harness，见第 6 节 |
-| `Resources/App/` | 应用 `Info.plist`、`Halcyon.entitlements`、`AppIcon.icns`、`Localization/<lang>.lproj/` | 由 `Scripts/build/build-app.sh` 拷入应用包 |
+| `Resources/App/` | 应用 `Info.plist`、`Halcyon.entitlements`、`AppIcon.icns`、`Localization/<lang>.lproj/`、`ExtensionTemplate/`（示例扩展清单和入口脚本） | 由 `Scripts/build/build-app.sh` 拷入应用包 |
 | `Resources/Widget/` | 小组件 `Info.plist`、entitlements、各语言 strings | 由 `Scripts/build/build-widget.sh` 使用 |
 | `Scripts/build/` | `build-app.sh`、`build-widget.sh`、`build-intents-metadata.sh` | 本地与 CI 打包 |
 | `Scripts/check/` | `check-localization.sh`、`run-csmc-tests.sh` | 只读检查，CI 必跑 |
@@ -61,6 +61,7 @@ Brand ────────────────────────�
 | `App/` | 入口、生命周期、主窗口、导航、模块服务环境、主题管理 | 模块注册、模块服务、设置 | — |
 | `Features/Overview/` | 总览页、历史卡片 | 状态词、总览布局 | — |
 | `Features/Performance/` | 性能页 | — | `Metrics/`：CPU 与系统指标采样 |
+| `Extensions/` | `Features/Extensions/`：扩展列表、结果与菜单栏摘要 | `Extensions/`：清单、信任和运行状态 | `Extensions/`：普通权限进程运行与输入输出 |
 | `Features/Sensors/` | 传感器列表与详情 | 传感器提醒 | `Sensors/`：温度传感器目录 |
 | `Features/Power/` | 电池与电源页 | — | `Power/`：电池读数 |
 | `Features/FanControl/` | 风扇控制页、曲线编辑、自动规则、助手安装提示、高温辅助与恢复会话 | `FanControl/`：控制状态机、模式、档位、预设、曲线、规则；`ThermalControl/`：高温辅助策略和恢复记录 | `FanControl/`：风扇控制器；`Helper/`：XPC 协议、客户端、安装；`ThermalControl/`：进程优先级与内置屏亮度 |
@@ -124,6 +125,7 @@ Brand ────────────────────────�
 | `docs/architecture/REPOSITORY.md` | 本文件 |
 | `docs/architecture/decisions/NNNN-<主题>.md` | 架构决策记录：背景、决定、后果 |
 | `docs/development/ENGINEERING-RULES.md` | 工程边界：硬件、特权、删除、依赖与密钥的硬约束 |
+| `docs/development/EXTENSIONS.md` | 扩展制作、运行协议、读数格式与安全边界 |
 | `docs/development/SAMPLING-PERFORMANCE.md` | 采样性能测量 |
 | `docs/release/RELEASING.md` | 签名、公证、Sparkle、发布清单与版本策略 |
 

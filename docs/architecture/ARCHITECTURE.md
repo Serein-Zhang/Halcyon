@@ -12,6 +12,7 @@ CSMC → HalcyonPlatform → HalcyonCore → HalcyonUI → HalcyonApp
 - `HalcyonPlatform` 封装硬件与系统访问，包括 SMC、温度目录、电池、系统指标及风扇控制器。
 - `HalcyonCore` 保存不依赖界面框架的应用逻辑，包括 `PanelState` 控制状态机、设置、状态词、总览布局、自动规则、遥测历史与长期归档、热保护策略与恢复日志、日常工具服务和格式化。
 - `HalcyonUI` 提供共享设计系统、组件、图表、动效和无障碍桥接。
+- 扩展按同一功能域分层：`HalcyonCore/Extensions` 保存扩展模型与运行状态，`HalcyonPlatform/Extensions` 负责普通权限的可执行进程协议，`HalcyonApp/Features/Extensions` 呈现扩展页与菜单栏面板摘要。
 - `HalcyonApp` 负责应用生命周期、主窗口、各功能页面、菜单栏、快捷键、App Intents、小组件桥接与 Sparkle 更新。
 - `HalcyonHelper` 是供风扇控制使用的 root LaunchDaemon；其协议与边界见[特权助手决策](decisions/0003-privileged-helper-boundary.md)及根目录 [SECURITY.md](../../SECURITY.md)。
 - `CSMC` 提供 SMC、IOHID 温度与特权启动相关的 C/C++ 桥接。`Brand` 和 `IconRenderer` 是独立的共享库或维护者工具。
@@ -28,6 +29,7 @@ target 职责、依赖限制和目录规范以[仓库结构与工程约定](REPO
 ## 信任边界与权限分层
 
 - 普通权限：采样、遥测、拂尘、日常工具、小组件和快捷指令均不使用风扇后台助手。拂尘和部分日常工具可使用 macOS 的可选隐私权限；权限列表只读取状态，不触发系统授权框，用户主动选择打开系统设置。
+- 扩展进程：清晏直接运行用户信任的入口程序并交换 JSON 请求与结果；扩展以当前用户普通权限运行，**不是沙盒**。指纹只覆盖清单和入口文件，且扩展不经过或使用风扇后台助手；细节见[扩展安全边界](../../SECURITY.md#扩展运行边界)。
 - 特权：`HalcyonHelper` 是唯一的特权进程，只处理风扇状态读取、恢复系统自动与设置固定风扇目标。应用经 XPC 协议发送这些固定操作，不接受任意命令或路径；安装与卸载由用户现场授权（`--install-helper`、`--uninstall-helper`）。决定见 [ADR 0003](decisions/0003-privileged-helper-boundary.md)，安全条件见 [SECURITY.md](../../SECURITY.md)。
 - 高温辅助：主应用以普通权限运行，不经过特权助手。`ThermalAssistController` 根据固定芯片读数和 `ThermalAssistPolicy` 判断是否触发，将所选应用调为 `PRIO_DARWIN_BG`，不修改 nice 值；启用调暗时尝试用运行时加载的 `DisplayServices` 调整内置屏。关闭开关或折扇模块、读数失效或退出时尝试恢复，边界见 [SECURITY.md](../../SECURITY.md#高温辅助)。
 - 恢复子进程：应用在修改前把恢复所需的状态写入 `~/Library/Application Support/Halcyon/Thermal Recovery/journal.json`。首次修改后，同一应用可执行文件以普通权限启动只做恢复的子进程，通过管道传递会话标识。管道关闭后，子进程取得文件锁并核对会话，只尝试恢复本次记录的调整；应用下次启动时也检查未完成的记录。该入口不调用风扇助手。

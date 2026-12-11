@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private let activateOnLaunch: Bool
     let state: PanelState
+    let extensionsModel: ExtensionsModel
     let model: AppModel
     private let sweepService: any SweepService
     let dailyToolsCommands: DailyToolsCommands
@@ -76,7 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         self.activateOnLaunch = activateOnLaunch
         self.sweepService = sweepService
         mainWindowFrames = MainWindowFrameStore(defaults: defaults)
-        state = PanelState(client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults)
+        let panelState = PanelState(client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults)
+        state = panelState
+        extensionsModel = ExtensionsModel(defaults: defaults, snapshot: { panelState.snapshot })
         let settings = AppSettings(defaults: defaults)
         self.settings = settings
         let model = AppModel(settings: settings)
@@ -100,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        extensionsModel.setActive(true)
         IntentBridgeRegistry.bridge = self
         ThermalAssistController.shared.start(samples: state.snapshotUpdates, modules: model.$enabledModules)
         themeManager.applyCurrent()
@@ -187,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             content
             .font(.app(.body))
             .environmentObject(state)
+            .environmentObject(extensionsModel)
             .environmentObject(model)
             .environmentObject(draft)
             .environmentObject(launchAtLogin)

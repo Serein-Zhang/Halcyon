@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "local.sample",
+  "name": {
+    "zh-Hans": "扩展示例",
+    "en": "Extension sample"
+  },
+  "version": "1.0.0",
+  "description": {
+    "zh-Hans": "展示扩展读数、列表与动作按钮。",
+    "en": "Demonstrates extension readings, lists, and actions."
+  },
+  "author": "Halcyon",
+  "entry": "run.sh",
+  "interval": 300,
+  "timeout": 10,
+  "readings": true,
+  "symbol": "puzzlepiece.extension"
+}

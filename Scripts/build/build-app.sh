@@ -35,6 +35,8 @@ fail() {
 case "$CONFIG" in debug|release) ;; *) usage ;; esac
 [ -z "${HALCYON_PROVISIONING_PROFILE:-}" ] \
     || fail "HALCYON_PROVISIONING_PROFILE is not supported for this build"
+[ -d "$ROOT/Resources/App/ExtensionTemplate" ] \
+    || fail "ExtensionTemplate missing at $ROOT/Resources/App/ExtensionTemplate"
 UPDATE_CONFIG="$SCRIPT_DIR/update-config.py"
 python3 "$UPDATE_CONFIG" validate-build
 APP_NAME=Halcyon
@@ -97,6 +99,7 @@ python3 "$UPDATE_CONFIG" configure-plist "$CONTENTS/Info.plist"
     || fail "Info.plist bundle identifier is not $BUNDLE_ID"
 /usr/bin/plutil -lint -s "$CONTENTS/Info.plist"
 cp "$ROOT/Resources/App/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+ditto "$ROOT/Resources/App/ExtensionTemplate" "$CONTENTS/Resources/ExtensionTemplate"
 for localization in "$ROOT"/Resources/App/Localization/*.lproj; do
     [ -d "$localization" ] || continue
     ditto "$localization" "$CONTENTS/Resources/$(basename "$localization")"

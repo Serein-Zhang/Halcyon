@@ -20,6 +20,7 @@
 ## 开发与发布
 
 - [原生菜单与窗口核对表](development/APP-BEHAVIOR-CHECKLIST.md)：常用快捷键及实机复核步骤。
+- [扩展制作指南](development/EXTENSIONS.md)：扩展清单、运行协议、读数格式、调试与安全边界。
 - [历史遗留清单](development/LEGACY-INVENTORY.md)：已清理项、需协调项与必须保留的兼容标识。
 - [采样性能记录](development/SAMPLING-PERFORMANCE.md)：SMC 只读采样与关闭主窗口后的界面开销测量。
 - [构建与发布](release/RELEASING.md)：本地构建、签名、公证、Sparkle、版本号与发布流程。

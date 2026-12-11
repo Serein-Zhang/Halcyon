@@ -6,8 +6,11 @@ import HalcyonPlatform
 @main
 enum HalcyonEntry {
     @MainActor
-    static func main() {
+    static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "--check-extension" {
+            exit(await ExtensionCommand.run(arguments: arguments))
+        }
         switch arguments {
         case ["--install-helper"]:
             exit(HelperInstallation.runPrivileged(.install))
@@ -31,7 +34,7 @@ enum HalcyonEntry {
             }
         default:
             FileHandle.standardError.write(
-                Data("Usage: Halcyon [--background | --diagnostics | --smc-diagnostics]\n".utf8))
+                Data(ExtensionCommand.usage.utf8))
             exit(EX_USAGE)
         }
     }

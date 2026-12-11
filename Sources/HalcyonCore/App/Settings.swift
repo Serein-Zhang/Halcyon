@@ -22,6 +22,9 @@ package enum SettingsKey {
     package static let fanAnomalyEnabled = "halcyon.alerts.fanAnomaly.enabled"
     package static let lastMode = "halcyon.control.lastMode"
     package static let lastNonAutomaticMode = "halcyon.control.lastNonAutomaticMode"
+    package static let extensionsTrusted = "halcyon.extensions.trusted"
+    package static let extensionsEnabled = "halcyon.extensions.enabled"
+    package static let extensionsInPanel = "halcyon.extensions.inPanel"
 
     /// Missing means on: every module starts enabled.
     package static func moduleEnabled(_ module: AppModule) -> String {
