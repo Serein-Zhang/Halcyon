@@ -246,9 +246,9 @@ struct SweepView: View {
                 VStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
                     EmptyStateView(
                         symbol: "doc.on.doc",
-                        title: String(localized: "重复内容"),
-                        message: String(localized: "先在「空间透镜」里扫描一个位置，再查找重复内容"))
-                    Button(String(localized: "前往空间透镜")) {
+                        title: String(localized: "副本比对"),
+                        message: String(localized: "先在「磁盘图谱」里扫描一个位置，再比对其中的副本"))
+                    Button(String(localized: "前往磁盘图谱")) {
                         model.workspace = .browse
                     }
                     .buttonStyle(PrimaryButtonStyle())

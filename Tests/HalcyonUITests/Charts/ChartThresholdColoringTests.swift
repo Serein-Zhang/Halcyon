@@ -4,12 +4,21 @@ import HalcyonCore
 
 @testable import HalcyonUI
 
+private func colorsMatch(_ first: NSColor, _ second: NSColor) -> Bool {
+    guard let first = first.usingColorSpace(.sRGB), let second = second.usingColorSpace(.sRGB)
+    else { return false }
+    return abs(first.redComponent - second.redComponent) < 0.002
+        && abs(first.greenComponent - second.greenComponent) < 0.002
+        && abs(first.blueComponent - second.blueComponent) < 0.002
+}
+
 @Test func temperatureThresholdColoringInterpolatesOnlyAcrossItsConfiguredBand() {
     let coloring = ChartThresholdColoring.temperature(threshold: 75)
     let appearance = NSAppearance(named: .aqua)!
 
     #expect(coloring.threshold == 75)
     #expect(coloring.transition == 1)
+    #expect(coloring.ramp == nil)
     #expect(coloring.below == DesignTokens.Colors.accent)
     #expect(coloring.above == DesignTokens.Colors.statusAttention)
 
@@ -41,6 +50,49 @@ import HalcyonCore
     #expect(matches(coloring.resolvedColor(at: 76, appearance: darkAppearance), dark.above))
 }
 
+@Test func sensorsChartRampUsesAbsoluteCelsiusColorsBelowThreshold() {
+    let appearance = NSAppearance(named: .aqua)!
+    let coloring = SensorsPalette.chartColoring(threshold: 80, unit: .celsius)
+    let expected = SensorsPalette.temperature.nsColor(at: 50, scheme: .light)!
+
+    #expect(colorsMatch(coloring.resolvedColor(at: 50, appearance: appearance), expected))
+}
+
+@Test func sensorsChartRampConvertsFahrenheitBeforeChoosingItsColor() {
+    let appearance = NSAppearance(named: .aqua)!
+    let coloring = SensorsPalette.chartColoring(threshold: 176, unit: .fahrenheit)
+    let expected = SensorsPalette.temperature.nsColor(at: 50, scheme: .light)!
+
+    #expect(colorsMatch(coloring.resolvedColor(at: 122, appearance: appearance), expected))
+}
+
+@Test func sensorsChartRampTurnsAlertAfterCrossingItsThresholdBand() {
+    let appearance = NSAppearance(named: .aqua)!
+    let coloring = SensorsPalette.chartColoring(threshold: 75, unit: .celsius)
+    var expected = NSColor(SensorsPalette.alert)
+    appearance.performAsCurrentDrawingAppearance {
+        expected = expected.usingColorSpace(.sRGB) ?? expected
+    }
+
+    #expect(colorsMatch(coloring.resolvedColor(at: 76, appearance: appearance), expected))
+}
+
+@Test func sensorsChartRampUsesTertiaryBelowColorForNonFiniteValues() {
+    let appearance = NSAppearance(named: .aqua)!
+    let coloring = SensorsPalette.chartColoring(threshold: 75, unit: .celsius)
+    let expected = coloring.resolvedColors(appearance: appearance).below
+
+    #expect(colorsMatch(coloring.resolvedColor(at: .nan, appearance: appearance), expected))
+    #expect(colorsMatch(coloring.resolvedColor(at: .infinity, appearance: appearance), expected))
+}
+
+@Test func sensorsChartColoringIsEqualForRepeatedInputs() {
+    let first = SensorsPalette.chartColoring(threshold: 75, unit: .fahrenheit)
+    let second = SensorsPalette.chartColoring(threshold: 75, unit: .fahrenheit)
+
+    #expect(first == second)
+}
+
 @Test func liveChartFitStartsAtFirstInWindowSampleWhenPrerollExists() {
     let end = Date(timeIntervalSince1970: 1_800_000_000)
     let start = end.addingTimeInterval(-60)
@@ -59,4 +111,14 @@ import HalcyonCore
     let fittedStart = rendered.firstSample(in: window)
     #expect(fittedStart == firstInWindow)
     #expect(ChartTimeDomain.fitted(window, firstSample: fittedStart, enabled: true) == firstInWindow...end)
+}
+@Test func sensorsChartRampBlendsTheSameTemperatureIdenticallyInEitherUnit() {
+    let appearance = NSAppearance(named: .darkAqua)!
+    let celsius = SensorsPalette.chartColoring(threshold: 75, unit: .celsius)
+    let fahrenheit = SensorsPalette.chartColoring(threshold: 167, unit: .fahrenheit)
+
+    // 74.5 °C sits inside the 1 °C blend band; 166.1 °F is the same physical temperature.
+    #expect(colorsMatch(
+        celsius.resolvedColor(at: 74.5, appearance: appearance),
+        fahrenheit.resolvedColor(at: 166.1, appearance: appearance)))
 }

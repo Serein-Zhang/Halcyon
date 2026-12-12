@@ -1,6 +1,6 @@
 import Foundation
 
-// 垃圾清理（拂尘「垃圾清理」工作区）的共享契约。
+// 缓存与残留（拂尘「缓存与残留」工作区）的共享契约。
 // 规则表见 `SweepJunkCatalog.swift`，扫描编排见 `SweepJunkScanner.swift`，
 // 勾选状态见 `SweepJunkPlan.swift`。本文件只放类型，不做任何文件系统操作。
 

@@ -35,6 +35,7 @@ package struct LiveChart: View {
     let scale: LiveChartScale
     let threshold: Double?
     let thresholdLabel: String
+    let thresholdColor: Color
     let height: CGFloat
     let startLabel: String?
     let fitsDataSpan: Bool
@@ -57,7 +58,8 @@ package struct LiveChart: View {
         scale: LiveChartScale = .automatic(minimumSpan: 1), threshold: Double? = nil,
         height: CGFloat = 200, startLabel: String? = nil,
         fitsDataSpan: Bool = false, showsTitle: Bool = true,
-        thresholdLabel: String = String(localized: "阈值")
+        thresholdLabel: String = String(localized: "阈值"),
+        thresholdColor: Color = DesignTokens.Colors.statusAttention
     ) {
         precondition(series.count <= 3, "LiveChart supports at most three data series")
         self.title = title
@@ -68,6 +70,7 @@ package struct LiveChart: View {
         self.scale = scale
         self.threshold = threshold.flatMap { $0.isFinite ? $0 : nil }
         self.thresholdLabel = thresholdLabel
+        self.thresholdColor = thresholdColor
         self.height = height
         self.startLabel = startLabel
         self.fitsDataSpan = fitsDataSpan
@@ -164,7 +167,7 @@ package struct LiveChart: View {
                     path.move(to: .zero)
                     path.addLine(to: CGPoint(x: 14, y: 0))
                 }
-                .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
+                .stroke(thresholdColor.opacity(0.5),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 .frame(width: 14, height: 2).accessibilityHidden(true)
                 Text(verbatim: thresholdLabel).foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -199,7 +202,7 @@ package struct LiveChart: View {
                                 path.move(to: CGPoint(x: 0, y: y))
                                 path.addLine(to: CGPoint(x: plot.width, y: y))
                             }
-                            .stroke(DesignTokens.Colors.statusAttention.opacity(0.5),
+                            .stroke(thresholdColor.opacity(0.5),
                                     style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                         }
                         ChartPlaybackSurface(

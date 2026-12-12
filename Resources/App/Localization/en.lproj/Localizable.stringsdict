@@ -144,5 +144,7 @@
     <dict><key>NSStringLocalizedFormatKey</key><string>This batch reached its limit. %1$#@pending@ still selected in the current results; choose Move to Trash again for the next batch.</string><key>pending</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%1$lld item is</string><key>other</key><string>%1$lld items are</string></dict></dict>
     <key>其中 %lld 项暂不可清理或只读，不会被勾选或处理</key>
     <dict><key>NSStringLocalizedFormatKey</key><string>Temporarily unavailable or read-only: %1$#@items@. Excluded from selection and cleanup.</string><key>items</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%1$lld item</string><key>other</key><string>%1$lld items</string></dict></dict>
+    <key>已检查 %lld 个位置，共 %lld 个</key>
+    <dict><key>NSStringLocalizedFormatKey</key><string>Checked %1$lld of %2$#@locations@</string><key>locations</key><dict><key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string><key>NSStringFormatValueTypeKey</key><string>lld</string><key>one</key><string>%2$lld location</string><key>other</key><string>%2$lld locations</string></dict></dict>
 </dict>
 </plist>

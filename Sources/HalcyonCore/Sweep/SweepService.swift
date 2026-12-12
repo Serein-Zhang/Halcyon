@@ -17,9 +17,9 @@ package protocol SweepService: AnyObject, Sendable {
     func prepareDirectDeletion(_ selection: SweepSelection) async throws -> SweepConfirmation
     func clean(_ selection: SweepSelection, using method: SweepCleanupMethod) throws -> SweepBatch
     func undo(_ receipt: SweepUndoReceipt) throws -> SweepBatch
-    /// 按已知位置扫描垃圾。不依赖也不替换「浏览」的扫描结果；结果的 `id` 交给
+    /// 按已知位置扫描垃圾。不依赖也不替换「磁盘图谱」的扫描结果；结果的 `id` 交给
     /// `prepareSelection(scanID:paths:)`，之后照常 `clean(_:using: .trash)` 与 `undo(_:)`。
-    /// 垃圾清理只移入废纸篓：对它的选择调用直接删除会被拒绝。
+    /// 缓存与残留只移入废纸篓：对它的选择调用直接删除会被拒绝。
     func scanJunk() -> AsyncThrowingStream<SweepJunkScanEvent, Error>
 }
 
@@ -172,7 +172,7 @@ private struct SweepServiceState {
     var operationID: UUID?
     var confirmation: SweepConfirmationState?
     var undoRecords: [UUID: SweepUndoRecordSet] = [:]
-    /// 垃圾清理的扫描与「浏览」互相独立：它的清理凭据只放在这里，不进入 `registry`，
+    /// 缓存与残留的扫描与「磁盘图谱」互相独立：它的清理凭据只放在这里，不进入 `registry`，
     /// 新的垃圾扫描只替换这里。
     var junkScanID: UUID?
     var isJunkScanning = false
@@ -860,12 +860,12 @@ package final class LiveSweepService: SweepService, @unchecked Sendable {
         return candidates
     }
 
-    /// 「浏览」的选择要核对分支刷新的版本；垃圾清理的凭据不会被刷新，版本恒为 0。
+    /// 「磁盘图谱」的选择要核对分支刷新的版本；缓存与残留的凭据不会被刷新，版本恒为 0。
     private static func registryRevision(scanID: UUID, state current: SweepServiceState) -> UInt64 {
         current.scanID == scanID ? current.registry?.revision ?? 0 : 0
     }
 
-    /// 只有「浏览」的文件夹扫描需要安全作用域；垃圾清理的位置都在用户主目录的已知位置里。
+    /// 只有「磁盘图谱」的文件夹扫描需要安全作用域；缓存与残留的位置都在用户主目录的已知位置里。
     private static func scope(for scanID: UUID, state current: SweepServiceState) -> SweepScope? {
         current.scanID == scanID ? current.scope : nil
     }

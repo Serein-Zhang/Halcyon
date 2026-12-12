@@ -95,6 +95,7 @@ struct SweepMapTooltip: View {
                     .mask(alignment: .top) { Rectangle().frame(height: 1) }
             }
         }
+        .compositingGroup()
         .shadow(
             color: reduceTransparency ? .clear : DesignTokens.Colors.floatingShadow,
             radius: reduceTransparency ? 0 : 8,

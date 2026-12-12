@@ -52,6 +52,157 @@ struct SweepWorkspaceSnapshotTests {
         }
     }
 
+    @Test
+    @MainActor
+    func cachedDateFollowsDisplayLanguageAcrossRegionalFormats() throws {
+        let chinese = try Self.dateLocalizationBundle(for: .chinese)
+        let english = try Self.dateLocalizationBundle(for: .english)
+        let previousDate = try #require(Calendar.current.date(byAdding: .day, value: -45, to: Date()))
+        let today = Date()
+        let passes: [(bundle: Bundle, formatting: Locale, expected: Locale, sentence: String, other: String)] = [
+            (chinese, Locale(identifier: "en_US"), Locale(identifier: "zh-Hans_US"),
+             "上次扫描结果", "Showing the previous scan"),
+            (english, Locale(identifier: "zh_Hans_CN"), Locale(identifier: "en_CN"),
+             "Showing the previous scan", "上次扫描结果"),
+            (chinese, Locale(identifier: "en_US"), Locale(identifier: "zh-Hans_US"),
+             "上次扫描结果", "Showing the previous scan"),
+            (english, Locale(identifier: "zh_Hans_CN"), Locale(identifier: "en_CN"),
+             "Showing the previous scan", "上次扫描结果"),
+        ]
+        for pass in passes {
+            let panel = SweepScanProgressPanel(
+                items: nil, allocated: nil, logical: nil, startedAt: nil, currentPath: nil,
+                stage: .deep, focusedDirectory: nil, cachedAt: previousDate,
+                dateLocalizationBundle: pass.bundle)
+            let oldFormat = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: pass.expected)
+            let timeFormat = Date.FormatStyle(date: .omitted, time: .shortened, locale: pass.expected)
+            let oldNote = panel.cachedNote(previousDate, formattingLocale: pass.formatting)
+            let todayNote = panel.cachedNote(today, formattingLocale: pass.formatting)
+
+            #expect(oldNote.contains(previousDate.formatted(oldFormat)))
+            #expect(oldNote.contains(pass.sentence))
+            #expect(!oldNote.contains(pass.other))
+            #expect(todayNote.contains(today.formatted(timeFormat)))
+            #expect(!todayNote.contains(today.formatted(oldFormat)))
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_SCAN_SNAPSHOT_DIR"] != nil))
+    @MainActor
+    func renderScanVisualSnapshots() async throws {
+        try await SweepSnapshotRenderIsolation.withLock {
+            let directory = URL(
+                fileURLWithPath: try #require(
+                    ProcessInfo.processInfo.environment["HALCYON_SWEEP_SCAN_SNAPSHOT_DIR"]),
+                isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            _ = NSApplication.shared
+
+            let language = try SnapshotLanguage.requested()
+            let dateLocalizationBundle = try Self.dateLocalizationBundle(for: language)
+            let formattingLocale = Locale(identifier: language.rawValue)
+            let startedAt = Date().addingTimeInterval(-83)
+            let cachedAt = Date(timeIntervalSince1970: 1_796_000_000)
+            let shallow = SweepScanProgressPanel(
+                items: 12_480,
+                allocated: 18_400_000_000,
+                logical: 19_100_000_000,
+                startedAt: startedAt,
+                currentPath: "/Users/test/Library/Caches/com.apple.Safari/WebKit",
+                stage: .shallow,
+                focusedDirectory: nil,
+                cachedAt: nil,
+                dateLocalizationBundle: dateLocalizationBundle)
+            let samples: [(name: String, panel: SweepScanProgressPanel)] = [
+                ("disk-shallow-active", shallow),
+                ("disk-deep-focus", SweepScanProgressPanel(
+                    items: 12_480,
+                    allocated: 18_400_000_000,
+                    logical: 19_100_000_000,
+                    startedAt: startedAt,
+                    currentPath: "/Users/test/Developer/Halcyon/Sources",
+                    stage: .deep,
+                    focusedDirectory: URL(fileURLWithPath: "/Users/test/Developer", isDirectory: true),
+                    cachedAt: cachedAt,
+                    dateLocalizationBundle: dateLocalizationBundle)),
+                ("disk-still", SweepScanProgressPanel(
+                    items: 12_480,
+                    allocated: 18_400_000_000,
+                    logical: 19_100_000_000,
+                    startedAt: startedAt,
+                    currentPath: "/Users/test/Library/Caches/com.apple.Safari/WebKit",
+                    stage: .shallow,
+                    focusedDirectory: nil,
+                    cachedAt: nil,
+                    dateLocalizationBundle: dateLocalizationBundle,
+                    motion: .still)),
+                ("disk-empty", SweepScanProgressPanel(
+                    items: nil,
+                    allocated: nil,
+                    logical: nil,
+                    startedAt: nil,
+                    currentPath: nil,
+                    stage: .shallow,
+                    focusedDirectory: nil,
+                    cachedAt: nil,
+                    dateLocalizationBundle: dateLocalizationBundle)),
+            ]
+            let widths: [(name: String, width: CGFloat)] = [
+                ("wide", 900), ("narrow", 480),
+            ]
+            let appearances: [(name: String, appearance: NSAppearance.Name, colorScheme: ColorScheme)] = [
+                ("light", .aqua, .light), ("dark", .darkAqua, .dark),
+            ]
+
+            try language.rendering {
+                for sample in samples {
+                    for width in widths {
+                        for appearance in appearances {
+                            let filename =
+                                "scan-\(sample.name)-\(width.name)-\(appearance.name).png"
+                            try Self.renderScanPanel(
+                                sample.panel,
+                                width: width.width,
+                                appearance: appearance.appearance,
+                                colorScheme: appearance.colorScheme,
+                                formattingLocale: formattingLocale,
+                                to: directory.appendingPathComponent(filename))
+                        }
+                    }
+                }
+            }
+
+            let junkService = FakeSweepService()
+            let junk = SweepJunkModel(fullDiskAccessProbe: { true })
+            defer { junk.cancelScan() }
+            let progress = SweepJunkProgress(
+                completedLocations: 2, totalLocations: 7, foundBytes: 186_000_000)
+            junkService.junkScanStream = AsyncThrowingStream { continuation in
+                continuation.yield(.progress(progress))
+            }
+            junk.startScan(using: junkService)
+            await waitForJunkPhase(junk, .scanning(progress))
+
+            try language.rendering {
+                let view = AnyView(SweepJunkWorkspace(
+                    junk: junk,
+                    service: junkService,
+                    dateLocalizationBundle: dateLocalizationBundle)
+                    .environment(\.locale, formattingLocale))
+                for appearance in appearances {
+                    let url = directory.appendingPathComponent("scan-junk-\(appearance.name).png")
+                    try Self.render(
+                        view,
+                        appearance: appearance.appearance,
+                        colorScheme: appearance.colorScheme,
+                        service: junkService,
+                        to: url)
+                    #expect(FileManager.default.fileExists(atPath: url.path))
+                }
+            }
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_SWEEP_DUPLICATES_BATCH_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderBatchedDuplicateSnapshots() async throws {
@@ -472,6 +623,41 @@ struct SweepWorkspaceSnapshotTests {
             id: .item(URL(fileURLWithPath: path, isDirectory: true)), name: name, kind: .folder,
             usage: SweepUsage(allocated: allocated, logical: allocated), isComplete: true,
             itemCount: itemCount, children: children, owner: nil, category: .other, safety: safety)
+    }
+
+    @MainActor
+    private static func renderScanPanel(
+        _ panel: SweepScanProgressPanel, width: CGFloat,
+        appearance: NSAppearance.Name, colorScheme: ColorScheme, formattingLocale: Locale, to url: URL
+    ) throws {
+        let target = NSSize(width: width, height: 600)
+        let rootView = AnyView(
+            panel
+                .padding(24)
+                .frame(width: width)
+                .frame(width: target.width, height: target.height, alignment: .topLeading)
+                .background(DesignTokens.Colors.canvas)
+                .environment(\.colorScheme, colorScheme)
+                .environment(\.locale, formattingLocale)
+                .environment(\._colorSchemeContrast, .standard))
+        let (hosting, window) = Self.makeHostingWindow(
+            rootView: rootView, appearance: appearance, target: target)
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        Self.prepareHostingLayout(hosting)
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(target.width * 2),
+                pixelsHigh: Int(target.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                bitsPerPixel: 0))
+        bitmap.size = target
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        let data = try #require(bitmap.representation(using: .png, properties: [:]))
+        try data.write(to: url)
+        #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
     @MainActor

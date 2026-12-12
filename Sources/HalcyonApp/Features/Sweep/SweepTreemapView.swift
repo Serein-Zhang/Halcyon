@@ -648,8 +648,13 @@ struct SweepTreemapView: View {
                         selectionState: selectionState(for: target.node),
                         explanation: explanationPointer == pointer ? explanation : nil,
                         isPreview: target.isPreview)
-                        .id(target.node.id)
-                        .transition(reduceMotion ? .identity : .opacity)
+                        .transaction { $0.animation = nil }
+                        .transition(
+                            .asymmetric(
+                                insertion: reduceMotion
+                                    ? .identity
+                                    : AnyTransition.opacity.animation(.easeOut(duration: 0.08)),
+                                removal: .identity))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

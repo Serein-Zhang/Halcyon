@@ -92,7 +92,7 @@ final class SweepViewModel: ObservableObject {
     private let fullDiskAccessProbe: @MainActor () -> Bool
 
     let groupingCache = SweepGroupingCache()
-    /// 垃圾清理与重复内容的状态；类型与实现见 `SweepWorkspaces.swift`。
+    /// 缓存与残留、副本比对的状态；类型与实现见 `SweepWorkspaces.swift`。
     private(set) var features = SweepFeaturesModel()
     /// 始终显示的工作区；切换工作区时各自状态保留在模型里。
     @Published var workspace: SweepWorkspace = .junk {

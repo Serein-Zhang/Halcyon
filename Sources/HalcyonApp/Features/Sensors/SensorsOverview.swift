@@ -24,7 +24,8 @@ struct TemperatureOverview: View {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 HStack(alignment: .center, spacing: DesignTokens.Spacing.x6) {
                     VStack(spacing: 4) {
-                        TemperatureGauge(celsius: celsius, unit: unit)
+                        TemperatureGauge(
+                            celsius: celsius, unit: unit, scale: SensorsPalette.temperature)
                             .frame(width: 146, height: 146)
                             .accessibilityLabel("主温度")
                             .accessibilityValue(
@@ -117,13 +118,22 @@ struct TemperatureOverview: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), alignment: .leading)], spacing: 8) {
                     ForEach(snapshot.fanList) { fan in
                         let rpm = fan.rpm.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-                        DesignReadout(
-                            label: String(localized: "风扇 \(fan.id + 1)"),
-                            value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm,
-                            unit: "RPM", size: 24)
-                            .accessibilityLabel(String(localized: "风扇 \(fan.id + 1)"))
-                            .accessibilityValue(
-                                rpm.map { DisplayFormat.rpm($0) } ?? String(localized: "不可用"))
+                        HStack(alignment: .top, spacing: 6) {
+                            FanGlyph(
+                                rpm: rpm,
+                                tint: rpm == nil
+                                    ? DesignTokens.Colors.textTertiary : SensorsPalette.fan)
+                                .scaleEffect(0.78, anchor: .topLeading)
+                                .frame(width: 14, height: 14, alignment: .topLeading)
+                                .accessibilityHidden(true)
+                            DesignReadout(
+                                label: String(localized: "风扇 \(fan.id + 1)"),
+                                value: rpm.map { DisplayFormat.rpmValue($0) }, numericValue: rpm,
+                                unit: "RPM", size: 24)
+                                .accessibilityLabel(String(localized: "风扇 \(fan.id + 1)"))
+                                .accessibilityValue(
+                                    rpm.map { DisplayFormat.rpm($0) } ?? String(localized: "不可用"))
+                        }
                     }
                 }
             } else {
@@ -156,8 +166,7 @@ struct TemperatureOverview: View {
         }
         let average = count == 0 ? nil : sum / Double(count)
         return SensorTemperatureReadout(
-            celsius: average, unit: unit, label: String(localized: "芯片平均"), size: 24,
-            color: DesignTokens.Colors.textPrimary)
+            celsius: average, unit: unit, label: String(localized: "芯片平均"), size: 24)
             .help(String(localized: "最热 \(hottest?.name ?? DisplayFormat.unavailable)"))
     }
 }
@@ -212,12 +221,10 @@ struct ThermalHistoryCard: View {
                 ) {
                     SensorTemperatureReadout(
                         celsius: statistics?.minimum, unit: unit,
-                        label: String(localized: "启动以来最低"), size: 18,
-                        color: DesignTokens.Colors.textPrimary)
+                        label: String(localized: "启动以来最低"), size: 18)
                     SensorTemperatureReadout(
                         celsius: statistics?.maximum, unit: unit,
-                        label: String(localized: "启动以来最高"), size: 18,
-                        color: DesignTokens.Colors.textPrimary)
+                        label: String(localized: "启动以来最高"), size: 18)
                     trendReadout(in: history)
                 }
                 HairlineDivider()
@@ -225,16 +232,16 @@ struct ThermalHistoryCard: View {
                     title: String(localized: "主温度历史"),
                     series: [.init(
                         id: "temperature", name: source.title,
-                        color: current.flatMap {
-                            TemperatureRamp.color(at: $0, scheme: colorScheme)
-                        } ?? DesignTokens.Colors.textTertiary,
-                        points: points, coloring: .temperature(threshold: threshold))],
+                        color: SensorsPalette.color(at: current, scheme: colorScheme)
+                            ?? DesignTokens.Colors.textTertiary,
+                        points: points,
+                        coloring: SensorsPalette.chartColoring(threshold: threshold, unit: unit))],
                     domain: window.domain,
                     format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
                     axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
                     scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
                     threshold: threshold, height: 120,
-                    startLabel: window.startLabel)
+                    startLabel: window.startLabel, thresholdColor: SensorsPalette.alert)
                     .id(source)
             } footer: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {

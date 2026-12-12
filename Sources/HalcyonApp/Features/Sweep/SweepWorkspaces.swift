@@ -4,8 +4,8 @@ import HalcyonPlatform
 import SwiftUI
 
 /// 拂尘工作区。切换控件的样式与位置由 `SweepView` 决定；
-/// 「垃圾清理」由 `SweepJunkWorkspace` 负责，「空间透镜」由 `SweepExplorer` 负责，
-/// 「重复内容」由 `SweepDuplicatesWorkspace` 负责，「性能加速」由 `SweepBoostWorkspace` 负责。
+/// 「缓存与残留」由 `SweepJunkWorkspace` 负责，「磁盘图谱」由 `SweepExplorer` 负责，
+/// 「副本比对」由 `SweepDuplicatesWorkspace` 负责，「应用负载」由 `SweepBoostWorkspace` 负责。
 /// 原始值写入偏好设置，`browse` 沿用旧名以保留用户上次停留的工作区。
 enum SweepWorkspace: String, CaseIterable, Hashable {
     case junk, browse, duplicates, boost
@@ -34,19 +34,19 @@ struct SweepWorkspaceOutcome: Equatable {
     var trashAccessDeniedLocations: [URL] = []
 }
 
-/// 垃圾清理、重复内容与性能加速的状态，挂在 `SweepViewModel.features` 上，切换工作区时不丢失。
+/// 缓存与残留、副本比对与应用负载的状态，挂在 `SweepViewModel.features` 上，切换工作区时不丢失。
 @MainActor
 final class SweepFeaturesModel: ObservableObject {
-    // MARK: 垃圾清理
+    // MARK: 缓存与残留
 
     let junk = SweepJunkModel()
 
-    // MARK: 性能加速
+    // MARK: 应用负载
 
-    /// 只在用户打开或刷新「性能加速」时测量，离开时停止，不在后台持续采样。
+    /// 只在用户打开或刷新「应用负载」时测量，离开时停止，不在后台持续采样。
     let boost = SweepBoostModel()
 
-    // MARK: 重复内容
+    // MARK: 副本比对
 
     enum DuplicatePhase: Equatable {
         case idle
@@ -61,7 +61,7 @@ final class SweepFeaturesModel: ObservableObject {
     @Published var duplicateOptions = SweepDuplicateOptions()
     @Published var duplicateReport: SweepDuplicateReport?
     @Published var duplicateSelection: SweepDuplicateSelection?
-    /// `duplicateReport` 所属的扫描结果；新的扫描结果会清空重复内容状态。
+    /// `duplicateReport` 所属的扫描结果；新的扫描结果会清空副本比对状态。
     @Published var duplicateResultID: UUID?
     @Published var duplicateOutcome: SweepWorkspaceOutcome?
     var duplicateTask: Task<Void, Never>?
@@ -80,7 +80,7 @@ extension SweepFeaturesModel {
     static var batchLimit: Int { SweepViewModel.selectionLimit }
 
     /// 把 `nodes` 作为一次独立批次移入废纸篓，走拂尘已有的清理流程（同样的安全复核、
-    /// 撤销记录与已移除标记）。用户在「空间透镜」里已放进清理篮的项目先暂存、批次结束后放回，
+    /// 撤销记录与已移除标记）。用户在「磁盘图谱」里已放进清理篮的项目先暂存、批次结束后放回，
     /// 不会被一起清理。超出 `batchLimit` 的部分不进入本次批次，计入 `skippedCount`。
     func moveToTrash(
         _ nodes: [SweepNode], model: SweepViewModel, service: any SweepService

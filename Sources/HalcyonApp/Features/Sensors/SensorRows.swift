@@ -112,7 +112,7 @@ struct SensorRow: View {
         let reading = DisplayFormat.temperature(sensor.celsius, unit: window.unit)
         let unit = window.unit
         let raw = sensor.group == .smcRaw
-        let color = TemperatureRamp.color(at: sensor.celsius, scheme: colorScheme)
+        let color = SensorsPalette.color(at: sensor.celsius, scheme: colorScheme)
             ?? DesignTokens.Colors.textTertiary
         let low = DisplayFormat.temperatureValue(statistics?.minimum, unit: unit)
         let high = DisplayFormat.temperatureValue(statistics?.maximum, unit: unit)
@@ -157,8 +157,11 @@ struct SensorRow: View {
                     Sparkline(
                         points: points, domain: domain, tint: color,
                         minimumSpan: 3, lineWidth: 1.75,
-                        coloring: .temperature(threshold: sensorPreferences.sensorThresholds[sensor.id]
-                            ?? TemperatureChartThreshold.celsius))
+                        coloring: SensorsPalette.chartColoring(
+                            threshold: sensorPreferences.sensorThresholds[sensor.id]
+                                ?? TemperatureChartThreshold.celsius,
+                            unit: .celsius
+                        ))
                         .frame(width: window.compact ? 56 : 100, height: 32)
                         .accessibilityHidden(true)
                     SensorTemperatureReadout(celsius: sensor.celsius, unit: unit, size: 24)

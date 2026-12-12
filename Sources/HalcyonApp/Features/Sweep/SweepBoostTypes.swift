@@ -1,7 +1,7 @@
 import Foundation
 import HalcyonPlatform
 
-// 「性能加速」工作区的数据契约。测量与筛选见 `SweepBoostCatalog.swift`，
+// 「应用负载」工作区的数据契约。测量与筛选见 `SweepBoostCatalog.swift`，
 // 退出请求与结果分类见 `SweepBoostQuitter.swift`，状态见 `SweepBoostModel.swift`，
 // 界面见 `SweepBoostWorkspace.swift`。
 

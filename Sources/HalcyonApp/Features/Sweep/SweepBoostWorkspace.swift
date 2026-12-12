@@ -48,7 +48,7 @@ private struct SweepBoostOverviewCard: View {
                 Text(
                     String(
                         localized:
-                            "按实际占用列出可以退出的应用。清晏只请求应用正常退出，不会强制结束。"))
+                            "查看各应用当前的 CPU 和内存占用。你可以选择应用并请求正常退出；清晏不会强制结束应用。"))
                     .font(DesignTokens.TypeSize.bodyFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

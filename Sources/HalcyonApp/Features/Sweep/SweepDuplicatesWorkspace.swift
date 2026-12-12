@@ -63,7 +63,7 @@ private struct SweepDuplicatesWorkspaceContent: View {
 
     private var idleCard: some View {
         DesignCard {
-            CardHeaderRow(String(localized: "重复内容检测"), symbol: "doc.on.doc")
+            CardHeaderRow(String(localized: "副本比对"), symbol: "doc.on.doc")
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
@@ -113,90 +113,97 @@ private struct SweepDuplicatesWorkspaceContent: View {
     }
 
     private func scanningCard(_ progress: SweepDuplicateProgress) -> some View {
-        let stageTitle = stageTitle(for: progress.stage)
+        var hasher = Hasher()
+        hasher.combine(progress.currentPath)
+        hasher.combine(progress.filesExamined)
+        let pulseSeed = hasher.finalize()
+        let stageIndex: Int
+        switch progress.stage {
+        case .enumerating: stageIndex = 0
+        case .sampling: stageIndex = 1
+        case .hashing: stageIndex = 2
+        }
+
+        var readouts = [
+            SweepScanReadout(
+                id: "examined",
+                title: String(localized: "已检查文件"),
+                value: SweepFormat.count(progress.filesExamined)),
+            SweepScanReadout(
+                id: "candidates",
+                title: String(localized: "候选文件"),
+                value: SweepFormat.count(progress.candidateFiles)),
+        ]
+        if progress.stage != .enumerating, progress.bytesToHash > 0 {
+            readouts.append(
+                SweepScanReadout(
+                    id: "bytesRead",
+                    title: String(localized: "本阶段已读取"),
+                    value:
+                        "\(SweepFormat.bytes(progress.bytesHashed)) / \(SweepFormat.bytes(progress.bytesToHash))"))
+        }
+
         return DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "正在查找重复内容"), symbol: "doc.on.doc")
+            CardHeaderRow(String(localized: "正在比对副本"), symbol: "doc.on.doc") {
+                Button(String(localized: "停止")) {
+                    features.cancelDuplicateScan()
+                }
+                .buttonStyle(QuietButtonStyle())
+            }
         } content: {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                HStack(spacing: DesignTokens.Spacing.x2) {
-                    if progress.fraction == nil {
-                        BusyIndicator(size: 13, label: stageTitle)
-                    }
-                    Text(stageTitle)
-                        .font(DesignTokens.TypeSize.bodyFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Spacer(minLength: DesignTokens.Spacing.x2)
-                    Button(String(localized: "停止")) {
-                        features.cancelDuplicateScan()
-                    }
-                    .buttonStyle(QuietButtonStyle())
-                }
+            SweepScanDeck(
+                activity: SweepScanActivity(
+                    phase: progress.stage == .enumerating ? .structure : .compare,
+                    fraction: progress.fraction,
+                    pulseSeed: pulseSeed)
+            ) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                    SweepScanStageTrack(
+                        steps: [
+                            stageTitle(for: .enumerating),
+                            stageTitle(for: .sampling),
+                            stageTitle(for: .hashing),
+                        ],
+                        current: stageIndex)
 
-                if let scanRoot = result.root.url {
-                    Text(
-                        String(
-                            localized:
-                                "扫描范围：\(SweepFormat.displayPath(scanRoot)) · 最小文件大小：\(SweepFormat.bytes(features.duplicateOptions.minimumSize))"
+                    if let scanRoot = result.root.url {
+                        Text(
+                            String(
+                                localized:
+                                    "扫描范围：\(SweepFormat.displayPath(scanRoot)) · 最小文件大小：\(SweepFormat.bytes(features.duplicateOptions.minimumSize))"
+                            )
                         )
-                    )
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(scanRoot.path)
-                }
-                if let fraction = progress.fraction {
-                    LoadIntensityBar(
-                        fraction: fraction, tint: DesignTokens.Colors.accentFill, height: 4
-                    )
-                    .accessibilityElement()
-                    .accessibilityLabel(Text(stageTitle))
-                    .accessibilityValue(
-                        Text(String(localized: "已完成百分之 \(Int((fraction * 100).rounded()))")))
-                }
-                if progress.stage != .enumerating, progress.bytesToHash > 0 {
-                    Text(
-                        String(
-                            localized:
-                                "当前阶段 \(SweepFormat.bytes(progress.bytesHashed)) / \(SweepFormat.bytes(progress.bytesToHash))"
-                        )
-                    )
-                    .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-
-                HStack(spacing: DesignTokens.Spacing.x4) {
-                    progressMetric(
-                        title: String(localized: "已检查文件"),
-                        value: SweepFormat.count(progress.filesExamined))
-                    progressMetric(
-                        title: String(localized: "候选文件"),
-                        value: SweepFormat.count(progress.candidateFiles))
-                    Spacer(minLength: 0)
-                }
-
-                if let currentPath = progress.currentPath {
-                    Text(SweepFormat.displayPath(URL(fileURLWithPath: currentPath)))
                         .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .textSelection(.enabled)
+                        .help(scanRoot.path)
+                    }
+
+                    SweepScanReadoutStrip(readouts)
+
+                    if progress.stage != .enumerating, let fraction = progress.fraction {
+                        LoadIntensityBar(
+                            fraction: fraction, tint: DesignTokens.Colors.accentFill, height: 4
+                        )
+                        .accessibilityElement()
+                        .accessibilityLabel(Text(stageTitle(for: progress.stage)))
+                        .accessibilityValue(
+                            Text(
+                                String(
+                                    localized:
+                                        "已完成百分之 \(Int((fraction * 100).rounded()))")))
+                    }
+
+                    if let currentPath = progress.currentPath {
+                        SweepScanPathLine(
+                            label: String(localized: "正在读取"),
+                            path: SweepFormat.displayPath(URL(fileURLWithPath: currentPath)))
+                    }
                 }
             }
         }
-    }
-
-    private func progressMetric(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-            Text(title)
-                .font(DesignTokens.TypeSize.metadataFont)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-            Text(value)
-                .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-        }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private func finishedContent(_ report: SweepDuplicateReport) -> some View {
@@ -506,7 +513,7 @@ private struct SweepDuplicatesWorkspaceContent: View {
     private func outcomeCard(_ outcome: SweepWorkspaceOutcome) -> some View {
         let canUndo = features.canUndo(outcome, model: model)
         return DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "重复内容清理结果"), symbol: "checkmark.circle")
+            CardHeaderRow(String(localized: "副本清理结果"), symbol: "checkmark.circle")
         } content: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 Text(
@@ -573,9 +580,9 @@ private struct SweepDuplicatesWorkspaceContent: View {
 
     private func stageTitle(for stage: SweepDuplicateStage) -> String {
         switch stage {
-        case .enumerating: String(localized: "阶段 1/3 · 收集文件")
-        case .sampling: String(localized: "阶段 2/3 · 比较片段")
-        case .hashing: String(localized: "阶段 3/3 · 校验内容")
+        case .enumerating: String(localized: "收集文件")
+        case .sampling: String(localized: "比较片段")
+        case .hashing: String(localized: "校验内容")
         }
     }
 }

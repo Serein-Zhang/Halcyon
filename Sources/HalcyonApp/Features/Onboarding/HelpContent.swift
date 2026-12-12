@@ -9,7 +9,7 @@ enum HelpSection: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .basics: String(localized: "入门")
+        case .basics: String(localized: "状态与读数")
         case .modules: String(localized: "模块")
         case .questions: String(localized: "常见问题")
         case .shortcuts: String(localized: "快捷键")
@@ -19,13 +19,80 @@ enum HelpSection: String, CaseIterable, Identifiable, Sendable {
 
     var symbol: String {
         switch self {
-        case .basics: "book.closed"
+        case .basics: "gauge.with.dots.needle.33percent"
         case .modules: "square.grid.2x2"
         case .questions: "questionmark.bubble"
         case .shortcuts: "command"
         case .contact: "paperplane"
         }
     }
+}
+
+/// A page of the help reading area: the start page, then one per section.
+enum HelpTopic: String, CaseIterable, Identifiable, Sendable {
+    case start, basics, modules, questions, shortcuts, contact
+
+    var id: Self { self }
+
+    init(_ section: HelpSection) {
+        switch section {
+        case .basics: self = .basics
+        case .modules: self = .modules
+        case .questions: self = .questions
+        case .shortcuts: self = .shortcuts
+        case .contact: self = .contact
+        }
+    }
+
+    var section: HelpSection? {
+        switch self {
+        case .start: nil
+        case .basics: .basics
+        case .modules: .modules
+        case .questions: .questions
+        case .shortcuts: .shortcuts
+        case .contact: .contact
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .start: String(localized: "开始")
+        case .basics, .modules, .questions, .shortcuts, .contact: section!.title
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .start: "flag"
+        case .basics, .modules, .questions, .shortcuts, .contact: section!.symbol
+        }
+    }
+
+    var lead: String {
+        switch self {
+        case .start: String(localized: "第一次使用，或想快速找到常做的事，从这里开始。")
+        case .basics: String(localized: "状态词和读数从哪里来，读不到时为什么显示「—」。")
+        case .modules: String(localized: "每个页面的用途。点按打开对应页面；已关闭的模块可在设置中打开。")
+        case .questions: String(localized: "按主题分组，点按问题展开回答。")
+        case .shortcuts: String(localized: "菜单命令、页面切换与全局快捷键；全局快捷键显示你在设置中录制的组合。")
+        case .contact: String(localized: "反馈问题、获取新版本、查看源代码与隐私说明。")
+        }
+    }
+}
+
+/// A guided action from the help start page.
+struct HelpStartStep: Identifiable, Sendable {
+    enum Destination: Equatable, Sendable {
+        case page(SidebarPage)
+        case settings(SettingsCategory)
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    let actionTitle: String
+    let destination: Destination
 }
 
 /// What a state word means and which signals raise it. The thresholds restate
@@ -236,6 +303,8 @@ struct HelpResults {
     let questions: [HelpQuestion]
     let shortcuts: [HelpShortcut]
     let links: [HelpLink]
+    let featuredQuestions: [HelpQuestion]
+    let featuredShortcuts: [HelpShortcut]
 
     init(_ content: HelpContent, query: String, enabledModules: Set<AppModule>) {
         let terms = HelpSearch.terms(in: query)
@@ -244,11 +313,24 @@ struct HelpResults {
         readings = content.readings.filter { HelpSearch.matches(terms, in: $0.searchText) }
         modules = content.modules.filter { HelpSearch.matches(terms, in: $0.searchText) }
         questions = content.questions.filter { HelpSearch.matches(terms, in: $0.searchText) }
-        shortcuts = content.shortcuts.filter { shortcut in
+        let filteredShortcuts = content.shortcuts.filter { shortcut in
             let available = shortcut.page?.module.map(enabledModules.contains) ?? true
             return available && HelpSearch.matches(terms, in: shortcut.searchText)
         }
+        shortcuts = filteredShortcuts
         links = content.links.filter { HelpSearch.matches(terms, in: $0.searchText) }
+
+        if isSearching {
+            featuredQuestions = []
+            featuredShortcuts = []
+        } else {
+            featuredQuestions = content.featuredQuestionIDs.compactMap { id in
+                content.questions.first { $0.id == id }
+            }
+            featuredShortcuts = content.featuredShortcutIDs.compactMap { id in
+                filteredShortcuts.first { $0.id == id }
+            }
+        }
     }
 
     var isEmpty: Bool { HelpSection.allCases.allSatisfy { !shows($0) } }
@@ -257,6 +339,16 @@ struct HelpResults {
     var count: Int {
         statusWords.count + readings.count + modules.count + questions.count + shortcuts.count
             + links.count
+    }
+
+    func count(in section: HelpSection) -> Int {
+        switch section {
+        case .basics: statusWords.count + readings.count
+        case .modules: modules.count
+        case .questions: questions.count
+        case .shortcuts: shortcuts.count
+        case .contact: links.count
+        }
     }
 
     func shows(_ section: HelpSection) -> Bool {
@@ -281,6 +373,9 @@ struct HelpContent: Sendable {
     let links: [HelpLink]
     /// Each question keeps its number (1, 2, …) while a search hides the others.
     let questionNumbers: [String: Int]
+    let startSteps: [HelpStartStep]
+    let featuredQuestionIDs: [String]
+    let featuredShortcutIDs: [String]
 
     static let shared = HelpContent()
 
@@ -293,6 +388,34 @@ struct HelpContent: Sendable {
         links = Self.makeLinks()
         questionNumbers = Dictionary(
             uniqueKeysWithValues: questions.enumerated().map { ($1.id, $0 + 1) })
+        startSteps = [
+            HelpStartStep(
+                id: "start-status",
+                title: String(localized: "看懂状态词"),
+                detail: String(localized: "概览和菜单栏面板的顶部用一个词概括这台 Mac 的状况，并写明原因。"),
+                actionTitle: String(localized: "打开概览"),
+                destination: .page(.overview)),
+            HelpStartStep(
+                id: "start-modules",
+                title: String(localized: "选择要用的模块"),
+                detail: String(localized: "在「设置 › 模块」中打开或关闭页面；关闭的模块不显示页面，也没有页面快捷键。"),
+                actionTitle: String(localized: "模块设置"),
+                destination: .settings(.modules)),
+            HelpStartStep(
+                id: "start-hotkeys",
+                title: String(localized: "录制全局快捷键"),
+                detail: String(localized: "在「设置 › 快捷键」中为显示主窗口、菜单栏面板和风扇模式录制快捷键，在其他应用里也能用。"),
+                actionTitle: String(localized: "快捷键设置"),
+                destination: .settings(.hotkeys)),
+        ]
+        featuredQuestionIDs = [
+            "fans-helper", "fans-handback", "sweep-restore", "readings-history-export",
+            "everyday-menu-bar", "everyday-login",
+        ]
+        featuredShortcutIDs = [
+            "page-help", "page-settings", "window-sidebar", "window-theme",
+            "window-minimize-to-menu-bar", "global-showMainWindow", "global-togglePanel",
+        ]
     }
 
     /// `StatusWordCalculator.detect` and its thresholds.
@@ -366,7 +489,7 @@ struct HelpContent: Sendable {
                 summary: String(localized: "支持风扇控制的 Mac 可在「风扇模式」卡切换模式，并使用预设、温度曲线和自动规则。没有风扇的 Mac 也可使用「高温辅助」。")),
             HelpModuleGuide(
                 page: .sweep,
-                summary: String(localized: "分「垃圾清理」「空间透镜」「重复内容」「性能加速」四个工作区：清理已知位置的缓存与残留，用方格图逐层查看占用，找出重复文件，或请求正在运行的应用正常退出。清理的项目默认移入废纸篓。")),
+                summary: String(localized: "分「缓存与残留」「磁盘图谱」「副本比对」「应用负载」四个工作区：清理已知位置的缓存与残留，用方格图逐层查看占用，找出重复文件，或请求正在运行的应用正常退出。清理的项目默认移入废纸篓。")),
             HelpModuleGuide(
                 page: .dailyTools,
                 summary: String(localized: "保持唤醒、临时隐藏桌面图标和键盘清洁；也可取色、处理剪贴板、锁屏、让显示器睡眠、请求退出应用，或推出外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）。")),
@@ -496,9 +619,9 @@ struct HelpContent: Sendable {
                 id: "sweep-workspaces", topic: .sweep,
                 question: String(localized: "拂尘的四个工作区有什么区别？"),
                 answer: [
-                    String(localized: "「垃圾清理」只查看已知位置，列出缓存、日志、开发者垃圾、旧安装包等；「空间透镜」扫描启动卷或所选文件夹，用方格图逐层查看占用；「重复内容」按内容比对找出重复文件；「性能加速」列出正在运行的应用及其占用。"),
+                    String(localized: "「缓存与残留」只查看已知位置，列出缓存、日志、开发者垃圾、旧安装包等；「磁盘图谱」扫描启动卷或所选文件夹，用方格图逐层查看占用；「副本比对」按内容比对找出重复文件；「应用负载」列出正在运行的应用及其占用。"),
                     String(localized: "有筛选或搜索时，清理只处理当前筛选结果里已勾选的项目；被筛掉的勾选会保留，不会一并处理。所选项目超过单次上限时分批处理。"),
-                    String(localized: "「性能加速」在你确认后只请求所选应用正常退出，不强制结束，也不包括清晏、访达或系统目录下的应用；是否提示保存由各应用决定。退出后会核对状态，逐个显示「已退出」「仍在运行」或「无法确认」。"),
+                    String(localized: "「应用负载」在你确认后只请求所选应用正常退出，不强制结束，也不包括清晏、访达或系统目录下的应用；是否提示保存由各应用决定。退出后会核对状态，逐个显示「已退出」「仍在运行」或「无法确认」。"),
                     String(localized: "「直接删除（不可撤销）」仍须每次单独确认，不对系统保护目录或未扫描过的路径开放。"),
                 ]),
             HelpQuestion(

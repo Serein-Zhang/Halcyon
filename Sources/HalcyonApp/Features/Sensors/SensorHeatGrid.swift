@@ -66,7 +66,7 @@ struct SensorHeatCell: View {
                     .fixedSize()
                 HeatBar(
                     fraction: value.flatMap { TemperatureRamp.fraction($0) },
-                    color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) })
+                    color: SensorsPalette.color(at: value, scheme: colorScheme))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

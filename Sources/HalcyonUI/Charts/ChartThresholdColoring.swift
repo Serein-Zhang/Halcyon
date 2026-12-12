@@ -1,4 +1,5 @@
 import AppKit
+import HalcyonCore
 import SwiftUI
 
 package struct ChartThresholdColoring: Equatable {
@@ -6,12 +7,34 @@ package struct ChartThresholdColoring: Equatable {
     package var below: Color
     package var above: Color
     package var transition: Double
+    /// When set, values below the threshold take the scale's absolute-temperature color instead
+    /// of the flat `below` color. Plotted values are in `rampUnit` and converted back to °C.
+    package var ramp: TemperatureColorScale?
+    package var rampUnit: TemperatureUnit
 
     package init(threshold: Double, below: Color, above: Color, transition: Double = 1) {
         self.threshold = threshold
         self.below = below
         self.above = above
         self.transition = transition
+        ramp = nil
+        rampUnit = .celsius
+    }
+
+    /// Ramp coloring: below the threshold each value is colored by `ramp` at its own temperature;
+    /// across the threshold it blends to `above`. `below` is only the color for a value that has
+    /// no temperature (non-finite), so it is the stable unknown-reading tertiary token; keeping it
+    /// a shared static keeps two identical colorings equal for diffing and caches.
+    package init(
+        threshold: Double, ramp: TemperatureColorScale, unit: TemperatureUnit, above: Color,
+        transition: Double = 1
+    ) {
+        self.threshold = threshold
+        self.above = above
+        self.transition = transition
+        self.ramp = ramp
+        rampUnit = unit
+        below = DesignTokens.Colors.textTertiary
     }
 
     package static func temperature(threshold: Double) -> ChartThresholdColoring {
@@ -27,6 +50,12 @@ package struct ChartThresholdColoring: Equatable {
 
     func resolvedColor(at value: Double, appearance: NSAppearance) -> NSColor {
         let colors = resolvedColors(appearance: appearance)
+        if let ramp, value.isFinite {
+            let scheme: ColorScheme =
+                appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+            let lower = ramp.nsColor(at: rampUnit.celsius(fromValue: value), scheme: scheme) ?? colors.below
+            return resolvedColor(at: value, below: lower, above: colors.above)
+        }
         return resolvedColor(at: value, below: colors.below, above: colors.above)
     }
 

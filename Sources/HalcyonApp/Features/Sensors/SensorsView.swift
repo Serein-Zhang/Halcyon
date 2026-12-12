@@ -347,7 +347,7 @@ struct SensorTemperatureReadout: View {
             label: label,
             value: value.map { DisplayFormat.temperatureValue($0, unit: unit) },
             numericValue: value.map(unit.value(fromCelsius:)), unit: unit.symbol, size: size,
-            color: color ?? value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+            color: color ?? SensorsPalette.color(at: value, scheme: colorScheme)
                 ?? DesignTokens.Colors.textTertiary)
         .accessibilityValue(
             value.map { DisplayFormat.temperature($0, unit: unit) }

@@ -68,25 +68,49 @@ struct SweepJunkWorkspace: View {
     }
 
     private func scanningSummaryCard(_ progress: SweepJunkProgress?) -> some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "垃圾清理"), symbol: "magnifyingglass")
-        } content: {
-            HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-                BusyIndicator(label: String(localized: "正在检查垃圾"))
-                    .padding(.top, DesignTokens.Spacing.x1)
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                    Text(
-                        String(
-                            localized:
-                                "正在检查 \(progress?.completedLocations ?? 0)/\(progress?.totalLocations ?? 0) 个位置 · 已找到 \(SweepJunkFormat.bytes(progress?.foundBytes ?? 0, lowerBound: true))"))
-                        .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+        let completed = progress?.completedLocations ?? 0
+        let total = progress?.totalLocations ?? 0
+        let foundBytes = progress?.foundBytes ?? 0
+        let fraction = total > 0 ? Double(completed) / Double(total) : nil
+        let checkedValue: String? = total > 0 ? "\(completed)/\(total)" : nil
+        let checkedSpokenValue = total > 0 ? String(localized: "已检查 \(completed) 个位置，共 \(total) 个") : nil
 
-                    Button(String(localized: "取消")) {
-                        junk.cancelScan()
-                    }
-                    .buttonStyle(SoftButtonStyle())
+        return DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "缓存与残留"), symbol: "magnifyingglass") {
+                Button(String(localized: "取消")) {
+                    junk.cancelScan()
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+        } content: {
+            SweepScanDeck(
+                activity: SweepScanActivity(
+                    phase: .measure,
+                    fraction: fraction,
+                    pulseSeed: completed &* 31 &+ Int(truncatingIfNeeded: foundBytes)
+                )
+            ) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    Text(String(localized: "正在检查缓存、日志和应用残留…"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(String(localized: "正在检查缓存与残留"))
+                        .accessibilityAddTraits(.updatesFrequently)
+
+                    SweepScanReadoutStrip([
+                        SweepScanReadout(
+                            id: "checked-locations",
+                            title: String(localized: "已检查位置"),
+                            value: checkedValue,
+                            spokenValue: checkedSpokenValue
+                        ),
+                        SweepScanReadout(
+                            id: "found-bytes",
+                            title: String(localized: "已找到"),
+                            value: progress.map { _ in SweepJunkFormat.bytes(foundBytes, lowerBound: true) }
+                        )
+                    ])
                 }
             }
             .accessibilityElement(children: .contain)

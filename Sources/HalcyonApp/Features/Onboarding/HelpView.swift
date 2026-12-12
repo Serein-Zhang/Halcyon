@@ -1,145 +1,230 @@
+import Foundation
 import HalcyonCore
 import HalcyonUI
 import SwiftUI
 
-/// Help: what the state words and readings mean, what each page is for, answers, shortcuts and
-/// where to go next. The search in the title row narrows every section at once; without a
-/// search, a row of section links jumps down the page.
+/// 帮助页：固定页头、按主题阅读，并可在宽屏上通过目录跳转。
 struct HelpView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var query: String
+    @State private var topic: HelpTopic
     @State private var showingPrivacy = false
-    /// Questions shown opposite to their default. While browsing only the first question starts
-    /// open; while searching every match does. A new query starts from the defaults again.
+    /// 浏览时只有第一题默认展开，搜索时全部展开；每次查询变化都恢复默认状态。
     @State private var toggledQuestions: Set<String> = []
+    @State private var scrollRequest: HelpAnchor?
 
     private let content = HelpContent.shared
+    private let hotkeysStore: HotkeysStore
 
-    init(initialQuery: String = "") {
+    init(
+        initialQuery: String = "", initialTopic: HelpTopic = .start,
+        hotkeysStore: HotkeysStore = HotkeysStore()
+    ) {
         _query = State(initialValue: initialQuery)
+        _topic = State(initialValue: initialTopic)
+        self.hotkeysStore = hotkeysStore
     }
 
     var body: some View {
         let results = HelpResults(content, query: query, enabledModules: model.enabledModules)
-        ScrollViewReader { reader in
-            ScrollView {
-                PageScaffold(
-                    title: String(localized: "帮助"),
-                    subtitle: String(localized: "读数的含义、模块的用法、常见问题与快捷键"),
-                    actions: { HelpSearchField(query: $query) }
-                ) {
-                    VStack(alignment: .leading, spacing: HelpLayout.sectionSpacing) {
-                        if !results.isSearching {
-                            HelpSectionIndex { section in
-                                withAnimation(reduceMotion ? nil : DesignTokens.Motion.standard) {
-                                    reader.scrollTo(section, anchor: .top)
-                                }
-                            }
-                        } else if results.isEmpty {
-                            HelpNoResults()
-                        } else {
-                            Text("找到 \(results.count) 条结果")
-                                .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+        VStack(spacing: 0) {
+            PageScaffold(
+                title: String(localized: "帮助"),
+                subtitle: String(localized: "读数的含义、模块的用法、常见问题与快捷键"),
+                actions: { HelpSearchField(query: $query) }
+            ) {
+                if results.isSearching {
+                    HelpResultsSummary(results: results) { section in
+                        scrollRequest = .section(section)
+                    }
+                } else {
+                    HelpTopicBar(topic: $topic)
+                }
+            }
+
+            HairlineDivider()
+
+            GeometryReader { geometry in
+                let outlineItems = HelpOutline.items(for: topic, results: results)
+                let showsOutline = geometry.size.width >= HelpLayout.wideThreshold
+                    && !results.isSearching && outlineItems.count >= 3
+                let readingLeading = max(
+                    DesignTokens.Spacing.pagePadding,
+                    (geometry.size.width - DesignTokens.Layout.pageMaxWidth) / 2
+                )
+
+                ScrollViewReader { reader in
+                    ZStack(alignment: .topLeading) {
+                        ScrollView {
+                            readingContent(results)
                         }
-                        sections(results)
-                        HelpColophon()
+
+                        if showsOutline {
+                            HelpOutlineColumn(items: outlineItems) { anchor in
+                                scrollRequest = anchor
+                            }
+                            .frame(width: HelpLayout.outlineWidth, alignment: .leading)
+                            .offset(
+                                x: readingLeading + HelpLayout.readingWidth + HelpLayout.outlineGap,
+                                y: DesignTokens.Spacing.x6
+                            )
+                        }
+                    }
+                    .onChange(of: topic) { _ in
+                        if topic == .questions, case .some(.question(_)) = scrollRequest {
+                            return
+                        }
+                        scrollRequest = .top
+                    }
+                    .onChange(of: scrollRequest) { anchor in
+                        guard let anchor else { return }
+                        DispatchQueue.main.async {
+                            guard scrollRequest == anchor else { return }
+                            withAnimation(reduceMotion ? nil : DesignTokens.Motion.standard) {
+                                reader.scrollTo(anchor, anchor: .top)
+                            }
+                            scrollRequest = nil
+                        }
                     }
                 }
             }
         }
         .background(DesignTokens.Colors.canvas)
         .tint(DesignTokens.Colors.accent)
-        .onChange(of: query) { _ in toggledQuestions = [] }
+        .onChange(of: query) { _ in
+            toggledQuestions = []
+        }
         .sheet(isPresented: $showingPrivacy) {
             PrivacyDetailsView()
         }
     }
 
-    @ViewBuilder private func sections(_ results: HelpResults) -> some View {
-        if results.shows(.basics) {
-            HelpSectionBlock(.basics) {
-                if !results.isSearching {
-                    Button("重新查看首次启动引导…") { model.showOnboarding = true }
-                        .buttonStyle(QuietButtonStyle(isLink: true))
+    @ViewBuilder
+    private func readingContent(_ results: HelpResults) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            Color.clear
+                .frame(height: 1)
+                .id(HelpAnchor.top)
+
+            if results.isSearching {
+                if results.isEmpty {
+                    HelpNoResults()
+                } else {
+                    ForEach(HelpSection.allCases.filter { results.shows($0) }) { section in
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
+                            searchSectionHeading(section, results: results)
+                            searchSectionContent(section, results: results)
+                        }
+                        .id(HelpAnchor.section(section))
+                    }
                 }
-            } content: {
-                HelpBasics(statusWords: results.statusWords, readings: results.readings)
+            } else {
+                HelpTopicHeading(topic)
+                topicContent(results)
             }
+
+            HelpColophon()
         }
-        if results.shows(.modules) {
-            HelpSectionBlock(.modules) {
-                HelpModuleGrid(guides: results.modules)
-            }
+        .frame(maxWidth: HelpLayout.readingWidth, alignment: .leading)
+        .frame(maxWidth: DesignTokens.Layout.pageMaxWidth, alignment: .leading)
+        .padding(.horizontal, DesignTokens.Spacing.pagePadding)
+        .padding(.vertical, DesignTokens.Spacing.x6)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .id(topic)
+    }
+
+    private func searchSectionHeading(_ section: HelpSection, results: HelpResults) -> some View {
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: section.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+            Text(section.title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text(verbatim: String(results.count(in: section)))
+                .font(DesignTokens.TypeSize.metadataFont.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
-        if results.shows(.questions) {
-            HelpSectionBlock(.questions) {
-                HelpQuestionList(
-                    questions: results.questions, numbers: content.questionNumbers,
-                    expansion: { expansion(of: $0, searching: results.isSearching) },
-                    showPrivacy: { showingPrivacy = true })
-            }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private func topicContent(_ results: HelpResults) -> some View {
+        switch topic {
+        case .start:
+            HelpStartTopic(
+                steps: content.startSteps,
+                tasks: results.featuredQuestions,
+                shortcuts: results.featuredShortcuts,
+                openQuestion: openQuestion,
+                showAllShortcuts: { topic = .shortcuts },
+                hotkeysStore: hotkeysStore
+            )
+        case .basics:
+            HelpBasicsTopic(statusWords: results.statusWords, readings: results.readings)
+        case .modules:
+            HelpModuleList(guides: results.modules)
+        case .questions:
+            questionList(results)
+        case .shortcuts:
+            HelpShortcutTable(shortcuts: results.shortcuts, hotkeysStore: hotkeysStore)
+        case .contact:
+            HelpLinkList(links: results.links, showPrivacy: { showingPrivacy = true })
         }
-        if results.shows(.shortcuts) {
-            HelpSectionBlock(.shortcuts) {
-                HelpShortcutTable(shortcuts: results.shortcuts)
-            }
+    }
+
+    @ViewBuilder
+    private func searchSectionContent(_ section: HelpSection, results: HelpResults) -> some View {
+        switch section {
+        case .basics:
+            HelpBasicsTopic(statusWords: results.statusWords, readings: results.readings)
+        case .modules:
+            HelpModuleList(guides: results.modules)
+        case .questions:
+            questionList(results)
+        case .shortcuts:
+            HelpShortcutTable(shortcuts: results.shortcuts, hotkeysStore: hotkeysStore)
+        case .contact:
+            HelpLinkList(links: results.links, showPrivacy: { showingPrivacy = true })
         }
-        if results.shows(.contact) {
-            HelpSectionBlock(.contact) {
-                HelpLinkList(links: results.links, showPrivacy: { showingPrivacy = true })
-            }
-        }
+    }
+
+    private func questionList(_ results: HelpResults) -> some View {
+        HelpQuestionList(
+            questions: results.questions,
+            numbers: content.questionNumbers,
+            expansion: { expansion(of: $0, searching: results.isSearching) },
+            showPrivacy: { showingPrivacy = true }
+        )
     }
 
     private func expansion(of question: HelpQuestion, searching: Bool) -> Binding<Bool> {
         let opensByDefault = searching || question.id == content.questions.first?.id
         return Binding(
             get: { opensByDefault != toggledQuestions.contains(question.id) },
-            set: { isOpen in
-                if isOpen == opensByDefault {
+            set: { isExpanded in
+                if isExpanded == opensByDefault {
                     toggledQuestions.remove(question.id)
                 } else {
                     toggledQuestions.insert(question.id)
                 }
-            })
-    }
-}
-
-/// The page's search field, as tall as page actions elsewhere; it outlines while it has focus.
-private struct HelpSearchField: View {
-    @Binding var query: String
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                .accessibilityHidden(true)
-            TextField("", text: $query, prompt: Text("搜索帮助"))
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .accessibilityLabel("搜索帮助")
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                }
-                .buttonStyle(.plain)
-                .help("清除搜索")
-                .accessibilityLabel("清除搜索")
             }
+        )
+    }
+
+    private func openQuestion(_ question: HelpQuestion) {
+        let opensByDefault = question.id == content.questions.first?.id
+        if opensByDefault {
+            toggledQuestions.remove(question.id)
+        } else {
+            toggledQuestions.insert(question.id)
         }
-        .padding(.horizontal, 10)
-        .frame(width: 220, height: 30)
-        .background(DesignTokens.Colors.surfaceRaised, in: shape)
-        .overlay {
-            shape.strokeBorder(DesignTokens.Colors.accentFill.opacity(focused ? 0.7 : 0), lineWidth: 1)
-        }
+        topic = .questions
+        scrollRequest = .question(question.id)
     }
 }
