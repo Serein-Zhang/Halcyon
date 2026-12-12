@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }()
 
     private let activateOnLaunch: Bool
+    private let defaults: UserDefaults
     let state: PanelState
     let extensionsModel: ExtensionsModel
     let model: AppModel
@@ -59,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     var renderedStatusPresentation: StatusItemsPresentation?
     var renderedStatusAccessibilityText: String?
     var mainWindow: NSWindow?
+    let mainWindowReveal = MainWindowReveal()
     let mainWindowFrames: MainWindowFrameStore
     var mainWindowPresentation = MainWindowPresentation()
     var statusItem: NSStatusItem?
@@ -75,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         defaults: UserDefaults = .standard
     ) {
         self.activateOnLaunch = activateOnLaunch
+        self.defaults = defaults
         self.sweepService = sweepService
         mainWindowFrames = MainWindowFrameStore(defaults: defaults)
         let panelState = PanelState(client: FanHelperClient(), installer: LiveHelperInstaller(), defaults: defaults)
@@ -103,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let launchEvent = NSAppleEventManager.shared().currentAppleEvent
+        let origin = LaunchOrigin(launchEvent: launchEvent, backgroundArgument: !activateOnLaunch)
         bindExtensionsActivation(model: model, extensionsModel: extensionsModel)
             .store(in: &observers)
         IntentBridgeRegistry.bridge = self
@@ -182,8 +187,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         Task { await state.checkHelper() }
         restartSampling()
-        if activateOnLaunch || mainWindowPresentation.wantsWindow {
+        if mainWindowPresentation.wantsWindow {
             showMainWindow(nil)
+        } else if LaunchWindowPolicy.showsWindowAtLaunch(
+            origin: origin,
+            menuBarOnlyAtLogin: LaunchWindowPolicy.menuBarOnlyAtLogin(in: defaults),
+            onboardingCompleted: defaults.bool(forKey: SettingsKey.onboardingCompleted)
+        ) {
+            showMainWindow(nil, source: origin == .loginItem ? .loginLaunch : .request)
         }
     }
 

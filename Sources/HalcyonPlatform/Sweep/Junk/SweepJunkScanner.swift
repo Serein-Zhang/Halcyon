@@ -268,12 +268,6 @@ package struct SweepJunkScanner: Sendable {
                     guard !isExcluded(node.name, by: rule.excluding) else { continue }
                     let detail = matchDetail(for: node, url: url, match: rule.match)
                     guard let detail else { continue }
-                    if let minimumAge = rule.minimumAge {
-                        guard let modified = modificationDate(),
-                              modified < environment.now.addingTimeInterval(-minimumAge) else {
-                            continue
-                        }
-                    }
                     if let minimumAllocatedBytes = rule.minimumAllocatedBytes {
                         guard let allocated = node.usage?.allocated,
                               allocated >= minimumAllocatedBytes else {
@@ -281,6 +275,12 @@ package struct SweepJunkScanner: Sendable {
                         }
                     }
                     if node.usage?.allocated == 0 { continue }
+                    if let minimumAge = rule.minimumAge {
+                        guard let modified = modificationDate(),
+                              modified < environment.now.addingTimeInterval(-minimumAge) else {
+                            continue
+                        }
+                    }
 
                     let candidate = inventory.candidates[url]
                     let disposition: SweepJunkDisposition
@@ -471,21 +471,25 @@ package struct SweepJunkScanner: Sendable {
             .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    private func hasContainingAncestor(of url: URL, among urls: Set<URL>) -> Bool {
-        let standardizedURL = url.standardizedFileURL
-        var ancestor = standardizedURL.deletingLastPathComponent().standardizedFileURL
-        while ancestor != standardizedURL {
-            if urls.contains(ancestor) { return true }
-            let parent = ancestor.deletingLastPathComponent().standardizedFileURL
-            guard parent != ancestor else { break }
-            ancestor = parent
+    private func hasContainingAncestor(of path: String, among paths: Set<String>) -> Bool {
+        guard path != "/" else { return false }
+        guard let separator = path.lastIndex(of: "/") else { return false }
+        var ancestorEnd = separator
+        while true {
+            let ancestor = ancestorEnd == path.startIndex ? "/" : String(path[..<ancestorEnd])
+            if paths.contains(ancestor) { return true }
+            if ancestor == "/" { break }
+            guard let parentSeparator = ancestor.lastIndex(of: "/") else { break }
+            ancestorEnd = parentSeparator
         }
         return false
     }
 
     private func nonOverlapping(_ itemsByURL: [URL: FoundItem]) -> [FoundItem] {
-        let urls = Set(itemsByURL.keys)
-        return itemsByURL.values.filter { !hasContainingAncestor(of: $0.item.url, among: urls) }
+        let paths = Set(itemsByURL.keys.lazy.map { $0.standardizedFileURL.path })
+        return itemsByURL.values.filter {
+            !hasContainingAncestor(of: $0.item.url.standardizedFileURL.path, among: paths)
+        }
     }
 
     private func shortReason(for error: any Error) -> String {

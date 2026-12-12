@@ -35,6 +35,10 @@ struct HelpContentTests {
         ("容量保持率", "readings-battery-health"),
         ("读数与历史", "readings-primary-temperature"),
         ("/Volumes", "everyday-instant-actions"),
+        ("仅归档", "readings-history-export"),
+        ("性能加速", "sweep-workspaces"),
+        ("登录时仅显示菜单栏", "everyday-login"),
+        ("查看许可", "privacy-licenses"),
     ])
     func searchFindsAnswersByTheirRealTerms(query: String, questionID: String) {
         let results = HelpResults(content, query: query, enabledModules: allModules)
@@ -136,6 +140,14 @@ struct HelpContentTests {
             }
         }.flatMap(\.combinations).map { $0.joined() }
         #expect(helpKeys.sorted() == menuKeys.sorted())
+    }
+
+    @Test func sweepHelpLimitsBoostToNormalQuitAndFilteredSelection() throws {
+        let question = try #require(content.questions.first { $0.id == "sweep-workspaces" })
+        let answer = question.answer.joined(separator: " ")
+        for term in ["垃圾清理", "空间透镜", "重复内容", "性能加速", "正常退出", "不强制结束", "当前筛选结果里已勾选", "每次单独确认"] {
+            #expect(answer.contains(term))
+        }
     }
 
     @Test func diskQueryShowsWarningsInStatusOrder() {

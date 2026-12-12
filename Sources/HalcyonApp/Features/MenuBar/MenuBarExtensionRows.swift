@@ -8,12 +8,14 @@ struct MenuBarExtensionRows: View {
     let onOpen: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(records) { record in
-                MenuBarExtensionRow(
-                    record: record,
-                    showsDivider: record.id != records.first?.id,
-                    onOpen: onOpen)
+        PanelScrollingList(rowCount: records.count) {
+            VStack(spacing: 0) {
+                ForEach(records) { record in
+                    MenuBarExtensionRow(
+                        record: record,
+                        showsDivider: record.id != records.first?.id,
+                        onOpen: onOpen)
+                }
             }
         }
     }
@@ -27,8 +29,7 @@ struct MenuBarExtensionsSection: View {
         let records = extensionsModel.panelExtensions
         if !records.isEmpty {
             VStack(spacing: 0) {
-                HairlineDivider()
-                    .padding(.vertical, DesignTokens.Spacing.x1)
+                PanelSectionDivider()
                 MenuBarExtensionRows(records: records) {
                     actions.showMainWindow(.extensions)
                 }
@@ -46,23 +47,28 @@ private struct MenuBarExtensionRow: View {
         let name = ExtensionPresentation.displayName(of: record.candidate)
         let reading = displayReading
         let row = Button(action: onOpen) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Image(
                     systemName: ExtensionPresentation.symbol(
                         named: record.candidate.definition?.manifest.symbol))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .frame(width: 13)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .frame(width: 14)
                     .accessibilityHidden(true)
                 Text(verbatim: name)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
+                    .help(Text(verbatim: name))
                 Spacer(minLength: 0)
                 Text(verbatim: reading.text ?? DisplayFormat.unavailable)
                     .foregroundStyle(reading.color)
                     .monospacedDigit()
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .frame(maxWidth: 140, alignment: .trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                    .help(Text(verbatim: reading.text ?? ""))
                 if reading.failureReason != nil {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: 10))
@@ -71,10 +77,11 @@ private struct MenuBarExtensionRow: View {
                 }
             }
             .font(.system(size: 11, weight: .medium))
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: PanelListLayout.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RowButtonStyle())
+        .buttonStyle(PanelRowButtonStyle())
         .accessibilityLabel(Text(verbatim: name))
         .accessibilityValue(Text(verbatim: reading.text ?? String(localized: "暂无读数")))
         .accessibilityHint("在主窗口打开扩展页")

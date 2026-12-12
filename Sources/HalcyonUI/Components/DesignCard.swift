@@ -11,12 +11,13 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
     let hoverable: Bool
     let tint: Color
 
-    @State private var isHovering = false
+    @State private var pointerTracker = CardPointerTracker()
     @FocusState private var isFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
 
     package init(
         selected: Bool = false, hoverable: Bool? = nil,
@@ -69,12 +70,15 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
                     radius: 10, x: 0, y: 2
                 )
                 .overlay {
-                    shape.fill(DesignTokens.Colors.hoverFill)
-                        .opacity(isHovering && hoverable ? 1 : 0)
+                    CardHoverFillLayer(
+                        tracker: pointerTracker, hoverable: hoverable,
+                        cornerRadius: DesignTokens.Corner.card)
                 }
                 .overlay {
                     if action != nil && hoverable {
-                        PointerGlow(tint: tint, cornerRadius: DesignTokens.Corner.card)
+                        PointerGlow(
+                            tint: tint, cornerRadius: DesignTokens.Corner.card,
+                            tracker: pointerTracker)
                     }
                 }
         }
@@ -95,22 +99,74 @@ package struct DesignCard<Header: View, Content: View, Footer: View>: View {
             }
         }
         .overlay {
-            if #available(macOS 14.0, *), action != nil, isFocused, !isHovering {
-                shape.strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
+            if #available(macOS 14.0, *), action != nil {
+                CardFocusRingLayer(
+                    tracker: pointerTracker, hasAction: true, isFocused: isFocused,
+                    cornerRadius: DesignTokens.Corner.card)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
         .contentShape(shape)
-        .onHover { hovering in
+        .onContinuousHover(coordinateSpace: .local) { phase in
             guard hoverable || action != nil else { return }
-            isHovering = hovering
+            pointerTracker.hover(
+                phase, tracksPointer: action != nil && hoverable, reduceMotion: reduceMotion)
         }
-        .animation(
-            DesignTokens.Motion.animation(
-                for: isHovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
-            value: isHovering)
+        .onChange(of: surfaceIsActive) {
+            if !$0 { pointerTracker.reset() }
+        }
     }
+}
+
+enum CardFocusRing {
+    static func isVisible(hasAction: Bool, isFocused: Bool, isHovering: Bool) -> Bool {
+        hasAction && isFocused && !isHovering
+    }
+}
+
+private struct CardHoverFillLayer: View {
+    @ObservedObject var tracker: CardPointerTracker
+    let hoverable: Bool
+    let cornerRadius: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
+
+    var body: some View {
+        let isVisible = tracker.isHovering && hoverable && isEnabled && surfaceIsActive
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(DesignTokens.Colors.hoverFill)
+            .opacity(isVisible ? 1 : 0)
+            .animation(
+                surfaceIsActive
+                    ? DesignTokens.Motion.animation(
+                        for: isVisible ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+                    : nil,
+                value: isVisible)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CardFocusRingLayer: View {
+    @ObservedObject var tracker: CardPointerTracker
+    let hasAction: Bool
+    let isFocused: Bool
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        if CardFocusRing.isVisible(
+            hasAction: hasAction, isFocused: isFocused, isHovering: tracker.isHovering)
+        {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(DesignTokens.Focus.ring, lineWidth: DesignTokens.Focus.ringWidth)
+        }
+    }
+}
+
+extension DesignCard where Footer == EmptyView {
 }
 extension DesignCard where Footer == EmptyView {
     package init(

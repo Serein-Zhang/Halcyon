@@ -38,7 +38,13 @@ enum ExtensionFixtures {
                 candidate: candidate(
                     "health.sample", in: language, symbol: "halcyon.snapshot.missing-symbol"),
                 state: .enabled(.succeeded(output, at: snapshotDate, duration: 2.4)),
-                isIncludedInPanel: false),
+                isIncludedInPanel: false,
+                activity: ExtensionActivity(nextRunAt: snapshotDate.addingTimeInterval(60))),
+            ExtensionRecord(
+                candidate: candidate("queued.sample", in: language),
+                state: .enabled(.idle),
+                isIncludedInPanel: false,
+                activity: ExtensionActivity(isQueued: true)),
             ExtensionRecord(
                 candidate: candidate("failed.sample", in: language),
                 state: .enabled(.failed(
@@ -157,6 +163,7 @@ enum ExtensionFixtures {
         case "running.sample": text("正在采样的服务", "Service sampler", in: language)
         case "health.sample": text("设备状态速览", "Device status at a glance", in: language)
         case "failed.sample": text("任务队列播报", "Task queue reporter", in: language)
+        case "queued.sample": text("备份进度检查", "Backup progress check", in: language)
         case "panel-warning.sample": text("网络巡检", "Network check", in: language)
         case "panel-unavailable.sample": text("温度观察", "Temperature watch", in: language)
         default: id

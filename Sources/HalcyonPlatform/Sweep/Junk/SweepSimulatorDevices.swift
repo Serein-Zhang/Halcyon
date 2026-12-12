@@ -104,10 +104,12 @@ package struct SweepSimulatorDevices: Sendable {
             }
         }
 
+        var scannedDeveloperDirectoryPaths = Set<String>()
         for xcode in xcodeApplications {
             let developerDirectory = xcode
                 .appendingPathComponent("Contents", isDirectory: true)
                 .appendingPathComponent("Developer", isDirectory: true)
+            scannedDeveloperDirectoryPaths.insert(developerDirectory.standardizedFileURL.path)
             guard let xcodeIdentifiers = platformRuntimeIdentifiers(
                 in: developerDirectory, fileManager: fileManager) else {
                 return nil
@@ -121,12 +123,16 @@ package struct SweepSimulatorDevices: Sendable {
         if linkStatus == 0 {
             guard linkInfo.st_mode & S_IFMT == S_IFLNK,
                   let target = readSymbolicLink(at: xcodeSelectLink),
-                  let developerDirectory = path(in: root, absolutePath: target),
-                  let selectedIdentifiers = platformRuntimeIdentifiers(
-                    in: developerDirectory, fileManager: fileManager) else {
+                  let developerDirectory = path(in: root, absolutePath: target) else {
                 return nil
             }
-            identifiers.formUnion(selectedIdentifiers)
+            if !scannedDeveloperDirectoryPaths.contains(developerDirectory.standardizedFileURL.path) {
+                guard let selectedIdentifiers = platformRuntimeIdentifiers(
+                    in: developerDirectory, fileManager: fileManager) else {
+                    return nil
+                }
+                identifiers.formUnion(selectedIdentifiers)
+            }
         } else if errno != ENOENT {
             return nil
         }

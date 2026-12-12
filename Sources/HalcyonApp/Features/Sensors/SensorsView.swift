@@ -10,8 +10,36 @@ struct SensorsView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(SettingsKey.temperatureUnit) private var unit = AppSettings.standard.temperatureUnit
     @State private var query = ""
-    @State private var selectedSensor: TemperatureSensor?
+    @State private var presentedSheet: PresentedSheet?
     @State private var exportError: String?
+
+    private enum PresentedSheet: Identifiable {
+        case sensor(TemperatureSensor)
+        case historyExport
+
+        var id: String {
+            switch self {
+            case .sensor(let sensor): "sensor-\(sensor.id)"
+            case .historyExport: "history-export"
+            }
+        }
+    }
+
+    private var selectedSensor: Binding<TemperatureSensor?> {
+        Binding(
+            get: {
+                guard case let .sensor(sensor) = presentedSheet else { return nil }
+                return sensor
+            },
+            set: { sensor in
+                if let sensor {
+                    presentedSheet = .sensor(sensor)
+                } else if case .some(.sensor(_)) = presentedSheet {
+                    presentedSheet = nil
+                }
+            }
+        )
+    }
 
     var body: some View {
         SensorsContent(
@@ -20,12 +48,18 @@ struct SensorsView: View {
             rawSMCReadUpdates: model.rawSMCReadUpdates,
             unit: unit,
             query: $query,
-            selectedSensor: $selectedSensor,
-            onExport: { export(history: $0) }
+            selectedSensor: selectedSensor,
+            onExportSensors: exportSensors,
+            onExportHistory: presentHistoryExport
         )
         .background(DesignTokens.Colors.canvas)
-        .sheet(item: $selectedSensor) { sensor in
-            SensorDetailView(sensor: sensor)
+        .sheet(item: $presentedSheet) { sheet in
+            switch sheet {
+            case .sensor(let sensor):
+                SensorDetailView(sensor: sensor)
+            case .historyExport:
+                HistoryExportSheet()
+            }
         }
         .alert(
             "导出失败",
@@ -40,21 +74,18 @@ struct SensorsView: View {
         }
     }
 
+    private func presentHistoryExport() {
+        presentedSheet = .historyExport
+    }
+
     @MainActor
-    private func export(history: Bool) {
+    private func exportSensors() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue =
-            history ? String(localized: "清晏-历史.csv") : String(localized: "清晏-传感器.csv")
+        panel.nameFieldStringValue = String(localized: "清晏-传感器.csv")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let csv: String
-        if history {
-            csv = TelemetryCSV.history(
-                model.history.samples, fanIDs: state.snapshot?.fanList.map(\.id) ?? [])
-        } else {
-            csv = TelemetryCSV.sensors(
-                state.snapshot?.sensors ?? [], statistics: model.history.sensorStatistics)
-        }
+        let csv = TelemetryCSV.sensors(
+            state.snapshot?.sensors ?? [], statistics: model.history.sensorStatistics)
         do {
             try Data(csv.utf8).write(to: url, options: .atomic)
         } catch {
@@ -72,7 +103,8 @@ private struct SensorsContent: View {
     let unit: TemperatureUnit
     @Binding var query: String
     @Binding var selectedSensor: TemperatureSensor?
-    let onExport: (Bool) -> Void
+    let onExportSensors: () -> Void
+    let onExportHistory: () -> Void
     @AppStorage(SensorGroupDisclosure.storageKey) private var disclosure = SensorGroupDisclosure()
 
     private static let labeledGroups = TemperatureSensorGroup.allCases.filter { $0 != .smcRaw }
@@ -102,7 +134,9 @@ private struct SensorsContent: View {
                     actions: {
                         HStack(spacing: DesignTokens.Spacing.x2) {
                             SensorSearchField(query: $query)
-                            ExportMenuButton { onExport($0) }
+                            ExportMenuButton(
+                                onExportHistory: onExportHistory,
+                                onExportSensors: onExportSensors)
                         }
                         .fixedSize()
                     }
@@ -242,7 +276,8 @@ private struct SensorSearchField: View {
 /// A compact lozenge that lists what can be exported, in place of a full-width pop-up.
 private struct ExportMenuButton: View {
     static let height: CGFloat = 30
-    let export: (_ history: Bool) -> Void
+    let onExportHistory: () -> Void
+    let onExportSensors: () -> Void
 
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -250,8 +285,8 @@ private struct ExportMenuButton: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
         Menu {
-            Button("历史样本…") { export(true) }
-            Button("当前传感器表…") { export(false) }
+            Button("历史样本…", action: onExportHistory)
+            Button("当前传感器表…", action: onExportSensors)
         } label: {
             Label("导出 CSV", systemImage: "square.and.arrow.up")
                 .font(DesignTokens.TypeSize.bodyFont.weight(.medium))

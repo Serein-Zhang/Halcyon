@@ -130,7 +130,7 @@ package struct CategoryTabs<Value: Hashable>: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SelectionOptionButtonStyle())
                 .focusable(false)
                 .onHover { inside in
                     guard isEnabled else { return }

@@ -16,6 +16,7 @@ struct OverviewTrendChart: View {
 
     @AppStorage("halcyon.overview.trendRangeSeconds") private var storedRangeSeconds = 60
     @AppStorage(SettingsKey.historyLength) private var historyLength = AppSettings.standard.historyLength
+    @State private var isHistoryExportPresented = false
 
     private var range: TelemetryRange {
         TelemetryRange(seconds: storedRangeSeconds)
@@ -46,15 +47,23 @@ struct OverviewTrendChart: View {
                 .frame(width: 148)
             }
         } content: {
-            switch trend {
-            case .temperature:
-                OverviewTemperatureTrend(
-                    snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
-                    unit: unit, range: range, historyLength: historyLength)
-            case .load:
-                OverviewLoadTrend(
-                    historyUpdates: historyUpdates, range: range, historyLength: historyLength)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                switch trend {
+                case .temperature:
+                    OverviewTemperatureTrend(
+                        snapshotUpdates: snapshotUpdates, historyUpdates: historyUpdates,
+                        unit: unit, range: range, historyLength: historyLength)
+                case .load:
+                    OverviewLoadTrend(
+                        historyUpdates: historyUpdates, range: range, historyLength: historyLength)
+                }
+                OverviewHistoryExportEntry {
+                    isHistoryExportPresented = true
+                }
             }
+        }
+        .sheet(isPresented: $isHistoryExportPresented) {
+            HistoryExportSheet()
         }
     }
 }
@@ -201,4 +210,38 @@ private func inMemoryChartSamples(
     }
     guard samples.count - low <= 240 else { return nil }
     return history.samples(since: cutoff)
+}
+
+private struct OverviewHistoryExportEntry: View {
+    let action: () -> Void
+
+    private var scopeDescription: String {
+        String(localized: "导出范围不受当前图表的指标或时间范围限制。")
+    }
+
+    private var exportButton: some View {
+        Button(action: action) {
+            Label(String(localized: "导出历史"), systemImage: "square.and.arrow.up")
+        }
+        .font(DesignTokens.TypeSize.bodyFont.weight(.medium))
+        .foregroundStyle(DesignTokens.Colors.accentText)
+        .buttonStyle(.borderless)
+        .accessibilityHint(Text(scopeDescription))
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
+                exportButton
+                Text(scopeDescription)
+                    .monitoringFootnote()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                exportButton
+                Text(scopeDescription)
+                    .monitoringFootnote()
+            }
+        }
+    }
 }

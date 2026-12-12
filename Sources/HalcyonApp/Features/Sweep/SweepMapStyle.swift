@@ -340,15 +340,26 @@ enum SweepMapTone {
     }
 
     static func fill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.28 : 0.40) + contrastIncrease(scheme, contrast)
+        (scheme == .dark ? 0.22 : 0.32) + contrastIncrease(scheme, contrast)
     }
 
     static func hoverFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.30 : 0.44) + contrastIncrease(scheme, contrast)
+        (scheme == .dark ? 0.28 : 0.38) + contrastIncrease(scheme, contrast)
+    }
+
+    /// Fill while a tile is pressed; deeper than hover.
+    static func pressedFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        (scheme == .dark ? 0.29 : 0.44) + contrastIncrease(scheme, contrast)
     }
 
     static func frameFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
-        (scheme == .dark ? 0.24 : 0.20) + contrastIncrease(scheme, contrast)
+        (scheme == .dark ? 0.20 : 0.20) + contrastIncrease(scheme, contrast)
+    }
+
+    /// Opacity of the 1 pt top-edge highlight; 0 in light appearance.
+    static func topEdge(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
+        guard scheme == .dark else { return 0 }
+        return contrast == .increased ? 0.12 : 0.10
     }
 
     static func removedFill(_ scheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> Double {
@@ -413,6 +424,10 @@ enum SweepMapMotion {
     }
     static func hoverAnimation(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : DesignTokens.Motion.animation(for: .hoverIn, reduceMotion: false)
+    }
+
+    static func drillAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.42)
     }
 
     static func hoverTransition(reduceMotion: Bool) -> AnyTransition {

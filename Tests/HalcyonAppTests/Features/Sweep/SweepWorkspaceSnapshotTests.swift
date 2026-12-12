@@ -28,9 +28,17 @@ struct SweepWorkspaceSnapshotTests {
 
         for state in WorkspaceSnapshot.allCases {
             for language in [SnapshotLanguage.chinese, .english] {
+                let dateLocalizationBundle: Bundle
+                if state == .junkResults {
+                    // The test runner has no app localizations; Chinese text falls back to its keys.
+                    dateLocalizationBundle = try Self.dateLocalizationBundle(for: language)
+                } else {
+                    dateLocalizationBundle = .main
+                }
                 try language.rendering {
                     for appearance in appearances {
-                        let view = Self.workspaceView(for: state, fixture: fixture)
+                        let view = Self.workspaceView(
+                            for: state, fixture: fixture, dateLocalizationBundle: dateLocalizationBundle)
                         let languageName = language.rawValue == "en" ? "en" : "zh"
                         let filename = "\(state.rawValue)-\(languageName)-\(appearance.name).png"
                         try Self.render(
@@ -259,14 +267,25 @@ struct SweepWorkspaceSnapshotTests {
 
     }
 
+    private static func dateLocalizationBundle(for language: SnapshotLanguage) throws -> Bundle {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent(
+            "Resources/App/Localization/\(language.rawValue).lproj", isDirectory: true)
+        return try #require(Bundle(url: url))
+    }
+
     /// 与 `SweepView` 一样把工作区自己的底部操作条挂在下边缘，截图能看到完整的操作区。
     @MainActor
     private static func workspaceView(
         for state: WorkspaceSnapshot, fixture: SweepWorkspaceFixture,
-        duplicateGroups: [SweepDuplicateGroup]? = nil
+        duplicateGroups: [SweepDuplicateGroup]? = nil,
+        dateLocalizationBundle: Bundle = .main
     ) -> AnyView {
         let content = workspaceContent(
-            for: state, fixture: fixture, duplicateGroups: duplicateGroups)
+            for: state, fixture: fixture, duplicateGroups: duplicateGroups,
+            dateLocalizationBundle: dateLocalizationBundle)
         let model = fixture.model
         switch state {
         case .junkResults:
@@ -286,7 +305,8 @@ struct SweepWorkspaceSnapshotTests {
     @MainActor
     private static func workspaceContent(
         for state: WorkspaceSnapshot, fixture: SweepWorkspaceFixture,
-        duplicateGroups: [SweepDuplicateGroup]? = nil
+        duplicateGroups: [SweepDuplicateGroup]? = nil,
+        dateLocalizationBundle: Bundle = .main
     ) -> AnyView {
         let model = fixture.model
         let features = model.features
@@ -299,7 +319,8 @@ struct SweepWorkspaceSnapshotTests {
         switch state {
         case .junkResults:
             features.junk.expandedCategories = [.userCaches]
-            return AnyView(SweepJunkWorkspace(junk: features.junk, service: fixture.service))
+            return AnyView(SweepJunkWorkspace(
+                junk: features.junk, service: fixture.service, dateLocalizationBundle: dateLocalizationBundle))
 
         case .duplicateIdle:
             return AnyView(SweepDuplicatesWorkspace(model: model, result: fixture.result))

@@ -366,13 +366,13 @@ struct HelpContent: Sendable {
                 summary: String(localized: "支持风扇控制的 Mac 可在「风扇模式」卡切换模式，并使用预设、温度曲线和自动规则。没有风扇的 Mac 也可使用「高温辅助」。")),
             HelpModuleGuide(
                 page: .sweep,
-                summary: String(localized: "点「开始扫描」后统计启动卷或所选文件夹的占用，用方格图逐层查看，也可按应用或类别浏览。选中的项目默认移入废纸篓。")),
+                summary: String(localized: "分「垃圾清理」「空间透镜」「重复内容」「性能加速」四个工作区：清理已知位置的缓存与残留，用方格图逐层查看占用，找出重复文件，或请求正在运行的应用正常退出。清理的项目默认移入废纸篓。")),
             HelpModuleGuide(
                 page: .dailyTools,
                 summary: String(localized: "保持唤醒、临时隐藏桌面图标和键盘清洁；也可取色、处理剪贴板、锁屏、让显示器睡眠、请求退出应用，或推出外置磁盘与 /Volumes 下的磁盘映像（不含网络共享）。")),
             HelpModuleGuide(
                 page: .extensions,
-                summary: String(localized: "扩展是你自己编写的可执行程序；启用前需要确认信任并检查代码。它以你的用户权限运行，不是沙盒。制作指南见 docs/development/EXTENSIONS.md。")),
+                summary: String(localized: "扩展是你自己编写的可执行程序；启用前需要确认信任并检查代码。它以你的用户权限运行，不是沙盒。可按状态筛选或搜索；同时最多运行 4 个，其余排队等待。制作指南见 docs/development/EXTENSIONS.md。")),
         ]
     }
 
@@ -404,6 +404,14 @@ struct HelpContent: Sendable {
                     String(localized: "在「散热」页的主温度图可选择预设时间范围，或输入自定义时长。要在退出清晏后保留汇总读数，请在「设置 › 读数与历史」打开「保存长期历史」；默认关闭。"),
                     String(localized: "长期历史只在本机保存汇总，最多可查看 365 天。单个传感器的原始采样只留在内存，退出后清除。"),
                     String(localized: "关闭后不再写入或显示归档，但不会删除已有文件。要清除，可在同一设置页将已保存的历史移入废纸篓。"),
+                ]),
+            HelpQuestion(
+                id: "readings-history-export", topic: .readings,
+                question: String(localized: "怎样把历史读数导出为 CSV？"),
+                answer: [
+                    String(localized: "在概览的趋势卡片点「导出历史」，或在「散热」页的「导出 CSV」菜单选「历史样本…」，打开「导出历史记录」。同一菜单里的「当前传感器表…」只导出此刻的传感器列表。"),
+                    String(localized: "导出范围可选「全部可用」「最近一小时」「最近一天」或「仅归档」，不受图表当前的时间范围限制。内存中的实时采样按原样逐条导出；长期归档是平均值，最近约 24 小时每分钟一条，更早的每小时一条，最多约 365 天。"),
+                    String(localized: "每行写明记录类型和汇总间隔（实时采样留空，归档为 60 或 3600 秒），时间为 UTC；读不到的数值留空，不写 0。关闭「保存长期历史」后，已保存的归档仍可导出。"),
                 ]),
             HelpQuestion(
                 id: "readings-memory", topic: .readings,
@@ -485,6 +493,15 @@ struct HelpContent: Sendable {
                     String(localized: "「直接删除（不可撤销）」不会经过废纸篓，每次都须单独确认。确认界面显示扫描时的项目数量与分配大小，1 分钟内有效。没有扫描过的路径不能直接删除；所在卷没有废纸篓时只报告失败，不会自动改为直接删除。"),
                 ]),
             HelpQuestion(
+                id: "sweep-workspaces", topic: .sweep,
+                question: String(localized: "拂尘的四个工作区有什么区别？"),
+                answer: [
+                    String(localized: "「垃圾清理」只查看已知位置，列出缓存、日志、开发者垃圾、旧安装包等；「空间透镜」扫描启动卷或所选文件夹，用方格图逐层查看占用；「重复内容」按内容比对找出重复文件；「性能加速」列出正在运行的应用及其占用。"),
+                    String(localized: "有筛选或搜索时，清理只处理当前筛选结果里已勾选的项目；被筛掉的勾选会保留，不会一并处理。所选项目超过单次上限时分批处理。"),
+                    String(localized: "「性能加速」在你确认后只请求所选应用正常退出，不强制结束，也不包括清晏、访达或系统目录下的应用；是否提示保存由各应用决定。退出后会核对状态，逐个显示「已退出」「仍在运行」或「无法确认」。"),
+                    String(localized: "「直接删除（不可撤销）」仍须每次单独确认，不对系统保护目录或未扫描过的路径开放。"),
+                ]),
+            HelpQuestion(
                 id: "sweep-app-data", topic: .sweep,
                 question: String(localized: "为什么有些应用数据不能清理？"),
                 answer: [
@@ -552,6 +569,8 @@ struct HelpContent: Sendable {
                 question: String(localized: "如何让清晏在登录时自动打开？"),
                 answer: [
                     String(localized: "在「设置 › 通用 › 启动」中打开「登录时启动」。如果 macOS 要求批准，按提示到「系统设置 › 通用 › 登录项」中允许清晏。"),
+                    String(localized: "同一组里的「登录时仅显示菜单栏」默认打开：登录时清晏只在菜单栏运行，不弹出主窗口。首次引导尚未完成时仍会显示主窗口；自己打开清晏时总会显示主窗口。"),
+                    String(localized: "要唤回主窗口，可再次打开清晏、点菜单栏面板的「显示主窗口」、在「文件」菜单选择「显示主窗口」，或在「设置 › 快捷键」为「显示主窗口」录制全局快捷键。"),
                 ]),
             HelpQuestion(
                 id: "privacy-permissions", topic: .privacy,
@@ -569,6 +588,12 @@ struct HelpContent: Sendable {
                     String(localized: "清晏只在配置了更新源时检查或下载更新。可在「设置 › 关于 › 更新」中关闭「自动检查更新」；你主动打开的网页链接由浏览器访问。"),
                 ],
                 action: .privacy),
+            HelpQuestion(
+                id: "privacy-licenses", topic: .privacy,
+                question: String(localized: "在哪里查看开源许可与第三方声明？"),
+                answer: [
+                    String(localized: "在「设置 › 关于」的「开源许可」点「查看许可…」，可查看清晏的 MIT 许可、第三方索引，以及 Sparkle 与随附组件的许可原文。内容读自应用包内的文件，不联网获取；应用包缺少文件时会说明，并提供 GitHub 上的同名文件链接。"),
+                ]),
             HelpQuestion(
                 id: "privacy-feedback", topic: .privacy,
                 question: String(localized: "如何反馈问题？"),

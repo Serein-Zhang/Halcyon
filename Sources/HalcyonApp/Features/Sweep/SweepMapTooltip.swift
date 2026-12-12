@@ -12,6 +12,8 @@ struct SweepMapTooltip: View {
     var isPreview = false
     var maximumHeight: CGFloat? = nil
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var reason: SweepSelectionExplanation? {
         explanation ?? SweepSelectionExplanation.reason(for: node, state: selectionState)
@@ -35,10 +37,12 @@ struct SweepMapTooltip: View {
     }
 
     private func content(_ level: DetailLevel) -> some View {
-        VStack(alignment: .leading, spacing: level == .compact ? DesignTokens.Spacing.x1 : DesignTokens.Spacing.x2) {
+        VStack(
+            alignment: .leading,
+            spacing: level == .compact ? DesignTokens.Spacing.x1 : DesignTokens.Spacing.x2
+        ) {
             header(showAggregateDetails: level != .compact)
             readout(showBar: level != .compact)
-            status
 
             if level == .full {
                 if let url = node.url {
@@ -64,17 +68,13 @@ struct SweepMapTooltip: View {
                 }
             }
 
+            status
+
             if level != .compact {
                 if let reason {
-                    Text(reason.detail)
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    explanationNote(reason.detail)
                 } else if node.safety == .resetsApplicationState {
-                    Text(String(localized: "删除后相关应用可能丢失本地设置或缓存。"))
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    explanationNote(String(localized: "删除后相关应用可能丢失本地设置或缓存。"))
                 }
             }
 
@@ -85,9 +85,33 @@ struct SweepMapTooltip: View {
         .padding(level == .compact ? DesignTokens.Spacing.x2 : DesignTokens.Spacing.x3)
         .frame(maxWidth: 280, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(DesignTokens.Colors.floatingSurface, in: shape)
-        .overlay { shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1) }
-        .shadow(color: DesignTokens.Colors.floatingShadow, radius: 12, x: 0, y: 5)
+        .background(
+            reduceTransparency ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.floatingSurface,
+            in: shape)
+        .overlay { shape.strokeBorder(borderColor, lineWidth: 1) }
+        .overlay(alignment: .top) {
+            if !reduceTransparency && colorScheme == .dark {
+                shape.strokeBorder(DesignTokens.Colors.edgeHighlight, lineWidth: 1)
+                    .mask(alignment: .top) { Rectangle().frame(height: 1) }
+            }
+        }
+        .shadow(
+            color: reduceTransparency ? .clear : DesignTokens.Colors.floatingShadow,
+            radius: reduceTransparency ? 0 : 8,
+            x: 0,
+            y: reduceTransparency ? 0 : 3)
+    }
+
+    private func explanationNote(_ detail: String) -> some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(contrast == .increased ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.statusAttention)
+                .frame(width: 2)
+            Text(detail)
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func header(showAggregateDetails: Bool) -> some View {
@@ -157,16 +181,11 @@ struct SweepMapTooltip: View {
 
     private var status: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-            if node.kind != .aggregate, reason == nil || node.safety != .safe {
-                statusRow(symbol: node.safety.symbol, text: node.safety.title)
+            ForEach(statusRows.indices, id: \.self) { index in
+                let row = statusRows[index]
+                statusRow(symbol: row.symbol, key: row.key)
             }
-            if let reason {
-                statusRow(symbol: reason.symbol, text: reason.title)
-            }
-            if selectionState == .selected {
-                attributeRow(symbol: "checkmark.circle.fill", text: String(localized: "已选"))
-            }
-            if node.isTrashOnly {
+            if node.isTrashOnly && node.canClean && !isPreview {
                 attributeRow(
                     symbol: "trash",
                     text: String(localized: "只能移入废纸篓，不能直接删除"))
@@ -174,12 +193,12 @@ struct SweepMapTooltip: View {
         }
     }
 
-    private func statusRow(symbol: String, text: String) -> some View {
+    private func statusRow(symbol: String, key: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
             Image(systemName: symbol)
                 .font(.system(size: DesignTokens.TypeSize.metadata, weight: .semibold))
                 .foregroundStyle(statusTint)
-            Text(text)
+            Text(verbatim: key)
                 .font(DesignTokens.TypeSize.metadataFont)
                 .foregroundStyle(secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -238,7 +257,7 @@ struct SweepMapTooltip: View {
         }
     }
 
-    private func hintLine(_ hint: OperationHint) -> some View {
+    private func hintLine(_ hint: SweepMapTooltipOperationHint) -> some View {
         HStack(spacing: DesignTokens.Spacing.x1) {
             Text(hint.action)
             if let key = hint.key, let keyAction = hint.keyAction {
@@ -262,11 +281,21 @@ struct SweepMapTooltip: View {
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
     }
+    private var borderColor: Color {
+        contrast == .increased
+            ? DesignTokens.Colors.textSecondary.opacity(0.55)
+            : DesignTokens.Colors.hairline
+    }
+
+    private var statusRows: [SweepMapTooltipStatusLine] {
+        SweepMapTooltipStatus.rows(
+            for: node, state: selectionState, isPreview: isPreview, explanation: explanation)
+    }
 
     private var sizeText: some View {
         Text(SweepFormat.size(node.usage, isComplete: node.isComplete).text)
-            .font(.system(size: 20, weight: .semibold).monospacedDigit())
-            .foregroundStyle(DesignTokens.Colors.textPrimary)
+            .font(.system(size: 18, weight: .medium).monospacedDigit())
+            .foregroundStyle(secondary)
             .fixedSize()
     }
 
@@ -304,47 +333,160 @@ struct SweepMapTooltip: View {
         contrast == .increased ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textTertiary
     }
 
-    private var hint: OperationHint? {
-        if isPreview {
-            guard reason == nil else { return nil }
-            if #available(macOS 14.0, *) {
-                return OperationHint(
-                    action: String(localized: "点按进入文件夹"),
-                    key: String(localized: "空格"),
-                    keyAction: selectionState == .selected
-                        ? String(localized: "移出清理") : String(localized: "加入清理"))
-            }
-            return OperationHint(action: String(localized: "点按进入文件夹"))
-        }
-        if node.kind == .aggregate, !node.children.isEmpty {
-            return OperationHint(action: String(localized: "点按在列表中展开"))
-        }
-        guard reason == nil else { return nil }
-        if node.isDrillable {
-            if #available(macOS 14.0, *) {
-                return OperationHint(
-                    action: String(localized: "点按进入"),
-                    key: String(localized: "空格"),
-                    keyAction: selectionState == .selected
-                        ? String(localized: "移出清理") : String(localized: "加入清理"))
-            }
-            return OperationHint(action: String(localized: "点按进入"))
-        }
-        if #available(macOS 14.0, *) {
-            return OperationHint(
-                action: String(localized: "点按"),
-                key: String(localized: "空格"),
-                keyAction: selectionState == .selected
-                    ? String(localized: "移出清理") : String(localized: "加入清理"))
-        }
-        return OperationHint(
-            action: selectionState == .selected
-                ? String(localized: "点按移出清理") : String(localized: "点按加入清理"))
+    private var hint: SweepMapTooltipOperationHint? {
+        SweepMapTooltipStatus.operationHint(
+            for: node, state: selectionState, isPreview: isPreview, reason: reason)
     }
 }
 
-private struct OperationHint {
+struct SweepMapTooltipStatusLine: Equatable {
+    let key: String
+    let symbol: String
+}
+
+struct SweepMapTooltipOperationHint: Equatable {
     let action: String
     var key: String? = nil
     var keyAction: String? = nil
+}
+
+enum SweepMapTooltipStatus {
+    static func rows(
+        for node: SweepNode,
+        state: SweepViewModel.NodeSelectionState,
+        isPreview: Bool,
+        explanation: SweepSelectionExplanation? = nil
+    ) -> [SweepMapTooltipStatusLine] {
+        if isPreview || state == .unavailable(.preview) {
+            return [line(String(localized: "只读预览"), symbol: "hourglass")]
+        }
+        if let reason = explanation ?? SweepSelectionExplanation.reason(for: node, state: state) {
+            return [reasonLine(reason)]
+        }
+        if node.kind == .aggregate {
+            return [line(String(localized: "地图聚合 · 不可选"), symbol: "square.grid.2x2")]
+        }
+        if !node.isComplete {
+            return [line(String(localized: "内容不完整"), symbol: "circle.dashed")]
+        }
+        if node.safety == .protectedReadOnly {
+            guard let reason = SweepSelectionExplanation.reason(
+                for: node, state: .unavailable(.protected))
+            else { return [line(String(localized: "受保护 · 只读"), symbol: "lock.fill")] }
+            return [reasonLine(reason)]
+        }
+
+        switch state {
+        case .selectable:
+            return [safetyLine(node.safety)]
+        case .selected:
+            return [
+                safetyLine(node.safety),
+                line(String(localized: "已选"), symbol: "checkmark.circle.fill"),
+            ]
+        case .coveredByAncestor:
+            return [line(String(localized: "已包含在上级选择中"), symbol: "checkmark.circle.fill")]
+        case .removed:
+            return [line(String(localized: "已移除"), symbol: "checkmark.circle")]
+        case .limitReached:
+            return [line(String(localized: "已达选择上限"), symbol: "exclamationmark.circle")]
+        case .unavailable(.aggregate):
+            return [line(String(localized: "扫描器汇总 · 不可选"), symbol: "square.grid.2x2")]
+        case .unavailable(.incomplete):
+            return [line(String(localized: "内容不完整"), symbol: "circle.dashed")]
+        case .unavailable(.protected):
+            return [line(String(localized: "受保护 · 只读"), symbol: "lock.fill")]
+        case .unavailable(.preview):
+            return [line(String(localized: "只读预览"), symbol: "hourglass")]
+        }
+    }
+
+    static func operationHint(
+        for node: SweepNode,
+        state: SweepViewModel.NodeSelectionState,
+        isPreview: Bool,
+        reason: SweepSelectionExplanation?
+    ) -> SweepMapTooltipOperationHint? {
+        if isPreview || state == .unavailable(.preview) {
+            if node.kind == .aggregate && !node.children.isEmpty {
+                return SweepMapTooltipOperationHint(action: String(localized: "点按在列表中展开"))
+            }
+            guard node.isDrillable else { return nil }
+            return SweepMapTooltipOperationHint(action: String(localized: "点按进入文件夹"))
+        }
+        if node.kind == .aggregate && !node.children.isEmpty {
+            return SweepMapTooltipOperationHint(action: String(localized: "点按在列表中展开"))
+        }
+        guard reason == nil, node.canClean else { return nil }
+        if node.isDrillable {
+            if #available(macOS 14.0, *) {
+                return SweepMapTooltipOperationHint(
+                    action: String(localized: "点按进入"),
+                    key: String(localized: "空格"),
+                    keyAction: state == .selected
+                        ? String(localized: "移出清理") : String(localized: "加入清理"))
+            }
+            return SweepMapTooltipOperationHint(action: String(localized: "点按进入"))
+        }
+        if #available(macOS 14.0, *) {
+            return SweepMapTooltipOperationHint(
+                action: String(localized: "点按"),
+                key: String(localized: "空格"),
+                keyAction: state == .selected
+                    ? String(localized: "移出清理") : String(localized: "加入清理"))
+        }
+        return SweepMapTooltipOperationHint(
+            action: state == .selected
+                ? String(localized: "点按移出清理") : String(localized: "点按加入清理"))
+    }
+
+    private static func reasonLine(_ reason: SweepSelectionExplanation) -> SweepMapTooltipStatusLine {
+        line(localizedTitle(for: reason.kind), symbol: symbol(for: reason.kind))
+    }
+
+    private static func localizedTitle(for kind: SweepSelectionExplanation.Kind) -> String {
+        switch kind {
+        case .runningApplication: String(localized: "正在使用 · 只读")
+        case .systemLocation: String(localized: "系统目录 · 只读")
+        case .personalData: String(localized: "个人数据 · 只读")
+        case .containerFolder: String(localized: "上级目录 · 只读")
+        case .application: String(localized: "应用程序 · 只读")
+        case .specialFolder: String(localized: "系统维护目录 · 只读")
+        case .protectedLocation: String(localized: "受保护 · 只读")
+        case .incomplete: String(localized: "内容不完整")
+        case .scannerAggregate: String(localized: "扫描器汇总 · 不可选")
+        case .foldedRest: String(localized: "地图聚合 · 不可选")
+        case .removed: String(localized: "已移除")
+        case .limitReached: String(localized: "已达选择上限")
+        case .coveredByAncestor: String(localized: "已包含在上级选择中")
+        case .scanPreview: String(localized: "只读预览")
+        }
+    }
+
+    private static func symbol(for kind: SweepSelectionExplanation.Kind) -> String {
+        switch kind {
+        case .runningApplication, .systemLocation, .personalData, .containerFolder, .application,
+            .specialFolder, .protectedLocation:
+            "lock.fill"
+        case .incomplete: "circle.dashed"
+        case .scannerAggregate, .foldedRest: "square.grid.2x2"
+        case .removed: "checkmark.circle"
+        case .limitReached: "exclamationmark.circle"
+        case .coveredByAncestor: "checkmark.circle.fill"
+        case .scanPreview: "hourglass"
+        }
+    }
+
+    private static func safetyLine(_ safety: SweepSafety) -> SweepMapTooltipStatusLine {
+        switch safety {
+        case .safe: line(String(localized: "可清理"), symbol: "checkmark.circle")
+        case .resetsApplicationState:
+            line(String(localized: "会重置应用状态"), symbol: "exclamationmark.circle")
+        case .protectedReadOnly: line(String(localized: "受保护 · 只读"), symbol: "lock.fill")
+        }
+    }
+
+    private static func line(_ key: String, symbol: String) -> SweepMapTooltipStatusLine {
+        SweepMapTooltipStatusLine(key: key, symbol: symbol)
+    }
 }

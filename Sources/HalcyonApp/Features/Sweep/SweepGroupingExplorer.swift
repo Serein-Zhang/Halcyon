@@ -102,7 +102,8 @@ struct SweepGroupingExplorer: View {
                                 ? SweepGroupMap.tint(for: group, rank: rank)
                                 : DesignTokens.Colors.textTertiary,
                             isHighlighted: pointer?.target == .group(group.id)
-                                || (pointer?.target == .rest && folded.contains(group.id))
+                                || (pointer?.target == .rest && folded.contains(group.id)),
+                            isPreview: model.isScanning
                         ) { hovering in
                             if hovering {
                                 pointer = SweepGroupPointer(target: .group(group.id), source: .list)
@@ -127,9 +128,44 @@ struct SweepGroupingExplorer: View {
     }
 }
 struct SweepGroupRowSelectionSummary {
-    let hasSelectable: Bool
-    let hasSelected: Bool
+    let selectableCount: Int
+    let selectedCount: Int
     let firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+
+    var hasSelectable: Bool { selectableCount > 0 }
+    var hasSelected: Bool { selectedCount > 0 }
+
+    @MainActor
+    static func summarize(
+        nodes: [SweepNode],
+        stateFor: @MainActor (SweepNode) -> SweepViewModel.NodeSelectionState
+    ) -> Self {
+        var selectableCount = 0
+        var selectedCount = 0
+        var firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
+
+        for node in nodes {
+            let state = stateFor(node)
+            switch state {
+            case .selectable:
+                selectableCount += 1
+            case .selected:
+                selectedCount += 1
+            case .coveredByAncestor, .removed, .limitReached, .unavailable:
+                if firstUnavailable == nil { firstUnavailable = (node, state) }
+            }
+        }
+
+        return Self(
+            selectableCount: selectableCount, selectedCount: selectedCount,
+            firstUnavailable: firstUnavailable)
+    }
+}
+
+enum SweepGroupSelectionPolicy {
+    static func allowsBatchAction(isPreview: Bool, selectableCount: Int, selectedCount: Int) -> Bool {
+        !isPreview && (selectableCount > 0 || selectedCount > 0)
+    }
 }
 
 @MainActor
@@ -167,31 +203,9 @@ final class SweepGroupRowSelectionSummaryCache: ObservableObject {
     private static func makeSummary(
         group: SweepGroup, model: SweepViewModel
     ) -> SweepGroupRowSelectionSummary {
-        let hasBasketItems = !model.selectedPaths.isEmpty
-        var hasSelectable = false
-        var hasSelected = false
-        var firstUnavailable: (node: SweepNode, state: SweepViewModel.NodeSelectionState)?
-        for node in group.nodes {
-            let state = model.selectionState(for: node)
-            switch state {
-            case .selectable:
-                hasSelectable = true
-                if hasSelected || !hasBasketItems {
-                    return SweepGroupRowSelectionSummary(
-                        hasSelectable: true, hasSelected: hasSelected, firstUnavailable: nil)
-                }
-            case .selected:
-                hasSelected = true
-                if hasSelectable {
-                    return SweepGroupRowSelectionSummary(
-                        hasSelectable: true, hasSelected: true, firstUnavailable: nil)
-                }
-            case .coveredByAncestor, .removed, .limitReached, .unavailable:
-                if firstUnavailable == nil { firstUnavailable = (node, state) }
-            }
+        SweepGroupRowSelectionSummary.summarize(nodes: group.nodes) { node in
+            model.selectionState(for: node)
         }
-        return SweepGroupRowSelectionSummary(
-            hasSelectable: hasSelectable, hasSelected: hasSelected, firstUnavailable: firstUnavailable)
     }
 }
 
@@ -205,6 +219,7 @@ struct SweepGroupRow: View {
     @Binding var isExpanded: Bool
     let tint: Color
     let isHighlighted: Bool
+    let isPreview: Bool
     let onHoverChange: (Bool) -> Void
     @State private var isHovering = false
 
@@ -212,7 +227,7 @@ struct SweepGroupRow: View {
 
     init(
         group: SweepGroup, model: SweepViewModel, referenceAllocated: Int64?, largestShare: Double?,
-        isExpanded: Binding<Bool>, tint: Color, isHighlighted: Bool,
+        isExpanded: Binding<Bool>, tint: Color, isHighlighted: Bool, isPreview: Bool = false,
         onHoverChange: @escaping (Bool) -> Void
     ) {
         self.group = group
@@ -222,6 +237,7 @@ struct SweepGroupRow: View {
         _isExpanded = isExpanded
         self.tint = tint
         self.isHighlighted = isHighlighted
+        self.isPreview = isPreview
         self.onHoverChange = onHoverChange
         _selectionSummaryCache = StateObject(
             wrappedValue: SweepGroupRowSelectionSummaryCache(group: group, model: model))
@@ -250,20 +266,30 @@ struct SweepGroupRow: View {
         let groupShareLabel = SweepRowMetrics.shareText(groupShare)
         let groupMetadata = [
             String(localized: "\(group.nodes.count) 处位置", locale: SweepFormat.pluralLocale()),
+            String(localized: "\(selection.selectableCount) 可选"),
+            String(localized: "\(selection.selectedCount) 已选"),
             groupUnavailableTitle
         ].compactMap { $0 }.joined(separator: " · ")
-        let selectionControlTitle = groupUnavailableTitle
-            ?? (allSelected ? String(localized: "移出清理选择") : String(localized: "全选可清理项"))
+        let previewExplanation = String(localized: "扫描完成后才能选择和清理")
+        let selectionControlTitle = isPreview
+            ? previewExplanation
+            : groupUnavailableTitle
+                ?? (allSelected ? String(localized: "移出清理选择") : String(localized: "全选可清理项"))
+        let allowsBatchAction = SweepGroupSelectionPolicy.allowsBatchAction(
+            isPreview: isPreview, selectableCount: selection.selectableCount,
+            selectedCount: selection.selectedCount)
         VStack(spacing: DesignTokens.Spacing.x1) {
             HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
-                Button {
-                    withAnimation(
-                        reduceMotion ? nil : DesignTokens.Motion.animation(for: .standard, reduceMotion: false)
-                    ) {
-                        model.setSelected(!allSelected, nodes: group.nodes)
-                    }
-                } label: {
-                    if groupUnavailableTitle != nil {
+                Button(action: toggleGroupSelection) {
+                    if isPreview {
+                        Image(systemName: "hourglass")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(
+                                contrast == .increased
+                                    ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
+                            .frame(width: 18, height: 18)
+                            .accessibilityHidden(true)
+                    } else if groupUnavailableTitle != nil {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(
@@ -277,7 +303,7 @@ struct SweepGroupRow: View {
                 }
                 .buttonStyle(.plain)
                 .frame(width: 18, height: 20)
-                .disabled(groupUnavailableTitle != nil || model.isBusy)
+                .disabled(!allowsBatchAction || model.isBusy)
                 .help(selectionControlTitle)
                 .accessibilityLabel(selectionControlTitle)
 
@@ -345,7 +371,9 @@ struct SweepGroupRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "\(group.title)，\(group.nodes.count) 处位置，\(groupSizeAccessibility)", locale: SweepFormat.pluralLocale()))
+                .accessibilityLabel(String(
+                    localized: "\(group.title)，\(group.nodes.count) 处位置，\(groupSizeAccessibility)，可选 \(selection.selectableCount)，已选 \(selection.selectedCount)",
+                    locale: SweepFormat.pluralLocale()))
                 .accessibilityValue(Text(groupShareLabel ?? "—"))
                 .accessibilityHint(isExpanded ? String(localized: "收起位置") : String(localized: "展开位置"))
             }
@@ -365,18 +393,28 @@ struct SweepGroupRow: View {
                             ? DesignTokens.Colors.pressFill
                             : DesignTokens.Colors.hoverFill)
                         : Color.clear)
+                    .overlay(alignment: .leading) {
+                        if isHighlighted {
+                            Capsule()
+                                .fill(tint)
+                                .frame(width: 2, height: 18)
+                                .padding(.leading, DesignTokens.Spacing.x1)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
             if isExpanded {
                 LazyVStack(spacing: DesignTokens.Spacing.x1) {
                     ForEach(group.nodes) { node in
                         SweepNodeRow(
                             node: node, model: model, referenceAllocated: referenceAllocated,
-                            onHoverChange: onHoverChange,
+                            onHoverChange: onHoverChange, isPreview: isPreview,
+                            allowsSelection: !isPreview,
                             showsLocationHint: group.duplicateNames.contains(node.displayName))
                     }
                 }
                 .padding(.leading, 14)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .onChange(of: model.selectedPaths) { _ in
@@ -390,6 +428,24 @@ struct SweepGroupRow: View {
         }
         .onChange(of: model.scanResult?.id) { _ in
             selectionSummaryCache.refresh(group: group, model: model)
+        }
+    }
+
+    private func toggleGroupSelection() {
+        let selection = selectionSummaryCache.summary
+        let select = !(selection.hasSelected && !selection.hasSelectable)
+        guard !model.isBusy,
+              SweepGroupSelectionPolicy.allowsBatchAction(
+                isPreview: isPreview, selectableCount: selection.selectableCount,
+                selectedCount: selection.selectedCount)
+        else { return }
+
+        let targetState: SweepViewModel.NodeSelectionState = select ? .selectable : .selected
+        let targets = group.nodes.filter { model.selectionState(for: $0) == targetState }
+        guard !targets.isEmpty else { return }
+
+        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+            model.setSelected(select, nodes: targets)
         }
     }
 

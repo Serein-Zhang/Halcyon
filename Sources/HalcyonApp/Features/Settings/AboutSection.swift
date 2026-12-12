@@ -1,14 +1,22 @@
 import HalcyonUI
 import SwiftUI
 
-/// The app's version, author and project links, reading sources, and privacy details.
+/// Sheets the About card can present; one `.sheet(item:)` keeps macOS 13 from dropping either.
+private enum AboutSheet: String, Identifiable {
+    case privacy, licenses
+
+    var id: Self { self }
+}
+
+/// The app's version, author and project links, open-source licenses, reading sources, and
+/// privacy details.
 struct AboutCard: View {
-    @State private var showingPrivacy = false
+    @State private var presentedSheet: AboutSheet?
 
     var body: some View {
         SettingsCard(
             String(localized: "清晏 · Halcyon"), symbol: "info.circle",
-            note: String(localized: "版本、作者、读数来源与隐私说明。")
+            note: String(localized: "版本、作者、开源许可、读数来源与隐私说明。")
         ) {
             SettingsRow(String(localized: "版本")) {
                 Text(verbatim: AppVersion.current.display)
@@ -47,8 +55,17 @@ struct AboutCard: View {
                 .accessibilityLabel("项目主页：GitHub")
             }
             SettingsDivider()
+            SettingsRow(
+                String(localized: "开源许可"),
+                detail: String(localized: "清晏 MIT 许可证、第三方声明与 Sparkle 许可原文")) {
+                Button("查看许可…") { presentedSheet = .licenses }
+                    .buttonStyle(SoftButtonStyle())
+                    .controlSize(.small)
+                    .help("在应用内查看随附的许可证与第三方声明，不联网")
+            }
+            SettingsDivider()
             SettingsRow(String(localized: "隐私")) {
-                Button("隐私说明…") { showingPrivacy = true }
+                Button("隐私说明…") { presentedSheet = .privacy }
                     .buttonStyle(SoftButtonStyle())
                     .controlSize(.small)
             }
@@ -77,8 +94,11 @@ struct AboutCard: View {
             .padding(.top, 16)
             .padding(.bottom, 12)
         }
-        .sheet(isPresented: $showingPrivacy) {
-            PrivacyDetailsView()
+        .sheet(item: $presentedSheet) { sheet in
+            switch sheet {
+            case .privacy: PrivacyDetailsView()
+            case .licenses: LicenseNoticesView()
+            }
         }
     }
 

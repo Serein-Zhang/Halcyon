@@ -101,7 +101,7 @@ struct SweepGroupMap: View {
         case .group(_, let group, let rank):
             SweepGroupTile(
                 group: group, tint: Self.tint(for: group, rank: rank),
-                isProtectedReadOnly: group.isProtectedReadOnly,
+                isProtectedReadOnly: Self.isProtectedReadOnlyGroup(nodes: group.nodes),
                 isExpanded: entry.isExpanded(in: expanded), isHighlighted: highlighted,
                 isKeyboardFocused: keyboardFocused
             ) {
@@ -126,8 +126,11 @@ struct SweepGroupMap: View {
     }
 
     private func updatePointer(_ target: SweepGroupTarget, hovering: Bool) {
-        withAnimation(DesignTokens.Motion.animation(
-            for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
+        let animation = reduceMotion
+            ? nil
+            : DesignTokens.Motion.animation(
+                for: hovering ? .hoverIn : .hoverOut, reduceMotion: false)
+        withAnimation(animation) {
             if hovering {
                 pointer = SweepGroupPointer(target: target, source: .pointer)
             } else if pointer?.source == .pointer && pointer?.target == target {
@@ -192,23 +195,13 @@ struct SweepGroupMap: View {
 
     private func toggleSelection(_ entry: Entry) {
         guard !model.isBusy else { return }
-        var nodes: [SweepNode] = []
-        var allSelected = true
-        for index in entry.groupIndices {
-            for node in result.groups[index].nodes {
-                switch model.selectionState(for: node) {
-                case .selectable:
-                    nodes.append(node)
-                    allSelected = false
-                case .selected:
-                    nodes.append(node)
-                case .coveredByAncestor, .removed, .limitReached, .unavailable:
-                    break
-                }
-            }
-        }
-        guard !nodes.isEmpty else { return }
-        model.setSelected(!allSelected, nodes: nodes)
+        let candidates = entry.groupIndices.flatMap { result.groups[$0].nodes }
+        let batch = Self.selectionBatch(
+            nodes: candidates,
+            selectionState: { model.selectionState(for: $0) },
+            isBusy: model.isBusy)
+        guard !batch.nodes.isEmpty else { return }
+        model.setSelected(!batch.allSelected, nodes: batch.nodes)
     }
 
     static func tint(for group: SweepGroup, rank: Int) -> Color {
@@ -222,6 +215,31 @@ struct SweepGroupMap: View {
               result.map.measuredCount <= tileLimit || rank < tileLimit - 1
         else { return DesignTokens.Colors.textTertiary }
         return tint(for: group, rank: rank)
+    }
+    static func selectionBatch(
+        nodes: [SweepNode],
+        selectionState: (SweepNode) -> SweepViewModel.NodeSelectionState,
+        isBusy: Bool
+    ) -> (nodes: [SweepNode], allSelected: Bool) {
+        guard !isBusy else { return ([], true) }
+        var selectedNodes: [SweepNode] = []
+        var allSelected = true
+        for node in nodes {
+            switch selectionState(node) {
+            case .selectable:
+                selectedNodes.append(node)
+                allSelected = false
+            case .selected:
+                selectedNodes.append(node)
+            case .coveredByAncestor, .removed, .limitReached, .unavailable:
+                break
+            }
+        }
+        return (selectedNodes, allSelected)
+    }
+
+    static func isProtectedReadOnlyGroup(nodes: [SweepNode]) -> Bool {
+        !nodes.isEmpty && nodes.allSatisfy { $0.safety == .protectedReadOnly }
     }
 
     private enum Entry: Identifiable {
@@ -385,6 +403,16 @@ private struct SweepGroupTile: View {
                     }
                 }
                 .clipShape(shape)
+                .overlay(alignment: .top) {
+                    let opacity = SweepMapTone.topEdge(colorScheme, contrast: contrast)
+                    if opacity > 0 {
+                        Rectangle()
+                            .fill(DesignTokens.Colors.edgeHighlight.opacity(opacity))
+                            .frame(height: 1)
+                            .clipShape(shape)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay {
                     if isKeyboardFocused {
                         shape.strokeBorder(DesignTokens.Colors.accentFill, lineWidth: DesignTokens.Focus.ringWidth)
@@ -545,6 +573,16 @@ private struct SweepGroupRestTile: View {
                     }
                 }
                 .clipShape(shape)
+                .overlay(alignment: .top) {
+                    let opacity = SweepMapTone.topEdge(colorScheme, contrast: contrast)
+                    if opacity > 0 {
+                        Rectangle()
+                            .fill(DesignTokens.Colors.edgeHighlight.opacity(opacity))
+                            .frame(height: 1)
+                            .clipShape(shape)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay {
                     shape.inset(by: 1).strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1)
                 }
@@ -613,7 +651,7 @@ struct SweepGroupReadout: View {
                         ? "—" : (group.isLowerBound ? "≥ \(SweepFormat.bytes(group.allocated))" : SweepFormat.bytes(group.allocated)))
                         .font(.system(size: 13, weight: .medium).monospacedDigit())
                         .foregroundStyle(isUnknownSize
-                            ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textPrimary)
+                            ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
                         .fixedSize()
                     if !isUnknownSize, let share = SweepFormat.share(group.allocated, of: total) {
                         Text("·")
@@ -639,7 +677,7 @@ struct SweepGroupReadout: View {
                 Spacer(minLength: DesignTokens.Spacing.x2)
                 Text(result.map.restIsLowerBound ? "≥ \(size)" : size)
                     .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize()
             } else {
                 Text(byOwner

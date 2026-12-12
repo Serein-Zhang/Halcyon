@@ -261,4 +261,89 @@ import Testing
         return (max(foregroundLuminance, backgroundLuminance) + 0.05)
             / (min(foregroundLuminance, backgroundLuminance) + 0.05)
     }
+
+    @Test func mapToneLayersStayOrderedAcrossAppearances() {
+        for scheme in [ColorScheme.light, .dark] {
+            for contrast in [ColorSchemeContrast.standard, .increased] {
+                let frame = SweepMapTone.frameFill(scheme, contrast: contrast)
+                let fill = SweepMapTone.fill(scheme, contrast: contrast)
+                let hover = SweepMapTone.hoverFill(scheme, contrast: contrast)
+                let pressed = SweepMapTone.pressedFill(scheme, contrast: contrast)
+                let removed = SweepMapTone.removedFill(scheme, contrast: contrast)
+                let edge = SweepMapTone.topEdge(scheme, contrast: contrast)
+
+                #expect(removed < frame)
+                #expect(frame <= fill)
+                #expect(fill < hover)
+                #expect(hover < pressed)
+                #expect(pressed <= 1)
+
+                if scheme == .light {
+                    #expect(edge == 0)
+                } else {
+                    #expect(edge >= 0.08)
+                    #expect(edge <= 0.20)
+                }
+            }
+        }
+
+        for scheme in [ColorScheme.light, .dark] {
+            #expect(
+                SweepMapTone.frameFill(scheme, contrast: .increased)
+                    >= SweepMapTone.frameFill(scheme, contrast: .standard))
+            #expect(
+                SweepMapTone.fill(scheme, contrast: .increased)
+                    >= SweepMapTone.fill(scheme, contrast: .standard))
+            #expect(
+                SweepMapTone.hoverFill(scheme, contrast: .increased)
+                    >= SweepMapTone.hoverFill(scheme, contrast: .standard))
+            #expect(
+                SweepMapTone.pressedFill(scheme, contrast: .increased)
+                    >= SweepMapTone.pressedFill(scheme, contrast: .standard))
+            #expect(
+                SweepMapTone.removedFill(scheme, contrast: .increased)
+                    >= SweepMapTone.removedFill(scheme, contrast: .standard))
+            #expect(
+                SweepMapTone.topEdge(scheme, contrast: .increased)
+                    >= SweepMapTone.topEdge(scheme, contrast: .standard))
+        }
+    }
+
+    @Test func pressedTilesKeepReadableText() throws {
+        let appearances: [(NSAppearance.Name, ColorScheme, ColorSchemeContrast)] = [
+            (.aqua, .light, .standard),
+            (.darkAqua, .dark, .standard),
+            (.accessibilityHighContrastAqua, .light, .increased),
+            (.accessibilityHighContrastDarkAqua, .dark, .increased),
+        ]
+        for (appearance, scheme, contrast) in appearances {
+            let palette = DesignTokens.Colors.palette(matching: appearance)
+            let surface = palette.nsColor(palette.surface)
+            let text = palette.nsColor(palette.textPrimary)
+            let metadata = palette.nsColor(palette.textSecondary)
+            let hues = [
+                palette.cpu, palette.memory, palette.fan1, palette.networkUpload,
+                palette.networkDownload, palette.power, palette.gpu,
+            ].map { palette.nsColor($0) }
+            let opacity = SweepMapTone.pressedFill(scheme, contrast: contrast)
+
+            for (hueIndex, hue) in hues.enumerated() {
+                let background = try mapComposite(hue, over: surface, opacity: opacity)
+                #expect(try mapContrastRatio(text, background) >= 4.5, "Hue \(hueIndex), \(appearance)")
+                #expect(try mapContrastRatio(metadata, background) >= 3, "Metadata hue \(hueIndex), \(appearance)")
+            }
+        }
+    }
+
+    @Test func mapAnimationsStopWhenReduceMotionIsEnabled() {
+        if case nil = SweepMapMotion.geometryAnimation(reduceMotion: true) {} else {
+            Issue.record("Geometry animation must be disabled.")
+        }
+        if case nil = SweepMapMotion.hoverAnimation(reduceMotion: true) {} else {
+            Issue.record("Hover animation must be disabled.")
+        }
+        if case nil = SweepMapMotion.drillAnimation(reduceMotion: true) {} else {
+            Issue.record("Drill animation must be disabled.")
+        }
+    }
 }

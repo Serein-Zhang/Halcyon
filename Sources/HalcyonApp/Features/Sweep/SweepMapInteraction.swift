@@ -58,6 +58,54 @@ enum SweepMapCommand: Equatable {
     case none
 }
 
+enum SweepMapActivation {
+    /// What a click on a map tile acts on: the preview item the pointer (and tooltip) names, else the tile.
+    static func command(
+        tile: SweepNode, pointer: SweepMapPointer?, level: SweepNode,
+        allowsNavigation: Bool, allowsSelection: Bool, isBusy: Bool,
+        state: (SweepNode) -> SweepViewModel.NodeSelectionState
+    ) -> SweepMapCommand {
+        if tile.kind == .aggregate {
+            guard !tile.children.isEmpty else {
+                let current = state(tile)
+                return SweepSelectionExplanation.reason(for: tile, state: current)
+                    .map(SweepMapCommand.explain) ?? .none
+            }
+            return allowsNavigation ? .revealRest : .none
+        }
+
+        guard let live = SweepMapLiveTarget.node(for: tile.id, in: level) else { return .none }
+        if live.isDrillable {
+            guard allowsNavigation else { return .none }
+            let child: SweepNode.ID?
+            if pointer?.source == .pointer, pointer?.node == tile.id, let pointedChild = pointer?.child {
+                child = pointedChild
+            } else {
+                child = nil
+            }
+            return .drill(live, then: child)
+        }
+
+        let current = state(live)
+        switch current {
+        case .selectable:
+            return allowsSelection && !isBusy ? .select(live) : .none
+        case .selected:
+            return allowsSelection && !isBusy ? .deselect(live) : .none
+        default:
+            return SweepSelectionExplanation.reason(for: live, state: current)
+                .map(SweepMapCommand.explain) ?? .none
+        }
+    }
+}
+
+enum SweepMapLiveTarget {
+    /// The current-level node behind a drawn tile; nil when the tile came from an older snapshot.
+    static func node(for id: SweepNode.ID, in level: SweepNode) -> SweepNode? {
+        level.children.first { $0.id == id }
+    }
+}
+
 enum SweepMapKeyboard {
     /// What a key does on the current level. `tiles` is the level as drawn (see
     /// `SweepMapCompaction`), so the folded 「其余」 tile is a target like any other.
@@ -66,7 +114,8 @@ enum SweepMapKeyboard {
         pointer: SweepMapPointer?,
         tiles: [SweepMapTile],
         canGoBack: Bool,
-        state: (SweepNode) -> SweepViewModel.NodeSelectionState
+        state: (SweepNode) -> SweepViewModel.NodeSelectionState,
+        level: SweepNode? = nil
     ) -> SweepMapCommand {
         if key == .back { return canGoBack ? .back : .none }
         guard let pointer, let tile = tiles.first(where: { $0.id == pointer.node }) else {
@@ -78,14 +127,21 @@ enum SweepMapKeyboard {
                 of: tile.id, toward: direction, in: tiles.map { (id: $0.id, rect: $0.rect) }
             ).map(SweepMapCommand.point) ?? .none
         case .open:
-            if tile.node.isDrillable { return .drill(tile.node, then: pointer.child) }
-            if tile.node.kind == .aggregate, !tile.node.children.isEmpty { return .revealRest }
+            guard let target = liveTarget(for: tile, level: level) else { return .none }
+            if target.isDrillable { return .drill(target, then: pointer.child) }
+            if target.kind == .aggregate, !target.children.isEmpty { return .revealRest }
             return .none
         case .toggle:
-            return toggle(pointer: pointer, tile: tile.node, state: state)
+            guard let target = liveTarget(for: tile, level: level) else { return .none }
+            return toggle(pointer: pointer, tile: target, state: state)
         case .back:
             return .none
         }
+    }
+
+    private static func liveTarget(for tile: SweepMapTile, level: SweepNode?) -> SweepNode? {
+        guard let level, tile.node.kind != .aggregate else { return tile.node }
+        return SweepMapLiveTarget.node(for: tile.id, in: level)
     }
 
     /// Where a fresh keyboard pointer lands: the largest item that can be acted on.
