@@ -31,8 +31,14 @@ struct ExtensionsView: View {
     @State private var pendingAction: PendingExtensionAction?
     @State private var isReloading = false
     @State private var isCreatingExample = false
+    @State private var filter: ExtensionFilter = .all
+    @State private var query = ""
 
     var body: some View {
+        let overview = ExtensionOverview(records: extensionsModel.extensions)
+        let visibleRecords = ExtensionPresentation.visibleRecords(
+            extensionsModel.extensions, filter: filter, query: query)
+
         ScrollView {
             PageScaffold(
                 title: String(localized: "扩展"),
@@ -74,9 +80,34 @@ struct ExtensionsView: View {
                             emptyCard
                         }
                     } else {
-                        LazyVStack(spacing: DesignTokens.Spacing.cardGap) {
-                            ForEach(extensionsModel.extensions) { record in
-                                extensionCard(for: record)
+                        if overview.attention > 0 && filter != .attention {
+                            SettingsMessage(
+                                ExtensionPresentation.attentionText(count: overview.attention),
+                                tint: DesignTokens.Colors.statusAttention,
+                                symbol: "exclamationmark.circle.fill"
+                            ) {
+                                Button {
+                                    filter = .attention
+                                } label: {
+                                    Text(String(localized: "只看需要处理的"))
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(SoftButtonStyle())
+                                .fixedSize()
+                            }
+                        }
+
+                        ExtensionBrowserControls(
+                            overview: overview, filter: $filter, query: $query)
+
+                        if visibleRecords.isEmpty {
+                            noResultsCard(query: query)
+                        } else {
+                            LazyVStack(spacing: DesignTokens.Spacing.cardGap) {
+                                ForEach(visibleRecords) { record in
+                                    extensionCard(for: record)
+                                        .equatable()
+                                }
                             }
                         }
                     }
@@ -234,7 +265,35 @@ struct ExtensionsView: View {
         }
     }
 
-    private func extensionCard(for record: ExtensionRecord) -> some View {
+    private func noResultsCard(query searchQuery: String) -> some View {
+        let searchTerm = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = searchTerm.isEmpty
+            ? String(localized: "当前筛选下没有扩展。")
+            : String(localized: "没有扩展的名称、id、文件夹或作者包含「\(searchTerm)」。")
+
+        return DesignCard(selected: false, hoverable: false) {
+            CardHeaderRow(String(localized: "扩展"), symbol: "magnifyingglass")
+        } content: {
+            VStack(spacing: DesignTokens.Spacing.x3) {
+                EmptyStateView(
+                    symbol: "magnifyingglass",
+                    title: String(localized: "没有符合条件的扩展"),
+                    message: message)
+                Button {
+                    query = ""
+                    filter = .all
+                } label: {
+                    Text(String(localized: "清除搜索和筛选"))
+                        .frame(height: 22)
+                }
+                .controlSize(.small)
+                .buttonStyle(SoftButtonStyle())
+                .fixedSize()
+            }
+        }
+    }
+
+    private func extensionCard(for record: ExtensionRecord) -> ExtensionCard {
         ExtensionCard(
             record: record,
             isBusy: busy.contains(record.id),
@@ -459,5 +518,75 @@ struct ExtensionsView: View {
             return
         }
         pageMessage = nil
+    }
+}
+
+private struct ExtensionBrowserControls: View {
+    let overview: ExtensionOverview
+    @Binding var filter: ExtensionFilter
+    @Binding var query: String
+
+    var body: some View {
+        let options = ExtensionFilter.allCases.map {
+            SegmentedControl<ExtensionFilter>.Option(
+                ExtensionPresentation.filterTitle($0, count: overview.count(for: $0)),
+                value: $0)
+        }
+        let filters = SegmentedControl(
+            String(localized: "按状态筛选"), options: options, selection: $filter)
+            .fixedSize(horizontal: true, vertical: false)
+
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignTokens.Spacing.x2) {
+                    filters
+                    Spacer(minLength: DesignTokens.Spacing.x2)
+                    ExtensionSearchField(query: $query)
+                }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    filters
+                    ExtensionSearchField(query: $query)
+                }
+            }
+
+            if let text = ExtensionPresentation.overviewText(overview) {
+                Text(verbatim: text)
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct ExtensionSearchField: View {
+    @Binding var query: String
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+        HStack(spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: "magnifyingglass")
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            TextField("", text: $query, prompt: Text("搜索名称、id 或作者"))
+                .textFieldStyle(.plain)
+                .accessibilityLabel(String(localized: "搜索扩展"))
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "清除搜索"))
+                .accessibilityLabel(String(localized: "清除搜索"))
+            }
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x3)
+        .frame(width: 220, height: 30)
+        .background(shape.fill(DesignTokens.Colors.hoverFill))
+        .overlay(shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 1).allowsHitTesting(false))
     }
 }

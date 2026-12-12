@@ -70,3 +70,32 @@ func categoryTabTallerThanOneRowKeepsItsWholeLabel() {
     #expect(view.fittingSize.width == 100)
     #expect(view.fittingSize.height > 32)
 }
+
+@Test func selectionOptionPressFeedbackHonorsEnabledAndReduceMotionBoundaries() {
+    #expect(
+        SelectionOptionPress.scale(pressed: true, isEnabled: true, reduceMotion: false)
+            == DesignTokens.Motion.pressScale(pressed: true, reduceMotion: false))
+    #expect(
+        SelectionOptionPress.opacity(pressed: true, isEnabled: true, reduceMotion: false) == 1)
+
+    #expect(
+        SelectionOptionPress.scale(pressed: false, isEnabled: true, reduceMotion: false) == 1)
+    #expect(
+        SelectionOptionPress.opacity(pressed: false, isEnabled: true, reduceMotion: false) == 1)
+
+    #expect(
+        SelectionOptionPress.scale(pressed: true, isEnabled: true, reduceMotion: true) == 1)
+    #expect(
+        SelectionOptionPress.opacity(pressed: true, isEnabled: true, reduceMotion: true) == 0.78)
+
+    #expect(
+        SelectionOptionPress.scale(pressed: true, isEnabled: false, reduceMotion: false) == 1)
+    #expect(
+        SelectionOptionPress.opacity(pressed: true, isEnabled: false, reduceMotion: false) == 1)
+    #expect(
+        SelectionOptionPress.scale(pressed: true, isEnabled: false, reduceMotion: true) == 1)
+    #expect(
+        SelectionOptionPress.opacity(pressed: true, isEnabled: false, reduceMotion: true) == 1)
+    #expect(
+        SelectionOptionPress.opacity(pressed: false, isEnabled: true, reduceMotion: true) == 1)
+}

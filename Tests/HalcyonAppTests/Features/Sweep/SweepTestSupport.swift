@@ -308,7 +308,7 @@ func waitForJunkPhase(_ model: SweepJunkModel, _ expected: SweepJunkModel.Phase)
         if model.phase == expected { return }
         await Task.yield()
     }
-    #expect(model.phase == expected, "垃圾清理未进入预期状态：\(expected)")
+    #expect(model.phase == expected, "缓存与残留未进入预期状态：\(expected)")
 }
 
 enum SweepFixtures {

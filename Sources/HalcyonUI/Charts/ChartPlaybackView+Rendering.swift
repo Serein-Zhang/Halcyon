@@ -398,8 +398,8 @@ extension ChartPlaybackView {
 
             var colors: [CGColor] = []
             var locations: [NSNumber] = []
-            colors.reserveCapacity(34)
-            locations.reserveCapacity(34)
+            colors.reserveCapacity(coloring.ramp == nil ? 34 : 98)
+            locations.reserveCapacity(coloring.ramp == nil ? 34 : 98)
 
             func appendStop(at y: CGFloat) {
                 let boundedY = min(max(y, 0), height)
@@ -412,14 +412,40 @@ extension ChartPlaybackView {
                 locations.append(NSNumber(value: Double(boundedY / height)))
             }
 
-            appendStop(at: 0)
-            for index in 0...31 {
-                let fraction = Double(index) / 31
-                let sample = threshold + halfWidth - 2 * halfWidth * fraction
-                let y = 6 + CGFloat((currentRange.upperBound - sample) / span) * plotHeight
-                appendStop(at: y)
+            if coloring.ramp == nil {
+                appendStop(at: 0)
+                for index in 0...31 {
+                    let fraction = Double(index) / 31
+                    let sample = threshold + halfWidth - 2 * halfWidth * fraction
+                    let y = 6 + CGFloat((currentRange.upperBound - sample) / span) * plotHeight
+                    appendStop(at: y)
+                }
+                appendStop(at: height)
+            } else {
+                var sampleYs: [CGFloat] = [0, height]
+                sampleYs.reserveCapacity(98)
+
+                for index in 0...31 {
+                    let fraction = Double(index) / 31
+                    let sample = threshold + halfWidth - 2 * halfWidth * fraction
+                    let y = 6 + CGFloat((currentRange.upperBound - sample) / span) * plotHeight
+                    sampleYs.append(min(max(y, 0), height))
+                }
+
+                let rampSampleCount = min(64, max(2, Int(ceil(plotHeight / 4)) + 1))
+                for index in 0..<rampSampleCount {
+                    let fraction = CGFloat(index) / CGFloat(rampSampleCount - 1)
+                    sampleYs.append(6 + fraction * plotHeight)
+                }
+
+                sampleYs.sort()
+                var previousY: CGFloat?
+                for y in sampleYs {
+                    if let previousY, y == previousY { continue }
+                    appendStop(at: y)
+                    previousY = y
+                }
             }
-            appendStop(at: height)
             return (colors, locations)
         }
     }

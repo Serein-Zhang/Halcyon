@@ -8,6 +8,39 @@ struct ExtensionRecord: Identifiable, Equatable, Sendable {
     let candidate: ExtensionCandidate
     let state: ExtensionState
     let isIncludedInPanel: Bool
+    /// Scheduling facts for the page. Always `.none` unless `state` is `.enabled` and the module is active,
+    /// so an untrusted, changed, disabled or invalid record never carries an earlier run's data.
+    var activity: ExtensionActivity = .none
+}
+
+/// What the scheduler is actually doing for one enabled extension. The menu-bar summary reads only
+/// `ExtensionRecord.state`; these fields exist for the Extensions page.
+struct ExtensionActivity: Equatable, Sendable {
+    enum RunReason: Equatable, Sendable {
+        /// First run after approval, enabling, activation or a definition change.
+        case initial
+        /// The user pressed Run Now (or Retry).
+        case manual
+        /// The manifest interval came due.
+        case schedule
+        /// An output action; carries the action's title as the extension wrote it.
+        case action(title: String)
+    }
+
+    /// Waiting for a free run slot (at most 4 at once) or for this extension's previous process to exit.
+    var isQueued = false
+    /// Why the current run started; nil unless `state` is `.enabled(.running)`.
+    var runReason: RunReason?
+    /// Wall-clock start of the current run; nil unless running.
+    var runStartedAt: Date?
+    /// Wall-clock time the scheduler will next start this extension; nil for manual-only manifests,
+    /// disabled or inactive extensions. Fixed when scheduled, never recomputed on publish.
+    var nextRunAt: Date?
+    /// The last finished `.succeeded` or `.failed` result, kept only while a new run is in progress
+    /// so the card keeps its layout. Nil otherwise.
+    var previous: ExtensionRunState?
+
+    static let none = ExtensionActivity()
 }
 
 enum ExtensionState: Sendable, Equatable {
@@ -33,7 +66,7 @@ enum ExtensionsModelError: LocalizedError {
         case .inactive: String(localized: "扩展模块未启用。")
         case .unavailable: String(localized: "此扩展已移除或无效。")
         case .notEnabled: String(localized: "此扩展未启用，或需要确认信任。")
-        case .busy: String(localized: "此扩展正在运行，或扩展运行队列已满。")
+        case .busy: String(localized: "此扩展正在运行或排队，或同时运行的扩展已达上限。")
         case .confirmationOutdated: String(localized: "扩展信息已更新，请核对后重新确认。")
         case .actionUnavailable: String(localized: "此动作已不在当前扩展输出中。")
         case .templateUnavailable: String(localized: "找不到随清晏分发的扩展示例模板。")
@@ -43,6 +76,15 @@ enum ExtensionsModelError: LocalizedError {
 
 @MainActor
 final class ExtensionsModel: ObservableObject {
+    struct Timing: Sendable {
+        let now: @MainActor () -> ContinuousClock.Instant
+        let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
+
+        static let continuous = Self(
+            now: { ContinuousClock().now },
+            sleepUntil: { try await ContinuousClock().sleep(until: $0, tolerance: .milliseconds(100)) })
+    }
+
     @Published private(set) var extensions: [ExtensionRecord] = []
     @Published private(set) var isActive = false
     @Published private(set) var scanError: String?
@@ -61,7 +103,8 @@ final class ExtensionsModel: ObservableObject {
     private let locale: ExtensionLocale
     private let version: String
     private let snapshot: @MainActor () -> HardwareSnapshot?
-    private let clock = ContinuousClock()
+    private let timing: Timing
+    private let execute: @Sendable (ExtensionDefinition, ExtensionPaths, ExtensionRequest) async throws -> ExtensionOutput
     private var trusted: [String: String]
     private var enabled: Set<String>
     private var includedInPanel: Set<String>
@@ -70,17 +113,26 @@ final class ExtensionsModel: ObservableObject {
     private var candidatesByPath: [String: ExtensionCandidate] = [:]
     private var recent: [String: ExtensionRunState] = [:]
     private var nextRun: [String: ContinuousClock.Instant] = [:]
-    private var pending: [String] = []
+    private var nextRunWallClock: [String: Date] = [:]
+    private var pending: [PendingRun] = []
     private var running: [String: Running] = [:]
     private var monitor: ExtensionDirectoryMonitor?
     private var timer: Task<Void, Never>?
+    private var timerDeadline: ContinuousClock.Instant?
     private var activation: UInt64 = 0
     private var scanSerial: UInt64 = 0
     private var lastAppliedScan: UInt64 = 0
 
+    private struct PendingRun: Equatable, Sendable {
+        let key: String
+        let reason: ExtensionActivity.RunReason
+    }
+
     private struct Running: Sendable {
         let definition: ExtensionDefinition
         let task: Task<ExtensionOutput, any Error>
+        var reason: ExtensionActivity.RunReason?
+        var startedAt: Date?
         var cancelled = false
     }
 
@@ -88,6 +140,10 @@ final class ExtensionsModel: ObservableObject {
         defaults: UserDefaults = .standard, paths: ExtensionPaths = .standard,
         locale: ExtensionLocale = .current,
         version: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+        timing: Timing = .continuous,
+        execute: @escaping @Sendable (ExtensionDefinition, ExtensionPaths, ExtensionRequest) async throws -> ExtensionOutput = {
+            try await ExtensionExecution.run($0, paths: $1, request: $2)
+        },
         snapshot: @escaping @MainActor () -> HardwareSnapshot? = { nil }
     ) {
         self.defaults = defaults
@@ -95,6 +151,8 @@ final class ExtensionsModel: ObservableObject {
         self.locale = locale
         self.version = version
         self.snapshot = snapshot
+        self.timing = timing
+        self.execute = execute
         trusted = defaults.dictionary(forKey: SettingsKey.extensionsTrusted) as? [String: String] ?? [:]
         enabled = Set(defaults.stringArray(forKey: SettingsKey.extensionsEnabled) ?? [])
         includedInPanel = Set(defaults.stringArray(forKey: SettingsKey.extensionsInPanel) ?? [])
@@ -135,9 +193,11 @@ final class ExtensionsModel: ObservableObject {
             monitorError = nil
             timer?.cancel()
             timer = nil
+            timerDeadline = nil
             pending.removeAll()
             nextRun.removeAll()
-            for key in running.keys { cancelRun(at: key) }
+            nextRunWallClock.removeAll()
+            for key in Array(running.keys) { cancelRun(at: key) }
             publish()
         }
     }
@@ -204,7 +264,8 @@ final class ExtensionsModel: ObservableObject {
             cancelRun(at: key)
             recent.removeValue(forKey: key)
             nextRun.removeValue(forKey: key)
-            pending.removeAll { $0 == key }
+            nextRunWallClock.removeValue(forKey: key)
+            pending.removeAll { $0.key == key }
         }
         storeEnabled()
         publish()
@@ -242,8 +303,14 @@ final class ExtensionsModel: ObservableObject {
                 throw ExtensionsModelError.actionUnavailable
             }
         }
-        pending.removeAll { $0 == key }
-        let task = start(definition, at: key, trigger: action == nil ? .manual : .action, action: action?.id)
+        pending.removeAll { $0.key == key }
+        let reason: ExtensionActivity.RunReason
+        if let action {
+            reason = .action(title: action.title)
+        } else {
+            reason = .manual
+        }
+        let task = start(definition, at: key, reason: reason, action: action?.id)
         rearmTimer()
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
@@ -306,8 +373,12 @@ final class ExtensionsModel: ObservableObject {
             cancelRun(at: key)
             recent.removeValue(forKey: key)
             nextRun.removeValue(forKey: key)
+            nextRunWallClock.removeValue(forKey: key)
+            pending.removeAll { $0.key == key }
         }
-        pending.removeAll { key in !(candidatesByPath[key]?.definition.map(allowsRun) ?? false) }
+        pending.removeAll { pendingRun in
+            !(candidatesByPath[pendingRun.key]?.definition.map(allowsRun) ?? false)
+        }
         publish()
         for candidate in discovered {
             guard let definition = candidate.definition, allowsRun(definition) else { continue }
@@ -320,6 +391,8 @@ final class ExtensionsModel: ObservableObject {
     private func cancelRun(at key: String) {
         guard var run = running[key], !run.cancelled else { return }
         run.cancelled = true
+        run.reason = nil
+        run.startedAt = nil
         running[key] = run
         run.task.cancel()
     }
@@ -340,29 +413,43 @@ final class ExtensionsModel: ObservableObject {
         guard let definition = candidatesByPath[key]?.definition, allowsRun(definition), isActive else { return nil }
         if let activeRun = running[key], !activeRun.cancelled { return activeRun.task }
         if !canStart(definition, at: key) {
-            if !pending.contains(key) { pending.append(key) }
+            if enqueue(key, reason: .initial) { publish() }
             return nil
         }
-        pending.removeAll { $0 == key }
-        let task = start(definition, at: key, trigger: .manual, action: nil)
+        pending.removeAll { $0.key == key }
+        let task = start(definition, at: key, reason: .initial, action: nil)
         rearmTimer()
         return task
     }
 
     private func start(
-        _ definition: ExtensionDefinition, at key: String, trigger: ExtensionTrigger, action: String?
+        _ definition: ExtensionDefinition, at key: String, reason: ExtensionActivity.RunReason, action: String?
     ) -> Task<ExtensionOutput, any Error> {
+        let trigger: ExtensionTrigger
+        switch reason {
+        case .schedule:
+            trigger = .schedule
+        case .initial, .manual:
+            trigger = .manual
+        case .action:
+            trigger = .action
+        }
         let request = ExtensionRequest(
             trigger: trigger, action: action, locale: locale, halcyonVersion: version,
             readings: definition.manifest.readings ? snapshot().map(ExtensionReadings.init(snapshot:)) : nil)
         let paths = self.paths
-        let started = clock.now
+        let started = timing.now()
+        let wallStartedAt = Date()
         if definition.manifest.interval > 0 {
             nextRun[key] = started.advanced(by: .seconds(definition.manifest.interval))
+            nextRunWallClock[key] = wallStartedAt.addingTimeInterval(TimeInterval(definition.manifest.interval))
+        } else {
+            nextRun.removeValue(forKey: key)
+            nextRunWallClock.removeValue(forKey: key)
         }
-        let task = Task { [weak self] in
+        let task = Task { [weak self, execute] in
             let result: Result<ExtensionOutput, any Error>
-            do { result = .success(try await ExtensionExecution.run(definition, paths: paths, request: request)) }
+            do { result = .success(try await execute(definition, paths, request)) }
             catch {
                 if case ExtensionExecutionError.definitionChanged = error {
                     try? await self?.refresh(runEnabled: false)
@@ -372,7 +459,7 @@ final class ExtensionsModel: ObservableObject {
             self?.complete(at: key, started: started, result: result)
             return try result.get()
         }
-        running[key] = .init(definition: definition, task: task)
+        running[key] = .init(definition: definition, task: task, reason: reason, startedAt: wallStartedAt)
         publish()
         return task
     }
@@ -385,7 +472,7 @@ final class ExtensionsModel: ObservableObject {
             let now = Date()
             switch result {
             case .success(let output):
-                let elapsed = started.duration(to: clock.now).components
+                let elapsed = started.duration(to: timing.now()).components
                 recent[key] = .succeeded(output, at: now,
                     duration: Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
             case .failure(is CancellationError):
@@ -399,40 +486,73 @@ final class ExtensionsModel: ObservableObject {
         rearmTimer()
     }
 
+    private func enqueue(_ key: String, reason: ExtensionActivity.RunReason) -> Bool {
+        guard !pending.contains(where: { $0.key == key }) else { return false }
+        pending.append(.init(key: key, reason: reason))
+        return true
+    }
+
     private func drainPending() {
-        var blocked: [String] = []
-        for key in pending {
-            guard let definition = candidatesByPath[key]?.definition, allowsRun(definition) else { continue }
-            if canStart(definition, at: key) {
-                _ = start(definition, at: key, trigger: .manual, action: nil)
-            } else {
-                blocked.append(key)
+        let waiting = pending
+        var remaining = waiting
+        for queued in waiting {
+            guard let definition = candidatesByPath[queued.key]?.definition, allowsRun(definition) else {
+                remaining.removeAll { $0.key == queued.key }
+                pending = remaining
+                continue
             }
+            guard canStart(definition, at: queued.key) else { continue }
+            remaining.removeAll { $0.key == queued.key }
+            pending = remaining
+            _ = start(definition, at: queued.key, reason: queued.reason, action: nil)
         }
-        pending = blocked
+        pending = remaining
+        publish()
     }
 
     private func rearmTimer() {
+        guard isActive, let earliest = nextRun.values.min() else {
+            timer?.cancel()
+            timer = nil
+            timerDeadline = nil
+            return
+        }
+        guard timerDeadline != earliest else { return }
         timer?.cancel()
-        timer = nil
-        guard isActive, let earliest = nextRun.values.min() else { return }
-        timer = Task { [weak self, clock] in
-            do { try await clock.sleep(until: earliest, tolerance: .milliseconds(100)) }
+        timerDeadline = earliest
+        let sleepUntil = timing.sleepUntil
+        timer = Task { [weak self] in
+            do { try await sleepUntil(earliest) }
             catch { return }
-            self?.runScheduled()
+            guard let self, self.timerDeadline == earliest else { return }
+            self.timer = nil
+            self.timerDeadline = nil
+            self.runScheduled(at: self.timing.now())
         }
     }
 
-    private func runScheduled() {
-        let now = clock.now
-        for (key, due) in nextRun where due <= now {
+    private func runScheduled(at now: ContinuousClock.Instant) {
+        guard isActive else { return }
+        let wallNow = Date()
+        let dueEntries = nextRun.filter { $0.value <= now }
+        for (key, _) in dueEntries {
             guard let definition = candidatesByPath[key]?.definition, allowsRun(definition),
-                  definition.manifest.interval > 0 else { nextRun.removeValue(forKey: key); continue }
+                  definition.manifest.interval > 0 else {
+                nextRun.removeValue(forKey: key)
+                nextRunWallClock.removeValue(forKey: key)
+                pending.removeAll { $0.key == key }
+                continue
+            }
             nextRun[key] = now.advanced(by: .seconds(definition.manifest.interval))
+            nextRunWallClock[key] = wallNow.addingTimeInterval(TimeInterval(definition.manifest.interval))
+            guard running[key] == nil else { continue }
             if canStart(definition, at: key) {
-                _ = start(definition, at: key, trigger: .schedule, action: nil)
+                _ = start(definition, at: key, reason: .schedule, action: nil)
+            } else {
+                _ = enqueue(key, reason: .schedule)
             }
         }
+        publish()
         rearmTimer()
     }
 
@@ -442,17 +562,38 @@ final class ExtensionsModel: ObservableObject {
         let updated = candidates.map { candidate in
             let key = candidate.source.standardizedFileURL.path
             let included = candidate.declaredID.map { includedInPanel.contains($0) } ?? false
+            let activeRun = running[key].flatMap { $0.cancelled ? nil : $0 }
             let state: ExtensionState
             if let definition = candidate.definition {
                 let id = definition.manifest.id
                 if let fingerprint = trusted[id] {
                     if fingerprint != definition.fingerprint { state = .changed }
                     else if !enabled.contains(id) { state = .disabled }
-                    else if isActive, let run = running[key], !run.cancelled { state = .enabled(.running) }
+                    else if isActive, activeRun != nil { state = .enabled(.running) }
                     else { state = .enabled(recent[key] ?? .idle) }
                 } else { state = .untrusted }
             } else { state = .invalid(candidate.issues) }
-            return ExtensionRecord(candidate: candidate, state: state, isIncludedInPanel: included)
+
+            var activity = ExtensionActivity.none
+            if isActive, case .enabled = state {
+                activity.isQueued = activeRun == nil && pending.contains { $0.key == key }
+                // A queued run starts as soon as a slot frees, so the next interval is not yet a promise.
+                activity.nextRunAt = activity.isQueued ? nil : nextRunWallClock[key]
+                if let activeRun {
+                    activity.runReason = activeRun.reason
+                    activity.runStartedAt = activeRun.startedAt
+                    if let previous = recent[key] {
+                        switch previous {
+                        case .succeeded(_, _, _), .failed(_, _):
+                            activity.previous = previous
+                        case .idle, .running:
+                            break
+                        }
+                    }
+                }
+            }
+            return ExtensionRecord(
+                candidate: candidate, state: state, isIncludedInPanel: included, activity: activity)
         }
         if extensions != updated { extensions = updated }
     }

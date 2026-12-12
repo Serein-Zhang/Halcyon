@@ -19,6 +19,32 @@ struct HelpContentTests {
         #expect(results.shortcuts.count == content.shortcuts.count)
         #expect(results.links.count == content.links.count)
     }
+    @Test func featuredContentIsAvailableOnlyOutsideSearch() {
+        #expect(content.featuredQuestionIDs.allSatisfy { id in
+            content.questions.contains { $0.id == id }
+        })
+        #expect(content.featuredShortcutIDs.allSatisfy { id in
+            content.shortcuts.contains { $0.id == id }
+        })
+
+        let browsingResults = HelpResults(content, query: "", enabledModules: allModules)
+        #expect(browsingResults.featuredQuestions.map(\.id) == content.featuredQuestionIDs)
+        #expect(browsingResults.featuredShortcuts.map(\.id) == content.featuredShortcutIDs)
+
+        let searchingResults = HelpResults(content, query: "废纸篓", enabledModules: allModules)
+        #expect(searchingResults.featuredQuestions.isEmpty)
+        #expect(searchingResults.featuredShortcuts.isEmpty)
+    }
+
+    @Test func sectionCountsSumToSearchResultCount() {
+        let results = HelpResults(content, query: "废纸篓", enabledModules: allModules)
+        #expect(!results.isEmpty)
+        let sectionCount = HelpSection.allCases.reduce(0) { total, section in
+            total + results.count(in: section)
+        }
+        #expect(sectionCount == results.count)
+    }
+
 
     @Test func trashQueryFindsSweepAndRestoration() {
         let results = HelpResults(content, query: "废纸篓", enabledModules: allModules)
@@ -35,6 +61,11 @@ struct HelpContentTests {
         ("容量保持率", "readings-battery-health"),
         ("读数与历史", "readings-primary-temperature"),
         ("/Volumes", "everyday-instant-actions"),
+        ("仅归档", "readings-history-export"),
+        ("应用负载", "sweep-workspaces"),
+        ("缓存与残留", "sweep-workspaces"),
+        ("登录时仅显示菜单栏", "everyday-login"),
+        ("查看许可", "privacy-licenses"),
     ])
     func searchFindsAnswersByTheirRealTerms(query: String, questionID: String) {
         let results = HelpResults(content, query: query, enabledModules: allModules)
@@ -136,6 +167,14 @@ struct HelpContentTests {
             }
         }.flatMap(\.combinations).map { $0.joined() }
         #expect(helpKeys.sorted() == menuKeys.sorted())
+    }
+
+    @Test func sweepHelpLimitsBoostToNormalQuitAndFilteredSelection() throws {
+        let question = try #require(content.questions.first { $0.id == "sweep-workspaces" })
+        let answer = question.answer.joined(separator: " ")
+        for term in ["缓存与残留", "磁盘图谱", "副本比对", "应用负载", "正常退出", "不强制结束", "当前筛选结果里已勾选", "每次单独确认"] {
+            #expect(answer.contains(term))
+        }
     }
 
     @Test func diskQueryShowsWarningsInStatusOrder() {

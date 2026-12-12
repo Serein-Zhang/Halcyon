@@ -199,6 +199,29 @@ import Testing
         #expect(damagedRegistry == nil)
     }
 
+    @Test func skipsSelectedDeveloperDirectoryAlreadyScannedFromXcodeBundle() throws {
+        let fixture = try SweepSimulatorDevicesTestDirectory()
+        defer { fixture.remove() }
+
+        let runtime = "com.apple.CoreSimulator.SimRuntime.iOS-17-0"
+        try writeRuntimeBundle(
+            runtime,
+            at: fixture.url(
+                "Applications", "Xcode-beta.app", "Contents", "Developer", "Platforms",
+                "iPhoneSimulator.platform", "Library", "Developer", "CoreSimulator", "Profiles",
+                "Runtimes", "iOS.simruntime"))
+        let xcodeSelectLink = fixture.url("var", "db", "xcode_select_link")
+        try FileManager.default.createDirectory(
+            at: xcodeSelectLink.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: xcodeSelectLink,
+            withDestinationURL: URL(
+                fileURLWithPath: "/Applications/Xcode-beta.app/Contents/Developer",
+                isDirectory: true))
+
+        #expect(SweepSimulatorDevices.discoverInstalledRuntimeIdentifiers(at: fixture.root) == Set([runtime]))
+    }
+
     @Test func returnsUnknownWhenNoRuntimeIdentifiersAreDiscovered() throws {
         let fixture = try SweepSimulatorDevicesTestDirectory()
         defer { fixture.remove() }

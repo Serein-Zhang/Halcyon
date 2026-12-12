@@ -4,6 +4,75 @@ import HalcyonCore
 import HalcyonUI
 import SwiftUI
 
+enum ExtensionFilter: Hashable, CaseIterable, Sendable {
+    case all
+    case attention
+    case enabled
+    case disabled
+}
+
+struct ExtensionOverview: Equatable {
+    var total = 0
+    var enabled = 0
+    var disabled = 0
+    var attention = 0
+    var running = 0
+    var queued = 0
+    var nextRunAt: Date?
+
+    init(records: [ExtensionRecord]) {
+        var enabled = 0
+        var disabled = 0
+        var attention = 0
+        var running = 0
+        var queued = 0
+        var nextRunAt: Date?
+
+        for record in records {
+            switch record.state {
+            case .enabled(let runState):
+                enabled += 1
+                if case .running = runState {
+                    running += 1
+                }
+                if record.activity.isQueued {
+                    queued += 1
+                }
+                if let scheduled = record.activity.nextRunAt,
+                    nextRunAt.map({ scheduled < $0 }) ?? true
+                {
+                    nextRunAt = scheduled
+                }
+            case .disabled:
+                disabled += 1
+            case .invalid, .untrusted, .changed:
+                break
+            }
+
+            if ExtensionPresentation.needsAttention(record) {
+                attention += 1
+            }
+        }
+
+        self.total = records.count
+        self.enabled = enabled
+        self.disabled = disabled
+        self.attention = attention
+        self.running = running
+        self.queued = queued
+        self.nextRunAt = nextRunAt
+    }
+
+    func count(for filter: ExtensionFilter) -> Int {
+        switch filter {
+        case .all: total
+        case .attention: attention
+        case .enabled: enabled
+        case .disabled: disabled
+        }
+    }
+}
+
 enum ExtensionPresentation {
     static let fallbackSymbol = "puzzlepiece.extension"
     static let guideURL = URL(string: "https://github.com/Serein-Zhang/Halcyon/blob/main/docs/development/EXTENSIONS.md")!
@@ -112,7 +181,122 @@ enum ExtensionPresentation {
         String(localized: "\(issue.field)：\(issue.reason)")
     }
 
+    static func needsAttention(_ record: ExtensionRecord) -> Bool {
+        switch record.state {
+        case .invalid, .untrusted, .changed, .enabled(.failed):
+            true
+        case .disabled, .enabled(.idle), .enabled(.running), .enabled(.succeeded):
+            false
+        }
+    }
+
+    static func matches(_ record: ExtensionRecord, filter: ExtensionFilter) -> Bool {
+        switch filter {
+        case .all:
+            true
+        case .attention:
+            needsAttention(record)
+        case .enabled:
+            if case .enabled = record.state { true } else { false }
+        case .disabled:
+            if case .disabled = record.state { true } else { false }
+        }
+    }
+
+    static func matches(_ record: ExtensionRecord, query: String) -> Bool {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+
+        let definition = record.candidate.definition
+        let fields = [
+            displayName(of: record.candidate),
+            record.candidate.declaredID,
+            record.candidate.source.lastPathComponent,
+            definition?.manifest.author,
+            definition?.manifest.description,
+        ].compactMap { $0 }
+
+        return words.allSatisfy { word in
+            let term = String(word)
+            return fields.contains { $0.localizedStandardContains(term) }
+        }
+    }
+
+    static func visibleRecords(
+        _ records: [ExtensionRecord], filter: ExtensionFilter, query: String
+    ) -> [ExtensionRecord] {
+        records.filter { matches($0, filter: filter) && matches($0, query: query) }
+    }
+
+    static func filterTitle(_ filter: ExtensionFilter, count: Int) -> String {
+        let locale = SweepFormat.pluralLocale()
+        return switch filter {
+        case .all:
+            String(localized: "全部 \(count)", locale: locale)
+        case .attention:
+            String(localized: "需要处理 \(count)", locale: locale)
+        case .enabled:
+            String(localized: "已启用 \(count)", locale: locale)
+        case .disabled:
+            String(localized: "已停用 \(count)", locale: locale)
+        }
+    }
+
+    static func overviewText(_ overview: ExtensionOverview, now: Date = .now) -> String? {
+        var parts: [String] = []
+        let locale = SweepFormat.pluralLocale()
+        if overview.running > 0 {
+            parts.append(String(localized: "正在运行 \(overview.running) 个", locale: locale))
+        }
+        if overview.queued > 0 {
+            parts.append(String(localized: "排队 \(overview.queued) 个", locale: locale))
+        }
+        if let nextRunAt = overview.nextRunAt {
+            parts.append(String(localized: "下次运行 \(timeText(nextRunAt, now: now))"))
+        }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: " · ")
+    }
+
+    static func attentionText(count: Int) -> String {
+        String(
+            localized: "\(count) 个扩展需要处理：尚未信任、内容已改动、无法载入或运行失败。",
+            locale: SweepFormat.pluralLocale())
+    }
+
+    static func canRunNow(_ record: ExtensionRecord) -> Bool {
+        switch record.state {
+        case .enabled(.running):
+            false
+        case .enabled:
+            !record.activity.isQueued
+        case .invalid, .untrusted, .changed, .disabled:
+            false
+        }
+    }
+
+    static func runNowTitle(for record: ExtensionRecord) -> String {
+        if case .enabled(.failed) = record.state {
+            return String(localized: "重试")
+        }
+        return String(localized: "立即运行")
+    }
+
     static func statusLine(for record: ExtensionRecord) -> ExtensionStatusLine {
+        if record.activity.isQueued {
+            switch record.state {
+            case .enabled(.running):
+                break
+            case .enabled:
+                return ExtensionStatusLine(
+                    tone: .queued,
+                    title: String(localized: "排队中"),
+                    detail: String(localized: "等待空闲后运行"))
+            case .invalid, .untrusted, .changed, .disabled:
+                break
+            }
+        }
+
         switch record.state {
         case .invalid(let issues):
             return ExtensionStatusLine(
@@ -132,28 +316,61 @@ enum ExtensionPresentation {
         case .disabled:
             return ExtensionStatusLine(tone: .neutral, title: String(localized: "已停用"), detail: nil)
         case .enabled(.idle):
-            let detail = record.candidate.definition?.manifest.interval == 0
-                ? String(localized: "只在手动运行时运行")
-                : String(localized: "等待下一次运行")
-            return ExtensionStatusLine(tone: .neutral, title: String(localized: "已启用"), detail: detail)
+            let detail: String
+            if record.candidate.definition?.manifest.interval == 0 {
+                detail = String(localized: "只在手动运行时运行")
+            } else if let nextRunAt = record.activity.nextRunAt {
+                detail = String(localized: "下次运行 \(timeText(nextRunAt))")
+            } else {
+                detail = String(localized: "等待下一次运行")
+            }
+            return ExtensionStatusLine(
+                tone: .neutral, title: String(localized: "已启用"), detail: detail)
         case .enabled(.running):
-            return ExtensionStatusLine(tone: .running, title: String(localized: "正在运行"), detail: nil)
+            let title: String
+            switch record.activity.runReason {
+            case .some(.manual):
+                title = String(localized: "手动运行中")
+            case .some(.schedule):
+                title = String(localized: "按计划运行中")
+            case .some(.action(let actionTitle)):
+                title = String(localized: "正在执行「\(actionTitle)」")
+            case .some(.initial), .none:
+                title = String(localized: "正在运行")
+            }
+            let detail = record.activity.runStartedAt.map {
+                String(localized: "开始于 \(timeText($0))")
+            }
+            return ExtensionStatusLine(tone: .running, title: title, detail: detail)
         case .enabled(.succeeded(_, at: let date, duration: let duration)):
+            let detail = String(
+                localized:
+                    "上次运行 \(timeText(date)) · 耗时 \(durationText(duration))")
+            let nextRun = record.activity.nextRunAt.map {
+                String(localized: " · 下次运行 \(timeText($0))")
+            }
             return ExtensionStatusLine(
                 tone: .neutral,
                 title: String(localized: "已启用"),
-                detail: String(localized: "上次运行 \(timeText(date)) · 耗时 \(durationText(duration))"))
+                detail: detail + (nextRun ?? ""))
         case .enabled(.failed(_, at: let date)):
+            let detail: String
+            if let nextRunAt = record.activity.nextRunAt {
+                detail = timeText(date)
+                    + String(localized: " · 将于 \(timeText(nextRunAt)) 按计划重试")
+            } else {
+                detail = timeText(date) + String(localized: " · 可手动重试")
+            }
             return ExtensionStatusLine(
                 tone: .critical,
                 title: String(localized: "运行失败"),
-                detail: timeText(date))
+                detail: detail)
         }
     }
 }
 
 struct ExtensionStatusLine: Equatable {
-    enum Tone: Equatable { case neutral, running, attention, critical }
+    enum Tone: Equatable { case neutral, running, queued, attention, critical }
     let tone: Tone
     let title: String
     let detail: String?

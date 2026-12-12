@@ -125,8 +125,8 @@ struct SweepDuplicateGroupRow: View {
             .disabled(model.isBusy)
             .accessibilityLabel(
                 isExpanded
-                    ? String(localized: "收起重复内容")
-                    : String(localized: "展开重复内容"))
+                    ? String(localized: "收起副本列表")
+                    : String(localized: "展开副本列表"))
         }
     }
     private var columnHeadings: some View {

@@ -37,12 +37,17 @@ import Testing
             ],
             candidates: [(sibling, makeCandidate(at: sibling, allocated: 250))],
             coverage: SweepScanCoverage(permissionDenied: 1, unreadableExamples: [safari]))
+        let calls = CallCounter()
         let environment = makeEnvironment(
             hasFullDiskAccess: false,
-            scanFolder: { _ in inventory })
+            scanFolder: { url in
+                calls.record("scanFolder")
+                calls.record("scanFolder:\(url.path)")
+                return inventory
+            })
         let rules = [
             makeRule(
-                id: "browser.safari", category: .browserCaches, root: .absolute(cacheRoot.path),
+                id: "browser.safari", category: .browserCaches, root: .absolute(cacheRoot.path + "/"),
                 match: .named(["com.apple.Safari", "com.apple.SafariTechnologyPreview"]),
                 requiresFullDiskAccess: true),
             makeRule(
@@ -66,6 +71,8 @@ import Testing
             $0.root == cacheRoot && $0.state == .scanned(unreadable: 0)
         })
         #expect(output.report.items.map(\.url) == [sibling])
+        #expect(calls.count("scanFolder") == 1)
+        #expect(calls.count("scanFolder:\(cacheRoot.path)") == 1)
     }
 
     @Test func skipsSymbolicLinkRoots() async throws {
@@ -198,6 +205,49 @@ import Testing
         #expect(output.report.items.first?.modified == dates[oldFile])
     }
 
+    @Test func largeOldFilesCheckSizeBeforeReadingModificationDate() async throws {
+        let root = URL(fileURLWithPath: "/junk-scanner/large-age", isDirectory: true)
+        let tooSmall = root.appendingPathComponent("too-small.bin")
+        let oldLarge = root.appendingPathComponent("old-large.bin")
+        let newLarge = root.appendingPathComponent("new-large.bin")
+        let calls = CallCounter()
+        let now = Date(timeIntervalSince1970: 10_000)
+        let dates = [
+            oldLarge: now.addingTimeInterval(-101),
+            newLarge: now.addingTimeInterval(-99),
+        ]
+        let inventory = makeInventory(
+            at: root,
+            children: [
+                makeNode(at: tooSmall, allocated: 999),
+                makeNode(at: oldLarge, allocated: 1_000),
+                makeNode(at: newLarge, allocated: 1_000),
+            ],
+            candidates: [
+                (tooSmall, makeCandidate(at: tooSmall, allocated: 999)),
+                (oldLarge, makeCandidate(at: oldLarge, allocated: 1_000)),
+                (newLarge, makeCandidate(at: newLarge, allocated: 1_000)),
+            ])
+        let environment = makeEnvironment(
+            now: now,
+            scanFolder: { _ in inventory },
+            modificationDate: { url in
+                calls.record(url.lastPathComponent)
+                return dates[url]
+            })
+        let rule = makeRule(
+            id: "large-old-size-first", category: .largeOldFiles, root: .absolute(root.path),
+            match: .largeOldFiles, minimumAge: 100, minimumAllocatedBytes: 1_000)
+
+        let output = try await SweepJunkScanner(rules: [rule], environment: environment).scan { _ in }
+
+        #expect(calls.count(tooSmall.lastPathComponent) == 0)
+        #expect(calls.count(oldLarge.lastPathComponent) == 1)
+        #expect(calls.count(newLarge.lastPathComponent) == 1)
+        #expect(output.report.items.map(\.url) == [oldLarge])
+        #expect(output.report.items.first?.modified == dates[oldLarge])
+    }
+
     @Test func largeOldFilesSkipPackagesAndRemainRevealOnlyWithoutCredentials() async throws {
         let root = URL(fileURLWithPath: "/junk-scanner/large", isDirectory: true)
         let packageURL = root.appendingPathComponent("App.app", isDirectory: true)
@@ -224,6 +274,89 @@ import Testing
         #expect(output.report.items.first?.disposition == .revealOnly)
         #expect(output.report.items.first?.availability == .ready)
         #expect(output.candidates.isEmpty)
+    }
+
+    @Test func progressBytesMatchFinalNonOverlappingReadyItems() async throws {
+        let firstRoot = URL(fileURLWithPath: "/a", isDirectory: true)
+        let nestedRoot = URL(fileURLWithPath: "/a/b", isDirectory: true)
+        let duplicateRoot = URL(fileURLWithPath: "/a/shared/", isDirectory: true)
+        let ancestor = URL(fileURLWithPath: "/a/b", isDirectory: true)
+        let sibling = URL(fileURLWithPath: "/a/bc", isDirectory: false)
+        let shared = URL(fileURLWithPath: "/a/shared", isDirectory: true)
+        let nestedItem = URL(fileURLWithPath: "/a/b/child", isDirectory: false)
+        let firstInventory = makeInventory(
+            at: firstRoot,
+            children: [
+                makeNode(at: ancestor, kind: .folder, allocated: 100),
+                makeNode(at: sibling, allocated: 200),
+                makeNode(at: shared, kind: .folder, allocated: 10),
+            ],
+            candidates: [
+                (ancestor, makeCandidate(at: ancestor, allocated: 100)),
+                (sibling, makeCandidate(at: sibling, allocated: 200)),
+                (shared, makeCandidate(at: shared, allocated: 10)),
+            ])
+        let nestedInventory = makeInventory(
+            at: nestedRoot,
+            children: [makeNode(at: nestedItem, allocated: 300)],
+            candidates: [(nestedItem, makeCandidate(at: nestedItem, allocated: 300))])
+        let calls = CallCounter()
+        let firstRootGate = AsyncGate()
+        let nestedRootGate = AsyncGate()
+        let (firstProgress, firstProgressContinuation) = AsyncStream<Void>.makeStream()
+        let environment = makeEnvironment(
+            scanFolder: { url in
+                if url == firstRoot {
+                    await firstRootGate.wait()
+                    return firstInventory
+                }
+                if url == nestedRoot {
+                    await nestedRootGate.wait()
+                    return nestedInventory
+                }
+                return emptyInventory(at: url)
+            },
+            measure: { _ in SweepUsage(allocated: 999, logical: 999) })
+        let rules = [
+            makeRule(
+                id: "primary-cache", category: .userCaches, root: .absolute(firstRoot.path),
+                match: .children),
+            makeRule(
+                id: "nested-cache", category: .userCaches, root: .absolute(nestedRoot.path),
+                match: .children),
+            makeRule(
+                id: "duplicate-root", category: .trash, root: .absolute(duplicateRoot.path + "/"),
+                match: .wholeRoot, disposition: .revealOnly),
+        ]
+
+        let scan = Task {
+            defer { firstProgressContinuation.finish() }
+            return try await SweepJunkScanner(rules: rules, environment: environment).scan { progress in
+                if progress.completedLocations == 1 {
+                    calls.record("firstFoundBytes:\(progress.foundBytes)")
+                    firstProgressContinuation.yield(())
+                }
+                if progress.completedLocations == progress.totalLocations {
+                    calls.record("finalFoundBytes:\(progress.foundBytes)")
+                }
+            }
+        }
+        var iterator = firstProgress.makeAsyncIterator()
+        _ = await iterator.next()
+        await firstRootGate.open()
+        await nestedRootGate.open()
+        let output = try await scan.value
+        let readyBytes = output.report.items
+            .filter { $0.availability == .ready }
+            .compactMap { $0.usage?.allocated }
+            .reduce(Int64(0), +)
+
+        #expect(readyBytes == 310)
+        #expect(calls.count("firstFoundBytes:999") == 1)
+        #expect(calls.count("finalFoundBytes:310") == 1)
+        #expect(Set(output.report.items.map(\.url)) == Set([ancestor, sibling, shared]))
+        #expect(output.report.items.first { $0.url == shared }?.ruleID == "primary-cache")
+        #expect(Set(output.candidates.keys) == Set([ancestor, sibling, shared]))
     }
 
     @Test func wholeRootUsesMeasureWithoutScanningFolder() async throws {

@@ -25,11 +25,18 @@ final class SweepGroupingCache: ObservableObject {
         }
     }
 
+    private struct TreeKey: Equatable {
+        let scanID: UUID
+        let revision: Int
+    }
+
     @Published private(set) var currentKey: Key?
     @Published private(set) var currentResult: SweepGroupingResult?
     @Published private(set) var isComputing = false
 
     private var results: [Key: SweepGroupingResult] = [:]
+    private var latestTreeKey: TreeKey?
+    private var desiredKey: Key?
     private var activeKey: Key?
     private var activeToken: UUID?
     private var worker: Task<SweepGroupingResult?, Never>?
@@ -53,6 +60,8 @@ final class SweepGroupingCache: ObservableObject {
         root: SweepNode, scanID: UUID, revision: Int, mode: SweepGroupingMode
     ) -> Task<Void, Never>? {
         let key = Key(scanID: scanID, revision: revision, mode: mode)
+        guard select(key) else { return nil }
+        retainOnlyCurrentTree(scanID: scanID, revision: revision)
         if let result = results[key] {
             cancelActive()
             show(result, for: key)
@@ -61,7 +70,6 @@ final class SweepGroupingCache: ObservableObject {
         if activeKey == key, let completion { return completion }
 
         cancelActive()
-        retainOnlyCurrentTree(scanID: scanID, revision: revision)
         currentKey = key
         currentResult = nil
         isComputing = true
@@ -73,13 +81,14 @@ final class SweepGroupingCache: ObservableObject {
         root: SweepNode, scanID: UUID, revision: Int, mode: SweepGroupingMode
     ) async throws -> SweepGroupingResult {
         let key = Key(scanID: scanID, revision: revision, mode: mode)
+        guard select(key) else { throw CancellationError() }
+        retainOnlyCurrentTree(scanID: scanID, revision: revision)
         if let result = results[key] {
             cancelActive()
             show(result, for: key)
             return result
         }
 
-        retainOnlyCurrentTree(scanID: scanID, revision: revision)
         let work: Task<SweepGroupingResult?, Never>
         let token: UUID
         if activeKey == key, let worker, let activeToken {
@@ -102,15 +111,19 @@ final class SweepGroupingCache: ObservableObject {
             work.cancel()
         }
         try Task.checkCancellation()
-        if let cached = results[key], activeToken != token { return cached }
-        guard activeKey == key, activeToken == token, let result else {
+        if let cached = results[key], activeToken != token {
+            guard isCurrent(key) else { throw CancellationError() }
+            return cached
+        }
+        guard isCurrent(key), activeKey == key, activeToken == token, let result else {
             throw CancellationError()
         }
         finish(result, for: key, token: token)
         return result
     }
     func mapLayout(for key: Key, size: CGSize) -> [CGRect]? {
-        mapLayouts[MapLayoutKey(groupingKey: key, size: size)]
+        guard size.width > 0, size.height > 0 else { return nil }
+        return mapLayouts[MapLayoutKey(groupingKey: key, size: size)]
     }
 
     @discardableResult
@@ -204,6 +217,7 @@ final class SweepGroupingCache: ObservableObject {
         cancelMapLayout()
         results.removeAll(keepingCapacity: false)
         mapLayouts.removeAll(keepingCapacity: false)
+        desiredKey = nil
         currentKey = nil
         currentResult = nil
         currentMapLayoutKey = nil
@@ -242,7 +256,7 @@ final class SweepGroupingCache: ObservableObject {
     }
 
     private func finish(_ result: SweepGroupingResult, for key: Key, token: UUID) {
-        guard activeKey == key, activeToken == token else { return }
+        guard isCurrent(key), activeKey == key, activeToken == token else { return }
         results[key] = result
         currentKey = key
         currentResult = result
@@ -266,13 +280,37 @@ final class SweepGroupingCache: ObservableObject {
         let hasOldLayouts = mapLayouts.keys.contains {
             $0.groupingKey.scanID != scanID || $0.groupingKey.revision != revision
         }
-        guard hasOldGroups || hasOldLayouts else { return }
+        let hasOldActiveLayout = activeMapLayoutKey.map {
+            $0.groupingKey.scanID != scanID || $0.groupingKey.revision != revision
+        } ?? false
+        let hasOldCurrentLayout = currentMapLayoutKey.map {
+            $0.groupingKey.scanID != scanID || $0.groupingKey.revision != revision
+        } ?? false
+        guard hasOldGroups || hasOldLayouts || hasOldActiveLayout || hasOldCurrentLayout else { return }
         cancelMapLayout()
         results.removeAll(keepingCapacity: true)
         mapLayouts.removeAll(keepingCapacity: true)
         currentMapLayoutKey = nil
         currentMapLayout = nil
         isComputingMapLayout = false
+    }
+
+    private func select(_ key: Key) -> Bool {
+        let treeKey = TreeKey(scanID: key.scanID, revision: key.revision)
+        if let latestTreeKey {
+            guard key.revision >= latestTreeKey.revision else { return false }
+            guard key.revision != latestTreeKey.revision || key.scanID == latestTreeKey.scanID else {
+                return false
+            }
+        }
+        latestTreeKey = treeKey
+        desiredKey = key
+        return true
+    }
+
+    private func isCurrent(_ key: Key) -> Bool {
+        desiredKey == key
+            && latestTreeKey == TreeKey(scanID: key.scanID, revision: key.revision)
     }
 
     private func cancelActive() {

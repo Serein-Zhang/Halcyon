@@ -39,15 +39,28 @@ extension AppDelegate: NSMenuItemValidation {
         themeManager.setMode(AppAppearanceMode.allCases[sender.tag])
     }
 
-    func showMainWindow(_ page: SidebarPage?) {
+    func showMainWindow(
+        _ page: SidebarPage?, source: MainWindowRevealPolicy.Source = .request
+    ) {
         if let page { model.selection = model.isVisible(page) ? page : .overview }
         guard mainWindowPresentation.show() == .present, let mainWindow else { return }
-        presentMainWindow(mainWindow)
+        presentMainWindow(mainWindow, source: source)
     }
 
-    private func presentMainWindow(_ mainWindow: NSWindow) {
+    private func presentMainWindow(
+        _ mainWindow: NSWindow, source: MainWindowRevealPolicy.Source = .request
+    ) {
         if popover.isShown { popover.performClose(nil) }
         syncWindowActivationPolicy()
+        // 已打开窗口的入场由 unhide 回调负责；窗口已可见时再计算样式会得到 .none。
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        var context = MainWindowRevealPolicy.Context(
+            window: mainWindow,
+            source: source,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        context.isFullScreen = context.isFullScreen || !mainWindowPresentation.isWindowed
+        let style = MainWindowRevealPolicy.style(for: context)
         if !model.mainWindowIsOpen {
             let pointer = NSEvent.mouseLocation
             let screens = NSScreen.screens
@@ -63,14 +76,15 @@ extension AppDelegate: NSMenuItemValidation {
             // 在置前的同一轮挂载详情页，不先显示空白页。
             model.mainWindowIsOpen = true
         }
-        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
+        mainWindowReveal.prepare(mainWindow, style: style)
         if #available(macOS 14.0, *) {
             NSApp.activate()
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
         mainWindow.makeKeyAndOrderFront(nil)
+        mainWindowReveal.start(mainWindow)
         updateMainWindowVisibility()
     }
 

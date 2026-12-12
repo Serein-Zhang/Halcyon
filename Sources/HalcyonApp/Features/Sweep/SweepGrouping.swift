@@ -6,7 +6,7 @@ enum SweepGroupingMode: Hashable, Sendable {
     case category
 }
 
-struct SweepGroup: Identifiable, Sendable {
+struct SweepGroup: Identifiable, Equatable, Sendable {
     enum Key: Hashable, Sendable {
         case owner(String)
         case category(SweepCategory)
@@ -26,12 +26,12 @@ struct SweepGroup: Identifiable, Sendable {
     let isProtectedReadOnly: Bool
 }
 
-enum SweepGroupMapItem: Sendable {
+enum SweepGroupMapItem: Equatable, Sendable {
     case group(index: Int)
     case rest
 }
 
-struct SweepGroupMapInput: Sendable {
+struct SweepGroupMapInput: Equatable, Sendable {
     let items: [SweepGroupMapItem]
     let foldedRange: Range<Int>?
     let foldedIDs: Set<SweepGroup.Key>
@@ -42,7 +42,7 @@ struct SweepGroupMapInput: Sendable {
     let layoutWeights: [Double]
 }
 
-struct SweepGroupingResult: Sendable {
+struct SweepGroupingResult: Equatable, Sendable {
     let groups: [SweepGroup]
     let groupIDs: [SweepGroup.Key]
     let map: SweepGroupMapInput
@@ -139,7 +139,9 @@ enum SweepGrouping {
             case (.none, .some):
                 return false
             default:
-                return left.category.title < right.category.title
+                let titleOrder = left.category.title.localizedStandardCompare(right.category.title)
+                if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+                return stringOrder(left.category.rawValue, right.category.rawValue)
             }
         }
     }
@@ -186,9 +188,7 @@ enum SweepGrouping {
             }
             let nameOrder = $0.name.localizedStandardCompare($1.name)
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
-            let leftPath = $0.url?.path ?? ""
-            let rightPath = $1.url?.path ?? ""
-            return leftPath.localizedStandardCompare(rightPath) == .orderedAscending
+            return nodeIDOrder($0.id, $1.id)
         }
         guard !isCancelled() else { return nil }
 
@@ -207,8 +207,10 @@ enum SweepGrouping {
             if !seenDisplayNames.insert(displayName).inserted {
                 duplicateNames.insert(displayName)
             }
-            let (next, overflow) = total.addingReportingOverflow(node.usage?.allocated ?? 0)
-            total = overflow ? .max : next
+            if let amount = node.usage?.allocated {
+                let (next, overflow) = total.addingReportingOverflow(amount)
+                total = overflow ? .max : next
+            }
             unknownCount += node.usage == nil ? 1 : 0
             hasLowerBound = hasLowerBound || !node.isComplete || node.usage == nil
             hasResetApplicationState = hasResetApplicationState || node.safety == .resetsApplicationState
@@ -262,7 +264,17 @@ enum SweepGrouping {
                 case .group(let index): rightAllocated = groups[index].allocated
                 case .rest: rightAllocated = restAllocated
                 }
-                return leftAllocated > rightAllocated
+                guard leftAllocated == rightAllocated else { return leftAllocated > rightAllocated }
+                switch (left, right) {
+                case let (.group(leftIndex), .group(rightIndex)):
+                    return leftIndex < rightIndex
+                case (.group, .rest):
+                    return true
+                case (.rest, .group):
+                    return false
+                case (.rest, .rest):
+                    return false
+                }
             }
         }
         let layoutWeights = items.map { item in
@@ -279,8 +291,39 @@ enum SweepGrouping {
     }
 
     private static func groupOrder(_ left: SweepGroup, _ right: SweepGroup) -> Bool {
-        left.allocated == right.allocated
-            ? left.title.localizedStandardCompare(right.title) == .orderedAscending
-            : left.allocated > right.allocated
+        guard left.allocated == right.allocated else { return left.allocated > right.allocated }
+        let titleOrder = left.title.localizedStandardCompare(right.title)
+        if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+        return groupKeyOrder(left.id, right.id)
+    }
+
+    private static func nodeIDOrder(_ left: SweepNode.ID, _ right: SweepNode.ID) -> Bool {
+        switch (left, right) {
+        case let (.item(leftURL), .item(rightURL)):
+            return stringOrder(leftURL.absoluteString, rightURL.absoluteString)
+        case let (.aggregate(leftURL), .aggregate(rightURL)):
+            return stringOrder(leftURL.absoluteString, rightURL.absoluteString)
+        case (.item, .aggregate):
+            return true
+        case (.aggregate, .item):
+            return false
+        }
+    }
+
+    private static func groupKeyOrder(_ left: SweepGroup.Key, _ right: SweepGroup.Key) -> Bool {
+        switch (left, right) {
+        case let (.owner(leftID), .owner(rightID)):
+            return stringOrder(leftID, rightID)
+        case let (.category(leftCategory), .category(rightCategory)):
+            return stringOrder(leftCategory.rawValue, rightCategory.rawValue)
+        case (.owner, .category):
+            return true
+        case (.category, .owner):
+            return false
+        }
+    }
+
+    private static func stringOrder(_ left: String, _ right: String) -> Bool {
+        left.utf8.lexicographicallyPrecedes(right.utf8)
     }
 }

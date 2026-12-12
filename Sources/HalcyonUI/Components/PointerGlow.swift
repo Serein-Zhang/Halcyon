@@ -3,6 +3,15 @@ import SwiftUI
 /// Geometry is shared with deterministic Reduce Motion tests; no display link or timer is needed.
 enum PointerGlowGeometry {
     static let radius: CGFloat = 160
+    static let minimumStep: CGFloat = 2
+
+    static func shouldMove(from old: CGPoint?, to new: CGPoint, reduceMotion: Bool) -> Bool {
+        guard !reduceMotion else { return false }
+        guard let old else { return true }
+        let deltaX = new.x - old.x
+        let deltaY = new.y - old.y
+        return deltaX * deltaX + deltaY * deltaY >= minimumStep * minimumStep
+    }
 
     static func center(pointer: CGPoint?, size: CGSize, reduceMotion: Bool) -> CGPoint {
         guard !reduceMotion, let pointer else {
@@ -16,27 +25,53 @@ enum PointerGlowGeometry {
     }
 }
 
-/// Lives only behind actionable cards. Pointer motion invalidates this background, not its content.
+@MainActor
+final class CardPointerTracker: ObservableObject {
+    @Published private(set) var isHovering = false
+    @Published private(set) var pointer: CGPoint?
+
+    func hover(_ phase: HoverPhase, tracksPointer: Bool, reduceMotion: Bool) {
+        switch phase {
+        case .active(let location):
+            if !isHovering { isHovering = true }
+            guard tracksPointer,
+                  PointerGlowGeometry.shouldMove(
+                    from: pointer, to: location, reduceMotion: reduceMotion)
+            else { return }
+            if pointer != location { pointer = location }
+        case .ended:
+            reset()
+        }
+    }
+
+    func reset() {
+        if isHovering { isHovering = false }
+        if pointer != nil { pointer = nil }
+    }
+}
+
+/// Renders the glow behind actionable cards. Pointer motion invalidates this layer, not card content.
 struct PointerGlow: View {
     let tint: Color
     let cornerRadius: CGFloat
+    @ObservedObject var tracker: CardPointerTracker
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovering = false
-    @State private var pointer: CGPoint?
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
 
     var body: some View {
         GeometryReader { geometry in
             let center = PointerGlowGeometry.center(
-                pointer: pointer, size: geometry.size, reduceMotion: reduceMotion)
+                pointer: tracker.pointer, size: geometry.size, reduceMotion: reduceMotion)
             let unitCenter = UnitPoint(
                 x: center.x / max(geometry.size.width, 1),
                 y: center.y / max(geometry.size.height, 1))
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            let showsGlow = isHovering && isEnabled
+            let showsGlow = tracker.isHovering && isEnabled && surfaceIsActive && !reduceTransparency
             ZStack {
                 RadialGradient(
                     colors: [tint.opacity(PointerGlowGeometry.opacity(
@@ -58,23 +93,11 @@ struct PointerGlow: View {
             .animation(nil, value: center)
             .opacity(showsGlow ? 1 : 0)
             .animation(
-                DesignTokens.Motion.animation(
-                    for: showsGlow ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
+                surfaceIsActive
+                    ? DesignTokens.Motion.animation(
+                        for: showsGlow ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+                    : nil,
                 value: showsGlow)
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                switch phase {
-                case .active(let location):
-                    // In Reduce Motion, enter/exit still fade but movement causes no state writes.
-                    if !reduceMotion || pointer == nil {
-                        pointer = reduceMotion
-                            ? CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                            : location
-                    }
-                    if !isHovering { isHovering = true }
-                case .ended:
-                    isHovering = false
-                }
-            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

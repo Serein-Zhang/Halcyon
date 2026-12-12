@@ -11,6 +11,7 @@ struct MainWindowView: View {
     @EnvironmentObject private var draft: FanControlDraft
     @EnvironmentObject private var launchAtLogin: LaunchAtLoginController
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedPage: SidebarPage?
     @AppStorage("halcyon.onboarding.completed.v1") private var onboardingCompleted = false
     @AppStorage(SettingsKey.samplingInterval) private var samplingInterval = AppSettings.standard
@@ -77,7 +78,11 @@ struct MainWindowView: View {
                         }
                     }
                     .onChange(of: model.selection) { page in
-                        proxy.scrollTo(page, anchor: .center)
+                        // Minimal scroll: a row that is already visible stays under the pointer;
+                        // arrow keys still bring an off-screen row into view.
+                        withAnimation(reduceMotion ? nil : DesignTokens.Motion.standard) {
+                            proxy.scrollTo(page)
+                        }
                     }
                 }
                 .layoutPriority(-1)

@@ -288,16 +288,18 @@ private struct SensorDetailHistoryCard: View {
                 title: String(localized: "温度历史"),
                 series: [.init(
                     id: sensor.id, name: String(localized: "当前"),
-                    color: current.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                    color: SensorsPalette.color(at: current, scheme: colorScheme)
                         ?? DesignTokens.Colors.textTertiary,
-                    points: points, coloring: .temperature(threshold: displayThreshold),
+                    points: points,
+                    coloring: SensorsPalette.chartColoring(threshold: displayThreshold, unit: unit),
                     latestSample: latestSample)],
                 domain: window.domain,
                 format: { "\(DisplayFormat.number($0, fractionDigits: 1)) \(unit.symbol)" },
                 axisFormat: { "\(MonitoringFormat.axis($0)) \(unit.symbol)" },
                 scale: .automatic(minimumSpan: unit == .celsius ? 6 : 10),
                 threshold: displayThreshold,
-                height: 200, startLabel: window.startLabel)
+                height: 200, startLabel: window.startLabel,
+                thresholdColor: SensorsPalette.alert)
         } footer: {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
                 if thresholdCelsius != nil {
@@ -315,8 +317,7 @@ private struct SensorDetailHistoryCard: View {
 
     private func statistic(_ title: String, _ value: Double?) -> some View {
         SensorTemperatureReadout(
-            celsius: value, unit: unit, label: title, size: 24,
-            color: DesignTokens.Colors.textPrimary)
+            celsius: value, unit: unit, label: title, size: 24)
             .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

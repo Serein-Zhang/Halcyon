@@ -19,6 +19,15 @@ final class SweepJunkModel: ObservableObject {
     @Published private(set) var outcome: SweepJunkOutcome?
     @Published private(set) var errorMessage: String?
     @Published var expandedCategories: Set<SweepJunkCategory> = []
+    @Published var query = SweepJunkQuery() {
+        didSet {
+            if oldValue != query {
+                rebuildBrowse()
+            }
+        }
+    }
+    @Published private(set) var browse: SweepJunkBrowse = .empty
+    @Published private(set) var selectionSummary: SweepJunkSelectionSummary = .empty
 
     private var scanTask: Task<Void, Never>?
     private var activeScanID: UUID?
@@ -80,6 +89,7 @@ final class SweepJunkModel: ObservableObject {
                         self.activeScanID = nil
                         self.scanTask = nil
                         self.phase = .ready
+                        self.rebuildBrowse()
                         return
                     }
                 }
@@ -110,26 +120,62 @@ final class SweepJunkModel: ObservableObject {
         guard phase == .ready, var plan else { return }
         plan.setSelected(selected, url: url)
         self.plan = plan
+        refreshSelection()
     }
 
-    func setSelected(_ selected: Bool, group: SweepJunkGroup) {
+    func setSelected(_ selected: Bool, items: [SweepJunkItem]) {
         guard phase == .ready, var plan else { return }
-        plan.setSelected(selected, group: group)
+        plan.setSelected(selected, urls: items.map(\.url))
         self.plan = plan
+        refreshSelection()
     }
 
-    func setSelected(_ selected: Bool, category: SweepJunkCategory) {
+    func setSelectedVisible(_ selected: Bool) {
+        setSelected(selected, items: browse.visibleItems)
+    }
+
+    func clearSelection() {
         guard phase == .ready, var plan else { return }
-        plan.setSelected(selected, category: category)
+        plan.setSelected(false, urls: plan.items.map(\.url))
         self.plan = plan
+        refreshSelection()
     }
 
+    func focus(_ category: SweepJunkCategory?) {
+        query.category = category
+    }
+
+    func reviewSelection() {
+        query = SweepJunkQuery(scope: .selected, arrangement: query.arrangement)
+    }
+
+    func resetFilters() {
+        query = SweepJunkQuery(arrangement: query.arrangement)
+    }
+
+    func mark(for items: [SweepJunkItem]) -> SweepJunkPlan.Mark {
+        plan?.bulkMark(for: items.map(\.url)) ?? .none
+    }
+
+    func bulkSelectableCount(in items: [SweepJunkItem]) -> Int {
+        guard let plan else { return 0 }
+        return items.reduce(into: 0) { count, item in
+            if item.isSelectable, item.risk != .confirm, !plan.isSelected(item.url) {
+                count += 1
+            }
+        }
+    }
+
+    /// 只处理当前结果（分类、搜索、范围筛选后的全部匹配项，含折叠与未分页的行）中已勾选的项目，
+    /// 每批最多 `SweepFeaturesModel.batchLimit` 项。不在当前结果中的已勾选项目保留勾选、不会处理。
     func clean(using service: any SweepService) async {
         guard phase == .ready, let result, var workingPlan = plan else { return }
-        let items = workingPlan.itemsToClean(limit: SweepFeaturesModel.batchLimit)
+        let scope = browse.visibleURLs
+        let items = workingPlan.itemsToClean(limit: SweepFeaturesModel.batchLimit, within: scope)
         guard !items.isEmpty else { return }
 
-        let selectedCount = workingPlan.selectedTotals().count
+        let scopeSelectedCount = workingPlan.selectedTotals { scope.contains($0.url) }.count
+        let outsideSelectedCount = workingPlan.selectedTotals { !scope.contains($0.url) }.count
         let operationID = UUID()
         activeBatchID = operationID
         phase = .cleaning(completed: 0, total: items.count)
@@ -192,11 +238,13 @@ final class SweepJunkModel: ObservableObject {
                 trashedCount: trashedCount,
                 reclaimedBytes: reclaimedBytes,
                 failures: failures,
-                deferredCount: max(0, selectedCount - items.count),
+                deferredCount: max(0, scopeSelectedCount - items.count),
+                outsideResultsCount: outsideSelectedCount,
                 undoReceipt: batchResult.undoReceipt,
                 finderOnlyLocations: finderOnlyLocations,
                 trashAccessDeniedLocations: [],
                 restoredCount: 0)
+            rebuildBrowse()
         } catch {
             if activeBatchID == operationID {
                 errorMessage = Self.userMessage(for: error)
@@ -254,6 +302,7 @@ final class SweepJunkModel: ObservableObject {
             updatedOutcome.undoReceipt = batchResult.undoReceipt
             updatedOutcome.trashAccessDeniedLocations = batchResult.trashAccessDeniedLocations
             outcome = updatedOutcome
+            rebuildBrowse()
         } catch {
             if activeBatchID == operationID {
                 errorMessage = Self.userMessage(for: error)
@@ -264,6 +313,17 @@ final class SweepJunkModel: ObservableObject {
     func dismissOutcome() {
         guard !isBusy else { return }
         outcome = nil
+    }
+
+    private func rebuildBrowse() {
+        browse = plan.map { SweepJunkBrowse(plan: $0, query: query) } ?? .empty
+        refreshSelection()
+    }
+
+    private func refreshSelection() {
+        selectionSummary = plan.map {
+            SweepJunkSelectionSummary(plan: $0, browse: browse, batchLimit: SweepFeaturesModel.batchLimit)
+        } ?? .empty
     }
 
     private static func userMessage(for error: Error) -> String {
@@ -285,7 +345,10 @@ struct SweepJunkOutcome: Equatable {
     let trashedCount: Int
     let reclaimedBytes: Int64
     let failures: [Failure]
+    /// 当前结果中已勾选、超出单次上限留到下一批的项目数。
     let deferredCount: Int
+    /// 清理时不在当前结果中的已勾选项目数：未处理，仍保持勾选。
+    let outsideResultsCount: Int
     var undoReceipt: SweepUndoReceipt?
     var finderOnlyLocations: [URL]
     var trashAccessDeniedLocations: [URL]

@@ -230,7 +230,84 @@ enum SweepJunkFormat {
         return String(localized: "\(minutes) 分 \(seconds) 秒")
     }
 
-    static func relativeDate(_ date: Date?) -> String? {
-        date?.formatted(.relative(presentation: .named))
+    static func relativeDate(_ date: Date?, locale: Locale) -> String? {
+        date?.formatted(.relative(presentation: .named).locale(locale))
+    }
+
+    static func itemMetadata(for item: SweepJunkItem, locale: Locale) -> String {
+        var parts = [SweepFormat.displayPath(item.url)]
+        if let detail = item.detail, !detail.isEmpty {
+            parts.append(detail)
+        }
+        if let modified = relativeDate(item.modified, locale: locale) {
+            parts.append(modified)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+extension SweepJunkQuery.Scope {
+    var title: String {
+        switch self {
+        case .all: String(localized: "全部")
+        case .selected: String(localized: "已勾选")
+        case .needsReview: String(localized: "需复核")
+        case .skipped: String(localized: "不可清理")
+        }
+    }
+}
+
+extension SweepJunkQuery.Arrangement {
+    var title: String {
+        switch self {
+        case .grouped: String(localized: "按分组")
+        case .largest: String(localized: "最大优先")
+        case .name: String(localized: "按名称")
+        case .oldest: String(localized: "最久未改")
+        }
+    }
+}
+
+extension SweepJunkRisk {
+    var shortLabel: String {
+        switch self {
+        case .safe: String(localized: "可放心")
+        case .review: String(localized: "需复核")
+        case .confirm: String(localized: "需确认")
+        }
+    }
+}
+
+extension SweepJunkSkipSummary {
+    var message: String? {
+        var parts: [String] = []
+
+        if runningCount > 0 {
+            let applications = runningApplications.prefix(3)
+                .joined(separator: String(localized: "、"))
+            let applicationNames = runningApplications.count > 3
+                ? String(localized: "\(applications) 等")
+                : applications
+            parts.append(String(localized: "\(runningCount) 项所属应用正在运行（\(applicationNames)）"))
+        }
+        if protectedCount > 0 {
+            parts.append(String(localized: "\(protectedCount) 项受保护，只读"))
+        }
+        if incompleteCount > 0 {
+            parts.append(String(localized: "\(incompleteCount) 项大小没读全，暂不能清理"))
+        }
+        if revealOnlyCount > 0 {
+            parts.append(String(localized: "\(revealOnlyCount) 项只能在访达中查看"))
+        }
+
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: String(localized: " · "))
+    }
+}
+
+extension SweepJunkFormat {
+    static func totals(_ totals: SweepJunkPlan.Totals) -> String {
+        if totals.count == 0 { return bytes(0) }
+        if totals.allocated == 0 && totals.isLowerBound { return "—" }
+        return bytes(totals.allocated, lowerBound: totals.isLowerBound)
     }
 }

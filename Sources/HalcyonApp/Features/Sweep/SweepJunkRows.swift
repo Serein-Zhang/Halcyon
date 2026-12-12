@@ -3,34 +3,207 @@ import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
-struct SweepJunkCategoryRow: View {
-    let category: SweepJunkCategory
+struct SweepJunkItemList: View {
     @ObservedObject var junk: SweepJunkModel
+    let relativeDateLocale: Locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var flatItemLimit = 60
+
+    private var browse: SweepJunkBrowse {
+        junk.browse
+    }
+
+    private var matchingCategories: [SweepJunkBrowse.CategoryEntry] {
+        browse.categories.filter { $0.matchCount > 0 }
+    }
+
+    private var shouldShowResetFilters: Bool {
+        junk.query.isNarrowing || junk.query.category != nil
+    }
+
+    var body: some View {
+        Group {
+            if browse.visibleCount == 0 {
+                emptyState
+            } else if browse.isGrouped {
+                if junk.query.category == nil && !junk.query.isNarrowing {
+                    collapsedCategoryList
+                } else {
+                    groupedSections
+                }
+            } else {
+                flatItems
+            }
+        }
+        .onChange(of: junk.query) { _ in
+            flatItemLimit = 60
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: DesignTokens.Spacing.x3) {
+            EmptyStateView(
+                symbol: "line.3.horizontal.decrease.circle",
+                title: String(localized: "没有符合条件的项目"),
+                message: emptyMessage)
+            if shouldShowResetFilters {
+                Button {
+                    junk.resetFilters()
+                } label: {
+                    Text(String(localized: "清除筛选"))
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+        }
+        .padding(.vertical, DesignTokens.Spacing.x3)
+    }
+
+    private var emptyMessage: String {
+        if !junk.query.searchTerms.isEmpty {
+            let searchText = junk.query.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return String(localized: "没有找到包含「\(searchText)」的项目")
+        }
+        if junk.query.category != nil {
+            return String(localized: "这个类别里没有符合条件的项目")
+        }
+        return String(localized: "当前范围里没有项目")
+    }
+
+    private var collapsedCategoryList: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(browse.categories) { entry in
+                VStack(spacing: 0) {
+                    SweepJunkCategoryRow(entry: entry, junk: junk, relativeDateLocale: relativeDateLocale)
+                    if entry.id != browse.categories.last?.id {
+                        HairlineDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    private var groupedSections: some View {
+        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            if junk.query.category == nil {
+                ForEach(matchingCategories) { entry in
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                        categoryHeading(entry)
+                        sectionList(for: browse.sections(in: entry.category))
+                    }
+                }
+            } else {
+                sectionList(for: browse.sections)
+            }
+        }
+    }
+
+    private var flatItems: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+            if let section = browse.sections.first {
+                LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    ForEach(section.items.prefix(flatItemLimit)) { item in
+                        SweepJunkItemRow(
+                            item: item,
+                            isSelected: junk.plan?.isSelected(item.url) ?? false,
+                            relativeDateLocale: relativeDateLocale,
+                            showsContext: true
+                        ) { selected in
+                            junk.setSelected(selected, url: item.url)
+                        }
+                    }
+                }
+
+                if section.items.count > flatItemLimit {
+                    Button {
+                        withAnimation(
+                            DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion))
+                        {
+                            flatItemLimit = min(flatItemLimit + 60, section.items.count)
+                        }
+                    } label: {
+                        Text(String(localized: "再显示 60 项（共 \(section.items.count) 项）"))
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .accessibilityLabel(String(localized: "再显示 60 项"))
+                    .accessibilityValue(String(localized: "共 \(section.items.count) 项"))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionList(for sections: [SweepJunkBrowse.Section]) -> some View {
+        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+            ForEach(sections) { section in
+                SweepJunkGroupSection(
+                    section: section, hasSingleGroup: false, junk: junk, relativeDateLocale: relativeDateLocale)
+            }
+        }
+    }
+
+    private func categoryHeading(_ entry: SweepJunkBrowse.CategoryEntry) -> some View {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
+            Image(systemName: entry.category.symbolName)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+            Text(entry.category.title)
+                .font(DesignTokens.TypeSize.metadataFont.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text(String(localized: "匹配 \(entry.matchCount) 项"))
+                .font(DesignTokens.TypeSize.metadataFont)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x2)
+        .padding(.top, DesignTokens.Spacing.x2)
+    }
+}
+
+private struct SweepJunkCategoryRow: View {
+    let entry: SweepJunkBrowse.CategoryEntry
+    @ObservedObject var junk: SweepJunkModel
+    let relativeDateLocale: Locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+
+    private var category: SweepJunkCategory {
+        entry.category
+    }
 
     private var isExpanded: Bool {
         junk.expandedCategories.contains(category)
     }
 
-    var body: some View {
-        let plan = junk.plan
-        let groups = plan?.groups(in: category) ?? []
-        let items = plan?.items(in: category) ?? []
-        let mark = plan?.mark(for: category) ?? .none
-        let totals = plan?.totals(for: category)
-        let summary = groups.count == 1
-            ? (groups.first?.explanation ?? "")
-            : String(localized: "\(items.count) 项")
+    private var items: [SweepJunkItem] {
+        junk.browse.visibleItems(in: category)
+    }
 
+    private var sections: [SweepJunkBrowse.Section] {
+        junk.browse.sections(in: category)
+    }
+
+    private var mark: SweepJunkPlan.Mark {
+        junk.mark(for: items)
+    }
+
+    private var summary: String {
+        if sections.count == 1, let group = sections.first?.group {
+            return group.explanation
+        }
+        return String(localized: "\(entry.matchCount) 项")
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
                 SweepJunkCheckbox(
                     mark: mark,
                     label: String(localized: "\(category.title) 全部选择"),
-                    isDisabled: junk.isBusy || !items.contains(where: \.isSelectable)
+                    isDisabled: junk.isBusy
+                        || (junk.bulkSelectableCount(in: items) == 0 && mark == .none)
                 ) { selected in
-                    junk.setSelected(selected, category: category)
+                    junk.setSelected(selected, items: items)
                 }
 
                 Button(action: toggleExpanded) {
@@ -54,16 +227,13 @@ struct SweepJunkCategoryRow: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if let totals {
-                            Text(SweepJunkFormat.bytes(totals.allocated, lowerBound: totals.isLowerBound))
-                                .font(SweepRowMetrics.sizeFont)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .frame(minWidth: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
-                                .accessibilityLabel(String(localized: "类别占用大小"))
-                                .accessibilityValue(
-                                    SweepJunkFormat.bytes(totals.allocated, lowerBound: totals.isLowerBound))
-                        }
+                        Text(SweepJunkFormat.totals(entry.totals))
+                            .font(SweepRowMetrics.sizeFont)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minWidth: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
+                            .accessibilityLabel(String(localized: "类别占用大小"))
+                            .accessibilityValue(SweepJunkFormat.totals(entry.totals))
 
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(DesignTokens.TypeSize.metadataFont)
@@ -80,14 +250,14 @@ struct SweepJunkCategoryRow: View {
                 .accessibilityHint(String(localized: "展开查看分组和项目"))
             }
 
-            if isExpanded, let plan {
+            if isExpanded {
                 LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
-                    ForEach(groups, id: \.self) { group in
+                    ForEach(sections) { section in
                         SweepJunkGroupSection(
-                            group: group,
-                            items: plan.items(in: group),
-                            hasSingleGroup: groups.count == 1,
-                            junk: junk)
+                            section: section,
+                            hasSingleGroup: sections.count == 1,
+                            junk: junk,
+                            relativeDateLocale: relativeDateLocale)
                     }
                 }
                 .padding(.leading, DesignTokens.Spacing.x4)
@@ -125,132 +295,126 @@ struct SweepJunkCategoryRow: View {
 }
 
 private struct SweepJunkGroupSection: View {
-    let group: SweepJunkGroup
+    let section: SweepJunkBrowse.Section
     let hasSingleGroup: Bool
     @ObservedObject var junk: SweepJunkModel
+    let relativeDateLocale: Locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sortedItems: [SweepJunkItem]
-    @State private var highestRisk: SweepJunkRisk?
     @State private var showsAllItems = false
 
     private var mark: SweepJunkPlan.Mark {
-        junk.plan?.mark(for: group) ?? .none
-    }
-
-    private var hasSelectableItems: Bool {
-        sortedItems.contains(where: \.isSelectable)
-    }
-
-    init(group: SweepJunkGroup, items: [SweepJunkItem], hasSingleGroup: Bool, junk: SweepJunkModel) {
-        self.group = group
-        self.hasSingleGroup = hasSingleGroup
-        self.junk = junk
-        _sortedItems = State(initialValue: Self.itemsSortedBySize(items))
-        _highestRisk = State(initialValue: items.map(\.risk).max())
+        junk.mark(for: section.items)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
-                    Text(group.title)
-                        .font(DesignTokens.TypeSize.cardTitleFont)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+        if let group = section.group {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
+                        Text(group.title)
+                            .font(DesignTokens.TypeSize.cardTitleFont)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                    if let highestRisk {
-                        Text(highestRisk.label)
-                            .font(DesignTokens.TypeSize.metadataFont)
-                            .foregroundStyle(highestRisk.tint)
-                            .padding(.horizontal, DesignTokens.Spacing.x2)
-                            .padding(.vertical, DesignTokens.Spacing.x1)
-                            .background(highestRisk.tint.opacity(0.12), in: Capsule())
+                        if let highestRisk = section.highestRisk {
+                            riskBadge(highestRisk)
+                        }
+
+                        Spacer(minLength: DesignTokens.Spacing.x1)
+
+                        if !hasSingleGroup {
+                            SweepJunkCheckbox(
+                                mark: mark,
+                                label: String(localized: "\(group.title) 全部选择"),
+                                isDisabled: junk.isBusy
+                                    || (junk.bulkSelectableCount(in: section.items) == 0 && mark == .none)
+                            ) { selected in
+                                junk.setSelected(selected, items: section.items)
+                            }
+                        }
                     }
 
-                    Spacer(minLength: DesignTokens.Spacing.x1)
+                    Text(group.locationText)
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
 
-                    if !hasSingleGroup {
-                        SweepJunkCheckbox(
-                            mark: mark,
-                            label: String(localized: "\(group.title) 全部选择"),
-                            isDisabled: junk.isBusy || !hasSelectableItems
+                    Text(group.explanation)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+                    ForEach(section.items.prefix(showsAllItems ? section.items.count : Self.collapsedItemLimit)) { item in
+                        SweepJunkItemRow(
+                            item: item,
+                            isSelected: junk.plan?.isSelected(item.url) ?? false,
+                            relativeDateLocale: relativeDateLocale
                         ) { selected in
-                            junk.setSelected(selected, group: group)
+                            junk.setSelected(selected, url: item.url)
                         }
                     }
                 }
 
-                Text(group.locationText)
-                    .font(DesignTokens.TypeSize.metadataFont)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Text(group.explanation)
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                ForEach(sortedItems.prefix(showsAllItems ? sortedItems.count : Self.collapsedItemLimit)) { item in
-                    SweepJunkItemRow(item: item, isSelected: junk.plan?.isSelected(item.url) ?? false) { selected in
-                        junk.setSelected(selected, url: item.url)
+                if section.items.count > Self.collapsedItemLimit {
+                    Button {
+                        withAnimation(
+                            DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion))
+                        {
+                            showsAllItems.toggle()
+                        }
+                    } label: {
+                        Text(
+                            showsAllItems
+                                ? String(localized: "收起")
+                                : String(localized: "显示全部 \(section.items.count) 项"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.accentText)
                     }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 28)
+                    .accessibilityHint(String(localized: "展开或收起此分组的项目"))
                 }
             }
-
-            if sortedItems.count > Self.collapsedItemLimit {
-                Button {
-                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                        showsAllItems.toggle()
-                    }
-                } label: {
-                    Text(
-                        showsAllItems
-                            ? String(localized: "收起")
-                            : String(localized: "显示全部 \(sortedItems.count) 项"))
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.accentText)
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, 28)
-                .accessibilityHint(String(localized: "展开或收起此分组的项目"))
-            }
-        }
-        .onChange(of: itemsForGroup) { items in
-            sortedItems = Self.itemsSortedBySize(items)
-            highestRisk = items.map(\.risk).max()
         }
     }
 
-    private var itemsForGroup: [SweepJunkItem] {
-        junk.plan?.items(in: group) ?? []
+    @ViewBuilder
+    private func riskBadge(_ risk: SweepJunkRisk) -> some View {
+        let shape = Capsule()
+        Text(risk.shortLabel)
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(risk.tint)
+            .padding(.horizontal, DesignTokens.Spacing.x2)
+            .padding(.vertical, DesignTokens.Spacing.x1)
+            .background {
+                shape
+                    .fill(reduceTransparency ? DesignTokens.Colors.surfaceRaised : risk.tint.opacity(0.12))
+                    .overlay {
+                        if reduceTransparency || contrast == .increased {
+                            shape.strokeBorder(risk.tint, lineWidth: 1)
+                        }
+                    }
+            }
     }
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private static let collapsedItemLimit = 8
-
-    private static func itemsSortedBySize(_ items: [SweepJunkItem]) -> [SweepJunkItem] {
-        items.sorted { lhs, rhs in
-            switch (lhs.usage?.allocated, rhs.usage?.allocated) {
-            case let (left?, right?) where left != right:
-                return left > right
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
-        }
-    }
 }
 
 struct SweepJunkItemRow: View {
     let item: SweepJunkItem
     let isSelected: Bool
+    let relativeDateLocale: Locale
+    let showsContext: Bool
     let onToggle: (Bool) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isHovered = false
     @State private var icon: NSImage?
     @State private var metadataText: String
@@ -271,11 +435,19 @@ struct SweepJunkItemRow: View {
         isTrashItem || item.disposition == .revealOnly || isHovered
     }
 
-    init(item: SweepJunkItem, isSelected: Bool, onToggle: @escaping (Bool) -> Void) {
+    init(
+        item: SweepJunkItem,
+        isSelected: Bool,
+        relativeDateLocale: Locale,
+        showsContext: Bool = false,
+        onToggle: @escaping (Bool) -> Void
+    ) {
         self.item = item
         self.isSelected = isSelected
+        self.relativeDateLocale = relativeDateLocale
+        self.showsContext = showsContext
         self.onToggle = onToggle
-        _metadataText = State(initialValue: Self.makeMetadata(for: item))
+        _metadataText = State(initialValue: SweepJunkFormat.itemMetadata(for: item, locale: relativeDateLocale))
     }
 
     var body: some View {
@@ -289,13 +461,22 @@ struct SweepJunkItemRow: View {
             itemIcon
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
-                Text(item.displayName)
-                    .font(DesignTokens.TypeSize.bodyFont)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(alignment: .center, spacing: DesignTokens.Spacing.x2) {
+                    Text(item.displayName)
+                        .font(DesignTokens.TypeSize.bodyFont)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
 
-                Text(metadataText)
+                    if item.risk != .safe {
+                        itemRiskBadge
+                    }
+                }
+
+                Text(
+                    showsContext
+                        ? String(localized: "\(item.group.title) · \(metadataText)")
+                        : metadataText)
                     .font(DesignTokens.TypeSize.metadataFont)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineLimit(1)
@@ -311,14 +492,16 @@ struct SweepJunkItemRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(SweepJunkFormat.bytes(item.usage?.allocated))
+            Text(SweepJunkFormat.bytes(
+                item.usage?.allocated, lowerBound: item.availability == .incomplete))
                 .font(SweepRowMetrics.sizeFont)
                 .foregroundStyle(
                     item.usage == nil ? DesignTokens.Colors.textTertiary : DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
                 .accessibilityLabel(String(localized: "项目大小"))
-                .accessibilityValue(SweepJunkFormat.bytes(item.usage?.allocated))
+                .accessibilityValue(SweepJunkFormat.bytes(
+                    item.usage?.allocated, lowerBound: item.availability == .incomplete))
 
             Button(action: revealItem) {
                 Label(revealLabel, systemImage: isTrashItem ? "trash" : "folder")
@@ -338,16 +521,53 @@ struct SweepJunkItemRow: View {
             .help(revealLabel)
         }
         .padding(.vertical, DesignTokens.Spacing.x1)
+        .padding(.horizontal, DesignTokens.Spacing.x2)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control)
+            shape
+                .fill(
+                    isSelected
+                        ? (reduceTransparency ? DesignTokens.Colors.surfaceRaised : DesignTokens.Colors.accentSurface)
+                        : (isHovered ? DesignTokens.Colors.hoverFill : Color.clear)
+                )
+                .overlay {
+                    if isSelected && (reduceTransparency || contrast == .increased) {
+                        shape.strokeBorder(DesignTokens.Colors.accentText, lineWidth: contrast == .increased ? 1.5 : 1)
+                    }
+                }
+        }
         .onHover { isHovered = $0 }
         .onAppear(perform: loadIcon)
         .onChange(of: iconURL) { _ in loadIcon() }
         .onChange(of: item) { updatedItem in
-            metadataText = Self.makeMetadata(for: updatedItem)
+            metadataText = SweepJunkFormat.itemMetadata(for: updatedItem, locale: relativeDateLocale)
+        }
+        .onChange(of: relativeDateLocale) { locale in
+            metadataText = SweepJunkFormat.itemMetadata(for: item, locale: locale)
         }
         .animation(
             DesignTokens.Motion.animation(
                 for: isHovered ? .hoverIn : .hoverOut, reduceMotion: reduceMotion),
             value: isHovered)
+    }
+
+    @ViewBuilder
+    private var itemRiskBadge: some View {
+        let shape = Capsule()
+        Text(item.risk.shortLabel)
+            .font(DesignTokens.TypeSize.metadataFont)
+            .foregroundStyle(item.risk.tint)
+            .padding(.horizontal, DesignTokens.Spacing.x2)
+            .padding(.vertical, DesignTokens.Spacing.x1)
+            .background {
+                shape
+                    .fill(reduceTransparency ? DesignTokens.Colors.surfaceRaised : item.risk.tint.opacity(0.12))
+                    .overlay {
+                        if reduceTransparency || contrast == .increased {
+                            shape.strokeBorder(item.risk.tint, lineWidth: 1)
+                        }
+                    }
+            }
     }
 
     @ViewBuilder
@@ -381,19 +601,9 @@ struct SweepJunkItemRow: View {
         }
     }
 
-    private static func makeMetadata(for item: SweepJunkItem) -> String {
-        var parts = [SweepFormat.displayPath(item.url)]
-        if let detail = item.detail, !detail.isEmpty {
-            parts.append(detail)
-        }
-        if let modified = SweepJunkFormat.relativeDate(item.modified) {
-            parts.append(modified)
-        }
-        return parts.joined(separator: " · ")
-    }
 }
 
-private struct SweepJunkCheckbox: View {
+struct SweepJunkCheckbox: View {
     let mark: SweepJunkPlan.Mark
     let label: String
     let isDisabled: Bool

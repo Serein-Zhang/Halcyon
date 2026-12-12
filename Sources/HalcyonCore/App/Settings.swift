@@ -8,6 +8,10 @@ package enum SettingsKey {
     package static let temperatureUnit = "halcyon.settings.temperatureUnit"
     package static let themeID = "halcyon.theme.id"
     package static let appearanceMode = "halcyon.appearance.mode"
+    /// Missing means on: a login launch stays in the menu bar.
+    package static let loginMenuBarOnly = "halcyon.settings.launchAtLogin.menuBarOnly"
+    /// Written by the onboarding sheet (`@AppStorage` in MainWindowView uses this exact literal).
+    package static let onboardingCompleted = "halcyon.onboarding.completed.v1"
     static let menuBarDisplay = "halcyon.settings.menuBarDisplay"
     package static let samplingInterval = "halcyon.settings.samplingIntervalSeconds"
     package static let historyLength = "halcyon.settings.historyMinutes"
@@ -246,6 +250,44 @@ package enum TemperatureAlertPolicy {
         guard let celsius, celsius.isFinite, celsius >= threshold else { return false }
         guard let lastNotified else { return true }
         return now.timeIntervalSince(lastNotified) >= cooldown
+    }
+}
+
+/// How this process was started, as far as the first window is concerned.
+package enum LaunchOrigin: Equatable, Sendable {
+    /// Finder, Dock, Spotlight, `open`, a debugger: anything without a reliable login marker.
+    case manual
+    /// The launch Apple event said the system opened the app as a login item.
+    case loginItem
+    /// `Halcyon --background` from the command line.
+    case backgroundArgument
+}
+
+/// Whether the main window opens when the app finishes launching.
+package enum LaunchWindowPolicy {
+    package static let menuBarOnlyAtLoginDefault = true
+
+    /// Missing or unreadable values fall back to the default; numbers read the way
+    /// `UserDefaults.bool(forKey:)` reads them.
+    package static func menuBarOnlyAtLogin(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: SettingsKey.loginMenuBarOnly) as? Bool ?? menuBarOnlyAtLoginDefault
+    }
+
+    /// - manual: always shows the window.
+    /// - backgroundArgument: never (existing CLI semantics; onboarding waits for the first open).
+    /// - loginItem: hidden only when the user chose menu bar only AND onboarding is completed;
+    ///   an unfinished onboarding still shows the window so its first-run sheet can appear.
+    package static func showsWindowAtLaunch(
+        origin: LaunchOrigin, menuBarOnlyAtLogin: Bool, onboardingCompleted: Bool
+    ) -> Bool {
+        return switch origin {
+        case .manual:
+            true
+        case .backgroundArgument:
+            false
+        case .loginItem:
+            !menuBarOnlyAtLogin || !onboardingCompleted
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import HalcyonCore
 import HalcyonPlatform
 import HalcyonUI
@@ -50,6 +51,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.highTemperatureThreshold) private var threshold = TemperatureAlertPolicy
         .defaultThresholdCelsius
     @AppStorage(SettingsKey.fanAnomalyEnabled) private var fanAnomalyEnabled = false
+    @AppStorage(SettingsKey.loginMenuBarOnly) private var loginMenuBarOnly =
+        LaunchWindowPolicy.menuBarOnlyAtLoginDefault
     @State private var isRestoringDailyTools = false
     @State private var moduleError: String?
     @State private var categoryOverride: SettingsCategory?
@@ -125,6 +128,10 @@ struct SettingsView: View {
         .tint(DesignTokens.Colors.accentFill)
         .background(DesignTokens.Colors.canvas)
         .onAppear { launchAtLogin.refresh() }
+        // Approval happens in System Settings; read the registration again on coming back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            launchAtLogin.refresh()
+        }
     }
 
     /// Segmented choices share a width, so their edges and segments line up from row to row.
@@ -143,6 +150,14 @@ struct SettingsView: View {
                 )
                 .settingsSwitch()
             }
+            SettingsDivider()
+            SettingsRow(
+                String(localized: "登录时仅显示菜单栏"), detail: menuBarOnlyDetail
+            ) {
+                Toggle("登录时仅显示菜单栏", isOn: $loginMenuBarOnly)
+                    .settingsSwitch()
+            }
+            .disabled(!launchAtLogin.isEnabled)
             if launchAtLogin.status == .requiresApproval {
                 SettingsMessage(launchAtLogin.statusText, tint: DesignTokens.Colors.statusAttention) {
                     Button("打开登录项设置") { launchAtLogin.openLoginItemsSettings() }
@@ -157,11 +172,29 @@ struct SettingsView: View {
         }
     }
 
+    /// Whether a login launch opens the window; only a launch the system marks as a login item
+    /// counts, so opening Halcyon by hand always shows it.
+    private var menuBarOnlyDetail: String? {
+        switch launchAtLogin.status {
+        case .notRegistered, .notFound: String(localized: "先打开「登录时启动」。")
+        case .requiresApproval:
+            String(localized: "批准登录项后生效；手动打开清晏时照常显示窗口。")
+        case .enabled:
+            loginMenuBarOnly
+                ? String(localized: "登录后只在菜单栏运行，不打开窗口；手动打开时照常显示。")
+                : String(localized: "登录后会打开主窗口。")
+        @unknown default: nil
+        }
+    }
+
     /// What happens at the next login, which the switch alone does not say while macOS waits for
     /// the user's approval.
     private var launchAtLoginSummary: String {
         switch launchAtLogin.status {
-        case .enabled: String(localized: "登录后会自动在菜单栏打开清晏。")
+        case .enabled:
+            loginMenuBarOnly
+                ? String(localized: "登录后清晏只在菜单栏运行。")
+                : String(localized: "登录后会自动打开清晏窗口。")
         case .requiresApproval: String(localized: "登录时启动还没有生效。")
         case .notRegistered, .notFound: String(localized: "登录后不会自动打开清晏。")
         @unknown default: String(localized: "无法读取登录项状态。")

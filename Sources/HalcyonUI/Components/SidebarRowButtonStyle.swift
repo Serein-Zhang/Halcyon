@@ -39,6 +39,7 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isFocused) private var focused
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
 
     var body: some View {
         let state = InteractionState(
@@ -75,6 +76,10 @@ private struct SidebarRowButtonAppearance<Label: View>: View {
             .contentShape(shape)
             .contentShape(.focusEffect, shape)
             .onHover { hovering = $0 }
+            // A hidden window may never deliver hover exit; drop the stale highlight.
+            .onChange(of: surfaceIsActive) { active in
+                if !active { hovering = false }
+            }
             .scaleEffect(state.scale(pressed: 0.985))
             .opacity(isEnabled ? 1 : 0.4)
             .animation(

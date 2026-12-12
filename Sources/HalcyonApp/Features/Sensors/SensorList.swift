@@ -187,7 +187,7 @@ private struct GroupSummary: View {
             Text("最高 \(DisplayFormat.temperature(hottest, unit: unit))")
                 .fontWeight(.medium)
                 .foregroundStyle(
-                    hottest.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                    hottest.flatMap { SensorsPalette.color(at: $0, scheme: colorScheme) }
                         ?? DesignTokens.Colors.textTertiary)
             if sensors.count > 1 {
                 SummaryDot()

@@ -4,6 +4,55 @@ import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
+enum SweepNodeRowSelectionRules {
+    static func showsCheckbox(for state: SweepViewModel.NodeSelectionState) -> Bool {
+        switch state {
+        case .selectable, .selected:
+            true
+        default:
+            false
+        }
+    }
+
+    static func canChangeSelection(
+        to isSelected: Bool,
+        state: SweepViewModel.NodeSelectionState,
+        isBusy: Bool,
+        allowsSelection: Bool
+    ) -> Bool {
+        guard !isBusy, allowsSelection else { return false }
+        return switch state {
+        case .selectable:
+            isSelected
+        case .selected:
+            !isSelected
+        default:
+            false
+        }
+    }
+
+    static func statusSymbol(for state: SweepViewModel.NodeSelectionState) -> String? {
+        switch state {
+        case .selectable, .selected:
+            nil
+        case .coveredByAncestor:
+            "checkmark.circle.fill"
+        case .removed:
+            "checkmark.circle"
+        case .limitReached:
+            "exclamationmark.circle"
+        case .unavailable(.protected):
+            "lock.fill"
+        case .unavailable(.incomplete):
+            "circle.dashed"
+        case .unavailable(.aggregate):
+            "square.grid.2x2"
+        case .unavailable(.preview):
+            "hourglass"
+        }
+    }
+}
+
 struct SweepNodeRow: View {
     static let safetyColumnWidth: CGFloat = 64
     static let compactSafetyColumnWidth: CGFloat = 18
@@ -21,15 +70,9 @@ struct SweepNodeRow: View {
     var allowsNavigation = true
     var allowsSelection = true
     var showsLocationHint = false
-    @Environment(\.sweepService) private var service
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-    @State private var isHovering = false
-    @State private var quickLookURL: URL?
-    @FocusState private var isKeyboardFocused: Bool
 
     private var selectionState: SweepViewModel.NodeSelectionState {
-        allowsSelection ? model.selectionState(for: node) : .unavailable(.preview)
+        allowsSelection && !isPreview ? model.selectionState(for: node) : .unavailable(.preview)
     }
 
     private var rowTint: Color {
@@ -57,6 +100,7 @@ struct SweepNodeRow: View {
             : (locationMetadata.isEmpty ? metadata : "\(metadata) · \(locationMetadata)")
         let share = SweepRowMetrics.share(of: node.allocated, in: referenceAllocated)
         let shareText = SweepRowMetrics.shareText(share) ?? "—"
+        let canNavigateNow = allowsNavigation && (!model.isBusy || isPreview)
         let canShowChevron = canNavigateNow && node.isDrillable
         let accessibilityValue = makeAccessibilityValue(
             sizeLabel: sizeLabel, shareText: share == nil ? nil : shareText,
@@ -64,255 +108,39 @@ struct SweepNodeRow: View {
             explanation: explanation, explanationText: explanationText)
         let rowHint = makeRowHint(
             isSelected: isSelected, explanation: explanation, explanationText: explanationText)
+        let rowHelp = node.url.map { url in
+            explanation == nil ? url.path : "\(explanationText)\n\(url.path)"
+        } ?? explanationText
 
-        HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
-            selectionControl(
-                state: selectionState, isSelected: isSelected, explanation: explanation,
-                explanationText: explanationText)
-                .frame(width: 18, height: 18)
-
-            Button(action: activateRow) {
-                HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
-                    rowIcon
-                        .frame(width: 18, height: 18)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: DesignTokens.Spacing.x1) {
-                            rowName
-                                .font(DesignTokens.TypeSize.bodyFont)
-                                .foregroundStyle(
-                                    isRemoved
-                                        ? DesignTokens.Colors.textTertiary
-                                        : (node.kind == .aggregate
-                                            ? DesignTokens.Colors.textSecondary
-                                            : DesignTokens.Colors.textPrimary))
-                                .strikethrough(isRemoved)
-                            if isRemoved {
-                                Text(String(localized: "已移除"))
-                                    .font(DesignTokens.TypeSize.metadataFont)
-                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                    .fixedSize()
-                            }
-                        }
-                        if !metadataLine.isEmpty {
-                            Text(metadataLine)
-                                .font(DesignTokens.TypeSize.metadataFont)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if node.safety == .resetsApplicationState {
-                        SweepSafetyBadge(safety: node.safetyStyle, isCompact: isCompact)
-                            .frame(
-                                width: isCompact ? Self.compactSafetyColumnWidth : Self.safetyColumnWidth,
-                                alignment: .leading)
-                    } else {
-                        Color.clear
-                            .frame(
-                                width: isCompact ? Self.compactSafetyColumnWidth : Self.safetyColumnWidth,
-                                height: 18)
-                            .accessibilityHidden(true)
-                    }
-
-                    Text(sizeLabel.text)
-                        .font(SweepRowMetrics.sizeFont)
-                        .foregroundStyle(sizeLabel.isUnknown
-                            ? DesignTokens.Colors.textSecondary
-                            : DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
-                        .accessibilityLabel(sizeLabel.accessibilityText)
-
-                    VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
-                        Text(shareText)
-                            .font(SweepRowMetrics.shareFont)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        SweepShareBar(share: share, largest: largestShare, tint: rowTint)
-                    }
-                    .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
-                    .accessibilityHidden(true)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .frame(width: SweepRowMetrics.chevronWidth)
-                        .opacity(canShowChevron ? 1 : 0)
-                        .offset(x: isHovering && canShowChevron && !reduceMotion ? 2 : 0)
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(SweepNodeRowButtonStyle())
-            .frame(maxWidth: .infinity)
-            .focused($isKeyboardFocused)
-            .disabled(!canActivateRow)
-            .accessibilityLabel(node.displayName)
-            .accessibilityValue(accessibilityValue)
-            .accessibilityHint(Text(rowHint))
-            .help(rowHelp(explanation: explanation, explanationText: explanationText))
-        }
-        .padding(.horizontal, DesignTokens.Spacing.x1)
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: isCompact ? SweepRowMetrics.compactHeight : SweepRowMetrics.regularHeight)
-        .background {
-            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
-                .fill(isHovering || isHighlighted
-                    ? (contrast == .increased
-                        ? DesignTokens.Colors.pressFill
-                        : DesignTokens.Colors.hoverFill)
-                    : Color.clear)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
-        .onHover { hovering in
-            withAnimation(DesignTokens.Motion.animation(
-                for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
-                isHovering = hovering
-            }
-            onHoverChange?(hovering || isKeyboardFocused)
-        }
-        .onChange(of: isKeyboardFocused) { focused in
-            onHoverChange?(focused || isHovering)
-        }
-        .contextMenu {
-            let menuState = self.selectionState
-            if node.isDrillable && allowsNavigation {
-                Button {
-                    activateRow()
-                } label: {
-                    Label(String(localized: "进入"), systemImage: "folder")
-                }
-                .disabled(!canNavigateNow)
-            }
-            switch menuState {
-            case .selectable, .selected:
-                let isSelected = menuState == .selected
-                Button {
-                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                        model.setSelected(self.selectionState != .selected, node: node)
-                    }
-                } label: {
-                    Label(
-                        isSelected ? String(localized: "移出清理") : String(localized: "加入清理"),
-                        systemImage: isSelected ? "checkmark.circle" : "plus.circle")
-                }
-                .disabled(model.isBusy || !allowsSelection)
-            default:
-                EmptyView()
-            }
-            if node.kind != .aggregate, let url = node.url {
-                Button {
-                    quickLookURL = url
-                } label: {
-                    Label(String(localized: "快速查看"), systemImage: "eye")
-                }
-            }
-            if allowsNavigation, let url = node.url {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                } label: {
-                    Label(String(localized: "在访达中显示"), systemImage: "arrow.up.forward.app")
-                }
-            }
-        }
-        .modifier(SweepQuickLookPreviewModifier(
-            activeURL: $quickLookURL, targetURL: quickLookTargetURL))
+        SweepNodeRowContent(
+            node: node,
+            model: model,
+            selectionState: selectionState,
+            explanation: explanation,
+            explanationText: explanationText,
+            sizeLabel: sizeLabel,
+            isSelected: isSelected,
+            isRemoved: isRemoved,
+            metadataLine: metadataLine,
+            share: share,
+            shareText: shareText,
+            canShowChevron: canShowChevron,
+            accessibilityValue: accessibilityValue,
+            rowHint: rowHint,
+            rowHelp: rowHelp,
+            tint: tint,
+            rowTint: rowTint,
+            largestShare: largestShare,
+            isHighlighted: isHighlighted,
+            isCompact: isCompact,
+            isRestExpanded: isRestExpanded,
+            onRevealRest: onRevealRest,
+            onHoverChange: onHoverChange,
+            isPreview: isPreview,
+            allowsNavigation: allowsNavigation,
+            allowsSelection: allowsSelection)
     }
 
-
-    @ViewBuilder
-    private func selectionControl(
-        state: SweepViewModel.NodeSelectionState,
-        isSelected: Bool,
-        explanation: SweepSelectionExplanation?,
-        explanationText: String
-    ) -> some View {
-        switch state {
-        case .selectable, .selected:
-            Button {
-                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                    model.setSelected(self.selectionState != .selected, node: node)
-                }
-            } label: {
-                SweepSelectionMark(isSelected: isSelected)
-            }
-            .buttonStyle(.plain)
-            .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: isSelected)
-            .disabled(model.isBusy || !allowsSelection)
-            .help(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
-            .accessibilityLabel(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
-        case .coveredByAncestor:
-            SweepSelectionMark(isSelected: true, isCovered: true)
-                .accessibilityHidden(false)
-                .help(explanationText)
-                .accessibilityLabel(explanation?.title ?? "")
-                .accessibilityValue(explanationText)
-        case .unavailable(.aggregate):
-            if let isRestExpanded, let onRevealRest {
-                Button {
-                    withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                        onRevealRest()
-                    }
-                } label: {
-                    Image(systemName: isRestExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .buttonStyle(.plain)
-                .disabled(!canNavigateNow)
-                .help(explanationText)
-                .accessibilityLabel(isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目"))
-                .accessibilityValue(explanationText)
-            } else {
-                Color.clear.accessibilityHidden(true)
-            }
-        case .unavailable(.preview):
-            Color.clear.accessibilityHidden(true)
-        default:
-            Image(systemName: explanation?.symbol ?? "circle")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(contrast == .increased ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textTertiary)
-                .help(explanationText)
-                .accessibilityLabel(explanation?.title ?? "")
-                .accessibilityValue(explanationText)
-        }
-    }
-
-    @ViewBuilder
-    private var nodeIcon: some View {
-        if let owner = node.owner {
-            SweepOwnerIcon(
-                owner: owner, size: 18, fallbackSymbol: node.kindSymbol,
-                fallbackTint: tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
-        } else {
-            Image(systemName: node.kindSymbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
-                .accessibilityHidden(true)
-        }
-    }
-
-    @ViewBuilder
-    private var rowIcon: some View {
-        nodeIcon
-            .frame(width: 18, height: 18)
-    }
-
-    @ViewBuilder
-    private var rowName: some View {
-        if node.kind == .aggregate {
-            ViewThatFits(in: .horizontal) {
-                Text(node.displayName).fixedSize()
-                Text(String(localized: "其余")).fixedSize()
-            }
-        } else {
-            Text(node.displayName)
-                .lineLimit(2)
-                .truncationMode(node.nameTruncation)
-        }
-    }
 
     private func makeMetadata(
         explanation: SweepSelectionExplanation?,
@@ -362,15 +190,45 @@ struct SweepNodeRow: View {
         if explanation != nil { return explanationText }
         return isSelected ? String(localized: "取消清理选择") : String(localized: "切换清理选择")
     }
-    private var quickLookTargetURL: URL? {
-        guard isHovering || isKeyboardFocused, node.kind != .aggregate else { return nil }
-        return node.url
-    }
+}
 
-    /// 悬停提示写完整路径（名称可能被截断）；不可选时先写原因。
-    private func rowHelp(explanation: SweepSelectionExplanation?, explanationText: String) -> String {
-        guard let path = node.url?.path else { return explanationText }
-        return explanation == nil ? path : "\(explanationText)\n\(path)"
+private struct SweepNodeRowContent: View {
+    let node: SweepNode
+    let model: SweepViewModel
+    let selectionState: SweepViewModel.NodeSelectionState
+    let explanation: SweepSelectionExplanation?
+    let explanationText: String
+    let sizeLabel: SweepSizeLabel
+    let isSelected: Bool
+    let isRemoved: Bool
+    let metadataLine: String
+    let share: Double?
+    let shareText: String
+    let canShowChevron: Bool
+    let accessibilityValue: String
+    let rowHint: String
+    let rowHelp: String
+    let tint: Color?
+    let rowTint: Color
+    let largestShare: Double?
+    let isHighlighted: Bool
+    let isCompact: Bool
+    let isRestExpanded: Bool?
+    let onRevealRest: (() -> Void)?
+    let onHoverChange: ((Bool) -> Void)?
+    let isPreview: Bool
+    let allowsNavigation: Bool
+    let allowsSelection: Bool
+
+    @Environment(\.sweepService) private var service
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovering = false
+    @State private var quickLookURL: URL?
+    @FocusState private var isKeyboardFocused: Bool
+
+    private var currentSelectionState: SweepViewModel.NodeSelectionState {
+        allowsSelection && !isPreview ? model.selectionState(for: node) : .unavailable(.preview)
     }
 
     private var canNavigateNow: Bool {
@@ -379,29 +237,322 @@ struct SweepNodeRow: View {
 
     private var canActivateRow: Bool {
         if canNavigateNow && (node.isDrillable || onRevealRest != nil) { return true }
-        guard !model.isBusy, allowsSelection else { return false }
-        switch selectionState {
-        case .selectable, .selected: return true
-        default: return false
+        let state = currentSelectionState
+        return SweepNodeRowSelectionRules.canChangeSelection(
+            to: state != .selected,
+            state: state,
+            isBusy: model.isBusy,
+            allowsSelection: allowsSelection && !isPreview)
+    }
+
+    var body: some View {
+        let isActivelyHighlighted = isHovering || isHighlighted
+        let nameColor = isRemoved
+            ? DesignTokens.Colors.textTertiary
+            : ((isActivelyHighlighted || node.kind != .aggregate)
+                ? DesignTokens.Colors.textPrimary
+                : DesignTokens.Colors.textSecondary)
+
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
+            selectionControl
+                .frame(width: 18, height: 18)
+
+            Button(action: activateRow) {
+                HStack(alignment: .center, spacing: DesignTokens.Spacing.x1) {
+                    rowIcon
+                        .frame(width: 18, height: 18)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: DesignTokens.Spacing.x1) {
+                            rowName
+                                .font(DesignTokens.TypeSize.bodyFont)
+                                .foregroundStyle(nameColor)
+                                .strikethrough(isRemoved)
+                            if isRemoved {
+                                Text(String(localized: "已移除"))
+                                    .font(DesignTokens.TypeSize.metadataFont)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .fixedSize()
+                            }
+                        }
+                        if !metadataLine.isEmpty {
+                            Text(metadataLine)
+                                .font(DesignTokens.TypeSize.metadataFont)
+                                .foregroundStyle(isActivelyHighlighted
+                                    ? DesignTokens.Colors.textPrimary
+                                    : DesignTokens.Colors.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if node.safety == .resetsApplicationState {
+                        SweepSafetyBadge(safety: node.safetyStyle, isCompact: isCompact)
+                            .frame(
+                                width: isCompact ? SweepNodeRow.compactSafetyColumnWidth : SweepNodeRow.safetyColumnWidth,
+                                alignment: .leading)
+                    } else {
+                        Color.clear
+                            .frame(
+                                width: isCompact ? SweepNodeRow.compactSafetyColumnWidth : SweepNodeRow.safetyColumnWidth,
+                                height: 18)
+                            .accessibilityHidden(true)
+                    }
+
+                    Text(sizeLabel.text)
+                        .font(SweepRowMetrics.sizeFont)
+                        .foregroundStyle(sizeLabel.isUnknown
+                            ? DesignTokens.Colors.textSecondary
+                            : DesignTokens.Colors.textPrimary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(width: SweepRowMetrics.sizeColumnWidth, alignment: .trailing)
+                        .accessibilityLabel(sizeLabel.accessibilityText)
+
+                    VStack(alignment: .trailing, spacing: DesignTokens.Spacing.x1) {
+                        Text(shareText)
+                            .font(SweepRowMetrics.shareFont)
+                            .foregroundStyle(isActivelyHighlighted
+                                ? DesignTokens.Colors.textPrimary
+                                : DesignTokens.Colors.textSecondary)
+                        SweepShareBar(share: share, largest: largestShare, tint: rowTint)
+                    }
+                    .frame(width: SweepRowMetrics.shareColumnWidth, alignment: .trailing)
+                    .accessibilityHidden(true)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .frame(width: SweepRowMetrics.chevronWidth)
+                        .opacity(canShowChevron ? 1 : 0)
+                        .offset(x: isHovering && canShowChevron && !reduceMotion ? 2 : 0)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SweepNodeRowButtonStyle())
+            .frame(maxWidth: .infinity)
+            .focused($isKeyboardFocused)
+            .disabled(!canActivateRow)
+            .accessibilityLabel(node.displayName)
+            .accessibilityValue(accessibilityValue)
+            .accessibilityHint(Text(rowHint))
+            .help(rowHelp)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.x1)
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: isCompact ? SweepRowMetrics.compactHeight : SweepRowMetrics.regularHeight)
+        .background {
+            RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                .fill(rowFill(isHighlighted: isActivelyHighlighted))
+        }
+        .overlay {
+            if contrast == .increased {
+                RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? DesignTokens.Colors.accentFill
+                            : (isActivelyHighlighted ? DesignTokens.Colors.hairline : Color.clear),
+                        lineWidth: isSelected ? 1.5 : 1)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous))
+        .onHover { hovering in
+            withAnimation(DesignTokens.Motion.animation(
+                for: hovering ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)) {
+                isHovering = hovering
+            }
+            onHoverChange?(hovering || isKeyboardFocused)
+        }
+        .onChange(of: isKeyboardFocused) { focused in
+            onHoverChange?(focused || isHovering)
+        }
+        .contextMenu {
+            let menuState = currentSelectionState
+            if node.isDrillable && allowsNavigation {
+                Button {
+                    activateRow()
+                } label: {
+                    Label(String(localized: "进入"), systemImage: "folder")
+                }
+                .disabled(!canNavigateNow)
+            }
+            if menuState == .selectable || menuState == .selected {
+                let isMenuSelected = menuState == .selected
+                let canChange = SweepNodeRowSelectionRules.canChangeSelection(
+                    to: !isMenuSelected,
+                    state: menuState,
+                    isBusy: model.isBusy,
+                    allowsSelection: allowsSelection && !isPreview)
+                if canChange {
+                    Button {
+                        let liveState = currentSelectionState
+                        let shouldSelect = liveState != .selected
+                        guard SweepNodeRowSelectionRules.canChangeSelection(
+                            to: shouldSelect,
+                            state: liveState,
+                            isBusy: model.isBusy,
+                            allowsSelection: allowsSelection && !isPreview)
+                        else { return }
+                        withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                            model.setSelected(shouldSelect, node: node)
+                        }
+                    } label: {
+                        Label(
+                            isMenuSelected ? String(localized: "移出清理") : String(localized: "加入清理"),
+                            systemImage: isMenuSelected ? "checkmark.circle" : "plus.circle")
+                    }
+                }
+            }
+            if node.kind != .aggregate, let url = node.url {
+                Button {
+                    quickLookURL = url
+                } label: {
+                    Label(String(localized: "快速查看"), systemImage: "eye")
+                }
+            }
+            if allowsNavigation, let url = node.url {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } label: {
+                    Label(String(localized: "在访达中显示"), systemImage: "arrow.up.forward.app")
+                }
+            }
+        }
+        .modifier(SweepQuickLookPreviewModifier(
+            activeURL: $quickLookURL, targetURL: quickLookTargetURL))
+    }
+
+    @ViewBuilder
+    private var selectionControl: some View {
+        let showsCheckbox = SweepNodeRowSelectionRules.showsCheckbox(for: selectionState)
+        let canChange = SweepNodeRowSelectionRules.canChangeSelection(
+            to: !isSelected,
+            state: selectionState,
+            isBusy: model.isBusy,
+            allowsSelection: allowsSelection && !isPreview)
+
+        if showsCheckbox {
+            Button {
+                let liveState = currentSelectionState
+                let shouldSelect = liveState != .selected
+                guard SweepNodeRowSelectionRules.canChangeSelection(
+                    to: shouldSelect,
+                    state: liveState,
+                    isBusy: model.isBusy,
+                    allowsSelection: allowsSelection && !isPreview)
+                else { return }
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    model.setSelected(shouldSelect, node: node)
+                }
+            } label: {
+                SweepSelectionMark(isSelected: isSelected)
+            }
+            .buttonStyle(.plain)
+            .animation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion), value: isSelected)
+            .disabled(!canChange)
+            .help(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
+            .accessibilityLabel(isSelected ? String(localized: "移出清理") : String(localized: "加入清理"))
+        } else if selectionState == .coveredByAncestor {
+            SweepSelectionMark(isSelected: true, isCovered: true)
+                .accessibilityHidden(false)
+                .help(explanationText)
+                .accessibilityLabel(explanation?.title ?? "")
+                .accessibilityValue(explanationText)
+        } else if case .unavailable(.aggregate) = selectionState,
+                  let isRestExpanded, let onRevealRest {
+            Button {
+                withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                    onRevealRest()
+                }
+            } label: {
+                Image(systemName: isRestExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canNavigateNow)
+            .help(explanationText)
+            .accessibilityLabel(isRestExpanded ? String(localized: "收起其余项目") : String(localized: "展开其余项目"))
+            .accessibilityValue(explanationText)
+        } else if let symbol = SweepNodeRowSelectionRules.statusSymbol(for: selectionState) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(contrast == .increased
+                    ? DesignTokens.Colors.textSecondary
+                    : DesignTokens.Colors.textTertiary)
+                .help(explanationText)
+                .accessibilityLabel(explanation?.title ?? "")
+                .accessibilityValue(explanationText)
+        } else {
+            Color.clear.accessibilityHidden(true)
         }
     }
 
+    @ViewBuilder
+    private var nodeIcon: some View {
+        if let owner = node.owner {
+            SweepOwnerIcon(
+                owner: owner, size: 18, fallbackSymbol: node.kindSymbol,
+                fallbackTint: tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
+        } else {
+            Image(systemName: node.kindSymbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(tint == nil ? node.category.color : DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var rowIcon: some View {
+        nodeIcon
+            .frame(width: 18, height: 18)
+    }
+
+    @ViewBuilder
+    private var rowName: some View {
+        if node.kind == .aggregate {
+            ViewThatFits(in: .horizontal) {
+                Text(node.displayName).fixedSize()
+                Text(String(localized: "其余")).fixedSize()
+            }
+        } else {
+            Text(node.displayName)
+                .lineLimit(2)
+                .truncationMode(node.nameTruncation)
+        }
+    }
+
+    private var quickLookTargetURL: URL? {
+        guard isHovering || isKeyboardFocused, node.kind != .aggregate else { return nil }
+        return node.url
+    }
+
+    private func rowFill(isHighlighted: Bool) -> Color {
+        if isSelected { return DesignTokens.Colors.accentSurface }
+        return isHighlighted ? DesignTokens.Colors.hoverFill : Color.clear
+    }
+
     private func activateRow() {
-        guard canNavigateNow || (!model.isBusy && allowsSelection) else { return }
-        let animation = DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)
         if canNavigateNow, let onRevealRest {
-            withAnimation(animation) { onRevealRest() }
+            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                onRevealRest()
+            }
         } else if canNavigateNow, node.isDrillable {
-            withAnimation(animation) {
+            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
                 _ = model.drill(into: node, using: service)
             }
-        } else if !model.isBusy, allowsSelection {
-            withAnimation(animation) {
-                switch selectionState {
-                case .selectable: model.setSelected(true, node: node)
-                case .selected: model.setSelected(false, node: node)
-                default: break
-                }
+        } else {
+            let liveState = currentSelectionState
+            let shouldSelect = liveState != .selected
+            guard SweepNodeRowSelectionRules.canChangeSelection(
+                to: shouldSelect,
+                state: liveState,
+                isBusy: model.isBusy,
+                allowsSelection: allowsSelection && !isPreview)
+            else { return }
+            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
+                model.setSelected(shouldSelect, node: node)
             }
         }
     }

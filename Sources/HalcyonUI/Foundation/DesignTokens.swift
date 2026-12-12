@@ -285,6 +285,8 @@ package enum OKLabColor {
 
 /// Absolute-temperature palette. The range limits only define progress; colors are always selected
 /// from the same °C anchors, so the same physical temperature has the same color at every scale.
+/// `TemperatureRamp` is the app-wide scale; pages with their own thermal language (the Sensors
+/// page) supply a different `TemperatureColorScale` without changing any other surface.
 package enum TemperatureRamp {
     package static let gaugeRange: ClosedRange<Double> = 20...110
     package static let anchors: [(celsius: Double, darkHex: UInt32, lightHex: UInt32)] = [
@@ -303,32 +305,11 @@ package enum TemperatureRamp {
     }
 
     package static func nsColor(at celsius: Double, scheme: ColorScheme) -> NSColor? {
-        guard celsius.isFinite, let first = anchors.first, let last = anchors.last else { return nil }
-        func color(_ hex: UInt32) -> NSColor {
-            NSColor(
-                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
-                green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: 1)
-        }
-        let lowerHex = scheme == .dark ? first.darkHex : first.lightHex
-        let upperHex = scheme == .dark ? last.darkHex : last.lightHex
-        if celsius <= first.celsius { return color(lowerHex) }
-        if celsius >= last.celsius { return color(upperHex) }
-        for index in 1..<anchors.count where celsius <= anchors[index].celsius {
-            let lower = anchors[index - 1]
-            let upper = anchors[index]
-            let lowerColor = color(scheme == .dark ? lower.darkHex : lower.lightHex)
-            let upperColor = color(scheme == .dark ? upper.darkHex : upper.lightHex)
-            let fraction = (celsius - lower.celsius) / (upper.celsius - lower.celsius)
-            return OKLabColor.interpolate(
-                from: lowerColor, to: upperColor, fraction: fraction, preservingChroma: true)
-        }
-        return nil
+        TemperatureColorScale.standard.nsColor(at: celsius, scheme: scheme)
     }
 
     package static func color(at celsius: Double, scheme: ColorScheme) -> Color? {
-        nsColor(at: celsius, scheme: scheme).map(Color.init(nsColor:))
+        TemperatureColorScale.standard.color(at: celsius, scheme: scheme)
     }
 
     /// Stop locations are normalized across the visible portion only; the final stop is always the
@@ -337,7 +318,66 @@ package enum TemperatureRamp {
         through celsius: Double, in range: ClosedRange<Double> = gaugeRange,
         scheme: ColorScheme
     ) -> [Gradient.Stop] {
-        guard fraction(celsius, in: range) != nil,
+        TemperatureColorScale.standard.stops(through: celsius, in: range, scheme: scheme)
+    }
+}
+
+/// A set of absolute °C anchors with one opaque sRGB color per scheme. Colors between anchors are
+/// interpolated in OKLab with preserved chroma; values outside the anchors clamp to the end colors.
+/// Non-finite temperatures have no color: callers show unknown readings in tertiary text instead.
+package struct TemperatureColorScale: Hashable, Sendable {
+    package struct Anchor: Hashable, Sendable {
+        package let celsius: Double
+        package let darkHex: UInt32
+        package let lightHex: UInt32
+
+        package init(_ celsius: Double, dark darkHex: UInt32, light lightHex: UInt32) {
+            self.celsius = celsius
+            self.darkHex = darkHex
+            self.lightHex = lightHex
+        }
+
+        package func hex(for scheme: ColorScheme) -> UInt32 { scheme == .dark ? darkHex : lightHex }
+    }
+
+    /// Ascending by `celsius`; at least one anchor.
+    package let anchors: [Anchor]
+
+    package init(anchors: [Anchor]) {
+        precondition(!anchors.isEmpty, "A temperature scale needs at least one anchor")
+        self.anchors = anchors.sorted { $0.celsius < $1.celsius }
+    }
+
+    /// The app-wide scale defined in DESIGN §3.5.
+    package static let standard = TemperatureColorScale(
+        anchors: TemperatureRamp.anchors.map { Anchor($0.celsius, dark: $0.darkHex, light: $0.lightHex) })
+
+    package func nsColor(at celsius: Double, scheme: ColorScheme) -> NSColor? {
+        guard celsius.isFinite, let first = anchors.first, let last = anchors.last else { return nil }
+        if celsius <= first.celsius { return Self.color(first.hex(for: scheme)) }
+        if celsius >= last.celsius { return Self.color(last.hex(for: scheme)) }
+        for index in 1..<anchors.count where celsius <= anchors[index].celsius {
+            let lower = anchors[index - 1]
+            let upper = anchors[index]
+            let fraction = (celsius - lower.celsius) / (upper.celsius - lower.celsius)
+            return OKLabColor.interpolate(
+                from: Self.color(lower.hex(for: scheme)), to: Self.color(upper.hex(for: scheme)),
+                fraction: fraction, preservingChroma: true)
+        }
+        return nil
+    }
+
+    package func color(at celsius: Double, scheme: ColorScheme) -> Color? {
+        nsColor(at: celsius, scheme: scheme).map(Color.init(nsColor:))
+    }
+
+    /// Stop locations are normalized across the visible portion only; the final stop is always the
+    /// exact current-temperature color. Fill views clip to `TemperatureRamp.fraction(_:in:)`.
+    package func stops(
+        through celsius: Double, in range: ClosedRange<Double> = TemperatureRamp.gaugeRange,
+        scheme: ColorScheme
+    ) -> [Gradient.Stop] {
+        guard TemperatureRamp.fraction(celsius, in: range) != nil,
             let current = nsColor(at: min(max(celsius, range.lowerBound), range.upperBound), scheme: scheme)
         else { return [] }
         let startTemperature = range.lowerBound
@@ -360,6 +400,14 @@ package enum TemperatureRamp {
         }
         result.append(.init(color: Color(nsColor: current), location: 1))
         return result
+    }
+
+    private static func color(_ hex: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1)
     }
 }
 

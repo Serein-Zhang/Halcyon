@@ -31,6 +31,7 @@ private struct InteractiveButton<Appearance: View>: View {
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
     @State private var isHovered = false
     @State private var showsPressed = false
 
@@ -50,6 +51,9 @@ private struct InteractiveButton<Appearance: View>: View {
                     DesignTokens.Motion.animation(
                         for: .standard, reduceMotion: reduceMotion)
                 ) { showsPressed = pressed }
+            }
+            .onChange(of: surfaceIsActive) { active in
+                if !active { isHovered = false }
             }
             .modifier(LinkCursor(active: showsLinkCursor && state.hovered))
     }
@@ -301,6 +305,8 @@ struct RowButtonAppearance<Label: View>: View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
         return label
             .foregroundStyle(tint)
+            // Clear fills do not make spacer gaps hit-testable.
+            .contentShape(Rectangle())
             .background {
                 ZStack {
                     shape.fill(DesignTokens.Colors.hoverFill)
@@ -331,9 +337,12 @@ private struct HoverHighlight: ViewModifier {
     var horizontalBleed: CGFloat
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
 
     func body(content: Content) -> some View {
         content
+            // Keep the highlight from flickering across spacer gaps.
+            .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: DesignTokens.Corner.control, style: .continuous)
                     .fill(DesignTokens.Colors.hoverFill)
@@ -345,6 +354,9 @@ private struct HoverHighlight: ViewModifier {
                         value: isHovered)
             )
             .onHover { isHovered = $0 }
+            .onChange(of: surfaceIsActive) { active in
+                if !active { isHovered = false }
+            }
     }
 }
 

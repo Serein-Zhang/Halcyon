@@ -206,7 +206,14 @@ private struct SweepBreadcrumbs: View {
                     color: hoveredDepth == depth
                         ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary,
                     weight: .regular)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, DesignTokens.Spacing.x1)
+                    .padding(.vertical, DesignTokens.Spacing.x1)
+                    .background(
+                        hoveredDepth == depth ? DesignTokens.Colors.hoverFill : Color.clear,
+                        in: RoundedRectangle(
+                            cornerRadius: DesignTokens.Corner.control, style: .continuous))
+                    .contentShape(RoundedRectangle(
+                        cornerRadius: DesignTokens.Corner.control, style: .continuous))
             }
             .buttonStyle(.plain)
             .onHover { hoveredDepth = $0 ? depth : nil }
@@ -313,6 +320,41 @@ private enum SweepExpansionFailurePresentation: Equatable {
 }
 
 
+private final class SweepMapSnapshotBuild {
+    let key: SweepMapSnapshot.Key
+    let task: Task<SweepMapSnapshot?, Never>
+
+    init(key: SweepMapSnapshot.Key, root: SweepNode, level: SweepNode, path: [SweepNode]) {
+        self.key = key
+        let size = key.size
+        let source = key.source
+        task = Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return nil }
+            let snapshot = SweepMapSnapshot.make(
+                root: root, level: level, size: size, path: path, source: source)
+            return Task.isCancelled ? nil : snapshot
+        }
+    }
+
+    func canReuse(for requestedKey: SweepMapSnapshot.Key) -> Bool {
+        guard key.rootID == requestedKey.rootID,
+              key.levelID == requestedKey.levelID,
+              key.path == requestedKey.path,
+              key.size == requestedKey.size
+        else { return false }
+        return switch (key.source, requestedKey.source) {
+        case (.preview, .preview):
+            true
+        case (.result(let installedRevision), .result(let requestedRevision)):
+            installedRevision == requestedRevision
+        case (.standalone, .standalone):
+            true
+        default:
+            false
+        }
+    }
+}
+
 private struct SweepSpaceExplorer: View {
     let root: SweepNode
     @ObservedObject var model: SweepViewModel
@@ -329,6 +371,9 @@ private struct SweepSpaceExplorer: View {
     @State private var mapSize: CGSize = .zero
     @State private var revealRestRequest = 0
     @State private var mapSnapshot: SweepMapSnapshot?
+    @State private var snapshotCache = SweepMapSnapshotCache()
+    @State private var snapshotCacheScanID: UUID?
+    @State private var snapshotBuild: SweepMapSnapshotBuild?
 
     private var node: SweepNode { model.currentNode ?? root }
     private var isWide: Bool {
@@ -385,7 +430,7 @@ private struct SweepSpaceExplorer: View {
     var body: some View {
         let level = node
         let snapshot = preparedSnapshot
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
             SweepLevelSummary(
                 level: level, isPreview: isPreview, showsItems: showsContents,
                 showsPendingFolderContents: showsPendingFolderContents)
@@ -423,24 +468,80 @@ private struct SweepSpaceExplorer: View {
         }
         .task(id: snapshotKey) {
             guard showsContents, let key = snapshotKey else { return }
-            let root = self.root
-            let level = self.node
-            let path = model.path
-            let worker = Task<SweepMapSnapshot?, Never>.detached(priority: .userInitiated) {
-                guard !Task.isCancelled else { return nil }
-                let value = SweepMapSnapshot.make(
-                    root: root, level: level, size: key.size, path: path, source: key.source)
-                return Task.isCancelled ? nil : value
-            }
-            let value = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            guard !Task.isCancelled, value?.key == key else { return }
-            withAnimation(DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion)) {
-                mapSnapshot = value
-            }
+            resetSnapshotCacheIfNeeded()
+            await prepareSnapshot(for: key)
+        }
+        .onAppear { resetSnapshotCacheIfNeeded() }
+        .onChange(of: model.scanResult?.id) { _ in resetSnapshotCacheIfNeeded() }
+        .onDisappear { cancelSnapshotBuild() }
+    }
+
+    private func resetSnapshotCacheIfNeeded() {
+        let scanID = model.scanResult?.id
+        guard snapshotCacheScanID != scanID else { return }
+        snapshotCache.removeAll()
+        snapshotCacheScanID = scanID
+        cancelSnapshotBuild()
+    }
+
+    private func cancelSnapshotBuild() {
+        snapshotBuild?.task.cancel()
+        snapshotBuild = nil
+    }
+
+    private func prepareSnapshot(
+        for key: SweepMapSnapshot.Key, allowsFollowUpBuild: Bool = true
+    ) async {
+        if case .result = key.source,
+           let cached = snapshotCache.snapshot(for: key)
+        {
+            installSnapshot(cached, whileWanting: key)
+            return
+        }
+
+        let build: SweepMapSnapshotBuild
+        if let activeBuild = snapshotBuild, activeBuild.canReuse(for: key) {
+            build = activeBuild
+        } else {
+            cancelSnapshotBuild()
+            build = SweepMapSnapshotBuild(
+                key: key, root: root, level: node, path: model.path)
+            snapshotBuild = build
+        }
+
+        let candidate = await build.task.value
+        guard !Task.isCancelled else { return }
+        if snapshotBuild === build {
+            snapshotBuild = nil
+        }
+        guard let candidate, let current = snapshotKey,
+              SweepMapSnapshotOrdering.accepts(
+                candidate.key, installed: mapSnapshot?.key, current: current)
+        else { return }
+
+        if case .result = candidate.key.source {
+            snapshotCache.insert(candidate)
+        }
+        installSnapshot(candidate, whileWanting: current)
+
+        guard allowsFollowUpBuild, !Task.isCancelled,
+              let latestKey = snapshotKey, candidate.key != latestKey
+        else { return }
+        await prepareSnapshot(for: latestKey, allowsFollowUpBuild: false)
+    }
+
+    private func installSnapshot(
+        _ snapshot: SweepMapSnapshot, whileWanting current: SweepMapSnapshot.Key
+    ) {
+        guard SweepMapSnapshotOrdering.accepts(
+            snapshot.key, installed: mapSnapshot?.key, current: current)
+        else { return }
+        withAnimation(
+            reduceMotion
+                ? nil
+                : DesignTokens.Motion.animation(for: .standard, reduceMotion: false)
+        ) {
+            mapSnapshot = snapshot
         }
     }
 
@@ -451,7 +552,9 @@ private struct SweepSpaceExplorer: View {
                 level: level, layout: snapshot.levelLayout, model: model, hues: snapshot.hues,
                 largestShare: snapshot.largestVisibleShare, snapshotKey: snapshot.key,
                 pointer: $pointer, revealRestRequest: revealRestRequest, isCompact: isCompact,
-                isPreview: isPreview, allowsNavigation: true, allowsSelection: !isPreview)
+                isPreview: isPreview, allowsNavigation: true,
+                // Rows from an older tree revision stay visible but cannot change the basket.
+                allowsSelection: !isPreview && snapshot.key == snapshotKey)
         } else {
             SweepMapLayoutPlaceholder()
                 .frame(height: mapHeight)
@@ -599,10 +702,10 @@ private struct SweepLevelSummary: View {
     }
 
     private func summary(_ size: SweepSizeLabel) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x1) {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.x2) {
             Text(level.displayName)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Text("·")
@@ -610,7 +713,7 @@ private struct SweepLevelSummary: View {
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .accessibilityHidden(true)
             Text(size.text)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .monospacedDigit()
                 .fixedSize()
@@ -621,7 +724,7 @@ private struct SweepLevelSummary: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .accessibilityHidden(true)
                 Text(String(localized: "\(level.children.count) 项", locale: SweepFormat.pluralLocale()))
-                    .font(DesignTokens.TypeSize.metadataFont)
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .monospacedDigit()
                     .fixedSize()

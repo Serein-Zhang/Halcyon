@@ -33,6 +33,43 @@ enum SelectionControlMetrics {
     static func height(compact: Bool) -> CGFloat { compact ? 24 : 28 }
 }
 
+/// Rail options sink like other buttons. Disabled rails draw no press state and keep full
+/// opacity, so a disabled choice stays readable.
+enum SelectionOptionPress {
+    static func scale(pressed: Bool, isEnabled: Bool, reduceMotion: Bool) -> CGFloat {
+        guard isEnabled else { return 1 }
+        return DesignTokens.Motion.pressScale(pressed: pressed, reduceMotion: reduceMotion)
+    }
+
+    static func opacity(pressed: Bool, isEnabled: Bool, reduceMotion: Bool) -> Double {
+        guard isEnabled else { return 1 }
+        return pressed && reduceMotion ? 0.78 : 1
+    }
+}
+
+struct SelectionOptionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SelectionOptionButtonAppearance(configuration: configuration)
+    }
+}
+
+private struct SelectionOptionButtonAppearance: View {
+    let configuration: ButtonStyle.Configuration
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        configuration.label
+            .scaleEffect(SelectionOptionPress.scale(
+                pressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion))
+            .opacity(SelectionOptionPress.opacity(
+                pressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion))
+            .animation(
+                DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
+                value: configuration.isPressed)
+    }
+}
+
 /// Shared visuals, keyboard interaction and semantic representation for both rail styles.
 struct SlidingSelectionRail<Value: Hashable>: View {
     let title: String
@@ -40,6 +77,7 @@ struct SlidingSelectionRail<Value: Hashable>: View {
     @Binding var selection: Value
     let contentWidth: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
@@ -97,15 +135,19 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SelectionOptionButtonStyle())
                 .focusable(false)
                 .onHover { inside in
                     guard isEnabled else { return }
-                    withAnimation(
-                        surfaceIsActive
-                            ? (inside ? DesignTokens.Motion.hoverIn : DesignTokens.Motion.hoverOut)
-                            : nil
-                    ) {
+                    guard surfaceIsActive else {
+                        hovered = nil
+                        return
+                    }
+                    let animation = reduceMotion
+                        ? nil
+                        : (inside
+                            ? DesignTokens.Motion.hoverIn : DesignTokens.Motion.hoverOut)
+                    withAnimation(animation) {
                         if inside { hovered = option.id }
                         else if hovered == option.id { hovered = nil }
                     }
@@ -145,6 +187,9 @@ struct SlidingSelectionRail<Value: Hashable>: View {
         .onChange(of: isEnabled) { enabled in
             if !enabled { hovered = nil }
         }
+        .onChange(of: surfaceIsActive) { active in
+            if !active { hovered = nil }
+        }
         .onChange(of: nativeFocus.isFocused) { focused in
             focusRing.focusDidChange(isFocused: focused)
         }
@@ -173,7 +218,22 @@ struct SlidingSelectionRail<Value: Hashable>: View {
                         ? DesignTokens.Colors.hoverFill : DesignTokens.Colors.surface))
             .overlay(alignment: .top) {
                 if isEnabled {
-                    shape.strokeBorder(DesignTokens.Colors.edgeHighlight, lineWidth: 1)
+                    let edge = shape.strokeBorder(
+                        DesignTokens.Colors.edgeHighlight,
+                        lineWidth: colorScheme == .dark ? 1 / max(displayScale, 1) : 1)
+                    if colorScheme == .dark {
+                        edge.mask {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0),
+                                    .init(color: .clear, location: 0.6),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom)
+                        }
+                    } else {
+                        edge
+                    }
                 }
             }
             .shadow(

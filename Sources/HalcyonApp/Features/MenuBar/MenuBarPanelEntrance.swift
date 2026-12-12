@@ -3,89 +3,70 @@ import HalcyonPlatform
 import HalcyonUI
 import SwiftUI
 
-/// Staggered fade-and-rise used each time the menu bar popover opens.
+enum PanelEntranceMotion {
+    static let stagger: Double = 0.035
+    static let maximumOrder = 5
+    static let rise: CGFloat = 6
+
+    /// 显示中或减少动态时为 0，否则为 rise。
+    static func offset(revealed: Bool, reduceMotion: Bool) -> CGFloat {
+        revealed || reduceMotion ? 0 : rise
+    }
+
+    /// order 夹到 0...maximumOrder 后乘 stagger。
+    static func delay(order: Int) -> Double {
+        Double(min(max(order, 0), maximumOrder)) * stagger
+    }
+
+    /// 隐藏时瞬间复位；减少动态时 easeInOut 0.15 且无延迟，否则使用 emphasized 延迟。
+    static func animation(order: Int, revealed: Bool, reduceMotion: Bool) -> Animation? {
+        guard revealed else { return nil }
+        if reduceMotion { return .easeInOut(duration: 0.15) }
+        return DesignTokens.Motion.emphasized.delay(delay(order: order))
+    }
+}
+
 struct PanelSectionEntrance<Content: View>: View {
-    let appearanceID: Int
+    let revealed: Bool
     let order: Int
     let content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.surfaceIsActive) private var surfaceIsActive
-    @State private var entered = false
 
     init(
-        appearanceID: Int, order: Int,
+        revealed: Bool, order: Int,
         @ViewBuilder content: () -> Content
     ) {
-        self.appearanceID = appearanceID
+        self.revealed = revealed
         self.order = order
         self.content = content()
     }
 
     var body: some View {
         content
-            .opacity(entered ? 1 : 0)
-            .offset(y: reduceMotion || entered ? 0 : 6)
-            .onAppear {
-                guard surfaceIsActive else {
-                    entered = true
-                    return
-                }
-                // ID 0 means no open transition was observed (the panel was built while already
-                // showing); show it at once rather than waiting for a change that never comes.
-                guard appearanceID > 0 else {
-                    entered = true
-                    return
-                }
-                if reduceMotion {
-                    withAnimation(.easeInOut(duration: 0.15)) { entered = true }
-                } else {
-                    withAnimation(
-                        DesignTokens.Motion.emphasized.delay(Double(order) * 0.035)
-                    ) {
-                        entered = true
-                    }
-                }
-            }
-            .onChange(of: surfaceIsActive) { active in
-                if !active { entered = true }
-            }
+            .opacity(revealed ? 1 : 0)
+            .offset(y: PanelEntranceMotion.offset(
+                revealed: revealed, reduceMotion: reduceMotion))
+            .animation(
+                PanelEntranceMotion.animation(
+                    order: order, revealed: revealed, reduceMotion: reduceMotion),
+                value: revealed)
     }
 }
 
 struct PanelGlowEntrance: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.surfaceIsActive) private var surfaceIsActive
     let statusAssessmentUpdates: SampledValue<StatusWordAssessment?>
-    let appearanceID: Int
-    @State private var visible = false
+    let revealed: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         PanelStatusGlow(
             statusAssessmentUpdates: statusAssessmentUpdates,
-            height: 240)
-            .opacity(visible ? 1 : 0)
-            .onAppear {
-                guard surfaceIsActive else {
-                    visible = true
-                    return
-                }
-                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.4)) {
-                    visible = true
-                }
-            }
-            .onChange(of: appearanceID) { _ in
-                guard !visible else { return }
-                guard surfaceIsActive else {
-                    visible = true
-                    return
-                }
-                withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.4)) {
-                    visible = true
-                }
-            }
-            .onChange(of: surfaceIsActive) { active in
-                if !active { visible = true }
-            }
+            height: 200)
+            .opacity(revealed ? 1 : 0)
+            .animation(
+                revealed ? .easeInOut(duration: reduceMotion ? 0.15 : 0.4) : nil,
+                value: revealed)
     }
 }

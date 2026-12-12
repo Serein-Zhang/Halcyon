@@ -13,7 +13,7 @@ struct ExtensionCardActions {
     var dismissMessage: () -> Void
 }
 
-struct ExtensionCard: View {
+struct ExtensionCard: View, Equatable {
     let record: ExtensionRecord
     let isBusy: Bool
     let message: String?
@@ -43,13 +43,6 @@ struct ExtensionCard: View {
     }
 
     private var isEnabled: Bool {
-        if case .enabled(_) = record.state { return true }
-        return false
-    }
-
-    private var canRunNow: Bool {
-        guard !isBusy else { return false }
-        if case .enabled(.running) = record.state { return false }
         if case .enabled(_) = record.state { return true }
         return false
     }
@@ -115,6 +108,7 @@ struct ExtensionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            trustMessage
             statusRow
 
             switch record.state {
@@ -134,12 +128,7 @@ struct ExtensionCard: View {
                     }
                 }
             case .enabled(.failed(let reason, _)):
-                Text(verbatim: reason)
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(6)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                ExtensionFailureDetail(reason: reason)
             case .enabled(.succeeded(let output, _, _)):
                 Rectangle()
                     .fill(DesignTokens.Colors.hairline)
@@ -148,10 +137,32 @@ struct ExtensionCard: View {
 
                 ExtensionOutputView(
                     output: output,
-                    actionsDisabled: isBusy,
+                    actionsDisabled: isBusy || record.activity.isQueued,
                     onAction: actions.performAction
                 )
-            case .untrusted, .changed, .disabled, .enabled(.idle), .enabled(.running):
+            case .enabled(.running):
+                switch record.activity.previous {
+                case .succeeded(let output, _, _):
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.x3) {
+                        Rectangle()
+                            .fill(DesignTokens.Colors.hairline)
+                            .frame(height: 1)
+                            .accessibilityHidden(true)
+
+                        ExtensionOutputView(
+                            output: output,
+                            actionsDisabled: true,
+                            onAction: actions.performAction
+                        )
+                    }
+                    .opacity(0.6)
+                case .failed(let reason, _):
+                    ExtensionFailureDetail(reason: reason)
+                        .opacity(0.6)
+                case .idle, .running, nil:
+                    EmptyView()
+                }
+            case .untrusted, .changed, .disabled, .enabled(.idle):
                 EmptyView()
             }
 
@@ -189,6 +200,11 @@ struct ExtensionCard: View {
             EmptyView()
         case .running:
             BusyIndicator(size: 10, label: statusLine.title)
+        case .queued:
+            Image(systemName: "clock")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
         case .attention:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -202,9 +218,39 @@ struct ExtensionCard: View {
         }
     }
 
+    @ViewBuilder
+    private var trustMessage: some View {
+        switch record.state {
+        case .untrusted:
+            SettingsMessage(
+                String(localized: "确认信任前不会运行。请先检查它会运行什么。"),
+                tint: DesignTokens.Colors.statusAttention
+            ) {
+                Button(action: actions.review) {
+                    Text("检查并信任…")
+                }
+                .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusAttention))
+                .controlSize(.small)
+            }
+        case .changed:
+            SettingsMessage(
+                String(localized: "manifest.json 或入口文件已改动，已暂停运行。检查改动后重新信任即可恢复。"),
+                tint: DesignTokens.Colors.statusAttention
+            ) {
+                Button(action: actions.review) {
+                    Text("检查并信任…")
+                }
+                .buttonStyle(SoftButtonStyle(tint: DesignTokens.Colors.statusAttention))
+                .controlSize(.small)
+            }
+        case .invalid(_), .disabled, .enabled(_):
+            EmptyView()
+        }
+    }
+
     private var statusTitleColor: Color {
         switch statusLine.tone {
-        case .neutral, .running:
+        case .neutral, .running, .queued:
             return DesignTokens.Colors.textSecondary
         case .attention:
             return DesignTokens.Colors.statusAttention
@@ -253,11 +299,11 @@ struct ExtensionCard: View {
         HStack(spacing: DesignTokens.Spacing.x3) {
             HStack(spacing: DesignTokens.Spacing.x2) {
                 Button(action: actions.runNow) {
-                    Text("立即运行")
+                    Text(ExtensionPresentation.runNowTitle(for: record))
                 }
                 .buttonStyle(SoftButtonStyle())
                 .controlSize(.small)
-                .disabled(!canRunNow)
+                .disabled(isBusy || !ExtensionPresentation.canRunNow(record))
 
                 if isBusy {
                     BusyIndicator(size: 10, label: String(localized: "正在运行"))
@@ -308,5 +354,11 @@ struct ExtensionCard: View {
             .controlSize(.small)
             .accessibilityLabel(Text("关闭提示"))
         }
+    }
+}
+
+extension ExtensionCard {
+    nonisolated static func == (lhs: ExtensionCard, rhs: ExtensionCard) -> Bool {
+        lhs.record == rhs.record && lhs.isBusy == rhs.isBusy && lhs.message == rhs.message
     }
 }

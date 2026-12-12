@@ -42,7 +42,6 @@ package struct SelectMenu<Value: Hashable>: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPresented = false
-    @State private var isHovered = false
     @FocusState private var triggerFocused: Bool
 
     package init(
@@ -74,25 +73,14 @@ package struct SelectMenu<Value: Hashable>: View {
             guard isEnabled else { return }
             isPresented.toggle()
         } label: {
-            SelectMenuTrigger(
+            SelectMenuHoverTrigger(
                 text: selectedTitle, isOpen: isPresented && isEnabled,
-                isHovered: isHovered && isEnabled,
                 compact: controlSize == .small || controlSize == .mini)
         }
         .buttonStyle(.plain)
         .focused($triggerFocused)
-        .onHover { inside in
-            guard isEnabled else { return }
-            withAnimation(
-                DesignTokens.Motion.animation(
-                    for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
-            ) { isHovered = inside }
-        }
         .onChange(of: isEnabled) { enabled in
-            if !enabled {
-                isHovered = false
-                isPresented = false
-            }
+            if !enabled { isPresented = false }
         }
         .background {
             SelectMenuPanelAnchor(
@@ -110,7 +98,50 @@ package struct SelectMenu<Value: Hashable>: View {
         .accessibilityHint(String(localized: "打开选项列表"))
     }
 }
- 
+
+private struct SelectMenuHoverTrigger: View {
+    let text: String
+    let isOpen: Bool
+    let compact: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.surfaceIsActive) private var surfaceIsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        SelectMenuTrigger(
+            text: text, isOpen: isOpen, isHovered: isHovered, compact: compact)
+            .onHover { inside in
+                guard isEnabled else { return }
+                guard surfaceIsActive else {
+                    clearHover()
+                    return
+                }
+                withAnimation(
+                    DesignTokens.Motion.animation(
+                        for: inside ? .hoverIn : .hoverOut, reduceMotion: reduceMotion)
+                ) {
+                    isHovered = inside
+                }
+            }
+            .onChange(of: isEnabled) { enabled in
+                if !enabled { clearHover() }
+            }
+            .onChange(of: surfaceIsActive) { active in
+                if !active { clearHover() }
+            }
+    }
+
+    private func clearHover() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isHovered = false
+        }
+    }
+}
+
 /// The closed control: a quiet native-style field with token-based hover and open states.
 struct SelectMenuTrigger: View {
     let text: String
@@ -124,6 +155,10 @@ struct SelectMenuTrigger: View {
         self.isOpen = isOpen
         self.isHovered = isHovered
         self.compact = compact
+    }
+
+    static func liftsChevron(isHovered: Bool, isOpen: Bool, isEnabled: Bool) -> Bool {
+        isEnabled && (isHovered || isOpen)
     }
 
     var body: some View {
@@ -140,7 +175,9 @@ struct SelectMenuTrigger: View {
             Spacer(minLength: 0)
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .foregroundStyle(
+                    Self.liftsChevron(isHovered: isHovered, isOpen: isOpen, isEnabled: isEnabled)
+                        ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, DesignTokens.Spacing.x2)

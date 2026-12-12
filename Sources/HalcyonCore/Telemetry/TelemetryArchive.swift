@@ -88,6 +88,7 @@ package actor TelemetryArchive {
     package func samples(
         since cutoff: Date, before end: Date, now: Date = Date()
     ) throws -> [TelemetryArchivePoint] {
+        try Task.checkCancellation()
         guard !cleared else { return [] }
         guard !storageFailed else { throw TelemetryArchiveFailure.storageUnavailable }
         let cutoffSeconds = cutoff.timeIntervalSince1970
@@ -110,6 +111,7 @@ package actor TelemetryArchive {
         points.reserveCapacity(minuteBuckets.count + hourBuckets.count)
 
         for bucket in hourBuckets.values {
+            try Task.checkCancellation()
             let start = bucket.startSeconds
             let bucketEnd = start + bucket.resolution.interval
             guard start >= hourLowerBound, bucketEnd <= hourUpperBound else { continue }
@@ -117,6 +119,7 @@ package actor TelemetryArchive {
                 TelemetryArchivePoint(sample: bucket.sample, interval: bucket.resolution.interval))
         }
         for bucket in minuteBuckets.values {
+            try Task.checkCancellation()
             let start = bucket.startSeconds
             let bucketEnd = start + bucket.resolution.interval
             guard start >= minuteLowerBound, bucketEnd <= minuteUpperBound else { continue }
@@ -127,6 +130,7 @@ package actor TelemetryArchive {
             if $0.sample.date != $1.sample.date { return $0.sample.date < $1.sample.date }
             return $0.interval < $1.interval
         }
+        try Task.checkCancellation()
         return points
     }
 
@@ -228,13 +232,20 @@ package actor TelemetryArchive {
             throw error
         }
 
+        // Commit only a complete cache, so a canceled or failed read leaves no partial snapshot.
+        var minutes: [Int: TelemetryArchiveBucket] = [:]
+        var hours: [Int: TelemetryArchiveBucket] = [:]
         for file in files {
+            try Task.checkCancellation()
             guard let bucket = try Self.decodeRecognizedBucket(at: file) else { continue }
             switch bucket.resolution {
-            case .minute: minuteBuckets[bucket.slot] = bucket
-            case .hour: hourBuckets[bucket.slot] = bucket
+            case .minute: minutes[bucket.slot] = bucket
+            case .hour: hours[bucket.slot] = bucket
             }
         }
+        try Task.checkCancellation()
+        minuteBuckets = minutes
+        hourBuckets = hours
         cacheLoaded = true
     }
 

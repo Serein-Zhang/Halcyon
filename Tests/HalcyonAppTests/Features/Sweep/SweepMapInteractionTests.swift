@@ -398,4 +398,152 @@ import Testing
         #expect(frame.intersects(targetTitle))
         #expect(!frame.intersects(neighborTitle))
     }
+
+    @Test func mapActivationIgnoresTileMissingFromCurrentLevel() throws {
+        let staleNode = file("stale", usage: 100)
+        let snapshotRoot = folder(at: parentURL, usage: 100, children: [staleNode])
+        let staleTile = try #require(SweepTileGeometry.levelTiles(for: snapshotRoot, in: mapSize).first)
+        let currentRoot = folder(at: parentURL, usage: 0, children: [])
+        let state: (SweepNode) -> SweepViewModel.NodeSelectionState = { _ in .selectable }
+        let pointer = SweepMapPointer(node: staleTile.id, source: .keyboard)
+
+        #expect(SweepMapActivation.command(
+            tile: staleTile.node, pointer: nil, level: currentRoot,
+            allowsNavigation: true, allowsSelection: true, isBusy: false, state: state
+        ) == .none)
+        #expect(SweepMapKeyboard.command(
+            for: .open, pointer: pointer, tiles: [staleTile], canGoBack: false,
+            state: state, level: currentRoot
+        ) == .none)
+        #expect(SweepMapKeyboard.command(
+            for: .toggle, pointer: pointer, tiles: [staleTile], canGoBack: false,
+            state: state, level: currentRoot
+        ) == .none)
+    }
+
+    @Test func mapActivationOfPreviewChildDrillsToThatChild() throws {
+        let folderURL = parentURL.appendingPathComponent("folder", isDirectory: true)
+        let child = file("child", usage: 300, in: folderURL)
+        let directory = folder(at: folderURL, usage: 300, children: [child])
+        let root = folder(at: parentURL, usage: 300, children: [directory])
+        let tile = try #require(SweepTileGeometry.levelTiles(for: root, in: mapSize).first)
+        let pointer = SweepMapPointer(node: directory.id, child: child.id, source: .pointer)
+
+        #expect(SweepMapActivation.command(
+            tile: tile.node, pointer: pointer, level: root,
+            allowsNavigation: true, allowsSelection: true, isBusy: false, state: { _ in .selectable }
+        ) == .drill(directory, then: child.id))
+    }
+
+    @Test func mapActivationIgnoresPreviewChildFromKeyboardPointer() throws {
+        let folderURL = parentURL.appendingPathComponent("folder", isDirectory: true)
+        let child = file("child", usage: 300, in: folderURL)
+        let directory = folder(at: folderURL, usage: 300, children: [child])
+        let root = folder(at: parentURL, usage: 300, children: [directory])
+        let tile = try #require(SweepTileGeometry.levelTiles(for: root, in: mapSize).first)
+        let pointer = SweepMapPointer(node: directory.id, child: child.id, source: .keyboard)
+
+        #expect(SweepMapActivation.command(
+            tile: tile.node, pointer: pointer, level: root,
+            allowsNavigation: true, allowsSelection: true, isBusy: false, state: { _ in .selectable }
+        ) == .drill(directory, then: nil))
+    }
+
+    @Test func mapActivationExplainsProtectedFileInsteadOfSelecting() throws {
+        let system = SweepNode(
+            id: .item(URL(fileURLWithPath: "/System/Library/fixture")),
+            name: "fixture", kind: .file, usage: SweepUsage(allocated: 100, logical: 100),
+            safety: .protectedReadOnly)
+        let root = folder(at: parentURL, usage: 100, children: [system])
+        let tile = try #require(SweepTileGeometry.levelTiles(for: root, in: mapSize).first)
+
+        #expect(SweepMapActivation.command(
+            tile: tile.node, pointer: nil, level: root,
+            allowsNavigation: true, allowsSelection: true, isBusy: false,
+            state: { _ in .unavailable(.protected) }
+        ) == .explain(SweepSelectionExplanation(kind: .systemLocation)))
+    }
+
+    @Test func mapActivationDoesNotSelectWhileBusyOrSelectionIsDisabled() throws {
+        let document = file("document", usage: 100)
+        let root = folder(at: parentURL, usage: 100, children: [document])
+        let tile = try #require(SweepTileGeometry.levelTiles(for: root, in: mapSize).first)
+        let state: (SweepNode) -> SweepViewModel.NodeSelectionState = { _ in .selectable }
+
+        #expect(SweepMapActivation.command(
+            tile: tile.node, pointer: nil, level: root,
+            allowsNavigation: true, allowsSelection: true, isBusy: true, state: state
+        ) == .none)
+        #expect(SweepMapActivation.command(
+            tile: tile.node, pointer: nil, level: root,
+            allowsNavigation: true, allowsSelection: false, isBusy: false, state: state
+        ) == .none)
+    }
+
+    @Test func mapActivationExplainsEmptyRestAndDoesNotRevealNonemptyRestWithoutNavigation() throws {
+        let emptyRest = scannerAggregate(usage: 100, count: 0)
+        let rootWithEmptyRest = folder(at: parentURL, usage: 100, children: [emptyRest])
+        let emptyTile = try #require(SweepTileGeometry.levelTiles(for: rootWithEmptyRest, in: mapSize).first)
+
+        #expect(SweepMapActivation.command(
+            tile: emptyTile.node, pointer: nil, level: rootWithEmptyRest,
+            allowsNavigation: true, allowsSelection: true, isBusy: false,
+            state: { _ in .unavailable(.aggregate) }
+        ) == .explain(SweepSelectionExplanation(kind: .scannerAggregate)))
+
+        let foldedChild = file("folded", usage: 100)
+        let nonemptyRest = SweepNode(
+            id: .aggregate(parent: parentURL), name: "", kind: .aggregate,
+            usage: SweepUsage(allocated: 100, logical: 100), isComplete: false,
+            itemCount: 1, children: [foldedChild], category: .other, safety: .safe)
+        let rootWithNonemptyRest = folder(at: parentURL, usage: 100, children: [nonemptyRest])
+        let nonemptyTile = try #require(
+            SweepTileGeometry.levelTiles(for: rootWithNonemptyRest, in: mapSize)
+                .first { $0.id == nonemptyRest.id })
+
+        #expect(SweepMapActivation.command(
+            tile: nonemptyTile.node, pointer: nil, level: rootWithNonemptyRest,
+            allowsNavigation: false, allowsSelection: true, isBusy: false,
+            state: { _ in .unavailable(.aggregate) }
+        ) == .none)
+    }
+
+    @Test func mapActivationUsesCurrentNodeForSelectionState() throws {
+        let url = parentURL.appendingPathComponent("changed")
+        let snapshotNode = SweepNode(
+            id: .item(url), name: "snapshot", usage: SweepUsage(allocated: 100, logical: 100), safety: .safe)
+        let liveNode = SweepNode(
+            id: .item(url), name: "live", usage: SweepUsage(allocated: 100, logical: 100), safety: .safe)
+        let snapshotRoot = folder(at: parentURL, usage: 100, children: [snapshotNode])
+        let liveRoot = folder(at: parentURL, usage: 100, children: [liveNode])
+        let tile = try #require(SweepTileGeometry.levelTiles(for: snapshotRoot, in: mapSize).first)
+
+        #expect(SweepMapActivation.command(
+            tile: tile.node, pointer: nil, level: liveRoot,
+            allowsNavigation: true, allowsSelection: true, isBusy: false,
+            state: { $0.name == "live" ? .removed : .selectable }
+        ) == .explain(SweepSelectionExplanation(kind: .removed)))
+    }
+
+    @Test func keyboardUsesCurrentNodeAndItsChildrenWhenLevelIsProvided() throws {
+        let folderURL = parentURL.appendingPathComponent("folder", isDirectory: true)
+        let staleChild = file("stale-child", usage: 150, in: folderURL)
+        let liveChild = file("live-child", usage: 150, in: folderURL)
+        let snapshotFolder = folder(at: folderURL, usage: 150, children: [staleChild])
+        let liveFolder = folder(at: folderURL, usage: 150, children: [liveChild])
+        let snapshotRoot = folder(at: parentURL, usage: 150, children: [snapshotFolder])
+        let liveRoot = folder(at: parentURL, usage: 150, children: [liveFolder])
+        let tile = try #require(SweepTileGeometry.levelTiles(for: snapshotRoot, in: mapSize).first)
+        let pointer = SweepMapPointer(node: liveFolder.id, child: liveChild.id, source: .keyboard)
+        let state: (SweepNode) -> SweepViewModel.NodeSelectionState = { _ in .selectable }
+
+        #expect(SweepMapKeyboard.command(
+            for: .open, pointer: pointer, tiles: [tile], canGoBack: false,
+            state: state, level: liveRoot
+        ) == .drill(liveFolder, then: liveChild.id))
+        #expect(SweepMapKeyboard.command(
+            for: .toggle, pointer: pointer, tiles: [tile], canGoBack: false,
+            state: state, level: liveRoot
+        ) == .select(liveChild))
+    }
 }

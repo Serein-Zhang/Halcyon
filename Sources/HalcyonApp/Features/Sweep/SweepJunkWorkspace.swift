@@ -8,6 +8,13 @@ import SwiftUI
 struct SweepJunkWorkspace: View {
     @ObservedObject var junk: SweepJunkModel
     let service: any SweepService
+    // The bundle chooses the page's language; the SwiftUI locale supplies regional formatting.
+    var dateLocalizationBundle: Bundle = .main
+    @Environment(\.locale) private var formattingLocale
+
+    private var relativeDateLocale: Locale {
+        SweepFormat.pluralLocale(for: dateLocalizationBundle, formattingLocale: formattingLocale)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.x4) {
@@ -61,25 +68,49 @@ struct SweepJunkWorkspace: View {
     }
 
     private func scanningSummaryCard(_ progress: SweepJunkProgress?) -> some View {
-        DesignCard(hoverable: false) {
-            CardHeaderRow(String(localized: "垃圾清理"), symbol: "magnifyingglass")
-        } content: {
-            HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
-                BusyIndicator(label: String(localized: "正在检查垃圾"))
-                    .padding(.top, DesignTokens.Spacing.x1)
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                    Text(
-                        String(
-                            localized:
-                                "正在检查 \(progress?.completedLocations ?? 0)/\(progress?.totalLocations ?? 0) 个位置 · 已找到 \(SweepJunkFormat.bytes(progress?.foundBytes ?? 0, lowerBound: true))"))
-                        .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+        let completed = progress?.completedLocations ?? 0
+        let total = progress?.totalLocations ?? 0
+        let foundBytes = progress?.foundBytes ?? 0
+        let fraction = total > 0 ? Double(completed) / Double(total) : nil
+        let checkedValue: String? = total > 0 ? "\(completed)/\(total)" : nil
+        let checkedSpokenValue = total > 0 ? String(localized: "已检查 \(completed) 个位置，共 \(total) 个") : nil
 
-                    Button(String(localized: "取消")) {
-                        junk.cancelScan()
-                    }
-                    .buttonStyle(SoftButtonStyle())
+        return DesignCard(hoverable: false) {
+            CardHeaderRow(String(localized: "缓存与残留"), symbol: "magnifyingglass") {
+                Button(String(localized: "取消")) {
+                    junk.cancelScan()
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+        } content: {
+            SweepScanDeck(
+                activity: SweepScanActivity(
+                    phase: .measure,
+                    fraction: fraction,
+                    pulseSeed: completed &* 31 &+ Int(truncatingIfNeeded: foundBytes)
+                )
+            ) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
+                    Text(String(localized: "正在检查缓存、日志和应用残留…"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(String(localized: "正在检查缓存与残留"))
+                        .accessibilityAddTraits(.updatesFrequently)
+
+                    SweepScanReadoutStrip([
+                        SweepScanReadout(
+                            id: "checked-locations",
+                            title: String(localized: "已检查位置"),
+                            value: checkedValue,
+                            spokenValue: checkedSpokenValue
+                        ),
+                        SweepScanReadout(
+                            id: "found-bytes",
+                            title: String(localized: "已找到"),
+                            value: progress.map { _ in SweepJunkFormat.bytes(foundBytes, lowerBound: true) }
+                        )
+                    ])
                 }
             }
             .accessibilityElement(children: .contain)
@@ -90,9 +121,9 @@ struct SweepJunkWorkspace: View {
 
     private func readySummaryCard(plan: SweepJunkPlan, report: SweepJunkReport) -> some View {
         let cleanableTotals = plan.cleanableTotals
-        let selectedTotals = plan.selectedTotals()
+        let selectedTotals = junk.selectionSummary.total
         let finishedAt =
-            SweepJunkFormat.relativeDate(report.finishedAt)
+            SweepJunkFormat.relativeDate(report.finishedAt, locale: relativeDateLocale)
             ?? report.finishedAt.formatted(date: .omitted, time: .shortened)
 
         return DesignCard(hoverable: false) {
@@ -107,13 +138,27 @@ struct SweepJunkWorkspace: View {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 DesignReadout(
                     label: String(localized: "可清理总量"),
-                    value: displayedBytes(for: cleanableTotals),
+                    value: SweepJunkFormat.totals(cleanableTotals),
                     size: 44)
 
-                Text(selectionSummary(for: selectedTotals))
+                Text(
+                    String(
+                        localized:
+                            "已勾选 \(selectedTotals.count) 项 · \(SweepJunkFormat.totals(selectedTotals))"))
                     .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if let message = junk.browse.skipped.message {
+                    HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
+                        Image(systemName: "hand.raised")
+                            .accessibilityHidden(true)
+                        Text(message)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
 
                 Text(
                     String(
@@ -163,29 +208,23 @@ struct SweepJunkWorkspace: View {
 
     @ViewBuilder
     private var categoryContent: some View {
-        if let plan = junk.plan, showsPlanContent {
-            let categories = SweepJunkCategory.allCases.filter {
-                !plan.items(in: $0).isEmpty
-            }
-            if categories.isEmpty {
-                if isReady {
-                    emptyCategoriesState
+        if showsPlanContent, !junk.browse.categories.isEmpty {
+            SweepJunkCategoryGrid(junk: junk)
+
+            DesignCard(hoverable: false) {
+                if let category = junk.query.category {
+                    CardHeaderRow(category.title, symbol: category.symbolName)
+                } else {
+                    CardHeaderRow(String(localized: "全部项目"), symbol: "list.bullet")
                 }
-            } else {
-                DesignCard(hoverable: false) {
-                    CardHeaderRow(String(localized: "按类别清理"), symbol: "square.grid.2x2")
-                } content: {
-                    VStack(spacing: 0) {
-                        ForEach(Array(categories.enumerated()), id: \.offset) { entry in
-                            SweepJunkCategoryRow(category: entry.element, junk: junk)
-                            if entry.offset < categories.count - 1 {
-                                HairlineDivider()
-                            }
-                        }
-                    }
+            } content: {
+                VStack(spacing: DesignTokens.Spacing.x3) {
+                    SweepJunkFilterBar(junk: junk)
+                    HairlineDivider()
+                    SweepJunkItemList(junk: junk, relativeDateLocale: relativeDateLocale)
                 }
             }
-        } else if isReady {
+        } else if isReady, junk.browse.categories.isEmpty {
             emptyCategoriesState
         }
     }
@@ -253,17 +292,6 @@ struct SweepJunkWorkspace: View {
         (url.path as NSString).abbreviatingWithTildeInPath
     }
 
-    private func displayedBytes(for totals: SweepJunkPlan.Totals) -> String? {
-        guard totals.count == 0 || totals.allocated != 0 || !totals.isLowerBound else {
-            return nil
-        }
-        return SweepJunkFormat.bytes(totals.allocated, lowerBound: totals.isLowerBound)
-    }
-
-    private func selectionSummary(for totals: SweepJunkPlan.Totals) -> String {
-        let size = displayedBytes(for: totals) ?? String(localized: "—")
-        return String(localized: "已勾选 \(totals.count) 项 · \(size)")
-    }
 
     private func outcomeCard(_ outcome: SweepJunkOutcome) -> some View {
         let recoveryLocations = uniqueRecoveryLocations(for: outcome)
@@ -279,6 +307,16 @@ struct SweepJunkWorkspace: View {
                     .font(DesignTokens.TypeSize.bodyFont.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if outcome.outsideResultsCount > 0 {
+                    Text(
+                        String(
+                            localized:
+                                "另有 \(outcome.outsideResultsCount) 项已勾选但不在当前结果中，未处理，仍保持勾选"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if !outcome.failures.isEmpty {
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
@@ -300,17 +338,27 @@ struct SweepJunkWorkspace: View {
                 }
 
                 if outcome.deferredCount > 0 {
-                    Text(
-                        String(
-                            localized:
-                                "还有 \(outcome.deferredCount) 项已勾选，超出单次上限，请再清理一次"))
-                        .font(DesignTokens.TypeSize.metadataFont)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if outcome.outsideResultsCount > 0 {
+                        Text(
+                            String(
+                                localized:
+                                    "当前结果中还有 \(outcome.deferredCount) 项已勾选，超出单次上限，再点「移入废纸篓」处理下一批"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(
+                            String(
+                                localized:
+                                    "还有 \(outcome.deferredCount) 项已勾选，超出单次上限，再点「移入废纸篓」处理下一批"))
+                            .font(DesignTokens.TypeSize.metadataFont)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 if outcome.restoredCount > 0 {
-                    Text(String(localized: "已放回 \(outcome.restoredCount) 项"))
+                    Text(String(localized: "已放回 \(outcome.restoredCount) 项，放回的项目未勾选"))
                         .font(DesignTokens.TypeSize.bodyFont)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                 }
@@ -318,10 +366,10 @@ struct SweepJunkWorkspace: View {
                 if !recoveryLocations.isEmpty {
                     SweepTrashRecoveryGuide(
                         locations: recoveryLocations,
-                        canRetryUndo: outcome.trashAccessDeniedLocations.isEmpty ? nil : { junk.canUndo },
+                        canRetryUndo: outcome.trashAccessDeniedLocations.isEmpty ? nil : { @MainActor in junk.canUndo },
                         onRetryUndo: outcome.trashAccessDeniedLocations.isEmpty
                             ? nil
-                            : { Task { await junk.undo(using: service) } })
+                            : { @MainActor in Task { await junk.undo(using: service) } })
                         .padding(.top, DesignTokens.Spacing.x1)
                 }
 
@@ -357,8 +405,7 @@ struct SweepJunkActionBar: View {
     let service: any SweepService
 
     var body: some View {
-        if shouldShowBar, let plan = junk.plan {
-            let selectedTotals = plan.selectedTotals()
+        if shouldShowBar {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
                 if let errorMessage = junk.errorMessage, !errorMessage.isEmpty {
                     HStack(alignment: .top, spacing: DesignTokens.Spacing.x2) {
@@ -373,12 +420,12 @@ struct SweepJunkActionBar: View {
 
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
-                        statusLabel(selectedTotals: selectedTotals)
+                        statusLabel
                         Spacer(minLength: DesignTokens.Spacing.x2)
                         cleanButton
                     }
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.x2) {
-                        statusLabel(selectedTotals: selectedTotals)
+                        statusLabel
                         cleanButton
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -396,8 +443,6 @@ struct SweepJunkActionBar: View {
                     .shadow(color: DesignTokens.Colors.floatingShadow, radius: 14, x: 0, y: -4)
                     .ignoresSafeArea(edges: .bottom)
             }
-        } else {
-            EmptyView()
         }
     }
 
@@ -410,17 +455,60 @@ struct SweepJunkActionBar: View {
     }
 
     @ViewBuilder
-    private func statusLabel(selectedTotals: SweepJunkPlan.Totals) -> some View {
+    private var statusLabel: some View {
         switch junk.phase {
         case .cleaning(let completed, let total):
             operationProgress(String(localized: "正在移入废纸篓 \(completed)/\(total)"))
         case .undoing(let completed, let total):
             operationProgress(String(localized: "正在放回 \(completed)/\(total)"))
         case .idle, .scanning(_), .ready:
-            Text(selectionSummary(for: selectedTotals))
+            selectionStatus
+        }
+    }
+
+    private var selectionStatus: some View {
+        let selection = junk.selectionSummary
+
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
+            Text(
+                String(
+                    localized:
+                        "已勾选 \(selection.total.count) 项 · \(SweepJunkFormat.totals(selection.total))"))
                 .font(DesignTokens.TypeSize.bodyFont.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if selection.hidden.count > 0 {
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.x1) {
+                    Text(
+                        selection.visible.count > 0
+                            ? String(
+                                localized:
+                                    "只处理当前结果中的 \(selection.visible.count) 项（\(SweepJunkFormat.totals(selection.visible))）；另有 \(selection.hidden.count) 项不在当前结果中，保留勾选，不会处理")
+                            : String(
+                                localized:
+                                    "已勾选的 \(selection.hidden.count) 项都不在当前结果中，不会处理"))
+                        .font(DesignTokens.TypeSize.metadataFont)
+                        .foregroundStyle(DesignTokens.Colors.statusAttention)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Button(String(localized: "复核已选")) {
+                        junk.reviewSelection()
+                    }
+                    .buttonStyle(QuietButtonStyle(isLink: true))
+                    .fixedSize()
+                }
+            }
+
+            if selection.isBatchLimited {
+                Text(
+                    String(
+                        localized:
+                            "本次先处理 \(selection.batch.count) 项 · \(SweepJunkFormat.totals(selection.batch))"))
+                    .font(DesignTokens.TypeSize.metadataFont)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -432,24 +520,59 @@ struct SweepJunkActionBar: View {
             .accessibilityElement(children: .combine)
     }
 
-    private func selectionSummary(for totals: SweepJunkPlan.Totals) -> String {
-        let size: String
-        if totals.count == 0 || totals.allocated != 0 || !totals.isLowerBound {
-            size = SweepJunkFormat.bytes(totals.allocated, lowerBound: totals.isLowerBound)
-        } else {
-            size = String(localized: "—")
-        }
-        return String(localized: "已勾选 \(totals.count) 项 · \(size)")
-    }
-
     private var cleanButton: some View {
         Button {
             Task { await junk.clean(using: service) }
         } label: {
-            Label(String(localized: "移入废纸篓"), systemImage: "trash")
+            Label(cleanButtonTitle, systemImage: "trash")
         }
         .buttonStyle(PrimaryButtonStyle())
+        .help(cleanButtonHelp)
         .keyboardShortcut(.delete, modifiers: .command)
-        .disabled((junk.plan?.selectedTotals().count ?? 0) == 0 || junk.isBusy)
+        .disabled(junk.selectionSummary.visible.count == 0 || junk.isBusy)
+    }
+
+    private var cleanButtonTitle: String {
+        let selection = junk.selectionSummary
+        if selection.visible.count == 0 {
+            return String(localized: "移入废纸篓")
+        }
+        if selection.isBatchLimited {
+            return String(localized: "移入废纸篓（本批 \(selection.batch.count) 项）")
+        }
+        if selection.hidden.count > 0 {
+            return String(localized: "移入废纸篓（当前结果 \(selection.visible.count) 项）")
+        }
+        return String(localized: "移入废纸篓（\(selection.visible.count) 项）")
+    }
+
+    private var cleanButtonHelp: String {
+        let selection = junk.selectionSummary
+        if selection.visible.count == 0, selection.hidden.count > 0 {
+            return String(
+                localized:
+                    "已勾选的项目都不在当前结果中。点「复核已选」查看全部已勾选项目后再清理。")
+        }
+        if selection.visible.count == 0 {
+            return String(localized: "先勾选要移入废纸篓的项目。")
+        }
+        if selection.isBatchLimited {
+            if selection.hidden.count > 0 {
+                return String(
+                    localized:
+                        "本批将移入废纸篓 \(selection.batch.count) 项（\(SweepJunkFormat.totals(selection.batch))），当前结果中共勾选 \(selection.visible.count) 项，其余可再次点击处理；不在当前结果中的 \(selection.hidden.count) 项保留勾选，不会处理。")
+            }
+            return String(
+                localized:
+                    "本批将移入废纸篓 \(selection.batch.count) 项（\(SweepJunkFormat.totals(selection.batch))），共勾选 \(selection.visible.count) 项；其余项目可再次点击处理。")
+        }
+        if selection.hidden.count > 0 {
+            return String(
+                localized:
+                    "将移入废纸篓当前结果中的 \(selection.visible.count) 项（\(SweepJunkFormat.totals(selection.visible))）；不在当前结果中的 \(selection.hidden.count) 项保留勾选，不会处理。")
+        }
+        return String(
+            localized:
+                "将移入废纸篓 \(selection.visible.count) 项（\(SweepJunkFormat.totals(selection.visible))）。")
     }
 }

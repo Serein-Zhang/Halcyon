@@ -11,6 +11,7 @@ package struct TemperatureGauge: View {
     let lineWidth: CGFloat
     let unit: TemperatureUnit
     let fractionDigits: Int
+    let scale: TemperatureColorScale
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.surfaceIsActive) private var surfaceIsActive
@@ -19,13 +20,14 @@ package struct TemperatureGauge: View {
     package init(
         celsius: Double?, range: ClosedRange<Double> = TemperatureRamp.gaugeRange,
         lineWidth: CGFloat = 8, unit: TemperatureUnit = .celsius,
-        fractionDigits: Int = 0
+        fractionDigits: Int = 0, scale: TemperatureColorScale = .standard
     ) {
         self.celsius = celsius
         self.range = range
         self.lineWidth = lineWidth
         self.unit = unit
         self.fractionDigits = max(0, fractionDigits)
+        self.scale = scale
     }
 
     package var body: some View {
@@ -34,7 +36,7 @@ package struct TemperatureGauge: View {
         ZStack {
             TemperatureGaugeSurface(
                 celsius: value, range: range, lineWidth: lineWidth, colorScheme: colorScheme,
-                active: surfaceIsActive, reduceMotion: reduceMotion)
+                active: surfaceIsActive, reduceMotion: reduceMotion, scale: scale)
                 .accessibilityHidden(true)
             DesignReadout(
                 value: value.map {
@@ -42,7 +44,7 @@ package struct TemperatureGauge: View {
                 },
                 numericValue: value.map(unit.value(fromCelsius:)),
                 unit: unit.symbol, size: readoutSize,
-                color: value.flatMap { TemperatureRamp.color(at: $0, scheme: colorScheme) }
+                color: value.flatMap { scale.color(at: $0, scheme: colorScheme) }
                     ?? DesignTokens.Colors.textTertiary
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -60,6 +62,7 @@ private struct TemperatureGaugeSurface: NSViewRepresentable {
     let colorScheme: ColorScheme
     let active: Bool
     let reduceMotion: Bool
+    let scale: TemperatureColorScale
 
     func makeNSView(context: Context) -> TemperatureGaugeLayerView {
         TemperatureGaugeLayerView()
@@ -68,7 +71,7 @@ private struct TemperatureGaugeSurface: NSViewRepresentable {
     func updateNSView(_ view: TemperatureGaugeLayerView, context: Context) {
         view.configure(
             celsius: celsius, range: range, lineWidth: lineWidth, colorScheme: colorScheme,
-            active: active, reduceMotion: reduceMotion)
+            active: active, reduceMotion: reduceMotion, scale: scale)
     }
 
     static func dismantleNSView(_ view: TemperatureGaugeLayerView, coordinator: ()) {
@@ -100,6 +103,7 @@ private final class TemperatureGaugeLayerView: NSView {
     private let fillMask = CAShapeLayer()
     private var range = TemperatureRamp.gaugeRange
     private var lineWidth: CGFloat = 8
+    private var scale = TemperatureColorScale.standard
     private var colorScheme: ColorScheme = .light
     private var active = false
     private var reduceMotion = false
@@ -144,14 +148,14 @@ private final class TemperatureGaugeLayerView: NSView {
 
     func configure(
         celsius: Double?, range: ClosedRange<Double>, lineWidth: CGFloat,
-        colorScheme: ColorScheme, active: Bool, reduceMotion: Bool
+        colorScheme: ColorScheme, active: Bool, reduceMotion: Bool, scale: TemperatureColorScale
     ) {
         let nextRange = range
         let nextLineWidth = max(0, lineWidth)
         let nextCelsius = celsius.flatMap { $0.isFinite ? $0 : nil }
         let nextFraction = nextCelsius.flatMap { TemperatureRamp.fraction($0, in: nextRange) } ?? 0
         let paletteChanged = !hasPalette || self.range != nextRange
-            || self.colorScheme != colorScheme
+            || self.colorScheme != colorScheme || self.scale != scale
         let geometryChanged = self.lineWidth != nextLineWidth
         let valueChanged = nextFraction != fillMask.strokeEnd
         let configurationChanged = !hasConfigured || paletteChanged || geometryChanged || valueChanged
@@ -163,6 +167,7 @@ private final class TemperatureGaugeLayerView: NSView {
 
         self.range = nextRange
         self.lineWidth = nextLineWidth
+        self.scale = scale
         self.colorScheme = colorScheme
         self.active = active
         self.reduceMotion = reduceMotion
@@ -345,7 +350,7 @@ private final class TemperatureGaugeLayerView: NSView {
         for index in 0...subdivisions {
             let fraction = Double(index) / Double(subdivisions)
             let temperature = range.lowerBound + span * fraction
-            guard let color = TemperatureRamp.nsColor(at: temperature, scheme: colorScheme) else {
+            guard let color = scale.nsColor(at: temperature, scheme: colorScheme) else {
                 continue
             }
             colors.append(color.cgColor)

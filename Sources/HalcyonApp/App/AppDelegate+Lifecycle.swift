@@ -20,6 +20,12 @@ extension AppDelegate {
         updateMainWindowVisibility()
     }
 
+    func windowWillMiniaturize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        mainWindowReveal.finish(window)
+        saveMainWindowFrame()
+    }
+
     func windowDidMiniaturize(_ notification: Notification) {
         updateMainWindowVisibility()
     }
@@ -38,11 +44,28 @@ extension AppDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        mainWindowReveal.finish(window)
         saveMainWindowFrame()
         mainWindowPresentation.windowClosed()
         // AppKit 在实际 order-out 之前送出通知；之后的可见性回调不能重新挂载详情页。
         model.mainWindowIsOpen = false
         finishHidingWindows()
+    }
+
+    func windowWillMove(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+            window === mainWindow,
+            mainWindowReveal.isActive,
+            let event = NSApp.currentEvent,
+            event.window === window,
+            event.type == .leftMouseDown || event.type == .leftMouseDragged
+        else { return }
+        mainWindowReveal.finish(window, keepingCurrentFrame: true)
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        mainWindowReveal.finish(window, keepingCurrentFrame: true)
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -58,6 +81,7 @@ extension AppDelegate {
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
+        if let mainWindow { mainWindowReveal.finish(mainWindow) }
         saveMainWindowFrame()
         mainWindowPresentation.willEnterFullScreen()
     }
@@ -90,17 +114,33 @@ extension AppDelegate {
     }
 
     private func saveMainWindowFrame() {
-        guard let window = mainWindow, model.mainWindowIsOpen,
+        guard let window = mainWindow, model.mainWindowIsOpen, !mainWindowReveal.isActive,
             mainWindowPresentation.isWindowed, !window.styleMask.contains(.fullScreen)
         else { return }
         mainWindowFrames.save(window.frame)
+    }
+
+    func applicationWillHide(_ notification: Notification) {
+        if let mainWindow { mainWindowReveal.finish(mainWindow) }
     }
 
     func applicationDidHide(_ notification: Notification) {
         updateMainWindowVisibility()
     }
 
+    func applicationWillUnhide(_ notification: Notification) {
+        guard let mainWindow, model.mainWindowIsOpen else { return }
+        var context = MainWindowRevealPolicy.Context(
+            window: mainWindow,
+            source: .unhide,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        context.isFullScreen = context.isFullScreen || !mainWindowPresentation.isWindowed
+        mainWindowReveal.prepare(mainWindow, style: MainWindowRevealPolicy.style(for: context))
+    }
+
     func applicationDidUnhide(_ notification: Notification) {
+        if let mainWindow { mainWindowReveal.start(mainWindow) }
         updateMainWindowVisibility()
     }
 

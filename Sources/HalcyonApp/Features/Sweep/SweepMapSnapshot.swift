@@ -41,7 +41,8 @@ struct SweepMapSnapshot: Equatable, Sendable {
     let previews: [SweepNode.ID: Preview]
     let categoryBreakdown: [CategorySummary]
     let largestVisibleShare: Double?
-
+    let navigation: SweepMapNavigationSnapshot
+    private let tileIndex: [SweepNode.ID: Int]
 
     static func make(
         root: SweepNode,
@@ -74,11 +75,26 @@ struct SweepMapSnapshot: Equatable, Sendable {
         let categoryBreakdown = Self.makeCategoryBreakdown(for: level)
         let largestVisibleShare = Self.largestVisibleShare(
             in: levelLayout.mapItems, referenceAllocated: level.allocated)
+
+        var tileIndex: [SweepNode.ID: Int] = [:]
+        var rects: [SweepNode.ID: CGRect] = [:]
+        tileIndex.reserveCapacity(tiles.count)
+        rects.reserveCapacity(tiles.count)
+        for (index, tile) in tiles.enumerated() {
+            tileIndex[tile.id] = index
+            rects[tile.id] = tile.rect
+        }
+        let rest = levelLayout.rest
+        let navigation = SweepMapNavigationSnapshot(
+            rootID: root.id, source: source, levelID: level.id,
+            rects: rects, restID: rest?.id, restChildIDs: Set(rest?.children.map(\.id) ?? []))
+
         return Self(
             key: Key(
                 rootID: root.id, levelID: level.id, path: path.map(\.id), size: size, source: source),
             levelLayout: levelLayout, tiles: tiles, hues: hues, previews: previews,
-            categoryBreakdown: categoryBreakdown, largestVisibleShare: largestVisibleShare)
+            categoryBreakdown: categoryBreakdown, largestVisibleShare: largestVisibleShare,
+            navigation: navigation, tileIndex: tileIndex)
     }
     private static func makeCategoryBreakdown(for level: SweepNode) -> [CategorySummary] {
         var categoriesWithUnknownSize: Set<SweepCategory> = []
@@ -128,13 +144,9 @@ struct SweepMapSnapshot: Equatable, Sendable {
 
     func preview(for id: SweepNode.ID) -> Preview? { previews[id] }
 
-
-    var navigation: SweepMapNavigationSnapshot {
-        let rest = levelLayout.rest
-        return SweepMapNavigationSnapshot(
-            rootID: key.rootID, source: key.source, levelID: key.levelID,
-            rects: Dictionary(uniqueKeysWithValues: tiles.map { ($0.id, $0.rect) }),
-            restID: rest?.id, restChildIDs: Set(rest?.children.map(\.id) ?? []))
+    func tile(for id: SweepNode.ID) -> SweepMapTile? {
+        guard let index = tileIndex[id], tiles.indices.contains(index) else { return nil }
+        return tiles[index]
     }
 }
 

@@ -17,15 +17,7 @@ package enum TelemetryCSV {
 
         var csv = CSVWriter()
         csv.appendRaw("时间,主温度来源") // localization-ignore: stable CSV column identifiers
-        for source in PrimaryTemperatureSource.allCases {
-            csv.appendRaw(",\(source.rawValue) (°C)") // localization-ignore: stable CSV column identifiers
-        }
-        for fan in fans {
-            csv.appendRaw(",风扇 \(fan + 1) (RPM)") // localization-ignore: stable CSV column identifiers
-        }
-        csv.appendRaw(",系统功耗 (W),适配器输入 (W),CPU (%),电池功率 (W),电池电量 (%)") // localization-ignore: stable CSV column identifiers
-        csv.appendRaw(",内存已用 (%),GPU (%),下载 (B/s),上传 (B/s),磁盘读取 (B/s),磁盘写入 (B/s)") // localization-ignore: stable CSV column identifiers
-        csv.endRow()
+        Self.appendHistoryColumns(fans: fans, to: &csv)
         for sample in samples {
             csv.appendUnescaped(formatter.string(from: sample.date))
             csv.appendField(sample.temperatureSource.rawValue)
@@ -35,20 +27,86 @@ package enum TelemetryCSV {
             for fan in fans {
                 csv.appendNumber(sample.fanRPM[fan])
             }
-            csv.appendNumber(sample.systemWatts)
-            csv.appendNumber(sample.adapterWatts)
-            csv.appendNumber(sample.cpuUsage.map { $0 * 100 })
-            csv.appendNumber(sample.batteryWatts)
-            csv.appendNumber(sample.batteryPercent)
-            csv.appendNumber(sample.memoryUsedFraction.map { $0 * 100 })
-            csv.appendNumber(sample.gpuPercent)
-            csv.appendNumber(sample.networkDownloadBytesPerSecond)
-            csv.appendNumber(sample.networkUploadBytesPerSecond)
-            csv.appendNumber(sample.diskReadBytesPerSecond)
-            csv.appendNumber(sample.diskWriteBytesPerSecond)
+            Self.appendMetricFields(from: sample, to: &csv)
             csv.endRow()
         }
         return csv.output
+    }
+
+    /// Exports the selected history rows in their original order.
+    package static func exportHistory(
+        _ rows: [TelemetryHistoryExport.Row], fanIDs: [Int]
+    ) throws -> Data {
+        try Task.checkCancellation()
+        var allFanIDs = Set(fanIDs)
+        for row in rows {
+            try Task.checkCancellation()
+            allFanIDs.formUnion(row.sample.fanRPM.keys)
+        }
+        let fans = allFanIDs.sorted()
+        try Task.checkCancellation()
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+        var csv = CSVWriter()
+        csv.appendRaw("时间,记录类型,汇总间隔 (s),主温度来源") // localization-ignore: stable CSV column identifiers
+        Self.appendHistoryColumns(fans: fans, to: &csv)
+
+        for row in rows {
+            try Task.checkCancellation()
+            let sample = row.sample
+            let temperature = sample.temperature.flatMap { $0.isFinite ? $0 : nil }
+
+            csv.appendUnescaped(formatter.string(from: sample.date))
+            csv.appendUnescaped(row.aggregateInterval == nil ? "sample" : "average") // localization-ignore: stable CSV values
+            if let interval = row.aggregateInterval {
+                csv.appendUnescaped(String(interval))
+            } else {
+                csv.appendUnescaped("")
+            }
+            csv.appendField(temperature == nil ? "" : sample.temperatureSource.rawValue)
+            for source in PrimaryTemperatureSource.allCases {
+                csv.appendNumber(sample.temperatureSource == source ? temperature : nil)
+            }
+            for fan in fans {
+                csv.appendNumber(sample.fanRPM[fan])
+            }
+            Self.appendMetricFields(from: sample, to: &csv)
+            csv.endRow()
+        }
+
+        try Task.checkCancellation()
+        return Data(csv.output.utf8)
+    }
+
+    private static func appendHistoryColumns(fans: [Int], to csv: inout CSVWriter) {
+        for source in PrimaryTemperatureSource.allCases {
+            csv.appendRaw(",\(source.rawValue) (°C)")
+        }
+        for fan in fans {
+            let (number, overflow) = fan.addingReportingOverflow(1)
+            let displayedNumber = overflow ? String(UInt(bitPattern: fan) + 1) : String(number)
+            csv.appendRaw(",风扇 \(displayedNumber) (RPM)") // localization-ignore: stable CSV column identifiers
+        }
+        csv.appendRaw(",系统功耗 (W),适配器输入 (W),CPU (%),电池功率 (W),电池电量 (%)") // localization-ignore: stable CSV column identifiers
+        csv.appendRaw(",内存已用 (%),GPU (%),下载 (B/s),上传 (B/s),磁盘读取 (B/s),磁盘写入 (B/s)") // localization-ignore: stable CSV column identifiers
+        csv.endRow()
+    }
+
+    private static func appendMetricFields(from sample: TelemetrySample, to csv: inout CSVWriter) {
+        csv.appendNumber(sample.systemWatts)
+        csv.appendNumber(sample.adapterWatts)
+        csv.appendNumber(sample.cpuUsage.map { $0 * 100 })
+        csv.appendNumber(sample.batteryWatts)
+        csv.appendNumber(sample.batteryPercent)
+        csv.appendNumber(sample.memoryUsedFraction.map { $0 * 100 })
+        csv.appendNumber(sample.gpuPercent)
+        csv.appendNumber(sample.networkDownloadBytesPerSecond)
+        csv.appendNumber(sample.networkUploadBytesPerSecond)
+        csv.appendNumber(sample.diskReadBytesPerSecond)
+        csv.appendNumber(sample.diskWriteBytesPerSecond)
     }
 
     package static func sensors(_ sensors: [TemperatureSensor], statistics: [String: SensorStatistics]) -> String {

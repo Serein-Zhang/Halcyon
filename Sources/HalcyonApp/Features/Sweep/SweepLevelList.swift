@@ -24,10 +24,17 @@ struct SweepLevelList: View {
     @State private var contentFrame = CGRect.zero
     @State private var pageScrollTarget: RowID?
     @State private var pageScrollRequest = 0
-    @State private var visibleRowCount = 100
-    @State private var visibleRestChildCount = 100
+    @State private var visibleRowCount = SweepLevelRows.pageSize
+    @State private var visibleRestChildCount = SweepLevelRows.pageSize
+    @State private var rowCache = SweepLevelRows.Cache()
 
     private var restExpanded: Bool { expandedRestLevel == level.id }
+    private var levelRows: SweepLevelRows {
+        rowCache.rows(
+            layout: layout, snapshotKey: snapshotKey, revealRestRequest: revealRestRequest,
+            restExpanded: restExpanded,
+            page: .init(itemLimit: visibleRowCount, restChildLimit: visibleRestChildCount))
+    }
 
     private static let rowsPerPage = 100
 
@@ -46,8 +53,8 @@ struct SweepLevelList: View {
                 }
             }
             .onChange(of: pointer) { target in
-                guard let target, target.source != .list else { return }
-                if target.source == .keyboard, let rest = layout.rest, target.node == rest.id,
+                guard let target, target.source == .keyboard else { return }
+                if let rest = layout.rest, target.node == rest.id,
                    let child = target.child, rest.children.contains(where: { $0.id == child }) {
                     if restExpanded {
                         scroll(to: .folded(child), proxy: proxy)
@@ -56,7 +63,7 @@ struct SweepLevelList: View {
                         scroll(to: .item(rest.id), proxy: proxy)
                     }
                 } else if isCompact {
-                    proxy.scrollTo(RowID.item(target.node))
+                    scroll(to: .item(target.node), proxy: proxy)
                 }
             }
             .onChange(of: revealRestRequest) { _ in
@@ -107,7 +114,7 @@ struct SweepLevelList: View {
     }
 
     private var rows: some View {
-        LazyVStack(alignment: .leading, spacing: 2) {
+        LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.x1) {
             rowContents
         }
         .animation(
@@ -121,49 +128,74 @@ struct SweepLevelList: View {
 
     @ViewBuilder
     private var rowContents: some View {
-        let rows = SweepLevelRows(layout: layout)
+        let rows = levelRows
 
-        if !layout.mapItems.isEmpty || !layout.undrawn.isEmpty {
+        if rows.itemCount > 0 {
             columnHeader
         }
 
-        if layout.mapItems.isEmpty && layout.undrawn.isEmpty {
+        if rows.itemCount == 0 {
             Text(String(localized: "当前层没有项目"))
                 .font(DesignTokens.TypeSize.bodyFont)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DesignTokens.Spacing.x2)
         }
-        ForEach(rows.prefix(visibleRowCount), id: \.id) { node in
+
+        ForEach(rows) { entry in
+            rowContent(for: entry)
+        }
+    }
+
+    @ViewBuilder
+    private func rowContent(for entry: SweepLevelRows.Element) -> some View {
+        switch entry {
+        case .item(let node):
             row(node, largestShare: largestShare)
                 .transition(rowTransition)
                 .id(RowID.item(node.id))
                 .background { pageAnchor(for: .item(node.id)) }
-            if node.id == layout.rest?.id && restExpanded {
-                ForEach(node.children.prefix(visibleRestChildCount)) { child in
-                    row(child, foldedInto: node.id, largestShare: largestShare)
-                        .transition(rowTransition)
-                        .padding(.leading, DesignTokens.Spacing.x3)
-                        .id(RowID.folded(child.id))
-                        .background { pageAnchor(for: .folded(child.id)) }
-                }
-                if node.children.count > visibleRestChildCount {
-                    Button(String(localized: "显示更多")) {
-                        visibleRestChildCount = min(
-                            node.children.count, visibleRestChildCount + Self.rowsPerPage)
-                    }
-                    .buttonStyle(QuietButtonStyle())
-                    .controlSize(.small)
-                }
-            }
+        case .folded(let child, let parent, let startsGroup):
+            row(child, foldedInto: parent, largestShare: largestShare)
+                .transition(rowTransition)
+                .padding(.leading, DesignTokens.Spacing.x3)
+                .padding(.top, startsGroup ? DesignTokens.Spacing.x1 : 0)
+                .id(RowID.folded(child.id))
+                .background { pageAnchor(for: .folded(child.id)) }
+        case .moreRestChildren:
+            moreRestChildrenButton
+                .padding(.leading, DesignTokens.Spacing.x3)
+                .transition(rowTransition)
+        case .moreItems:
+            moreItemsButton
+                .transition(rowTransition)
         }
-        if rows.count > visibleRowCount {
-            Button(String(localized: "显示更多")) {
-                visibleRowCount = min(rows.count, visibleRowCount + Self.rowsPerPage)
-            }
-            .buttonStyle(QuietButtonStyle())
-            .controlSize(.small)
+    }
+
+    private var moreRestChildrenButton: some View {
+        Button {
+            visibleRestChildCount = min(
+                levelRows.restChildCount, visibleRestChildCount + SweepLevelRows.pageSize)
+        } label: {
+            Text(String(localized: "显示更多"))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
+        .buttonStyle(QuietButtonStyle())
+        .controlSize(.small)
+        .padding(.top, DesignTokens.Spacing.x1)
+    }
+
+    private var moreItemsButton: some View {
+        Button {
+            visibleRowCount = min(
+                levelRows.itemCount, visibleRowCount + SweepLevelRows.pageSize)
+        } label: {
+            Text(String(localized: "显示更多"))
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+        }
+        .buttonStyle(QuietButtonStyle())
+        .controlSize(.small)
+        .padding(.top, DesignTokens.Spacing.x1)
     }
 
     private var columnHeader: some View {
@@ -203,12 +235,21 @@ struct SweepLevelList: View {
     }
 
     private func scroll(to id: RowID, proxy: ScrollViewProxy) {
-        if isCompact {
-            proxy.scrollTo(id)
-        } else {
-            pageScrollTarget = id
-            pageScrollRequest += 1
+        let performScroll = {
+            if isCompact {
+                proxy.scrollTo(id)
+            } else {
+                pageScrollTarget = id
+                pageScrollRequest += 1
+            }
         }
+        guard reduceMotion else {
+            performScroll()
+            return
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, performScroll)
     }
 
     private func row(
@@ -248,19 +289,130 @@ struct SweepLevelList: View {
     }
 }
 
-private struct SweepLevelRows: RandomAccessCollection {
+struct SweepLevelRows: RandomAccessCollection {
     typealias Index = Int
 
-    let layout: SweepLevelLayout
+    enum ID: Hashable {
+        case item(SweepNode.ID)
+        case folded(SweepNode.ID)
+        case moreRestChildren(SweepNode.ID)
+        case moreItems
+    }
 
-    var startIndex: Index { 0 }
-    var endIndex: Index { layout.mapItems.count + layout.undrawn.count }
+    enum Element: Identifiable {
+        case item(SweepNode)
+        case folded(SweepNode, parent: SweepNode.ID, startsGroup: Bool)
+        case moreRestChildren(parent: SweepNode.ID)
+        case moreItems
 
-    subscript(position: Index) -> SweepNode {
-        if position < layout.mapItems.count {
-            return layout.mapItems[position]
+        var id: ID {
+            switch self {
+            case .item(let node): .item(node.id)
+            case .folded(let node, _, _): .folded(node.id)
+            case .moreRestChildren(let parent): .moreRestChildren(parent)
+            case .moreItems: .moreItems
+            }
         }
-        return layout.undrawn[position - layout.mapItems.count]
+    }
+
+    struct Page: Equatable {
+        let itemLimit: Int
+        let restChildLimit: Int
+    }
+
+    static let pageSize = 100
+
+    let elements: [Element]
+    let itemCount: Int
+    let restChildCount: Int
+
+    var startIndex: Index { elements.startIndex }
+    var endIndex: Index { elements.endIndex }
+
+    subscript(position: Index) -> Element {
+        elements[position]
+    }
+
+    private init(elements: [Element], itemCount: Int, restChildCount: Int) {
+        self.elements = elements
+        self.itemCount = itemCount
+        self.restChildCount = restChildCount
+    }
+
+    /// Combines drawn and undrawn items, then pages the list and the expanded rest children.
+    static func make(layout: SweepLevelLayout, restExpanded: Bool, page: Page) -> Self {
+        var items = layout.mapItems + layout.undrawn
+        items.sort(by: rowPrecedes)
+
+        let itemLimit = Swift.max(0, page.itemLimit)
+        let restChildLimit = Swift.max(0, page.restChildLimit)
+        let itemCount = items.count
+        let rest = layout.rest
+        let restChildren = restExpanded ? rest?.children.sorted(by: rowPrecedes) ?? [] : []
+        let restChildCount = rest?.children.count ?? 0
+
+        var elements: [Element] = []
+        let visibleRestCount = Swift.min(restChildren.count, restChildLimit)
+        elements.reserveCapacity(
+            Swift.min(itemCount, itemLimit) + visibleRestCount
+                + (restChildren.count > restChildLimit ? 1 : 0)
+                + (itemCount > itemLimit ? 1 : 0))
+
+        for node in items.prefix(itemLimit) {
+            elements.append(.item(node))
+            guard restExpanded, let rest, node.id == rest.id, !restChildren.isEmpty else { continue }
+            for (index, child) in restChildren.prefix(restChildLimit).enumerated() {
+                elements.append(.folded(child, parent: rest.id, startsGroup: index == 0))
+            }
+            if restChildren.count > restChildLimit {
+                elements.append(.moreRestChildren(parent: rest.id))
+            }
+        }
+        if itemCount > itemLimit {
+            elements.append(.moreItems)
+        }
+        return Self(elements: elements, itemCount: itemCount, restChildCount: restChildCount)
+    }
+
+    private static func rowPrecedes(_ left: SweepNode, _ right: SweepNode) -> Bool {
+        switch (left.allocated, right.allocated) {
+        case let (leftSize?, rightSize?):
+            if leftSize != rightSize { return leftSize > rightSize }
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        case (.some, .none):
+            return true
+        case (.none, .some):
+            return false
+        case (.none, .none):
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
+    }
+
+    final class Cache {
+        private struct Key: Equatable {
+            let snapshotKey: SweepMapSnapshot.Key
+            let revealRestRequest: Int
+            let restExpanded: Bool
+            let page: Page
+        }
+
+        private var key: Key?
+        private var value: SweepLevelRows?
+
+        func rows(
+            layout: SweepLevelLayout, snapshotKey: SweepMapSnapshot.Key,
+            revealRestRequest: Int, restExpanded: Bool, page: Page
+        ) -> SweepLevelRows {
+            let requestedKey = Key(
+                snapshotKey: snapshotKey, revealRestRequest: revealRestRequest,
+                restExpanded: restExpanded, page: page)
+            if key == requestedKey, let value { return value }
+
+            let rows = SweepLevelRows.make(layout: layout, restExpanded: restExpanded, page: page)
+            key = requestedKey
+            value = rows
+            return rows
+        }
     }
 }
 

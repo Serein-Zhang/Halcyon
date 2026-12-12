@@ -105,3 +105,19 @@ func segmentedControlAndSelectMenuHaveMatchingHeights() {
         anchor: anchor, visibleFrame: shortVisible, width: 220, idealHeight: 200)
     #expect(constrained == CGRect(x: 100, y: 70, width: 220, height: 70))
 }
+
+@Test func selectMenuChevronDoesNotLiftWhenDisabledAndHovered() {
+    #expect(!SelectMenuTrigger.liftsChevron(isHovered: true, isOpen: false, isEnabled: false))
+}
+
+@Test func selectMenuChevronLiftsWhenEnabledAndHovered() {
+    #expect(SelectMenuTrigger.liftsChevron(isHovered: true, isOpen: false, isEnabled: true))
+}
+
+@Test func selectMenuChevronLiftsWhenOpenWithoutHover() {
+    #expect(SelectMenuTrigger.liftsChevron(isHovered: false, isOpen: true, isEnabled: true))
+}
+
+@Test func selectMenuChevronStaysSecondaryWhenIdle() {
+    #expect(!SelectMenuTrigger.liftsChevron(isHovered: false, isOpen: false, isEnabled: true))
+}

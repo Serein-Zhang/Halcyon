@@ -48,74 +48,108 @@ struct HelpSnapshotTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"] != nil))
     @MainActor
     func renderHelpAndOnboarding() throws {
-        let directory = URL(
-            fileURLWithPath: try #require(
-                ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]), isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.help-snapshot")
-        defer { isolatedDefaults.remove() }
-        let defaults = isolatedDefaults.defaults
-        let settings = AppSettings(defaults: defaults)
-        let model = AppModel(settings: settings)
-        let state = PanelState(client: nil, installer: nil, defaults: defaults)
-        let preferences = SensorPreferences(defaults: defaults)
-        let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
-        let environment = (
-            draft: FanControlDraft(), login: LaunchAtLoginController(),
-            alerts: TemperatureAlertController(defaults: defaults),
-            automation: AutomationRulesController(defaults: defaults),
-            updater: Updater(infoDictionary: [:]))
-        func hosted<Content: View>(_ content: Content) -> some View {
-            content.font(DesignTokens.TypeSize.bodyFont)
-                .environmentObject(state)
-                .environmentObject(model)
-                .environmentObject(environment.draft)
-                .environmentObject(environment.login)
-                .environmentObject(environment.alerts)
-                .environmentObject(preferences)
-                .environmentObject(environment.automation)
-                .environmentObject(environment.updater)
-                .environmentObject(themeManager)
-                .environment(\.halcyonTheme, themeManager.descriptor)
-                .environment(\.appActions, AppActions())
-                .environment(\.systemPermissionReader, .snapshotFixture)
-                .defaultAppStorage(defaults)
-        }
-        _ = NSApplication.shared
-        let requested = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
-            Set($0.split(separator: ",").map(String.init))
-        }
-        let allModules = Set(AppModule.allCases)
-        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            if requested?.contains("help") ?? true {
-                model.applyModules(allModules)
-                try render(
-                    hosted(HelpShortcutTable(
-                        shortcuts: [Self.globalShortcut(.togglePanel)],
-                        hotkeysStore: HotkeysStore(defaults: defaults))),
-                    size: NSSize(width: 520, height: 180), appearance: appearance,
-                    to: directory.appendingPathComponent("help-unset-hotkey-\(name).png"))
-                try render(
-                    hosted(HelpView()), size: NSSize(width: 960, height: 5200), appearance: appearance,
-                    to: directory.appendingPathComponent("help-\(name).png"))
-                try render(
-                    hosted(HelpView()), size: NSSize(width: 680, height: 7000), appearance: appearance,
-                    to: directory.appendingPathComponent("help-\(name)-narrow.png"))
-                try render(
-                    hosted(HelpView(initialQuery: "废纸篓")), size: NSSize(width: 960, height: 1600),
-                    appearance: appearance,
-                    to: directory.appendingPathComponent("help-search-\(name).png"))
-                model.applyModules(allModules.subtracting([.sweep, .dailyTools]))
-                try render(
-                    hosted(HelpView()), size: NSSize(width: 960, height: 5200), appearance: appearance,
-                    to: directory.appendingPathComponent("help-modules-off-\(name).png"))
+        let language = try SnapshotLanguage.requested()
+        try language.rendering {
+            let lang = language == .english ? "en" : "zh"
+            let directory = URL(
+                fileURLWithPath: try #require(
+                    ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_DIR"]),
+                isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let isolatedDefaults = IsolatedDefaults(prefix: "halcyon.help-snapshot")
+            defer { isolatedDefaults.remove() }
+            let defaults = isolatedDefaults.defaults
+            let hotkeysStore = HotkeysStore(defaults: defaults)
+            let settings = AppSettings(defaults: defaults)
+            let model = AppModel(settings: settings)
+            let state = PanelState(client: nil, installer: nil, defaults: defaults)
+            let preferences = SensorPreferences(defaults: defaults)
+            let themeManager = ThemeManager(defaults: defaults, applyAppearance: { _ in })
+            let environment = (
+                draft: FanControlDraft(), login: LaunchAtLoginController(),
+                alerts: TemperatureAlertController(defaults: defaults),
+                automation: AutomationRulesController(defaults: defaults),
+                updater: Updater(infoDictionary: [:]))
+            @MainActor
+            func hosted<Content: View>(_ content: Content) -> some View {
+                content.font(DesignTokens.TypeSize.bodyFont)
+                    .environmentObject(state)
+                    .environmentObject(model)
+                    .environmentObject(environment.draft)
+                    .environmentObject(environment.login)
+                    .environmentObject(environment.alerts)
+                    .environmentObject(preferences)
+                    .environmentObject(environment.automation)
+                    .environmentObject(environment.updater)
+                    .environmentObject(themeManager)
+                    .environment(\.halcyonTheme, themeManager.descriptor)
+                    .environment(\.appActions, AppActions())
+                    .environment(\.systemPermissionReader, .snapshotFixture)
+                    .defaultAppStorage(defaults)
             }
-            if requested?.contains("onboarding") ?? true {
-                for step in 0..<OnboardingView.stepCount {
+            _ = NSApplication.shared
+            let requested = ProcessInfo.processInfo.environment["HALCYON_UI_SNAPSHOT_PAGES"].map {
+                Set($0.split(separator: ",").map(String.init))
+            }
+            let allModules = Set(AppModule.allCases)
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                if requested?.contains("help") ?? true {
+                    model.applyModules(allModules)
                     try render(
-                        hosted(OnboardingView(initialStep: step) {}),
-                        size: NSSize(width: 700, height: 540), appearance: appearance,
-                        to: directory.appendingPathComponent("onboarding-step\(step)-\(name).png"))
+                        hosted(HelpShortcutTable(
+                            shortcuts: [Self.globalShortcut(.togglePanel)],
+                            hotkeysStore: HotkeysStore(defaults: defaults))),
+                        size: NSSize(width: 520, height: 180), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "help-unset-hotkey-\(lang)-\(name).png"))
+                    for topic in HelpTopic.allCases {
+                        try render(
+                            hosted(HelpView(initialTopic: topic, hotkeysStore: hotkeysStore)),
+                            size: NSSize(width: 960, height: 2400), appearance: appearance,
+                            to: directory.appendingPathComponent(
+                                "help-\(topic.rawValue)-\(lang)-\(name).png"))
+                        try render(
+                            hosted(HelpView(initialTopic: topic, hotkeysStore: hotkeysStore)),
+                            size: NSSize(width: 680, height: 3000), appearance: appearance,
+                            to: directory.appendingPathComponent(
+                                "help-\(topic.rawValue)-\(lang)-\(name)-narrow.png"))
+                    }
+                    try render(
+                        hosted(HelpView(initialTopic: .start, hotkeysStore: hotkeysStore)),
+                        size: NSSize(width: 960, height: 600), appearance: appearance,
+                        to: directory.appendingPathComponent("help-first-\(lang)-\(name).png"))
+                    try render(
+                        hosted(HelpView(initialTopic: .start, hotkeysStore: hotkeysStore)),
+                        size: NSSize(width: 680, height: 600), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "help-first-\(lang)-\(name)-narrow.png"))
+                    let searchQuery = language == .english ? "Trash" : "废纸篓"
+                    try render(
+                        hosted(HelpView(initialQuery: searchQuery, hotkeysStore: hotkeysStore)),
+                        size: NSSize(width: 960, height: 1600), appearance: appearance,
+                        to: directory.appendingPathComponent("help-search-\(lang)-\(name).png"))
+                    try render(
+                        hosted(HelpView(initialQuery: searchQuery, hotkeysStore: hotkeysStore)),
+                        size: NSSize(width: 680, height: 1600), appearance: appearance,
+                        to: directory.appendingPathComponent(
+                            "help-search-\(lang)-\(name)-narrow.png"))
+                    try render(
+                        hosted(HelpView(initialQuery: "zzzz-no-match", hotkeysStore: hotkeysStore)),
+                        size: NSSize(width: 960, height: 600), appearance: appearance,
+                        to: directory.appendingPathComponent("help-empty-\(lang)-\(name).png"))
+                    model.applyModules(allModules.subtracting([.sweep, .dailyTools]))
+                    try render(
+                        hosted(HelpView(initialTopic: .modules, hotkeysStore: hotkeysStore)),
+                        size: NSSize(width: 960, height: 1400), appearance: appearance,
+                        to: directory.appendingPathComponent("help-modules-off-\(lang)-\(name).png"))
+                }
+                if requested?.contains("onboarding") ?? true {
+                    for step in 0..<OnboardingView.stepCount {
+                        try render(
+                            hosted(OnboardingView(initialStep: step) {}),
+                            size: NSSize(width: 700, height: 540), appearance: appearance,
+                            to: directory.appendingPathComponent("onboarding-step\(step)-\(name).png"))
+                    }
                 }
             }
         }

@@ -52,19 +52,19 @@ struct SweepView: View {
                 title: String(localized: "拂尘"),
                 subtitle: String(localized: "看清空间用在哪里、由谁堆起，再安全地清理。"),
                 actions: {
-                    if activeWorkspace != .junk {
+                    if activeWorkspace.usesScanResult {
                         pageActions
+                    } else if activeWorkspace == .boost {
+                        SweepBoostPageActions(boost: model.features.boost)
                     }
                 }
             ) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.cardGap) {
                     SweepWorkspaceSwitcher(workspace: $model.workspace)
-                    if activeWorkspace == .junk {
-                        pageContent
-                    } else {
+                    if activeWorkspace.usesScanResult {
                         folderErrorBanner
-                        pageContent
                     }
+                    pageContent
                 }
                 .animation(
                     DesignTokens.Motion.animation(for: .standard, reduceMotion: reduceMotion),
@@ -246,9 +246,9 @@ struct SweepView: View {
                 VStack(alignment: .center, spacing: DesignTokens.Spacing.x3) {
                     EmptyStateView(
                         symbol: "doc.on.doc",
-                        title: String(localized: "重复内容"),
-                        message: String(localized: "先在「浏览」里扫描一个位置，再查找重复内容"))
-                    Button(String(localized: "前往浏览")) {
+                        title: String(localized: "副本比对"),
+                        message: String(localized: "先在「磁盘图谱」里扫描一个位置，再比对其中的副本"))
+                    Button(String(localized: "前往磁盘图谱")) {
                         model.workspace = .browse
                     }
                     .buttonStyle(PrimaryButtonStyle())
@@ -257,6 +257,8 @@ struct SweepView: View {
                 .frame(maxWidth: .infinity)
                 .transition(.opacity)
             }
+        case .boost:
+            SweepBoostWorkspace(boost: model.features.boost).transition(.opacity)
         }
     }
 
@@ -328,6 +330,8 @@ struct SweepView: View {
             } else if model.scanResult != nil {
                 SweepDuplicatesActionBar(model: model)
             }
+        case .boost:
+            SweepBoostActionBar(boost: model.features.boost)
         }
     }
 
